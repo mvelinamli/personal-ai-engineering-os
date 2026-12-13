@@ -26,4 +26,7 @@ Tek kaynak: `docs/ARCHITECTURE.md`. Kontrol döngüsü kararı: `docs/adr/001-to
 ## Kalite kapıları (her faz geçişinde yeşil olmalı)
 ```bash
 cd daemon && uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -q
+cd ui && npm run typecheck && npm run test -- --run && npm run build && npm run gen:types:check
+cd desktop/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd desktop/src-tauri && cargo clean   # Rust kapısından sonra (disk)
 ```

@@ -1,6 +1,7 @@
 // Audit/Diff: görev seçimi, unified diff, denetçi bulguları ve kapı özeti (olaylardan okunur).
 import { useEffect, useMemo, useState } from "react";
 import type { GateCompletedPayload, OSEvent, ReviewFinding, VerifierCompletedPayload } from "../api/types";
+import { ApiRequestError } from "../api/client";
 import { Empty, ErrorNote, Panel } from "../components/ui";
 import { useApi, useLoader, type RunView } from "../hooks";
 import { DIFF_LINE_CLASS, parseUnifiedDiff, type DiffFile } from "../lib/diff";
@@ -94,6 +95,9 @@ function TaskAudit({ taskId, events }: { taskId: string; events: OSEvent[] }) {
   const findings: ReviewFinding[] = lastP?.findings ?? [];
   const grouped = SEVERITY_ORDER.map((s) => [s, findings.filter((f) => f.severity === s)] as const);
 
+  // Bilinmeyen/diğer olay türleri düşürülmez: genel görünümle listelenir (event_type olduğu gibi).
+  const others = events.filter((e) => e.event_type !== "gate.completed" && e.event_type !== "verifier.completed");
+
   return (
     <>
       <Panel title={`Kapı özeti — ${taskId}`}>
@@ -141,16 +145,46 @@ function TaskAudit({ taskId, events }: { taskId: string; events: OSEvent[] }) {
           </div>
         )}
       </Panel>
+      {others.length > 0 && (
+        <Panel title="Diğer olaylar">
+          <ul className="space-y-1 text-xs" data-testid="other-events">
+            {others.map((e) => (
+              <GenericEvent key={e.seq_id} ev={e} />
+            ))}
+          </ul>
+        </Panel>
+      )}
     </>
+  );
+}
+
+/** Tür-bağımsız olay satırı: bilinmeyen event_type'lar da yükü ile görünür. */
+function GenericEvent({ ev }: { ev: OSEvent }) {
+  return (
+    <li className="rounded border border-zinc-800 p-1.5">
+      <code className="text-zinc-300">{String(ev.event_type)}</code>
+      <span className="text-zinc-500"> · #{ev.seq_id}</span>
+      <pre className="mt-1 whitespace-pre-wrap break-all text-zinc-400">{JSON.stringify(ev.payload, null, 2)}</pre>
+    </li>
   );
 }
 
 function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
   const api = useApi();
-  const diff = useLoader(() => api.taskDiff(runId, taskId), [api, runId, taskId]);
-  const files = useMemo(() => parseUnifiedDiff(diff.data?.diff ?? ""), [diff.data]);
+  // Tamamlanmış koşuda worktree silinir (404 worktree_not_found): hata değil, nötr bilgi.
+  const diff = useLoader(async () => {
+    try {
+      return { cleaned: false as const, res: await api.taskDiff(runId, taskId) };
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.code === "worktree_not_found") return { cleaned: true as const, res: null };
+      throw e;
+    }
+  }, [api, runId, taskId]);
+  const cleaned = diff.data?.cleaned === true;
+  const diffData = diff.data?.res ?? null;
+  const files = useMemo(() => parseUnifiedDiff(diffData?.diff ?? ""), [diffData]);
   // Dosya istatistikleri daemon'dan gelir (kırpılmış diff'te de doğrudur); metinden sayılmaz.
-  const stats = diff.data?.files ?? [];
+  const stats = diffData?.files ?? [];
   const statOf = new Map(stats.map((f) => [f.path, f]));
   const shown = new Set(files.map((f) => f.path));
   const hidden = stats.filter((f) => !shown.has(f.path));
@@ -165,9 +199,14 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
     >
       <ErrorNote text={diff.error} />
       {diff.loading && <Empty>Yükleniyor…</Empty>}
-      {diff.data?.truncated && (
+      {diffData?.truncated && (
         <p role="alert" className="mb-2 rounded border border-amber-700 bg-amber-950/40 px-2 py-1 text-xs text-amber-300">
           Diff çok büyük olduğu için kırpıldı; aşağıdaki metin eksik olabilir. Dosya istatistikleri tamdır.
+        </p>
+      )}
+      {cleaned && (
+        <p role="status" data-testid="diff-cleaned" className="rounded border border-zinc-700 bg-zinc-800/40 px-2 py-1 text-xs text-zinc-300">
+          Bu koşunun çalışma alanı temizlendi; değişiklikler birleştirildi veya atıldı.
         </p>
       )}
       {stats.length > 0 && (
@@ -177,7 +216,7 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
           <span className="text-rose-400">-{stats.reduce((n, f) => n + f.deleted, 0)}</span>
         </p>
       )}
-      {!diff.loading && !diff.error && files.length === 0 && stats.length === 0 && <Empty>Değişiklik yok.</Empty>}
+      {!diff.loading && !diff.error && !cleaned && files.length === 0 && stats.length === 0 && <Empty>Değişiklik yok.</Empty>}
       <div className="space-y-4">
         {files.map((f, fi) => (
           <FileDiff

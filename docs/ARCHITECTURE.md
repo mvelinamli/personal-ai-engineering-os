@@ -279,6 +279,24 @@ class OSEvent(BaseModel):
 
 **Karar kuralları:** terminal (COMPLETED/ABORTED) koşuya her karar, `abort` dahil, 409 `conflict` döner. Birleştirme sürerken (merge kararı kabul edildi, sonuç gelmedi) ikinci `merge` ve `abort` 409 `conflict` alır. Daemon kapanışı yürüyen `merge_into_base`'i yarıda kesmez: en çok 30 sn bitmesi beklenir (kullanıcı reposunda `index.lock` kalmasın), başarılıysa COMPLETED kaydedilir. **Bu süreçte yürümeyen koşular** (yeniden başlatma sonrası ESCALATED/INTERRUPTED): snapshot 200; `abort` runs.db'de ABORTED + `run.state_changed` olayı yazar, sonra worktree/dal/checkpoint temizliği `--force` OLMADAN yapılır (git reddederse worktree bırakılır, `task.progress` uyarısı `kept_worktrees`); diğer kararlar 409 `run_not_resumable`.
 
+**Küresel olay akışı `GET /ws/events`** (Faz 5, masaüstü bildirimleri; ayrıntı ADR-003 §8,
+uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=N][&types=a,b]`.
+* Parametreler: `token` zorunlu (REST ile aynı oturum token'ı); `after_seq` (int ≥ 0) isteğe bağlı;
+  `types` virgülle ayrılmış `event_type` listesi, isteğe bağlı (yalnız bunlar gönderilir, geçmiş dahil).
+* **hello:** `after_seq` yoksa ilk mesaj `{"type":"hello","last_seq":M}` (M = o anki en büyük
+  küresel `seq_id`), ardından yalnız `seq_id > M` olaylar; geçmiş gönderilmez. `after_seq` varsa
+  hello yok: önce `seq_id > after_seq` geçmişi (sayfalı), sonra canlı olaylar.
+* Tüm koşuların olayları tek bağlantıdan, boşluksuz/tekrarsız ve `seq_id` artan sırada akar
+  (`/ws/runs` ile aynı `stream_events` uygulaması).
+* **ping:** boşta 20 sn'de bir `{"type":"ping","last_seq":N}`; N son GÖNDERİLEN olay (süzülen türler
+  ilerletmez), yeniden bağlanırken `after_seq=N` güvenlidir. `event_type` alanı olmayan mesajlar
+  (hello/ping) olay değildir.
+* **Kapanış kodları:** el sıkışma reddi — yanlış/eksik token, yabancı Host/Origin ve geçersiz
+  `after_seq` (negatif/sayı değil) — accept'ten önce kapatılır: sunucu **HTTP 403** döner,
+  tarayıcı/WKWebView istemcisi **1006** görür (1008 değil). Accept sonrası: bilinmeyen/boş `types`
+  → **1008** `unknown_event_type`; daemon hazır değil → **1011**; istemci geride kaldı, kuyruk taştı →
+  **1013** (son `seq_id` ile `after_seq` vererek yeniden bağlan; kayıp yok).
+
 `POST /api/runs` gövdesi `{project_id, request}`'tir: koşu yalnız **kayıtlı** bir projede başlar, serbest repo yolu kabul edilmez.
 
 **Proje kaydı uçları** (runs.db `projects` tablosu; koşu → proje eşlemesi `run_projects`):
@@ -470,6 +488,22 @@ personal-ai-os/
 4. **Faz 3 — Orkestratör Çekirdeği:** `core/` (Durum makinesi, router, deterministik kapı, yerel hata sıkıştırıcı, çapraz denetim, açılış çöp temizleyici). *(Kapı: Mock sürücülerle %100 uçtan uca test)*
 5. **Faz 4 — FastAPI + Thin UI:** `api/` (6 REST komutu + `seq_id` WS) + `ui/` (Workspace, Audit/Diff, temel Lab tablosu). *(Kapı: tarayıcıdan gerçek görev koşusu ve merge)*
 6. **Faz 5 — Saf Tauri Kabuğu:** `desktop/` (Tauri v2 pencere, System Tray, OS bildirimleri, `daemon_boot.rs`). *(Kapı: masaüstü uygulaması açılır, pencere kapansa da görev arka planda bitip bildirim atar)*
+
+**Faz 5 durumu — tamamlandı.** Tauri v2 ince kabuk (`desktop/`): pencere (kapat = gizle), sistem
+tepsisi, OS bildirimleri (webview'dan, `/ws/events` kaynaklı), `daemon_boot.rs` ile daemon
+başlatma/durdurma (`external` daemon'a dokunulmaz), webview onaylı çıkış (`QuitGuard` + ack kuralı).
+Rust'ta iş mantığı yoktur; capability yalnız `main` penceresine 10 izin verir. Sözleşme ve
+kararlar: [ADR-003](adr/003-tauri-ince-kabuk.md). Derleme/çalıştırma: README.
+
+Bilinen sınırlamalar (kabul edildi):
+* Dock "Çık", oturum kapatma ve dış `quit` Apple olayı (`terminate:`) **onay sormaz**; ama
+  uygulamanın başlattığı daemon `RunEvent::Exit`'te 35 sn grace ile **temiz kapanır** (yarım koşular
+  sonraki açılışta INTERRUPTED olur).
+* Uygulama SIGKILL ile öldürülür ya da çökerse daemon (ayrı `setsid` süreç grubu) **yetim kalabilir**;
+  sonraki açılış onu `external` olarak bulur, elle durdurulması gerekir.
+* Cross-family (çapraz aile) denetim ertelendi; tek sağlayıcı (Claude).
+* `.app` derleme anında gömülen repo yoluna (`<repo>/daemon`, `uv` ile) bağlıdır: daemon paketlenmez,
+  uygulama yalnız bu repoyu içeren makinede çalışır (imzasız, yalnız `--debug`, macOS arm64).
 
 ---
 

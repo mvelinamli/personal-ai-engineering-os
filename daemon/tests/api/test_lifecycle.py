@@ -305,7 +305,7 @@ def test_main_lock_uses_configured_aios_home(
 
     fd = acquire_instance_lock(home)  # yapılandırılan aios_home kilitli → ikinci örnek reddi
     try:
-        assert main_mod.main(["--config", str(cfg_path)]) == 2
+        assert main_mod.main(["--config", str(cfg_path)]) == 3  # ADR-003 §5: zaten çalışıyor
         assert str(home / "daemon.lock") in capsys.readouterr().err
     finally:
         release_instance_lock(fd)

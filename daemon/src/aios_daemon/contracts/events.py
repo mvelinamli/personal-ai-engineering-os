@@ -26,3 +26,21 @@ class OSEvent(BaseModel):
         "integration.skipped_empty",
     ]
     payload: dict[str, Any]
+
+
+class StreamHello(BaseModel):
+    """`/ws/events` `after_seq` OLMADAN açılınca ilk mesaj: o anki son küresel `seq_id`.
+
+    İstemci bunu saklar; yeniden bağlanırken `after_seq=last_seq` verir. `event_type` alanı
+    olmadığı için olay değildir.
+    """
+
+    type: Literal["hello"] = "hello"
+    last_seq: int
+
+
+class StreamPing(BaseModel):
+    """Boşta canlılık mesajı (`/ws/runs` ve `/ws/events`): son gönderilen `seq_id`."""
+
+    type: Literal["ping"] = "ping"
+    last_seq: int

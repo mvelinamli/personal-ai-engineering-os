@@ -3,7 +3,8 @@ import { Button, inputCls } from "./ui";
 
 /** Token yoksa (ya da 401 alındıysa) kullanıcıdan daemon'un token dosyasının içeriğini ister
  *  (yol yapılandırılabilir; tokensız /api/health bilgi sızdırmasın diye yolu vermez).
- *  Değer sessionStorage'a yazılır (App). Tauri kabuğunda bu ekran görünmeyecek (Faz 5). */
+ *  Değer sessionStorage'a yazılır (App). Yalnız tarayıcıda: Tauri kabuğunda token `daemon_token`
+ *  ile otomatik alınır ve bu ekran hiç gösterilmez (App, ADR-003). */
 export function TokenGate({ onSubmit, reason }: { onSubmit: (t: string) => void; reason?: string }) {
   const [value, setValue] = useState("");
   return (

@@ -1,7 +1,7 @@
 // API tipleri. TEK DOĞRULUK KAYNAĞI: `schema.gen.ts` (daemon OpenAPI'sinden `npm run gen:types` ile
-// üretilir). Bu dosya yalnız (a) üretilen şemaya takma ad verir, (b) OpenAPI'de bulunmayan WS olay
-// sözleşmesini (contracts/events.py, OSEvent) ve olay yüklerini taşır. REST gövde/yanıt tipleri
+// üretilir). Bu dosya yalnız (a) üretilen şemaya takma ad verir, (b) WS olay zarflarını (events.gen.ts, contracts/events.py'den üretilir) ve elle yazılmış olay yüklerini taşır. REST gövde/yanıt tipleri
 // elle yazılmaz. Tarihler JSON'da ISO-8601 metindir.
+import type { components as EventComponents } from "./events.gen";
 import type { components } from "./schema.gen";
 
 type S = components["schemas"];
@@ -69,28 +69,14 @@ export const ESCALATED_ACTIONS: readonly TaskResolveAction[] = [
 
 // --- events.py --------------------------------------------------------------------------------
 
-export type OSEventType =
-  | "run.state_changed"
-  | "plan.proposed"
-  | "task.state_changed"
-  | "task.progress"
-  | "gate.completed"
-  | "verifier.completed"
-  | "quota.circuit_opened"
-  | "run.ready_to_merge"
-  | "run.escalation_needed"
-  | "run.completed"
-  | "run.interrupted"
-  | "integration.skipped_empty";
+/** Üretilen WS zarfları (events.gen.ts; kaynak: contracts/events.py). */
+type E = EventComponents["schemas"];
 
-export interface OSEvent {
-  seq_id: number;
-  timestamp: string;
-  run_id: string;
-  task_id?: string | null;
-  event_type: OSEventType;
-  payload: Record<string, unknown>;
-}
+export type OSEventType = E["OSEvent"]["event_type"];
+/** `task_id` Pydantic varsayılanı (null) nedeniyle üretimde zorunlu görünür; tüketiciler atlayabilir. */
+export type OSEvent = Omit<E["OSEvent"], "task_id"> & { task_id?: string | null };
+export type StreamHello = E["StreamHello"];
+export type StreamPing = E["StreamPing"];
 
 // Bilinen olay yükleri (core/task_runner.py, core/orchestrator.py); hepsi isteğe bağlı okunur.
 

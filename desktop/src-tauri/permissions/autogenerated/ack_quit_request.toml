@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ack-quit-request"
+description = "Enables the ack_quit_request command without any pre-configured scope."
+commands.allow = ["ack_quit_request"]
+
+[[permission]]
+identifier = "deny-ack-quit-request"
+description = "Denies the ack_quit_request command without any pre-configured scope."
+commands.deny = ["ack_quit_request"]

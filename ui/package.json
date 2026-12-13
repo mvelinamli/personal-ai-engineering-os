@@ -10,9 +10,12 @@
     "test": "vitest",
     "typecheck": "tsc -b --noEmit",
     "lint": "tsc -b --noEmit",
-    "gen:types": "node scripts/gen-types.mjs"
+    "gen:types": "node scripts/gen-types.mjs",
+    "gen:types:check": "node scripts/gen-types.mjs --check"
   },
   "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-notification": "2.8.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

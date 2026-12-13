@@ -10,6 +10,7 @@ Thread-safety: tek bir sqlite bağlantısı `check_same_thread=False` ile açıl
 import json
 import sqlite3
 import threading
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -172,23 +173,54 @@ class RunStore:
                 "WHERE run_id = ? AND seq_id > ? ORDER BY seq_id",
                 (run_id, seq_id),
             ).fetchall()
-        out: list[OSEvent] = []
-        for r in rows:
-            payload: dict[str, Any] = json.loads(r["payload_json"])
-            task_id = payload.get("task_id")
-            out.append(
-                OSEvent.model_validate(
-                    {
-                        "seq_id": r["seq_id"],
-                        "timestamp": r["ts"],
-                        "run_id": r["run_id"],
-                        "task_id": task_id if isinstance(task_id, str) else None,
-                        "event_type": r["type"],
-                        "payload": payload,
-                    }
-                )
-            )
-        return out
+        return [self._event(r) for r in rows]
+
+    def events_since_all(
+        self,
+        after_seq: int,
+        types: Collection[str] | None = None,
+        limit: int | None = None,
+    ) -> list[OSEvent]:
+        """Tüm koşuların `after_seq`'ten KESİN büyük olayları, `seq_id` sırasıyla.
+
+        `types` verilirse yalnız bu olay türleri (boş küme → boş liste); `limit` en çok kaç olay.
+        """
+        if types is not None and not types:
+            return []
+        sql = "SELECT seq_id, run_id, type, payload_json, ts FROM events WHERE seq_id > ?"
+        params: list[Any] = [after_seq]
+        if types is not None:
+            ordered = sorted(set(types))
+            sql += f" AND type IN ({', '.join('?' * len(ordered))})"
+            params.extend(ordered)
+        sql += " ORDER BY seq_id"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        with self._lock:
+            rows = self._db.execute(sql, params).fetchall()
+        return [self._event(r) for r in rows]
+
+    def latest_seq(self) -> int:
+        """Şimdiye dek atanmış en büyük küresel `seq_id` (olay yoksa 0)."""
+        with self._lock:
+            row = self._db.execute("SELECT COALESCE(MAX(seq_id), 0) AS m FROM events").fetchone()
+        return int(row["m"])
+
+    @staticmethod
+    def _event(r: sqlite3.Row) -> OSEvent:
+        payload: dict[str, Any] = json.loads(r["payload_json"])
+        task_id = payload.get("task_id")
+        return OSEvent.model_validate(
+            {
+                "seq_id": r["seq_id"],
+                "timestamp": r["ts"],
+                "run_id": r["run_id"],
+                "task_id": task_id if isinstance(task_id, str) else None,
+                "event_type": r["type"],
+                "payload": payload,
+            }
+        )
 
     # --- projeler -----------------------------------------------------------------------------
 

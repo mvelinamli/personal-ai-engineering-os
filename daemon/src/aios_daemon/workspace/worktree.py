@@ -9,8 +9,9 @@ import asyncio
 import contextlib
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from stat import S_ISLNK, S_ISREG
 
 from aios_daemon.contracts.control import DiffStats, FileChange
 from aios_daemon.contracts.workspace import WorktreeInfo
@@ -27,6 +28,22 @@ _RO_DIFF_OPTS = (
     "--src-prefix=a/",
     "--dst-prefix=b/",
 )
+# Kullanıcı ortamındaki pathspec davranışını değiştiren değişkenler `:(exclude,literal)` ve "."
+# anlamını bozar; salt okunur git çağrılarından temizlenir.
+_PATHSPEC_ENV_VARS = (
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+)
+# `git diff` --pathspec-from-file desteklemez: dışlamalar argv'dedir, bu yüzden sayı sınırlanır.
+_MAX_ARGV_EXCLUDES = 500
+
+
+def ro_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in _PATHSPEC_ENV_VARS}
+
+
 _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
 INTEGRATION_TASK_ID = "_integration"
@@ -81,7 +98,7 @@ async def _stream_git(
     if sink.truncated:
         return
     try:
-        res = await run((*_RO_GIT, *args), cwd=cwd, on_stdout_line=sink.feed)
+        res = await run((*_RO_GIT, *args), cwd=cwd, on_stdout_line=sink.feed, env=ro_env())
     except _DiffLimitReached:
         return  # süreç grubu proc.run tarafından öldürüldü
     except ValueError:  # tek satır akış sınırını aştı → kırpılmış say
@@ -122,6 +139,12 @@ class _UntrackedStat:
     unreadable: bool = False
 
 
+_UNREADABLE_NOTE = "\\ aios: dosya okunamadı (izin yok); içerik ve satır sayısı gösterilmiyor"
+_UNREADABLE_TRACKED_NOTE = (
+    "\\ aios: dosya okunamadı; değişmiş olabilir (içerik ve satır sayısı gösterilmiyor)"
+)
+
+
 def _unreadable_diff(rel: str) -> list[str]:
     """Okunamayan (ör. 000 izinli) izlenmeyen dosya için başlık + not satırı. Satır sayısı
     bilinmediğinden hunk yazılmaz; diff'in geri kalanı kaybolmaz."""
@@ -130,8 +153,33 @@ def _unreadable_diff(rel: str) -> list[str]:
         "new file",
         "--- /dev/null",
         f"+++ b/{rel}",
-        "\\ aios: dosya okunamadı (izin yok); içerik ve satır sayısı gösterilmiyor",
+        _UNREADABLE_NOTE,
     ]
+
+
+def _unreadable_tracked_diff(rel: str) -> list[str]:
+    """Okunamayan İZLENEN dosya: yalnız başlık + not (hunk yok)."""
+    return [f"diff --git a/{rel} b/{rel}", _UNREADABLE_TRACKED_NOTE]
+
+
+def _scan_unreadable(cwd: Path, paths: list[str]) -> list[str]:
+    """Diskte var olup (symlink/dizin değil) okunamayan yollar; silinmiş dosyalar sayılmaz.
+    Üst dizini aranamayan (`lstat` izin hatası) izlenen dosyalar da okunamaz sayılır."""
+    out: list[str] = []
+    for rel in paths:
+        full = cwd / rel
+        try:
+            st = os.lstat(full)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:  # PermissionError vb.: üst dizine erişilemiyor
+            out.append(rel)
+            continue
+        if S_ISLNK(st.st_mode) or not S_ISREG(st.st_mode):
+            continue
+        if not os.access(full, os.R_OK):
+            out.append(rel)
+    return out
 
 
 def _untracked_stat(path: Path) -> _UntrackedStat | None:
@@ -217,11 +265,9 @@ class WorktreeManager:
             if delete_branch:
                 await git(self.repo, "branch", "-D", wt.branch, check=False)
 
-    async def cleanup_run(
-        self, run_id: str, worktrees: list[WorktreeInfo], *, force: bool = False
-    ) -> None:
+    async def cleanup_run(self, run_id: str, worktrees: list[WorktreeInfo]) -> None:
         for wt in worktrees:
-            await self.remove(wt, force=force)
+            await self.remove(wt)
         refs = await git_out(
             self.repo, "for-each-ref", "--format=%(refname)", f"refs/aios/ckpt/{run_id}/"
         )
@@ -340,16 +386,56 @@ class WorktreeManager:
         base = since or wt.base_commit
         sink = _CappedText(max_bytes)
 
+        # Hızlı yol: pathspec'siz. Okunamayan (ör. 000 izinli) izlenen dosya git'i hataya düşürür
+        # (diff + numstat); o durumda yalnız o dosyalar dışlanıp bir kez daha denenir ve "okunamadı"
+        # olarak işaretlenir. Aksi halde tek dosya yüzünden bütün diff kaybolurdu.
+        specs: tuple[str, ...] = ()
+        env = ro_env()
         numstat = await run(
-            (*_RO_GIT, "diff", *_RO_DIFF_OPTS, "--numstat", "-z", base, "--"), cwd=cwd
+            (*_RO_GIT, "diff", *_RO_DIFF_OPTS, "--numstat", "-z", base, "--"), cwd=cwd, env=env
         )
+        tracked_unreadable: list[str] = []
+        if numstat.ok:
+            # Aranamayan/okunamayan DİZİN altındaki izlenen dosyalar git'i düşürmez, "silinmiş"
+            # görünür: silinmiş görünenlerden diskte erişim hatası verenler okunamaz sayılır.
+            gone = [
+                f.path for f in _parse_numstat(numstat.stdout) if f.added == 0 and f.deleted > 0
+            ]
+            tracked_unreadable = await asyncio.to_thread(_scan_unreadable, cwd, gone)
+        else:
+            all_tracked = await run((*_RO_GIT, "ls-files", "-z"), cwd=cwd, env=env)
+            if all_tracked.ok:
+                tracked_unreadable = await asyncio.to_thread(
+                    _scan_unreadable, cwd, [p for p in all_tracked.stdout.split("\0") if p]
+                )
+        if tracked_unreadable:
+            excludes = [f":(exclude,literal){p}" for p in tracked_unreadable]
+            if len(excludes) <= _MAX_ARGV_EXCLUDES:
+                specs = ("--", ".", *excludes)
+                numstat = await run(
+                    (*_RO_GIT, "diff", *_RO_DIFF_OPTS, "--numstat", "-z", base, *specs),
+                    cwd=cwd,
+                    env=env,
+                )
+            else:
+                raise GitError(
+                    replace(
+                        numstat,
+                        stderr=(
+                            f"{len(excludes)} okunamayan izlenen dosya var (üst sınır "
+                            f"{_MAX_ARGV_EXCLUDES}; `git diff` pathspec dosyası desteklemiyor): "
+                            f"{numstat.stderr.strip()[:200]}"
+                        ),
+                    )
+                )
         if not numstat.ok:
             raise GitError(numstat)
         files = _parse_numstat(numstat.stdout)
+        files.extend(FileChange(path=p, added=0, deleted=0) for p in tracked_unreadable)
         tracked = {f.path for f in files}
 
         listed: ProcResult = await run(
-            (*_RO_GIT, "ls-files", "-z", "--others", "--exclude-standard"), cwd=cwd
+            (*_RO_GIT, "ls-files", "-z", "--others", "--exclude-standard"), cwd=cwd, env=env
         )
         if not listed.ok:
             raise GitError(listed)
@@ -365,7 +451,15 @@ class WorktreeManager:
                 if stat.unreadable:
                     unreadable.add(rel)
 
-        await _stream_git(cwd, ("diff", *_RO_DIFF_OPTS, f"-U{context}", base, "--"), sink, {0})
+        diff_tail = specs or ("--",)
+        await _stream_git(
+            cwd,
+            ("diff", *_RO_DIFF_OPTS, f"-U{context}", base, *diff_tail),
+            sink,
+            {0},
+        )
+        for rel in tracked_unreadable:
+            _feed_lines(sink, _unreadable_tracked_diff(rel))
         for rel in untracked:
             if sink.truncated:
                 break

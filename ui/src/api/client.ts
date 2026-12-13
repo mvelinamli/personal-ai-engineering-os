@@ -28,7 +28,7 @@ export function baseUrl(): string {
 // silinir; localStorage'a bilerek YAZILMAZ), (2) yalnız geliştirmede Vite env VITE_AIOS_TOKEN.
 // Env token production build'e GÖMÜLMEZ: `import.meta.env.DEV` build'de `false` olur ve dal atılır.
 // 401 sonrası env token bu oturum boyunca yok sayılır (yoksa token kapısı sonsuz döngüye girer).
-// TODO(Faz 5): Tauri kabuğunda token ~/.aios/daemon.token'dan otomatik enjekte edilecek.
+// Tauri kabuğunda (Faz 5) token `TauriTokenProvider` ile `daemon_token` komutundan otomatik alınır.
 const ENV_REJECTED_KEY = "aios.envTokenRejected";
 
 function devEnvToken(): string | undefined {
@@ -109,22 +109,164 @@ export async function toApiError(res: Response): Promise<ApiRequestError> {
 
 export type FetchFn = typeof fetch;
 
+/** Token kaynağı. `current()` bellekteki son değeri eşzamanlı verir (WS URL'leri için);
+ *  `get()` gerekirse token'ı edinir; `refresh()` (varsa) 401 sonrası token'ı TAZE okur. */
+export interface TokenProvider {
+  current(): string | null;
+  get(): Promise<string | null>;
+  /** 401 sonrası taze token; null → yeniden denenmez. Yoksa (tarayıcı) 401 doğrudan bildirilir. */
+  refresh?(): Promise<string | null>;
+  /** Taze token ile tekrarlanan istek yine 401 aldı: sunucu doğrulanamadı say. */
+  reject?(): void;
+}
+
+/** Tarayıcı sağlayıcısı: mevcut davranış (sessionStorage → DEV env token). */
+export function syncTokenProvider(fn: () => string | null = getToken): TokenProvider {
+  return { current: fn, get: async () => fn() };
+}
+
+export type TauriAuthState = "idle" | "ok" | "unverified";
+
+export const UNVERIFIED_MESSAGE =
+  "Bu sunucu doğrulanamadı: 127.0.0.1:7337'deki süreç daemon token'ını kabul etmedi. " +
+  "Token bu sunucuya yeniden gönderilmeyecek; daemon'u yeniden başlatın.";
+
+export interface TauriTokenOptions {
+  baseUrl?: string;
+  fetch?: FetchFn;
+  /** Rust `daemon_token` (her çağrıda dosyadan taze okunur). */
+  readToken: () => Promise<string>;
+  /** Kabul edilen token ya da sıfırlama (null) sonrası çağrılır; değer yalnız bellekte tutulur. */
+  onChange?: (token: string | null, state: TauriAuthState) => void;
+}
+
+/** Tauri sağlayıcısı (ADR-003 §9 Risk 7): token `daemon_token` ile okunur, önce yetkili uçla
+ *  (`GET /api/projects`) doğrulanır; 401 alırsa sunucu "doğrulanamadı" sayılır ve `reset()`
+ *  (daemon ready/restart olayı) çağrılana kadar token ona bir daha gönderilmez.
+ *  Token yalnız bellekte tutulur: console/DOM/storage'a yazılmaz. */
+export class TauriTokenProvider implements TokenProvider {
+  private tok: string | null = null;
+  private st: TauriAuthState = "idle";
+  private inflight: Promise<string | null> | null = null;
+  private epoch = 0;
+  private readonly base: string;
+  private readonly fetchFn: FetchFn;
+  private readonly o: TauriTokenOptions;
+
+  constructor(opts: TauriTokenOptions) {
+    this.o = opts;
+    this.base = (opts.baseUrl ?? baseUrl()).replace(/\/+$/, "");
+    this.fetchFn = opts.fetch ?? ((...args) => fetch(...args));
+  }
+
+  get state(): TauriAuthState {
+    return this.st;
+  }
+
+  current(): string | null {
+    return this.st === "unverified" ? null : this.tok;
+  }
+
+  async get(): Promise<string | null> {
+    if (this.st === "unverified") throw unverifiedError();
+    if (this.tok) return this.tok;
+    return this.acquire();
+  }
+
+  async refresh(): Promise<string | null> {
+    if (this.st === "unverified") return null;
+    this.tok = null;
+    try {
+      return await this.acquire();
+    } catch {
+      return null;
+    }
+  }
+
+  reject(): void {
+    this.epoch += 1;
+    this.inflight = null;
+    this.tok = null;
+    this.st = "unverified";
+    this.o.onChange?.(null, this.st);
+  }
+
+  /** Daemon ready/yeniden başlatma: önbellek ve "doğrulanamadı" kararı sıfırlanır. */
+  reset(): void {
+    this.epoch += 1;
+    this.inflight = null;
+    this.tok = null;
+    this.st = "idle";
+  }
+
+  private acquire(): Promise<string | null> {
+    if (this.inflight) return this.inflight;
+    const epoch = this.epoch;
+    const p = this.readAndVerify(epoch).finally(() => {
+      if (this.inflight === p) this.inflight = null;
+    });
+    this.inflight = p;
+    return p;
+  }
+
+  private async readAndVerify(epoch: number): Promise<string | null> {
+    let tok: string;
+    try {
+      tok = (await this.o.readToken()).trim();
+    } catch (exc) {
+      // Rust hatası (ör. health yanıt vermedi); token içermez.
+      const detail = exc instanceof Error ? exc.message : String(exc);
+      throw new ApiRequestError(0, "daemon_unavailable", `Daemon token'ı alınamadı: ${detail}`);
+    }
+    if (!tok) throw new ApiRequestError(0, "daemon_unavailable", "Daemon token'ı boş.");
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.base}/api/projects`, {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: `Bearer ${tok}` },
+      });
+    } catch (exc) {
+      const detail = exc instanceof Error ? exc.message : String(exc);
+      throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
+    }
+    if (epoch !== this.epoch) {
+      // Doğrulama sürerken reset/reject oldu: bu sonuç bayat.
+      return this.st === "unverified" ? null : this.acquire();
+    }
+    if (res.status === 401) {
+      this.reject();
+      return null;
+    }
+    if (!res.ok) throw await toApiError(res);
+    this.tok = tok;
+    this.st = "ok";
+    this.o.onChange?.(tok, this.st);
+    return tok;
+  }
+}
+
+function unverifiedError(): ApiRequestError {
+  return new ApiRequestError(401, "unverified", UNVERIFIED_MESSAGE);
+}
+
 export interface ClientOptions {
   baseUrl?: string;
+  /** Eşzamanlı token (tarayıcı/test). `tokenProvider` verilirse yok sayılır. */
   token?: () => string | null;
+  tokenProvider?: TokenProvider;
   fetch?: FetchFn;
   onUnauthorized?: () => void;
 }
 
 export class ApiClient {
   private readonly base: string;
-  private readonly token: () => string | null;
+  private readonly tokens: TokenProvider;
   private readonly fetchFn: FetchFn;
   private readonly onUnauthorized: (() => void) | undefined;
 
   constructor(opts: ClientOptions = {}) {
     this.base = (opts.baseUrl ?? baseUrl()).replace(/\/+$/, "");
-    this.token = opts.token ?? getToken;
+    this.tokens = opts.tokenProvider ?? syncTokenProvider(opts.token ?? getToken);
     this.fetchFn = opts.fetch ?? ((...args) => fetch(...args));
     this.onUnauthorized = opts.onUnauthorized;
   }
@@ -138,8 +280,9 @@ export class ApiClient {
     this.onUnauthorized?.();
   }
 
+  /** Sağlayıcının bellekteki son token'ı (WS bağlantıları bunu kullanır; 401 sonrası tazelenir). */
   currentToken(): string | null {
-    return this.token();
+    return this.tokens.current();
   }
 
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -153,13 +296,37 @@ export class ApiClient {
   }
 
   private async raw(method: string, path: string, body?: unknown): Promise<Response> {
+    let tok: string | null;
+    try {
+      tok = await this.tokens.get();
+    } catch (exc) {
+      if (exc instanceof ApiRequestError && exc.isUnauthorized) this.onUnauthorized?.();
+      throw exc;
+    }
+    let res = await this.send(method, path, body, tok);
+    if (res.status === 401 && this.tokens.refresh) {
+      // Daemon yeniden başladıysa token değişmiştir: bir kez taze oku, bir kez tekrarla.
+      await res.body?.cancel().catch(() => undefined);
+      const fresh = await this.tokens.refresh();
+      if (fresh) {
+        res = await this.send(method, path, body, fresh);
+        if (res.status === 401) this.tokens.reject?.();
+      }
+    }
+    if (!res.ok) {
+      const err = await toApiError(res);
+      if (err.isUnauthorized) this.onUnauthorized?.();
+      throw err;
+    }
+    return res;
+  }
+
+  private async send(method: string, path: string, body: unknown, tok: string | null): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
-    const tok = this.token();
     if (tok) headers.Authorization = `Bearer ${tok}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    let res: Response;
     try {
-      res = await this.fetchFn(`${this.base}${path}`, {
+      return await this.fetchFn(`${this.base}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -168,12 +335,6 @@ export class ApiClient {
       const detail = exc instanceof Error ? exc.message : String(exc);
       throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
     }
-    if (!res.ok) {
-      const err = await toApiError(res);
-      if (err.isUnauthorized) this.onUnauthorized?.();
-      throw err;
-    }
-    return res;
   }
 
   // --- projeler ---

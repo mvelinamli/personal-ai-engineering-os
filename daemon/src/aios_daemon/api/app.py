@@ -1,28 +1,24 @@
 """FastAPI uygulaması: lifespan (tek örnek kilidi → yapılandırma → havuz → depolar → reconcile →
-token) + güvenlik + günlükte token maskeleme.
+token) + güvenlik. Günlükte token maskeleme: `api/logging_redact.py`.
 
 Katman: api/ en üsttedir; core/ ve altı api'yi import etmez.
 """
 
 import contextlib
-import copy
 import fcntl
-import logging
 import os
-import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
-import uvicorn.config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from aios_daemon.api import projects, routes_lab, routes_runs, ws
+from aios_daemon.api import projects, routes_lab, routes_runs, ws, ws_events
 from aios_daemon.api.deps import DaemonState
 from aios_daemon.api.errors import install_error_handlers
 from aios_daemon.api.hub import OrchestratorHub
+from aios_daemon.api.logging_redact import install_log_redaction, register_secret
 from aios_daemon.api.projects import ProjectRegistry
 from aios_daemon.api.security import (
     LocalGuardMiddleware,
@@ -93,124 +89,6 @@ def release_instance_lock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
     with contextlib.suppress(OSError):
         os.close(fd)
-
-
-# --- günlükte token maskeleme -------------------------------------------------------------------
-
-_TOKEN_RE = re.compile(r"(token=)[^&\s\"']+")
-# İstek hedeflerinde (`/ws/runs/r1?...`) sorgu dizgesinin TAMAMI maskelenir: anahtar yüzde kodlu
-# yazılsa (`?%74oken=`) ya da reddedilen biçimde gelse (`token%3D...`) de değer sızmaz.
-# Doğrusal zaman: yol kısmı `/` içermez (yalnız `?`'den önceki son bölüm yakalanır; önceki
-# bölümler değişmeden kalır). Eski `(/[^\s?\"']*)\?` her `/`'dan satır sonuna kadar tarıyordu →
-# `/a/a/…` satırında karesel (40 KB ≈ 3 sn, event loop bloke).
-# Düz metni bozmamak için yalnızca iki kalıba uygulanır:
-#  1) dizgenin tamamı bir istek hedefi (uvicorn `args` içindeki yol: `/ws/runs/r1?...`);
-#  2) önceden biçimlenmiş istek satırı: `GET /yol?...`, `WebSocket /yol?...`.
-_TARGET_QUERY_RE = re.compile(r"\A(/[^\s?\"']*)\?[^\s\"']*")
-_REQUEST_LINE_QUERY_RE = re.compile(
-    r"(?<![A-Za-z])((?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|WebSocket) /[^\s?\"']*)\?[^\s\"']*"
-)
-LOG_LINE_LIMIT = 4096
-_TRUNCATED_MARK = "…[kesildi]"
-_REDACTED_LOGGERS = ("uvicorn.error", "uvicorn.access")
-_REDACTED_ATTR = "_aios_redacted"
-_SECRET_RES: dict[str, re.Pattern[str]] = {}
-
-
-def _secret_pattern(secret: str) -> re.Pattern[str]:
-    """Her karakteri ya kendisi ya da `%XX` (büyük/küçük onaltılık) olarak eşleyen desen:
-    ham, tamamen ya da kısmen yüzde-kodlu tüm yazımları yakalar."""
-    parts: list[str] = []
-    for ch in secret:
-        alts = [re.escape(ch)]
-        for b in ch.encode():
-            hi, lo = f"{b:02X}"
-            alts.append(f"%[{hi}{hi.lower()}][{lo}{lo.lower()}]")
-        parts.append(f"(?:{'|'.join(alts)})")
-    return re.compile("".join(parts))
-
-
-def register_secret(secret: str) -> None:
-    """Günlük filtresine uygulamanın bildiği gerçek bir sırrı (token) ekler (idempotent)."""
-    if secret and secret not in _SECRET_RES:
-        _SECRET_RES[secret] = _secret_pattern(secret)
-
-
-def _truncate(text: str) -> str:
-    """`LOG_LINE_LIMIT`'i aşan kısım maskelemeden ÖNCE atılır. Kesim bir sözcüğün ortasına
-    denk gelirse o sözcük de atılır: yarım kalan sır (desenle artık eşleşmez) sızmasın."""
-    if len(text) <= LOG_LINE_LIMIT:
-        return text
-    head = text[:LOG_LINE_LIMIT]
-    if not text[LOG_LINE_LIMIT].isspace():
-        cut = len(head)
-        while cut > 0 and not head[cut - 1].isspace():
-            cut -= 1
-        head = head[:cut]
-    return head + _TRUNCATED_MARK
-
-
-def redact_token(text: str) -> str:
-    text = _truncate(text)
-    for pattern in _SECRET_RES.values():
-        text = pattern.sub("***", text)
-    text = _TOKEN_RE.sub(r"\1***", text)
-    text = _TARGET_QUERY_RE.sub(r"\1?***", text)
-    return _REQUEST_LINE_QUERY_RE.sub(r"\1?***", text)
-
-
-def _redact_obj(value: object) -> object:
-    return redact_token(value) if isinstance(value, str) else value
-
-
-class TokenRedactFilter(logging.Filter):
-    """Bilinen token (ham/yüzde-kodlu) → `***`, `token=<değer>` → `token=***`, istek
-    hedeflerindeki sorgu → `?***`. uvicorn WS el sıkışmasını (`"WebSocket /ws/...?token=..."
-    [accepted]`) `uvicorn.error`'a INFO olarak yazar; `access_log=False` bunu kapatmaz.
-
-    Biçimleyiciler (ör. uvicorn AccessFormatter) `args` demetini okuduğu için hem `msg` hem
-    `args` içindeki dizgeler maskelenir; kayıt yerinde değiştirilir, hiçbir zaman düşürülmez.
-    Filtre hem günlükçüye hem işleyiciye takılı olabilir; kayıt işaretlenir ve maskeleme kayıt
-    başına TEK kez çalışır.
-    """
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if getattr(record, _REDACTED_ATTR, False):
-            return True
-        if isinstance(record.msg, str):
-            record.msg = redact_token(record.msg)
-        args = record.args
-        if isinstance(args, tuple):
-            items: tuple[object, ...] = args
-            record.args = tuple(_redact_obj(a) for a in items)
-        elif isinstance(args, Mapping):
-            mapping: Mapping[str, object] = args
-            record.args = {k: _redact_obj(v) for k, v in mapping.items()}
-        setattr(record, _REDACTED_ATTR, True)
-        return True
-
-
-def install_log_redaction() -> None:
-    """uvicorn günlükçülerine maskeleme filtresi (idempotent). `create_app` çağırır; böylece
-    uygulama `uvicorn` CLI ile başlatılsa da token günlüğe düşmez."""
-    for name in _REDACTED_LOGGERS:
-        lg = logging.getLogger(name)
-        if not any(isinstance(f, TokenRedactFilter) for f in lg.filters):
-            lg.addFilter(TokenRedactFilter())
-
-
-def uvicorn_log_config() -> dict[str, Any]:
-    """uvicorn varsayılan günlük yapılandırması + işleyici düzeyinde maskeleme.
-
-    Günlükçü düzeyindeki filtreyi `install_log_redaction` takar (dictConfig mevcut günlükçü
-    filtrelerini silmez); burada ikinci kez eklenmez. İşleyici filtresi, başka günlükçülerden
-    yayılan kayıtlar için ağdır; kayıt zaten maskelenmişse işaret sayesinde iş yapmaz.
-    """
-    cfg: dict[str, Any] = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
-    cfg["filters"] = {"redact_token": {"()": TokenRedactFilter}}
-    for handler in cfg["handlers"].values():
-        handler["filters"] = ["redact_token"]
-    return cfg
 
 
 def _default_pool(app_cfg: AppConfig, env: Mapping[str, str]) -> ProviderPool:
@@ -335,4 +213,5 @@ def create_app(
     app.include_router(routes_runs.router)
     app.include_router(routes_lab.router)
     app.include_router(ws.router)
+    app.include_router(ws_events.router)
     return app

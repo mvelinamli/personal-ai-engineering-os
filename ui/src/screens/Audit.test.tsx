@@ -76,4 +76,47 @@ describe("Audit diff", () => {
     fireEvent.click(btn);
     expect(screen.getByText("+satir-0")).toBeInTheDocument();
   });
+
+  it("worktree_not_found nötr bilgi olarak görünür, hata kutusu çıkmaz", async () => {
+    const fetchFn = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ code: "worktree_not_found", message: "görev worktree'si yok: T1" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <Audit runId="r1" view={view} />
+      </ApiContext.Provider>,
+    );
+    expect(await screen.findByTestId("diff-cleaned")).toHaveTextContent("çalışma alanı temizlendi");
+    expect(screen.queryByText(/worktree_not_found/)).toBeNull();
+    expect(screen.queryByText("Değişiklik yok.")).toBeNull();
+  });
+
+  it("bilinmeyen olay türünü genel görünümle gösterir", async () => {
+    const withUnknown: RunView = {
+      ...view,
+      events: [
+        {
+          seq_id: 9,
+          timestamp: "2026-12-13T10:00:00Z",
+          run_id: "r1",
+          task_id: "T1",
+          event_type: "future.thing" as never,
+          payload: { k: "v" },
+        },
+      ],
+    };
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <Audit runId="r1" view={withUnknown} />
+      </ApiContext.Provider>,
+    );
+    expect(await screen.findByTestId("other-events")).toHaveTextContent("future.thing");
+  });
 });

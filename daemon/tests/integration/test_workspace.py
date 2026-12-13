@@ -2,15 +2,18 @@
 
 import asyncio
 import os
+import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from aios_daemon.osutil.proc import run
+from aios_daemon.workspace.git import GitError
 from aios_daemon.workspace.integrator import integrate, merge_into_base
 from aios_daemon.workspace.scope_guard import find_violations
-from aios_daemon.workspace.worktree import WorktreeManager
+from aios_daemon.workspace.worktree import WorktreeManager, ro_env
 
 from .conftest import sh_git
 
@@ -408,6 +411,32 @@ def test_read_only_diff_survives_unreadable_untracked_file(mgr: WorktreeManager)
     asyncio.run(scenario())
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+def test_read_only_diff_survives_unreadable_tracked_file(mgr: WorktreeManager) -> None:
+    """Okunamayan (000) izlenen dosya tüm diff'i düşürmez: o dosya "okunamadı", diğerleri tam."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        (root / "src" / "a.py").write_text("def a():\n    return 7\n")
+        (root / "src" / "b.py").write_text("def b():\n    return 8\n")
+        (root / "yeni.txt").write_text("bir\n")
+        os.chmod(root / "src" / "b.py", 0)
+        try:
+            ro = await mgr.read_only_diff(wt, 1 << 20)
+        finally:
+            os.chmod(root / "src" / "b.py", 0o644)
+        by_path = {f.path: f.added for f in ro.files}
+        assert by_path == {"src/a.py": 1, "src/b.py": 0, "yeni.txt": 1}
+        assert "+    return 7" in ro.text and "+bir" in ro.text
+        assert "diff --git a/src/b.py b/src/b.py\n\\ aios: dosya okunamadı" in ro.text
+        assert "return 8" not in ro.text
+        assert not ro.truncated
+
+    asyncio.run(scenario())
+
+
 def test_untracked_stat_marks_os_errors_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -451,3 +480,103 @@ def test_read_only_diff_raises_on_real_no_index_error(
             await mgr.read_only_diff(wt, 1 << 20)
 
     asyncio.run(scenario())
+
+
+async def _unreadable_scenario(mgr: WorktreeManager, setup: Callable[[Path], Callable[[], None]]):
+    base = await mgr.resolve_commit("main")
+    wt = await mgr.create("r1", "T1", base)
+    root = Path(wt.path)
+    (root / "src" / "a.py").write_text("def a():\n    return 7\n")
+    undo = setup(root)
+    try:
+        return await mgr.read_only_diff(wt, 1 << 20)
+    finally:
+        undo()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+def test_unchanged_unreadable_tracked_file_note_is_soft(mgr: WorktreeManager) -> None:
+    def setup(root: Path) -> Callable[[], None]:
+        os.chmod(root / "src" / "b.py", 0)  # içeriği değişmedi
+        return lambda: os.chmod(root / "src" / "b.py", 0o644)
+
+    ro = asyncio.run(_unreadable_scenario(mgr, setup))
+    assert "dosya okunamadı; değişmiş olabilir" in ro.text
+    assert {f.path: f.added for f in ro.files}["src/b.py"] == 0
+    assert "+    return 7" in ro.text
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+def test_tracked_files_in_unreadable_directory_detected(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        (root / "yeni.txt").write_text("bir\n")
+        os.chmod(root / "src", 0)
+        try:
+            ro = await mgr.read_only_diff(wt, 1 << 20)
+        finally:
+            os.chmod(root / "src", 0o755)
+        paths = {f.path for f in ro.files}
+        assert {"src/a.py", "src/b.py", "yeni.txt"} <= paths
+        assert "+bir" in ro.text
+        assert "diff --git a/src/b.py b/src/b.py\n\\ aios: dosya okunamadı" in ro.text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+def test_many_unreadable_files_give_clear_error_not_argv_failure(mgr: WorktreeManager) -> None:
+    n = 600  # _MAX_ARGV_EXCLUDES (500) üstü
+
+    def setup(root: Path) -> Callable[[], None]:
+        d = root / "bulk"
+        d.mkdir()
+        names = [d / ("f" * 60 + f"{i}.txt") for i in range(n)]
+        for p in names:
+            p.write_text("x\n")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bulk"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+        for p in names:
+            os.chmod(p, 0)
+        (root / "src" / "a.py").write_text("def a():\n    return 9\n")
+
+        def undo() -> None:
+            for p in names:
+                os.chmod(p, 0o644)
+
+        return undo
+
+    with pytest.raises(GitError, match="üst sınır"):
+        asyncio.run(_unreadable_scenario(mgr, setup))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+def test_pathspec_env_vars_do_not_affect_read_only_diff(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for var in ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"):
+        monkeypatch.setenv(var, "1")
+    monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
+
+    def setup(root: Path) -> Callable[[], None]:
+        os.chmod(root / "src" / "b.py", 0)
+        return lambda: os.chmod(root / "src" / "b.py", 0o644)
+
+    ro = asyncio.run(_unreadable_scenario(mgr, setup))
+    by_path = {f.path: f.added for f in ro.files}
+    assert by_path == {"src/a.py": 1, "src/b.py": 0}
+    assert "+    return 7" in ro.text
+
+
+def test_ro_env_strips_pathspec_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
+    env = ro_env()
+    assert not any(k.endswith("PATHSPECS") for k in env) and "PATH" in env

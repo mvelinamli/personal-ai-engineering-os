@@ -1,4 +1,9 @@
-"""`python -m aios_daemon.api [--config ~/.aios/config.yaml]` — daemon'u loopback'te başlatır."""
+"""`python -m aios_daemon.api [--config ~/.aios/config.yaml]` — daemon'u loopback'te başlatır.
+
+Çıkış kodları (ADR-003 §5): 0 normal kapanış; 2 yapılandırma / bağlama / açılış hatası;
+3 aynı `aios_home` için daemon zaten çalışıyor (masaüstü kabuğu bu durumda health'i yeniden
+dener ve mevcut daemon'a `external` olarak bağlanır).
+"""
 
 import argparse
 import sys
@@ -12,10 +17,31 @@ from aios_daemon.api.app import (
     acquire_instance_lock,
     create_app,
     release_instance_lock,
-    uvicorn_log_config,
 )
+from aios_daemon.api.logging_redact import uvicorn_log_config
 from aios_daemon.api.security import InsecureBindError, ensure_loopback
 from aios_daemon.config.loader import ConfigError, load_app_config
+
+EXIT_STARTUP_ERROR = 2
+EXIT_ALREADY_RUNNING = 3
+# uvicorn.run açılış hatasında (ör. lifespan istisnası) `sys.exit(3)` çağırır.
+_UVICORN_STARTUP_FAILURE = 3
+
+
+def _already_running(aios_home: Path) -> DaemonAlreadyRunning | None:
+    try:
+        release_instance_lock(acquire_instance_lock(aios_home))
+    except DaemonAlreadyRunning as exc:
+        return exc
+    except OSError:
+        return None
+    return None
+
+
+def _report_already_running(exc: DaemonAlreadyRunning) -> int:
+    # Tek satır: kilit yolu + (varsa) sahibin pid'i. Token ya da token yolu içermez.
+    print(str(exc), file=sys.stderr)
+    return EXIT_ALREADY_RUNNING
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,22 +52,34 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_app_config(config_path).daemon
         bind = ensure_loopback(settings.host)
+        aios_home = Path(settings.aios_home).expanduser()
         # Erken, okunur ret: asıl kilit lifespan'ın başında alınır (yarışta yine reddedilir).
-        release_instance_lock(acquire_instance_lock(Path(settings.aios_home)))
+        release_instance_lock(acquire_instance_lock(aios_home))
         app = create_app(settings, config_path=config_path)
-    except (ConfigError, InsecureBindError, DaemonAlreadyRunning, ValueError) as exc:
+    except DaemonAlreadyRunning as exc:
+        return _report_already_running(exc)
+    except (ConfigError, InsecureBindError, ValueError) as exc:
         print(f"aios-daemon açılamadı: {exc}", file=sys.stderr)
-        return 2
-    # access_log kapalı (gürültü); asıl koruma: uvicorn.error/access günlükçülerindeki
-    # TokenRedactFilter WS el sıkışma satırındaki ?token= değerini maskeler.
-    uvicorn.run(
-        app,
-        host=bind,
-        port=settings.port,
-        access_log=False,
-        log_level="info",
-        log_config=uvicorn_log_config(),
-    )
+        return EXIT_STARTUP_ERROR
+    # access_log kapalı (gürültü); asıl koruma: uvicorn.error/access günlükçülerindeki ve
+    # işleyicilerdeki TokenRedactFilter WS el sıkışma satırındaki ?token= değerini maskeler.
+    try:
+        uvicorn.run(
+            app,
+            host=bind,
+            port=settings.port,
+            access_log=False,
+            log_level="info",
+            log_config=uvicorn_log_config(),
+        )
+    except SystemExit as exc:
+        if exc.code != _UVICORN_STARTUP_FAILURE:
+            raise
+        # Yarış: erken kontrolü geçtik ama lifespan kilidi alamadı → 3. Diğer açılış hataları
+        # (yapılandırma, port meşgul…) 3 ile karışmasın → 2. Kilit hâlâ tutuluyorsa sebep odur.
+        if (running := _already_running(aios_home)) is not None:
+            return _report_already_running(running)
+        return EXIT_STARTUP_ERROR
     return 0
 
 

@@ -26,7 +26,10 @@ export function buildCsp(baseUrl?: string): string {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    `connect-src 'self' ${daemonSources(baseUrl).join(" ")}`,
+    // `ipc:` + `http://ipc.localhost`: Tauri v2 invoke kanalı (macOS'ta `ipc:` özel şeması, başarısızsa
+    // `http://ipc.localhost` yedeği). Tarayıcıda zararsızdır. Tauri kendi CSP'sini de ekler
+    // (desktop/src-tauri/tauri.conf.json); meta CSP ile kesişim uygulanır, ikisi uyumlu tutulmalı.
+    `connect-src 'self' ipc: http://ipc.localhost ${daemonSources(baseUrl).join(" ")}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'none'",
