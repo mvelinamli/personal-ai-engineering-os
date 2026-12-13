@@ -9,6 +9,7 @@ Aynı girdi her zaman aynı çıktıyı verir (sıralar plan sırasına ya da `s
 import re
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from aios_daemon.contracts.blackboard import TaskContract
 from aios_daemon.contracts.run import DependencyEdge, TaskState
@@ -18,8 +19,15 @@ from aios_daemon.workspace.scope_guard import enforce_disjoint, patterns_overlap
 # `_` öneki daemon'un kendi worktree'lerine ayrılmıştır (`_baseline`, `_staging`).
 # `workspace/worktree.RESERVED_TASK_PREFIX` ile aynıdır (saf modül oraya bağlanamaz; test eşitler).
 RESERVED_TASK_PREFIX = "_"
-# task_id worktree yolu ve dal adı olur: yol ayırıcı, `..`, boşluk, ön ek tire/nokta yasak.
+# task_id worktree yolu ve dal adı olur: yol ayırıcı, boşluk, ön ek tire/nokta desenle yasak;
+# desenin geçirdiği ama `git check-ref-format`'ın reddettiği biçimler (`..` içeren, `.` ya da
+# `.lock` ile biten) `_ref_unsafe` ile ayrıca reddedilir.
 TASK_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def _ref_unsafe(tid: str) -> bool:
+    return ".." in tid or tid.endswith(".") or tid.endswith(".lock")
+
 
 # M1 (D11): bu durumlardaki görev slot tutmaz.
 _NON_HOLDING = frozenset(
@@ -44,17 +52,22 @@ class PlanError(ValueError):
 
 
 def validate_task_ids(tasks: Sequence[TaskContract]) -> None:
-    """Kimlikler: ayrılmış önek yok, desene uyar, tekildir; bağımlılıklar bilinir ve kendine değil.
+    """Kimlikler: ayrılmış önek yok, desene uyar, git dal adı olarak geçerlidir, tekildir
+    (büyük/küçük harf duyarsız: `W1`/`w1` duyarsız dosya sisteminde aynı worktree dizinidir);
+    bağımlılıklar bilinir ve kendine değil.
 
-    Kontrol sırası (ilk ihlal raporlanır): ayrılmış önek → desen → yineleme → bağımlılık.
+    Kontrol sırası (ilk ihlal raporlanır): ayrılmış önek → desen → dal adı → yineleme → bağımlılık.
     """
     ids = [t.task_id for t in tasks]
     if reserved := sorted({i for i in ids if i.startswith(RESERVED_TASK_PREFIX)}):
         raise PlanError(f"ayrılmış task_id ('{RESERVED_TASK_PREFIX}' öneki): {reserved}")
     if bad := sorted({i for i in ids if TASK_ID_PATTERN.fullmatch(i) is None}):
         raise PlanError(f"geçersiz task_id (desen {TASK_ID_PATTERN.pattern}): {bad!r}")
-    if dupes := sorted({i for i in ids if ids.count(i) > 1}):
-        raise PlanError(f"yinelenen task_id: {dupes}")
+    if bad := sorted({i for i in ids if _ref_unsafe(i)}):
+        raise PlanError(f"geçersiz task_id ('..' içeremez, '.' ya da '.lock' ile bitemez): {bad!r}")
+    folded = [i.casefold() for i in ids]
+    if dupes := sorted({i for i in ids if folded.count(i.casefold()) > 1}):
+        raise PlanError(f"yinelenen task_id (büyük/küçük harf duyarsız): {dupes}")
     known = set(ids)
     for t in tasks:
         invalid = set(t.depends_on) - known
@@ -137,7 +150,9 @@ def with_auto_edges(
     """`scope_guard.enforce_disjoint`'i sarar: yazma alanı kesişen bağımsız görevler plan sırasıyla
     sıralanır. Kenarlı görevleri ve eklenen kenarları (`from_task` önce koşar; `patterns` kesişen
     kalıplar) döner. Döngü üretmez; zaten ulaşılabilir çifte kenar eklemez (enforce_disjoint).
-    Kenar sırası: `to_task` plan sırası, sonra `from_task` (enforce_disjoint'in ekleme sırası)."""
+
+    Sıralar: dönen görevler girdiyle aynı (plan) sırada; kenarlar önce `to_task`'ın plan sırasına,
+    aynı `to_task` için `enforce_disjoint`'in `depends_on`'a ekleme sırasına göre dizilir."""
     by_id = {t.task_id: t for t in tasks}
     out = enforce_disjoint(tasks)
     edges: list[DependencyEdge] = []
@@ -158,7 +173,8 @@ def with_auto_edges(
 
 @dataclass(frozen=True)
 class TaskGraph:
-    """Doğrulanmış plan grafiği. `order` kararlı topolojik sıradır; `deps` doğrudan atalar."""
+    """Doğrulanmış plan grafiği. `order` kararlı topolojik sıradır; `deps` doğrudan atalar.
+    `from_tasks` ile kurulan grafiğin eşlemeleri salt okunurdur (`MappingProxyType`)."""
 
     order: tuple[str, ...]
     deps: Mapping[str, frozenset[str]]
@@ -173,7 +189,11 @@ class TaskGraph:
         for tid, ds in deps.items():
             for d in ds:
                 children[d].add(tid)
-        return cls(order, deps, {k: frozenset(v) for k, v in children.items()})
+        return cls(
+            order,
+            MappingProxyType(deps),
+            MappingProxyType({k: frozenset(v) for k, v in children.items()}),
+        )
 
     def ancestors(self, tid: str) -> frozenset[str]:
         """Doğrudan ve dolaylı atalar (kendisi hariç)."""
@@ -208,7 +228,8 @@ class Step:
     - `block`: görev → engelleyici kök atalar (`sorted`). `PENDING` → `BLOCKED_UPSTREAM` geçişi
       ya da zaten `BLOCKED_UPSTREAM` olan görevin `blocked_by` listesinin değişmesi (D8: durum
       değişmeden olay `from == to` ile yeniden yayınlanır).
-    - `unblock`: `BLOCKED_UPSTREAM` → `PENDING` (tüm engelleyiciler `APPROVED` oldu).
+    - `unblock`: `BLOCKED_UPSTREAM` → `PENDING` (engelleyici ata kalmadı ve kayıtlı `blocked_by`
+      listesinin tümü `APPROVED`).
     - `start`: başlatılacak görevler, topolojik sırada (unblock edilenler dahil olabilir).
     """
 
@@ -235,7 +256,8 @@ def active_count(states: Mapping[str, TaskState], started: Set[str]) -> int:
     """M1 (D11): slot tutan görev sayısı. Slot `schedule().start` anında ayrılır (`started`'a
     eklenir; görev staging kilidini beklerken `PENDING` görünse de sayılır). `PENDING` /
     `BLOCKED_UPSTREAM` dışındaki her durum başlatılmış sayılır; `APPROVED`, `SKIPPED`,
-    `ESCALATED`, `BLOCKED_UPSTREAM`, `INTERRUPTED` slot tutmaz (`STAGING` tutar)."""
+    `ESCALATED`, `BLOCKED_UPSTREAM`, `INTERRUPTED` slot tutmaz (`STAGING` tutar). Yalnız
+    `states`'teki kimlikler sayılır (`schedule` yalnız graf düğümlerini verir)."""
     return sum(
         1
         for tid, s in states.items()
@@ -267,9 +289,11 @@ def schedule(
 
     Kurallar (D8): bir atası `SKIPPED` olan bekleyen görev atlanır (`block`'tan önceliklidir);
     bir atası engelleyiciyse (`is_blocker`) `BLOCKED_UPSTREAM` olur, `blocked_by` = atası
-    engelleyici olmayan engelleyici atalar ("kök"), `sorted`; tüm engelleyiciler `APPROVED`
-    olunca `PENDING`'e döner. Başlatma (D11, M1): doğrudan atalarının tümü `APPROVED` olan
-    başlatılmamış `PENDING` görevler topolojik sırada, `max_parallel - active_count` kadar.
+    engelleyici olmayan engelleyici atalar ("kök"), `sorted`; engelleyici kalmadığında ve kayıtlı
+    `blocked_by` öğelerinin tümü `APPROVED` olduğunda `PENDING`'e döner (kayıtlı ata örneğin
+    `INTERRUPTED` ise ya da çağıran `retrying`'i unuttuysa sahte açılma olmaz). Başlatma (D11,
+    M1): doğrudan atalarının tümü `APPROVED` olan başlatılmamış `PENDING` görevler topolojik
+    sırada, `max_parallel - active_count` kadar.
     """
     if max_parallel < 1:
         raise ValueError("max_parallel en az 1 olmalı")
@@ -298,10 +322,12 @@ def schedule(
         if roots:
             if state is TaskState.PENDING or tuple(recorded.get(tid, ())) != roots:
                 block[tid] = roots
-        elif state is TaskState.BLOCKED_UPSTREAM:
+        elif state is TaskState.BLOCKED_UPSTREAM and all(
+            states.get(b) is TaskState.APPROVED for b in recorded.get(tid, ())
+        ):
             unblock.append(tid)
 
-    free = max_parallel - active_count(states, started)
+    free = max_parallel - active_count({t: states[t] for t in graph.order}, started)
     start: list[str] = []
     unblocked, skipped = set(unblock), set(skip)
     for tid in graph.order:

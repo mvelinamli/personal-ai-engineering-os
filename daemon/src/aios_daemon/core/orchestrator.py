@@ -1,7 +1,11 @@
 """Koşu orkestratörü: RunState makinesi (ARCHITECTURE.md §5.A, §8b).
 
 INTAKE → TRIAGING → (FAST_PATH | PLANNING → AWAITING_PLAN_APPROVAL → EXECUTING_TASKS)
-→ INTEGRATING (sıralı cherry-pick + TAM kapı) → AWAITING_MERGE_APPROVAL → COMPLETED.
+→ INTEGRATING (staging HEAD'inde son TAM kapı) → AWAITING_MERGE_APPROVAL → COMPLETED.
+
+DAG yürütücüsü (ADR-005): görevler saf `core/dag.schedule` adımlarıyla başlatılır / engellenir /
+atlanır; onaylanan her görev commit'i koşunun kalıcı staging dalına tek kilit altında uygulanır
+(ff ya da cherry-pick + staging kapısı) ve yeni görevler doğrulanmış `staging_head`'den açılır.
 
 Ana ajan "kirli işe" girmez: kod yazma ve denetim `TaskRunner` içindeki taze alt ajanlardadır.
 Kullanıcı kararları `resolve()` ile gelir; otomatik rebase yapılmaz (base_moved → insan).
@@ -20,6 +24,7 @@ from uuid import uuid4
 
 from aios_daemon.contracts.blackboard import TaskContract
 from aios_daemon.contracts.config import ProjectConfig, RoutingPolicy
+from aios_daemon.contracts.control import FailureDigest
 from aios_daemon.contracts.errors import (
     BaseBranchNotFound,
     DecisionRejected,
@@ -28,6 +33,7 @@ from aios_daemon.contracts.errors import (
 )
 from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.run import (
+    DependencyEdge,
     EscalationReason,
     PlanProposal,
     ResolveAction,
@@ -42,7 +48,15 @@ from aios_daemon.contracts.telemetry import ExecutionTelemetry
 from aios_daemon.contracts.workspace import MergeResult, WorktreeInfo
 from aios_daemon.core.agents import AgentRunner
 from aios_daemon.core.dag import PlanError as PlanError  # ADR-005 D7: yeniden export
-from aios_daemon.core.gate_runner import BaselineCache, GateBaseline, run_gates
+from aios_daemon.core.dag import TaskGraph, schedule, validate_plan, with_auto_edges
+from aios_daemon.core.failure_digest import fingerprint
+from aios_daemon.core.gate_runner import (
+    BaselineCache,
+    BaselineTreeError,
+    GateBaseline,
+    GateOutcome,
+    run_gates,
+)
 from aios_daemon.core.router import Role, UnknownProfile, select_profile, should_fast_path
 from aios_daemon.core.state_machine import (
     can_transition_run,
@@ -51,19 +65,19 @@ from aios_daemon.core.state_machine import (
     is_terminal_task,
     transition_run,
 )
-from aios_daemon.core.task_runner import TaskDeps, TaskOutcome, TaskRunner
+from aios_daemon.core.task_runner import StageResult, TaskDeps, TaskOutcome, TaskRunner
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
 from aios_daemon.workspace.git import GitError, git_out
-from aios_daemon.workspace.globs import normalize_pattern
-from aios_daemon.workspace.integrator import IntegrationOutcome, integrate, merge_into_base
-from aios_daemon.workspace.scope_guard import enforce_disjoint
-from aios_daemon.workspace.worktree import (
-    BASELINE_TASK_ID,
-    RESERVED_TASK_PREFIX,
-    WorktreeManager,
+from aios_daemon.workspace.integrator import (
+    StagingError,
+    apply_to_staging,
+    merge_into_base,
+    open_staging,
+    reset_staging,
 )
+from aios_daemon.workspace.worktree import BASELINE_TASK_ID, DAEMON_OWNED, WorktreeManager
 
 OSEventSink = Callable[[OSEvent], None]
 
@@ -95,7 +109,12 @@ class _Run:
     changed: asyncio.Event = field(default_factory=asyncio.Event)  # her olayda yenilenir
     runners: dict[str, TaskRunner] = field(default_factory=dict[str, TaskRunner])
     task: asyncio.Task[None] | None = None
-    integration: WorktreeInfo | None = None
+    # Kalıcı staging worktree'si ve onu koruyan koşu başına tek kilit (ADR-005 D1–D3).
+    staging: WorktreeInfo | None = None
+    staging_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # `schedule().start` ile başlatılanlar (slot, M1) ve ESCALATED'dan yeniden denenenler (D8).
+    started: set[str] = field(default_factory=set[str])
+    retrying: set[str] = field(default_factory=set[str])
     merge_head: str | None = None
     aborting: bool = False
     merging: bool = False  # APPROVE_MERGE kabul edildi, birleştirme sonuçlanmadı
@@ -327,6 +346,8 @@ class Orchestrator:
                 return
             await self._set_state(ctx, RunState.EXECUTING_TASKS)
 
+        if not await self._open_staging(ctx):
+            return
         outcomes = await self._execute(ctx, tasks)
         if outcomes is None:
             return
@@ -385,27 +406,10 @@ class Orchestrator:
         lines = files[:_REPO_SUMMARY_FILES] + ([f"... (+{more} dosya)"] if more > 0 else [])
         return "\n".join(lines)
 
-    def _validate_plan(self, plan: PlanProposal) -> list[TaskContract]:
-        ids = [t.task_id for t in plan.tasks]
-        if not ids:
-            raise PlanError("plan boş")
-        if len(set(ids)) != len(ids):
-            raise PlanError("yinelenen task_id")
-        if reserved := sorted(i for i in ids if i.startswith(RESERVED_TASK_PREFIX)):
-            # `_baseline` / `_integration` daemon'un kendi worktree'leri: çakışma yolu/dalı bozar.
-            raise PlanError(f"ayrılmış task_id ('{RESERVED_TASK_PREFIX}' öneki): {reserved}")
-        known = set(ids)
-        for t in plan.tasks:
-            missing = set(t.depends_on) - known
-            if missing or t.task_id in t.depends_on:
-                raise PlanError(f"{t.task_id}: geçersiz bağımlılık {sorted(missing)}")
-        _topo_order(plan.tasks)  # döngü varsa PlanError
-        for t in plan.tasks:  # mutlak / kökten kaçan / boş desenler kapsamı delebilir
-            for pat in t.allowed_paths:
-                try:
-                    normalize_pattern(pat)
-                except ValueError as e:
-                    raise PlanError(f"{t.task_id}: geçersiz allowed_paths: {e}") from e
+    def _validate_plan(self, plan: PlanProposal) -> tuple[list[TaskContract], list[DependencyEdge]]:
+        """Saf doğrulama (`dag.validate_plan`: kimlik deseni, bağımlılık, döngü, desenler) →
+        profil seçimi → görünür otomatik kenarlar (`dag.with_auto_edges`, Invariant 4, D7)."""
+        validate_plan(plan.tasks)
         out: list[TaskContract] = []
         for t in plan.tasks:
             if t.assigned_profile not in self.policy.profiles:
@@ -416,7 +420,7 @@ class Orchestrator:
                 t = t.model_copy(update={"assigned_profile": name})
             out.append(t)
         # Invariant 4: yazma alanı çakışan bağımsız görevler sıralı bağımlılığa çevrilir.
-        return enforce_disjoint(out)
+        return with_auto_edges(out)
 
     async def _plan_until_approved(
         self, ctx: _Run, triage: TriageResult
@@ -435,13 +439,22 @@ class Orchestrator:
                 )
                 return None
             try:
-                tasks = self._validate_plan(call.parsed)
+                tasks, edges = self._validate_plan(call.parsed)
             except PlanError as exc:
                 await self._escalate(ctx, EscalationReason.PLAN_INVALID, f"plan geçersiz: {exc}")
                 return None
             ctx.snap.plan = call.parsed.model_copy(update={"tasks": tasks})
+            ctx.snap.auto_edges = edges
             await self._set_state(ctx, RunState.AWAITING_PLAN_APPROVAL)
-            self._emit(ctx, "plan.proposed", {"plan": ctx.snap.plan.model_dump(mode="json")})
+            self._emit(
+                ctx,
+                "plan.proposed",
+                {
+                    "plan": ctx.snap.plan.model_dump(mode="json"),
+                    # Her zaman bulunur (boşsa []): UI snapshot boşken bu yüke düşer.
+                    "auto_edges": [e.model_dump(mode="json") for e in edges],
+                },
+            )
             decision = await ctx.decisions.get()
             if decision.action is ResolveAction.APPROVE_PLAN:
                 if decision.profile_override is not None:
@@ -479,12 +492,19 @@ class Orchestrator:
         def emit(event_type: str, payload: dict[str, Any]) -> None:
             task_id = payload.get("task_id")
             runner = ctx.runners.get(task_id) if isinstance(task_id, str) else None
-            if runner is not None and event_type == "task.state_changed":
+            if runner is not None:
+                # Durum değişmeden kayıt alanı değişebilir (ör. D9 başarısız yeniden açılış).
                 self._sync_task(ctx, runner.record)
             self._emit(ctx, event_type, payload)
 
         async def baseline(workdir: Path) -> GateBaseline:
             return await self._baseline(ctx, workdir)
+
+        async def stage(record: TaskRecord, commit: str | None) -> StageResult:
+            return await self._stage(ctx, record, commit)
+
+        async def staging_base() -> str:
+            return await self._staging_base(ctx)
 
         return TaskDeps(
             agents=ctx.agents,
@@ -496,53 +516,184 @@ class Orchestrator:
             lab_store=self.lab_store,
             baseline=baseline,
             emit=emit,
+            stage=stage,
+            staging_base=staging_base,
         )
 
+    # --- staging (ADR-005 D1–D6) --------------------------------------------------------------
+
+    async def _open_staging(self, ctx: _Run) -> bool:
+        """D1: `EXECUTING_TASKS` / `FAST_PATH` girişinde kalıcı staging worktree'si (kancalarla);
+        `staging_head = base_commit`. Açılamazsa koşu düzeyinde `infra` eskalasyonu."""
+        try:
+            ctx.staging = await open_staging(self.wt, ctx.snap.run_id, ctx.snap.base_commit)
+        except (GitError, OSError) as exc:
+            detail = f"staging worktree'si açılamadı: {exc}"
+            await self._escalate(ctx, EscalationReason.INFRA, detail)
+            return False
+        ctx.snap.staging_branch = ctx.staging.branch
+        ctx.snap.staging_head = ctx.staging.base_commit
+        self.run_store.save_snapshot(ctx.snap)
+        return True
+
+    async def _staging_base(self, ctx: _Run) -> str:
+        """D2: görev tabanının tek kaynağı `staging_head`; kilit altında okunur (kapı sürüyorsa
+        sonucu beklenir: taban hem doğrulanmış hem de en güncel olur)."""
+        async with ctx.staging_lock:
+            return ctx.snap.staging_head or ctx.snap.base_commit
+
+    def _advance_staging(self, ctx: _Run, head: str) -> None:
+        ctx.snap.staging_head = head
+        self.run_store.save_snapshot(ctx.snap)  # açılışta uzlaştırma ve UI için kalıcı
+
+    async def _reset_staging(self, ctx: _Run) -> None:
+        """Doğrulanmamış staging içeriğini `staging_head`'e döndürür; hata yutulur ve loglanır
+        (bir sonraki uygulama zaten önce `reset --hard` yapar, D3)."""
+        assert ctx.staging is not None and ctx.snap.staging_head is not None
+        try:
+            await reset_staging(ctx.staging, ctx.snap.staging_head)
+        except (GitError, OSError) as exc:
+            logger.warning("koşu %s: staging geri alınamadı (%s)", ctx.snap.run_id, exc)
+
+    def _emit_staging_gate(
+        self, ctx: _Run, gate: GateOutcome, task_id: str | None, attempt: int | None
+    ) -> None:
+        """D4/D6: staging kapısı görevin `task_id`'siyle, son kapı `task_id`'siz; ikisi de
+        `scope: "staging"`."""
+        payload: dict[str, Any] = {
+            "scope": "staging",
+            "passed": gate.passed,
+            "failed_gate": gate.failed_gate,
+            "infra": gate.infra,
+            "checks": [
+                {"name": r.name, "passed": r.passed, "duration_ms": r.duration_ms}
+                for r in gate.results
+            ],
+            "summary": gate.digest.summary if gate.digest else "",
+        }
+        if task_id is not None:
+            payload["task_id"] = task_id
+            payload["attempt"] = attempt
+        self._emit(ctx, "gate.completed", payload)
+
+    async def _staging_gate(self, ctx: _Run) -> GateOutcome:
+        """Staging ağacında TAM kapı; baseline her zaman `base_commit` (D5). Staging asla
+        baseline kaynağı değildir: ıskada geçici temiz `_baseline` ağacı kullanılır."""
+        assert ctx.staging is not None
+        baseline = await self._baseline(ctx, None)
+        return await run_gates(Path(ctx.staging.path), self.project.gates, baseline=baseline)
+
+    async def _stage(self, ctx: _Run, record: TaskRecord, commit: str | None) -> StageResult:
+        """`TaskDeps.stage` (D3, D4): koşu başına tek kilit altında uygulama → sonuç eşlemesi.
+
+        `ff` → `staging_head` ilerler; `picked` → staging kapısı (TAM, baseline B(base)): yeşil →
+        ilerler, kırmızı → staging geri alınır, `integration_gate_failed` (kapı `infra` ise
+        `infra`); `conflict` → `integration_conflict`; `empty` → `integration.skipped_empty`
+        uyarısı, onay. Çakışma dışı uygulama hatası (`StagingError`, `GitError`/`OSError`,
+        baseline ağacı) → staging geri alınır, `infra`. Hiçbir başarısızlıkta `staging_head`
+        değişmez."""
+        tid = record.task_id
+        async with ctx.staging_lock:
+            staging, head = ctx.staging, ctx.snap.staging_head
+            assert staging is not None and head is not None
+            task_base = record.base_commit or ctx.snap.base_commit
+            try:
+                res = await apply_to_staging(staging, head, task_base, commit)
+            except (StagingError, GitError, OSError) as exc:
+                await self._reset_staging(ctx)
+                return _stage_infra(tid, f"staging'e uygulanamadı: {exc}")
+            if res.status == "ff":
+                self._advance_staging(ctx, res.head)
+                return StageResult(approved=True, staged_commit=res.head)
+            if res.status == "empty":
+                self._emit(
+                    ctx,
+                    "integration.skipped_empty",
+                    {
+                        "task_id": tid,
+                        "tasks": [tid],
+                        "summary": "staging'e uygulanacak değişiklik yok (boş pick)",
+                    },
+                )
+                return StageResult(approved=True)
+            if res.status == "conflict":
+                files = res.conflict_files
+                return StageResult(
+                    approved=False,
+                    reason=EscalationReason.INTEGRATION_CONFLICT,
+                    conflict_files=files,
+                    failure=FailureDigest(
+                        source="gate",
+                        fingerprint=fingerprint("gate", ["integration_conflict", *files]),
+                        summary=("Staging'e uygulanırken çakışma: " + ", ".join(files[:10]))[:1500],
+                        focus_files=files[:10],
+                    ),
+                )
+            # picked: doğrulanmamış pick commit'i kimseye taban olmaz (D2); kapı kilit altında.
+            try:
+                gate = await self._staging_gate(ctx)
+            except (BaselineTreeError, GitError, OSError) as exc:
+                await self._reset_staging(ctx)
+                return _stage_infra(tid, f"staging kapısı koşulamadı: {exc}")
+            self._emit_staging_gate(ctx, gate, tid, record.attempt)
+            if gate.passed:
+                self._advance_staging(ctx, res.head)
+                return StageResult(approved=True, staged_commit=res.head)
+            await self._reset_staging(ctx)
+            reason = (
+                EscalationReason.INFRA if gate.infra else EscalationReason.INTEGRATION_GATE_FAILED
+            )
+            digest = gate.digest or FailureDigest(
+                source="gate",
+                fingerprint=fingerprint("gate", ["staging", gate.failed_gate or ""]),
+                summary=f"staging kapısı kırmızı: {gate.failed_gate}",
+            )
+            summary = f"Staging kapısı (birleşik hâl) kırmızı:\n{digest.summary}"[:1500]
+            return StageResult(
+                approved=False,
+                reason=reason,
+                failure=digest.model_copy(update={"summary": summary}),
+            )
+
+    # --- yürütme (ADR-005 D7, D8, D11) --------------------------------------------------------
+
     async def _execute(self, ctx: _Run, tasks: list[TaskContract]) -> dict[str, TaskOutcome] | None:
-        """depends_on sırasına göre paralel; ESCALATED görev → koşu ESCALATED → kullanıcı."""
+        """`dag.schedule` adımlarıyla paralel yürütme. Koşu yalnız çalışan görev kalmadığında ve
+        en az bir görev `ESCALATED` iken `ESCALATED` olur → kullanıcı kararı."""
         deps = self._deps(ctx)
-        by_id = {t.task_id: t for t in tasks}
-        outcomes: dict[str, TaskOutcome] = {}
+        graph = TaskGraph.from_tasks(tasks)
         for t in tasks:
             runner = TaskRunner(ctx.snap.run_id, t, deps)
             ctx.runners[t.task_id] = runner
             self._sync_task(ctx, runner.record)
             self.run_store.upsert_task(ctx.snap.run_id, runner.record)
         phase = ctx.snap.state  # FAST_PATH ya da EXECUTING_TASKS
-        pending = [t.task_id for t in tasks]
-        resumes: dict[str, str | None] = {}  # task_id → profile_override
         running: dict[asyncio.Task[TaskOutcome], str] = {}
         try:
             while True:
-                self._skip_orphaned(ctx, by_id, pending, outcomes)
-                for tid in list(pending):
-                    if self._deps_done(by_id[tid], outcomes):
-                        pending.remove(tid)
-                        running[asyncio.create_task(self._start(ctx, by_id[tid], outcomes))] = tid
-                for tid, override in list(resumes.items()):
-                    del resumes[tid]
-                    coro = ctx.runners[tid].resume(profile_override=override)
-                    running[asyncio.create_task(coro)] = tid
+                self._apply_schedule(ctx, graph, running)
                 if running:
                     done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
                     for fut in done:
                         tid = running.pop(fut)
                         try:
-                            outcomes[tid] = fut.result()
+                            outcome = fut.result()
                         except Exception:
                             # Görev coroutine'i çöktü: kalan görevler kesilir, INTERRUPTED olur;
                             # koşu _drive'da INFRA ile ESCALATED olur.
                             await self._interrupt_running(ctx, running)
                             ctx.runners[tid].mark(TaskState.INTERRUPTED)
                             raise
+                        if outcome.record.state is TaskState.APPROVED:
+                            ctx.retrying.discard(tid)
                     continue
                 escalated = [
-                    tid for tid, o in outcomes.items() if o.record.state is TaskState.ESCALATED
+                    t for t in graph.order if ctx.runners[t].record.state is TaskState.ESCALATED
                 ]
                 if not escalated:
                     break
-                # Bekleyen başka iş yok: insan kararı.
-                first = outcomes[escalated[0]].record
+                # Çalışan görev kalmadı (bağımsız dallar bitti): insan kararı.
+                first = ctx.runners[escalated[0]].record
                 await self._escalate(
                     ctx,
                     first.escalation_reason or EscalationReason.INFRA,
@@ -569,14 +720,19 @@ class Orchestrator:
                     tid = decision.task_id or ""
                 if decision.action is ResolveAction.SKIP_TASK:
                     ctx.runners[tid].mark(TaskState.SKIPPED)
-                    outcomes[tid] = ctx.runners[tid].outcome()
+                    ctx.retrying.discard(tid)
                 else:
                     override = (
                         decision.profile_override
                         if decision.action is ResolveAction.SWITCH_PROFILE_RETRY
                         else None
                     )
-                    resumes[tid] = override
+                    # D8: yeniden denenen ata APPROVED olana dek engelleyicidir. D11 (M-a):
+                    # yeniden deneme slot sınırını geçici aşabilir; o sırada yeni başlatma olmaz.
+                    ctx.retrying.add(tid)
+                    ctx.started.add(tid)
+                    coro = ctx.runners[tid].resume(profile_override=override)
+                    running[asyncio.create_task(coro)] = tid
                 ctx.snap.escalation_reason = None
                 await self._set_state(ctx, phase)
         finally:
@@ -584,6 +740,11 @@ class Orchestrator:
                 fut.cancel()
             if running:
                 await asyncio.gather(*running, return_exceptions=True)
+        if unsettled := [
+            t for t in graph.order if not is_terminal_task(ctx.runners[t].record.state)
+        ]:
+            raise RuntimeError(f"zamanlayıcı sakinleşti ama görevler bitmedi: {unsettled}")
+        outcomes = {t: ctx.runners[t].outcome() for t in graph.order}
         if not any(o.record.state is TaskState.APPROVED for o in outcomes.values()):
             await self._escalate(
                 ctx, EscalationReason.NO_APPROVED_TASKS, "onaylanan görev yok (hepsi atlandı)"
@@ -592,27 +753,55 @@ class Orchestrator:
         return outcomes
 
     @staticmethod
-    def _skip_orphaned(
-        ctx: _Run,
-        by_id: dict[str, TaskContract],
-        pending: list[str],
-        outcomes: dict[str, TaskOutcome],
+    def _schedule_states(
+        ctx: _Run, graph: TaskGraph, running: dict[asyncio.Task[TaskOutcome], str]
+    ) -> dict[str, TaskState]:
+        """`schedule`'a verilen durumlar. Yeniden denemesi başlatılmış ama coroutine'i henüz durum
+        değiştirmemiş görev (`ESCALATED`) aktif sayılır: slot tutar, engelleyici kalır."""
+        active = set(running.values())
+        out: dict[str, TaskState] = {}
+        for tid in graph.order:
+            state = ctx.runners[tid].record.state
+            if tid in active and state is TaskState.ESCALATED:
+                state = TaskState.WORKING
+            out[tid] = state
+        return out
+
+    def _apply_schedule(
+        self, ctx: _Run, graph: TaskGraph, running: dict[asyncio.Task[TaskOutcome], str]
     ) -> None:
-        """Bağımlılığı SKIPPED olan görev bağımlılık kodu olmadan koşamaz: o da SKIPPED olur
-        (zincirleme). ESCALATED bağımlılığı olan görev ise insan kararına dek PENDING bekler."""
-        changed = True
-        while changed:
-            changed = False
-            for tid in list(pending):
-                if any(
-                    (o := outcomes.get(d)) is not None and o.record.state is TaskState.SKIPPED
-                    for d in by_id[tid].depends_on
-                ):
-                    pending.remove(tid)
-                    runner = ctx.runners[tid]
-                    runner.mark(TaskState.SKIPPED)
-                    outcomes[tid] = runner.outcome()
-                    changed = True
+        """`dag.schedule` adımlarını sırayla uygular (skip → block → unblock → start), adım boşalana
+        dek. Başlatılan görev `started`'a eklenir (slot, M1)."""
+        for _ in range(len(graph.order) + 2):
+            blocked_by = {
+                tid: r.record.blocked_by
+                for tid, r in ctx.runners.items()
+                if r.record.state is TaskState.BLOCKED_UPSTREAM
+            }
+            step = schedule(
+                graph,
+                self._schedule_states(ctx, graph, running),
+                self.project.max_parallel_tasks,
+                started=ctx.started,
+                retrying=ctx.retrying,
+                blocked_by=blocked_by,
+            )
+            if step.empty:
+                return
+            for tid in step.skip:
+                ctx.runners[tid].skip()
+            for tid, roots in step.block.items():
+                ctx.runners[tid].block(list(roots))
+            for tid in step.unblock:
+                ctx.runners[tid].unblock()
+            for tid in step.start:
+                ctx.started.add(tid)
+                running[asyncio.create_task(self._start_task(ctx, tid))] = tid
+        raise RuntimeError("zamanlayıcı adımı sakinleşmedi")
+
+    async def _start_task(self, ctx: _Run, tid: str) -> TaskOutcome:
+        """D2: görev, staging kilidi altında okunan doğrulanmış `staging_head`'den açılır."""
+        return await ctx.runners[tid].run(await self._staging_base(ctx))
 
     @staticmethod
     async def _interrupt_running(ctx: _Run, running: dict[asyncio.Task[TaskOutcome], str]) -> None:
@@ -624,74 +813,43 @@ class Orchestrator:
             ctx.runners[tid].mark(TaskState.INTERRUPTED)
         running.clear()
 
-    @staticmethod
-    def _deps_done(task: TaskContract, outcomes: dict[str, TaskOutcome]) -> bool:
-        return all(
-            d in outcomes and is_terminal_task(outcomes[d].record.state) for d in task.depends_on
-        )
-
-    async def _start(
-        self, ctx: _Run, task: TaskContract, outcomes: dict[str, TaskOutcome]
-    ) -> TaskOutcome:
-        """Bağımlı görev, onaylanan bağımlılık dal(lar)ının üstünden açılır (ADR-002 §4)."""
-        branches = [
-            o.info.branch
-            for d in task.depends_on
-            if (o := outcomes.get(d)) is not None
-            and o.record.state is TaskState.APPROVED
-            and o.info is not None
-        ]
-        base = branches[0] if branches else ctx.snap.base_commit
-        return await ctx.runners[task.task_id].run(base, branches[1:])
-
     # --- entegrasyon / birleştirme ------------------------------------------------------------
 
     async def _integrate(
         self, ctx: _Run, tasks: list[TaskContract], outcomes: dict[str, TaskOutcome]
     ) -> bool:
+        """D6: cherry-pick yok. `staging_head`'de son TAM kapı (Invariant 5), `merge_head =
+        staging_head`. Kırmızıysa suçlanacak görev yoktur: koşu ESCALATED (`infra` /
+        `integration_gate_failed`), akış biter → yalnız ABORT."""
         await self._set_state(ctx, RunState.INTEGRATING)
-        ordered = [
-            info
-            for t in _topo_order(tasks)
-            if (o := outcomes[t.task_id]).record.state is TaskState.APPROVED
-            and (info := o.info) is not None
-        ]
-        result, integ = await integrate(self.wt, ctx.snap.run_id, ctx.snap.base_commit, ordered)
-        ctx.integration = integ
-        if isinstance(result, IntegrationOutcome) and result.skipped_empty:
-            self._emit(ctx, "integration.skipped_empty", {"tasks": result.skipped_empty})
-        if result.status == "conflict":
-            await self._escalate(
-                ctx,
-                EscalationReason.INTEGRATION_CONFLICT,
-                f"entegrasyon çakışması: {result.conflict_task}",
-                conflict_files=result.conflict_files,
-            )
+        head = ctx.snap.staging_head
+        assert ctx.staging is not None and head is not None
+        try:
+            # Önceki staging kapısının yan ürünleri (gitignore'suz) son kapıya sızmasın.
+            await reset_staging(ctx.staging, head)
+            gate = await self._staging_gate(ctx)
+        except (BaselineTreeError, GitError, OSError) as exc:
+            await self._escalate(ctx, EscalationReason.INFRA, f"son kapı koşulamadı: {exc}")
             return False
-        # Invariant 5: son birleşik hâl üzerinde TAM kapı (baseline düşülür). Birleşik ağaç asla
-        # baseline kaynağı değildir: ıskada base_commit'ten geçici temiz worktree kullanılır.
-        baseline = await self._baseline(ctx, None)
-        gate = await run_gates(Path(integ.path), self.project.gates, baseline=baseline)
-        self._emit(
-            ctx,
-            "gate.completed",
-            {
-                "scope": "integration",
-                "passed": gate.passed,
-                "failed_gate": gate.failed_gate,
-                "summary": gate.digest.summary if gate.digest else "",
-            },
-        )
+        self._emit_staging_gate(ctx, gate, None, None)
         if not gate.passed:
             reason = (
                 EscalationReason.INFRA if gate.infra else EscalationReason.INTEGRATION_GATE_FAILED
             )
-            await self._escalate(ctx, reason, f"entegrasyon kapısı kırmızı: {gate.failed_gate}")
+            await self._escalate(ctx, reason, f"son kapı (staging) kırmızı: {gate.failed_gate}")
             return False
-        ctx.merge_head = result.head_commit
+        ctx.merge_head = head
         # runs.db'ye birleştirmeden ÖNCE yazılır: kesilen birleştirme açılışta uzlaştırılabilsin.
-        ctx.snap.merge_head = result.head_commit
+        ctx.snap.merge_head = head
         await self._set_state(ctx, RunState.AWAITING_MERGE_APPROVAL)
+        order = [t.task_id for t in tasks]
+        applied = [
+            tid
+            for tid in order
+            if (o := outcomes.get(tid)) is not None
+            and o.record.state is TaskState.APPROVED
+            and o.record.staged_commit is not None
+        ]
         minors = [
             {"task_id": tid, **f.model_dump()}
             for tid, o in outcomes.items()
@@ -700,11 +858,7 @@ class Orchestrator:
         self._emit(
             ctx,
             "run.ready_to_merge",
-            {
-                "head": result.head_commit,
-                "applied_tasks": result.applied_tasks,
-                "minor_findings": minors,
-            },
+            {"head": head, "applied_tasks": applied, "minor_findings": minors},
         )
         return True
 
@@ -785,10 +939,11 @@ class Orchestrator:
         await self._cleanup(ctx)
 
     async def _cleanup(self, ctx: _Run) -> None:
-        """Worktree + dal + checkpoint ref'leri; `--force` yok: kirli worktree korunur."""
+        """Worktree + dal + checkpoint ref'leri. Görev worktree'lerinde `--force` yok (kirli
+        worktree korunur); daemon'a ait `_staging` `remove_daemon_owned` ile (ADR-005 D10)."""
         infos = [r.info for r in ctx.runners.values() if r.info is not None]
-        if ctx.integration is not None:
-            infos.append(ctx.integration)
+        if ctx.staging is not None:
+            infos.append(ctx.staging)
         warning = await _cleanup_worktrees(self.wt, ctx.snap.run_id, infos)
         if warning is not None:
             self._emit(ctx, "task.progress", warning)
@@ -882,10 +1037,19 @@ async def _cleanup_worktrees(
 ) -> dict[str, Any] | None:
     """`--force` olmadan worktree + dal sil, sonra `cleanup_run` (checkpoint ref'leri).
 
-    Kirli worktree kalırsa checkpoint ref'leri kurtarma için bırakılır. Uyarı yükü ya da None.
+    Daemon'a ait ağaçlar (`_staging`, kalmış `_baseline`) `remove_daemon_owned` ile kaldırılır
+    (ADR-005 D10; gerekirse `--force`); hatası (`GitError`/`ValueError`/`OSError`) yutulur ve
+    loglanır. Kirli görev worktree'si kalırsa checkpoint ref'leri kurtarma için bırakılır.
+    Uyarı yükü ya da None.
     """
     kept: list[str] = []
     for info in infos:
+        if info.task_id in DAEMON_OWNED:
+            try:
+                await wt.remove_daemon_owned(info)
+            except (GitError, ValueError, OSError) as exc:
+                logger.warning("koşu %s: %s kaldırılamadı (%s)", run_id, info.task_id, exc)
+            continue
         try:
             await wt.remove(info, force=False)
         except GitError:
@@ -905,6 +1069,19 @@ def _log_late_merge_error(fut: asyncio.Future[MergeResult]) -> None:
         logger.error("geç biten birleştirme başarısız", exc_info=exc)
 
 
+def _stage_infra(task_id: str, detail: str) -> StageResult:
+    """Staging'de içerik dışı (altyapı) hata: görev `ESCALATED(infra)`, yeniden deneme yok."""
+    return StageResult(
+        approved=False,
+        reason=EscalationReason.INFRA,
+        failure=FailureDigest(
+            source="infra",
+            fingerprint=fingerprint("infra", ["staging", task_id]),
+            summary=detail[:1500],
+        ),
+    )
+
+
 async def _wait_ignoring_cancel(fut: asyncio.Future[Any], timeout: float) -> None:
     """`fut` bitene ya da süre dolana dek bekler; bu arada gelen iptaller yutulur (çağıran
     zaten iptal yolundadır ve sonra yeniden yükseltir)."""
@@ -916,20 +1093,3 @@ async def _wait_ignoring_cancel(fut: asyncio.Future[Any], timeout: float) -> Non
             return
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait({fut}, timeout=remaining)
-
-
-def _topo_order(tasks: list[TaskContract]) -> list[TaskContract]:
-    """Plan sırasını koruyan kararlı topolojik sıra; döngüde PlanError."""
-    by_id = {t.task_id: t for t in tasks}
-    done: set[str] = set()
-    out: list[TaskContract] = []
-    remaining = list(tasks)
-    while remaining:
-        ready = [t for t in remaining if set(t.depends_on) <= done]
-        if not ready:
-            raise PlanError("bağımlılık döngüsü: " + ", ".join(t.task_id for t in remaining))
-        for t in ready:
-            out.append(by_id[t.task_id])
-            done.add(t.task_id)
-        remaining = [t for t in remaining if t.task_id not in done]
-    return out

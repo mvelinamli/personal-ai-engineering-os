@@ -1,101 +1,16 @@
-"""Sıralı entegrasyon (Invariant 5) ve ana dala güvenli birleştirme.
+"""Staging dalına uygulama (ADR-005 D1–D3, D9) ve ana dala güvenli birleştirme.
 
-Onaylanan görev dalları taban commit'inden açılan geçici bir entegrasyon worktree'sine sırayla
-cherry-pick edilir. Son birleşik hâl üzerinde tüm kapının yeniden koşulması çekirdeğin işidir
-(`core/gate_runner`, Faz 3); bu modül yalnızca git tarafını yönetir.
+Onaylanan her görev commit'i koşunun kalıcı staging worktree'sine anında uygulanır (ff ya da tek
+commit cherry-pick). Staging kapısının ve son TAM kapının koşulması çekirdeğin işidir
+(`core/orchestrator`, `core/gate_runner`); bu modül yalnızca git tarafını yönetir.
 """
 
 import os
-from collections.abc import Sequence
 from pathlib import Path
 
-from pydantic import Field
-
-from aios_daemon.contracts.workspace import (
-    IntegrationResult,
-    MergeResult,
-    StagingApplyResult,
-    WorktreeInfo,
-)
+from aios_daemon.contracts.workspace import MergeResult, StagingApplyResult, WorktreeInfo
 from aios_daemon.workspace.git import GitError, git, git_out
-from aios_daemon.workspace.worktree import (
-    INTEGRATION_TASK_ID,
-    STAGING_TASK_ID,
-    WorktreeManager,
-)
-
-
-class IntegrationOutcome(IntegrationResult):
-    """`IntegrationResult` + savunma işareti (sözleşme dışı, çekirdek `isinstance` ile okur).
-
-    `skipped_empty`: dalında taban dışı commit olduğu hâlde hiçbiri uygulanmayan (hepsi boş
-    cherry-pick olarak atlanan) görevler. Sessiz iş kaybı şüphesi → orchestrator uyarı yayınlar.
-    """
-
-    skipped_empty: list[str] = Field(default_factory=list[str])
-
-
-async def integrate(
-    mgr: WorktreeManager, run_id: str, base_commit: str, ordered: Sequence[WorktreeInfo]
-) -> tuple[IntegrationResult, WorktreeInfo]:
-    integ = await mgr.create(run_id, INTEGRATION_TASK_ID, base_commit)
-    cwd = Path(integ.path)
-    applied: list[str] = []
-    skipped_empty: list[str] = []
-    excluded = [f"^{base_commit}"]
-    for wt in ordered:
-        # Bağımlı görev önceki dal(lar)ın üstünden açılmış ya da onların commit'lerini cherry-pick
-        # ile almış olabilir (elmas bağımlılık → yeni SHA). Yalnızca aynı SHA `^dal` ile elenir.
-        # `--cherry-pick` (patch-id) KULLANILMAZ: boşluk/girinti ve satır numarasını yok sayar,
-        # girintisi farklı ama gerçekten çakışan commit'i sessizce eler (ADR-002 §4). Kopya commit
-        # zaten boş cherry-pick olur ve aşağıdaki `--skip` yoluyla güvenle atlanır.
-        commits = (
-            await git_out(
-                cwd,
-                "rev-list",
-                "--reverse",
-                "--right-only",
-                "--no-merges",
-                f"HEAD...{wt.branch}",
-                *excluded,
-            )
-        ).split()
-        excluded.append(f"^{wt.branch}")
-        if not commits:
-            continue
-        skips = 0
-        res = await git(cwd, "cherry-pick", *commits, check=False)
-        while not res.ok:
-            conflicts = await _conflict_files(cwd)
-            if not conflicts and await _empty_pick_in_progress(cwd):
-                # Patch-id'si farklı ama etkisi zaten uygulanmış commit: boş kalır, güvenle atlanır.
-                skips += 1
-                res = await git(cwd, "cherry-pick", "--skip", check=False)
-                continue
-            await git(cwd, "cherry-pick", "--abort", check=False)
-            return IntegrationOutcome(
-                status="conflict",
-                branch=integ.branch,
-                worktree_path=integ.path,
-                applied_tasks=applied,
-                conflict_task=wt.task_id,
-                conflict_files=conflicts,
-                skipped_empty=skipped_empty,
-            ), integ
-        if skips >= len(commits):
-            skipped_empty.append(wt.task_id)
-            continue
-        applied.append(wt.task_id)
-    head = await git_out(cwd, "rev-parse", "HEAD")
-    return IntegrationOutcome(
-        status="ok",
-        branch=integ.branch,
-        worktree_path=integ.path,
-        head_commit=head,
-        applied_tasks=applied,
-        skipped_empty=skipped_empty,
-    ), integ
-
+from aios_daemon.workspace.worktree import STAGING_TASK_ID, WorktreeManager
 
 # --- staging (ADR-005 D1–D3) -------------------------------------------------------------------
 
@@ -195,6 +110,35 @@ async def _apply_to_staging(
     if conflicts:
         return StagingApplyResult(status="conflict", head=head, conflict_files=conflicts)
     raise StagingError(f"cherry-pick başarısız: {res.stderr.strip()[:500]}")
+
+
+async def carry_over(wt: WorktreeInfo, commit: str) -> list[str]:
+    """D9: eski görev commit'ini yeni açılmış görev worktree'sine commit'lemeden uygular
+    (`cherry-pick --no-commit`). Temizse değişiklikler çalışma ağacında (indekste) kalır, HEAD
+    değişmez ve boş liste döner. Çakışırsa uygulama geri alınır (ağaç HEAD'e döner, CHERRY_PICK
+    durumu kalmaz) ve çakışan yollar döner. Kancalar ve rerere kapalıdır (staging ile aynı).
+    Çakışma dışı hata → `GitError` (ağaç yine HEAD'e döndürülmeye çalışılır)."""
+    cwd = Path(wt.path)
+    res = await git(
+        cwd,
+        "-c",
+        f"core.hooksPath={os.devnull}",
+        "-c",
+        "rerere.enabled=false",
+        "cherry-pick",
+        "--no-commit",
+        commit,
+        check=False,
+    )
+    if res.ok:
+        return []
+    conflicts = await _conflict_files(cwd)
+    await git(cwd, "cherry-pick", "--abort", check=False)
+    await git(cwd, "reset", "--quiet", "--hard", "HEAD")
+    await git(cwd, "clean", "-fdq")
+    if conflicts:
+        return conflicts
+    raise GitError(res)
 
 
 async def _conflict_files(cwd: Path) -> list[str]:

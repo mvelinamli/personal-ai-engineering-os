@@ -134,7 +134,8 @@ async def task_diff(run_id: str, task_id: str, hub: Hub, store: Store) -> TaskDi
         task_id=task_id,
         path=record.worktree_path,
         branch=record.branch or "",
-        base_commit=snap.base_commit,
+        # ADR-005 D2: görev staging HEAD'inden açılır; diff yalnız kendi işi (eski kayıt: koşu).
+        base_commit=record.base_commit or snap.base_commit,
     )
     wt = hub.worktrees(project_id)
     try:

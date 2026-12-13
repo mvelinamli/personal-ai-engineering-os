@@ -1,14 +1,20 @@
 """Tek görevin token-optimize kontrol döngüsü: K0–K6 (ARCHITECTURE.md §5.B–C, ADR-001).
 
 worktree → checkpoint → taze işçi → K0 precheck (scope dahil) → K1 autofix → K2 kapı (baseline
-düşülür) → K3 sıkıştırma | K4 kademeli denetim → K5/K6 yeniden deneme kararı.
+düşülür) → K3 sıkıştırma | K4 kademeli denetim → K5/K6 yeniden deneme kararı → onayda tek commit
+→ `STAGING` (staging dalına uygulama, `TaskDeps.stage`; ADR-005 D3) → `APPROVED` ya da
+`ESCALATED`.
+
+Kapının izlenen dosyalara dokunması geri alınır (ADR-005 D4): kapıdan önce ağacın anlık
+görüntüsü alınır, kapıdan sonra (ve commit'ten hemen önce bir kez daha) görüntüye dönülür; böylece
+commit'lenen içerik bire bir kapının girdisidir.
 
 Karar mantığı saf `control_loop` / `failure_digest` modüllerindedir; burada yalnızca I/O ve
 bağlama yapılır. Her durum değişimi `state_machine.transition_task` ile doğrulanır, `RunStore`'a
 yazılır ve olay olarak yayınlanır. Somut sürücü import edilmez; havuz dışarıdan gelir.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -37,14 +43,43 @@ from aios_daemon.core.state_machine import can_transition_task, transition_task
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
-from aios_daemon.workspace.git import git, git_out
+from aios_daemon.workspace.git import GitError
+from aios_daemon.workspace.integrator import carry_over
 from aios_daemon.workspace.scope_guard import find_violations
-from aios_daemon.workspace.worktree import WorktreeManager
+from aios_daemon.workspace.worktree import (
+    TreeSnapshotError,
+    WorkCommitError,
+    WorktreeManager,
+    restore_tree_if_changed,
+    snapshot_tree,
+)
 
 # (event_type, payload) — payload `task_id` taşır; orkestratör kalıcılaştırır ve yayınlar.
 EventSink = Callable[[str, dict[str, Any]], None]
 # Taban commit'in kapı hata kümesi (BaselineCache arkasında, (base_sha, gates_hash) başına bir kez).
 BaselineProvider = Callable[[Path], Awaitable[GateBaseline]]
+
+
+@dataclass(frozen=True)
+class StageResult:
+    """`TaskDeps.stage` sonucu (ADR-005 D3, D4).
+
+    `approved`: commit staging'e indi (`ff` / yeşil kapılı `picked`) ya da uygulanacak bir şey yoktu
+    (`empty`; `staged_commit` None). Aksi hâlde `reason` (`integration_conflict`,
+    `integration_gate_failed`, `infra`) ve D9 FixPacket'i için `failure` (staging kapı digest'i ya
+    da çakışma özeti) doludur."""
+
+    approved: bool
+    staged_commit: str | None = None
+    reason: EscalationReason | None = None
+    failure: FailureDigest | None = None
+    conflict_files: list[str] = field(default_factory=list[str])
+
+
+# Onaylı görev commit'ini staging'e uygular (koşu başına tek kilit altında; orkestratör).
+StageFn = Callable[[TaskRecord, str | None], Awaitable[StageResult]]
+# Doğrulanmış güncel staging HEAD'i (`RunSnapshot.staging_head`, staging kilidi altında okunur).
+StagingBaseFn = Callable[[], Awaitable[str]]
 
 FailureTag = Literal[
     "none",
@@ -87,6 +122,8 @@ class TaskDeps:
     lab_store: LabStore | None
     baseline: BaselineProvider
     emit: EventSink
+    stage: StageFn
+    staging_base: StagingBaseFn
 
 
 @dataclass
@@ -110,6 +147,14 @@ def escalation_reason_for(
     return EscalationReason.MAX_ATTEMPTS
 
 
+def _infra_failure(where: str, exc: BaseException) -> FailureDigest:
+    return FailureDigest(
+        source="infra",
+        fingerprint=fingerprint("infra", [where]),
+        summary=f"{where}: {type(exc).__name__}: {exc}"[:1500],
+    )
+
+
 class TaskRunner:
     """Tek görev; `run()` ilk koşu, `resume()` ESCALATED görevi taze işçiyle sürdürür."""
 
@@ -131,6 +176,12 @@ class TaskRunner:
         self._prior_verdict: VerifierVerdict | None = None
         self._minor: list[ReviewFinding] = []
         self._baseline = GateBaseline()
+        self._baseline_ready = False
+        # Son kapının girdisi (anlık görüntü ağacı); commit'ten hemen önce yeniden karşılaştırılır.
+        self._gate_tree: str | None = None
+        # Son `commit_work` çıktısı ve görev STAGING'de mi düştü (ADR-005 D9 yeniden açılış).
+        self._work_commit: str | None = None
+        self._staging_failed = False
 
     # --- yardımcılar --------------------------------------------------------------------------
 
@@ -186,37 +237,87 @@ class TaskRunner:
             last_failure=self._last_failure,
         )
 
+    def block(self, roots: list[str]) -> None:
+        """ADR-005 D8: `PENDING` → `BLOCKED_UPSTREAM` ya da yalnız `blocked_by` değişimi. Durum
+        makinesinde öz-geçiş yoktur; liste değişince olay `from == to` ile yeniden yayınlanır."""
+        self.record.blocked_by = list(roots)
+        if self.record.state is not TaskState.BLOCKED_UPSTREAM:
+            self._to(TaskState.BLOCKED_UPSTREAM, blocked_by=list(roots))
+            return
+        self._persist()
+        state = TaskState.BLOCKED_UPSTREAM.value
+        self._emit(
+            "task.state_changed",
+            {"from": state, "to": state, "attempt": self.record.attempt, "blocked_by": list(roots)},
+        )
+
+    def unblock(self) -> None:
+        """Engelleyicilerin tümü `APPROVED`: `BLOCKED_UPSTREAM` → `PENDING` (`blocked_by: []`)."""
+        self.record.blocked_by = []
+        self._to(TaskState.PENDING, blocked_by=[])
+
+    def skip(self) -> None:
+        """Atası `SKIPPED` olan bekleyen görev (zincirleme atlama)."""
+        self.record.blocked_by = []
+        self._to(TaskState.SKIPPED)
+
     # --- worktree -----------------------------------------------------------------------------
 
-    async def _prepare(self, base: str, extra_bases: Sequence[str]) -> WorktreeInfo:
-        info = await self.deps.wt.create(self.run_id, self.contract.task_id, base)
-        if extra_bases:
-            # Birden çok bağımlılık: diğer dalların henüz içerilmeyen commit'leri sırayla alınır.
-            cwd = Path(info.path)
-            for ref in extra_bases:
-                commits = (await git_out(cwd, "rev-list", "--reverse", ref, "^HEAD")).split()
-                if commits:
-                    await git(cwd, "cherry-pick", "--allow-empty", *commits)
-            head = await git_out(cwd, "rev-parse", "HEAD")
-            info = info.model_copy(update={"base_commit": head})
-        return info
+    def _bind(self, info: WorktreeInfo) -> None:
+        self.info = info
+        self.record.worktree_path = info.path
+        self.record.branch = info.branch
+        self.record.base_commit = info.base_commit  # ADR-005 D2: görevin açıldığı staging HEAD'i
+
+    def _warn_gate_modified(self, paths: list[str], where: str) -> None:
+        """ADR-005 D4/M6: kapı (ya da baseline) izlenen/izlenmeyen dosyaları değiştirdi, geri
+        alındı. Yük `gate_modified_tracked` (ilk 5 yol; `kept_worktrees` gibi liste alanı)."""
+        self._emit(
+            "task.progress",
+            {
+                "kind": "warning",
+                "summary": f"{where} dosyaları değiştirdi/üretti, geri alındı",
+                "gate_modified_tracked": paths,
+            },
+        )
+
+    async def _take_baseline(self) -> FailureDigest | None:
+        """K2 baseline işçi dokunmadan önce alınır; (base_sha, gates_hash) başına önbellekli. Bu
+        ağaç uygun değilse (HEAD≠base) geçici temiz ağaçta; kirli ağaçta asla. Görev ağacında
+        hesaplanırsa kapının değişiklikleri geri alınır (ADR-005 D4); görüntü hatası → infra."""
+        assert self.info is not None
+        workdir = Path(self.info.path)
+        try:
+            tree = await snapshot_tree(workdir)
+            self._baseline = await self.deps.baseline(workdir)
+            changed = await restore_tree_if_changed(workdir, tree)
+        except TreeSnapshotError as exc:
+            return _infra_failure("baseline anlık görüntüsü", exc)
+        if changed:
+            self._warn_gate_modified(changed, "Baseline kapısı")
+        self._baseline_ready = True
+        return None
 
     # --- giriş noktaları ----------------------------------------------------------------------
 
-    async def run(self, base: str, extra_bases: Sequence[str] = ()) -> TaskOutcome:
+    async def run(self, base: str) -> TaskOutcome:
+        """`base`: görevin açılacağı doğrulanmış staging HEAD'i (ADR-005 D2)."""
         self._persist()
-        self.info = await self._prepare(base, extra_bases)
-        self.record.worktree_path = self.info.path
-        self.record.branch = self.info.branch
-        self._to(TaskState.WORKTREE_READY, worktree=self.info.path)
-        # K2 baseline işçi dokunmadan önce alınır; (base_sha, gates_hash) başına önbellekli.
-        # Bu ağaç uygun değilse (bağımlı görev: HEAD≠base) geçici temiz ağaçta; kirli ağaçta asla.
-        self._baseline = await self.deps.baseline(Path(self.info.path))
+        self._bind(await self.deps.wt.create(self.run_id, self.contract.task_id, base))
+        assert self.info is not None
+        info = self.info
+        self._to(TaskState.WORKTREE_READY, worktree=info.path, base_commit=info.base_commit)
+        if (failure := await self._take_baseline()) is not None:
+            self._last_failure = failure
+            return self._escalate(failure, EscalationReason.INFRA)
         budget = min(self.contract.max_attempts, self.deps.policy.verification.max_attempts)
         return await self._loop(None, budget)
 
     async def resume(self, *, profile_override: str | None = None) -> TaskOutcome:
-        """ESCALATED → taze işçi (Ölü İşçi Kuralı); yeni bir deneme bütçesi açılır."""
+        """ESCALATED → taze işçi (Ölü İşçi Kuralı); yeni bir deneme bütçesi açılır.
+
+        Görev `STAGING`'de düştüyse (çakışma / staging kapısı / staging altyapısı) ADR-005 D9:
+        worktree güncel `staging_head`'den yeniden açılır, eski commit taşınmaya çalışılır."""
         if self.record.state is not TaskState.ESCALATED or self.info is None:
             raise ValueError(f"görev yeniden denenemez: {self.record.state.value}")
         if profile_override is not None:
@@ -224,6 +325,17 @@ class TaskRunner:
                 raise ValueError(f"profil tanımlı değil: {profile_override}")
             self._profile = profile_override
             self._profile_spec = None
+        if self.record.base_commit and self.info.base_commit != self.record.base_commit:
+            # Taban kalıcı kayıttan gelir (worktree HEAD'inden değil).
+            self.info = self.info.model_copy(update={"base_commit": self.record.base_commit})
+        if self._staging_failed:
+            if (early := await self._reopen_from_staging()) is not None:
+                return early
+        elif not self._baseline_ready:
+            self._to(TaskState.WORKTREE_READY, worktree=self.info.path)
+            if (failure := await self._take_baseline()) is not None:
+                self._last_failure = failure
+                return self._escalate(failure, EscalationReason.INFRA)
         fix: FixPacket | None = None
         if self._last_failure is not None and self._last_ckpt is not None:
             fix = build_fix_packet(
@@ -241,6 +353,79 @@ class TaskRunner:
             self.contract.max_attempts, self.deps.policy.verification.max_attempts
         )
         return await self._loop(fix, budget)
+
+    async def _reopen_from_staging(self) -> TaskOutcome | None:
+        """ADR-005 D9. Eski commit checkpoint ref'inde saklanır, eski worktree (force'suz) ve dalı
+        kaldırılır, güncel `staging_head`'den (staging kilidi altında okunur) yeni worktree
+        açılır ve `TaskRecord.base_commit` güncellenir. Eski commit `cherry-pick --no-commit` ile
+        temiz uygulanırsa ağaçta kalır (FixPacket staging digest'ini taşır); çakışırsa iş boş
+        başlar ve FixPacket'e çakışan dosyalar yazılır. Kaldırma/açma başarısızsa görev ESCALATED
+        kalır (uyarı olayı; durum değişmez) ve `TaskOutcome` döner; aksi hâlde None."""
+        assert self.info is not None
+        wt = self.deps.wt
+        old, old_commit = self.info, self._work_commit
+        try:
+            if old_commit is not None:
+                await wt.keep_commit(old, f"staged-a{self.record.attempt}", old_commit)
+            await wt.remove(old, force=False)
+            base = await self.deps.staging_base()
+            info = await wt.create(self.run_id, self.contract.task_id, base)
+        except (GitError, OSError) as exc:
+            self.record.escalation_reason = EscalationReason.INFRA
+            self._persist()
+            self._emit(
+                "task.progress",
+                {
+                    "kind": "warning",
+                    "summary": f"yeniden açılış (ADR-005 D9) başarısız: {exc}"[:500],
+                },
+            )
+            return self.outcome()
+        self._staging_failed = False
+        self._work_commit = None
+        self._gate_tree = None
+        self._bind(info)
+        self._to(
+            TaskState.WORKTREE_READY,
+            worktree=info.path,
+            base_commit=info.base_commit,
+            reopened=True,
+        )
+        if (failure := await self._take_baseline()) is not None:
+            self._last_failure = failure
+            return self._escalate(failure, EscalationReason.INFRA)
+        prior = self._last_failure
+        if old_commit is None:
+            return None
+        try:
+            conflicts = await carry_over(info, old_commit)
+        except GitError as exc:
+            failure = _infra_failure("önceki commit yeni tabana taşınamadı", exc)
+            self._last_failure = failure
+            return self._escalate(failure, EscalationReason.INFRA)
+        new_base = info.base_commit[:12]
+        head = f"Önceki deneme staging'e inemedi; iş güncel staging HEAD'inden ({new_base})"
+        if conflicts:
+            shown = ", ".join(conflicts[:10])
+            self._last_failure = FailureDigest(
+                source="gate",
+                fingerprint=fingerprint("gate", ["integration_conflict", *conflicts]),
+                summary=(
+                    f"{head} BOŞ başlıyor: önceki commit yeni tabana çakışmasız uygulanamadı. "
+                    f"Çakışan dosyalar: {shown}. Değişikliği güncel kod üzerine yeniden yap."
+                )[:1500],
+                focus_files=conflicts[:10],
+            )
+        elif prior is not None:
+            self._last_failure = prior.model_copy(
+                update={
+                    "summary": (
+                        f"{head} yeniden açıldı; önceki değişiklik çalışma ağacında korunuyor. "
+                        f"Staging hatası:\n{prior.summary}"
+                    )[:1500]
+                }
+            )
+        return None
 
     # --- K0–K6 --------------------------------------------------------------------------------
 
@@ -299,8 +484,15 @@ class TaskRunner:
                     self._to(TaskState.AUTOFIX)
                     await run_autofix(workdir, deps.project)
                     self._to(TaskState.GATE_CHECKING)
-                    gate = await run_gates(workdir, deps.project.gates, baseline=self._baseline)
-                    self._emit_gate(gate, attempt)
+                    try:
+                        gate = await self._gate(workdir, attempt)
+                    except TreeSnapshotError as exc:
+                        # Görüntü olmadan kapı sonucu kullanılamaz (ADR-005 D4/M2): infra.
+                        failure = _infra_failure("kapı anlık görüntüsü", exc)
+                        self._telemetry(tel.model_copy(update={"failure_tag": "infra_error"}))
+                        self.record.fingerprints.append(failure.fingerprint)
+                        self._last_failure = failure
+                        return self._escalate(failure, EscalationReason.INFRA)
                     tel = tel.model_copy(update={"gate_passed": gate.passed})
                     if not gate.passed:
                         self._to(TaskState.COMPRESSING_ERR)
@@ -360,6 +552,19 @@ class TaskRunner:
                 "chain": [f"{r.provider}/{r.model}" for r in rest],
             },
         )
+
+    async def _gate(self, workdir: Path, attempt: int) -> GateOutcome:
+        """K2 kapısı, ADR-005 D4 geri alması ile: kapıdan önce (autofix ve yan ürün silme sonrası)
+        anlık görüntü, kapıdan sonra (geçse de kalsa da) görüntüye dönüş + uyarı.
+        Görüntü hatası → `TreeSnapshotError` (çağıran `infra`)."""
+        tree = await snapshot_tree(workdir)
+        gate = await run_gates(workdir, self.deps.project.gates, baseline=self._baseline)
+        changed = await restore_tree_if_changed(workdir, tree)
+        self._gate_tree = tree
+        self._emit_gate(gate, attempt)
+        if changed:
+            self._warn_gate_modified(changed, "Kapı")
+        return gate
 
     def _emit_gate(self, gate: GateOutcome, attempt: int) -> None:
         self._emit(
@@ -462,22 +667,53 @@ class TaskRunner:
         return decision.failure, verdict, False
 
     async def _approve(self) -> TaskOutcome:
-        assert self.info is not None
-        commit = await self.deps.wt.commit_work(
-            self.info, f"aios: {self.contract.task_id} {self.contract.title}"[:200]
-        )
-        self._to(TaskState.STAGING, commit=commit)
-        # GEÇİCİ KÖPRÜ (Faz 6B B0): staging uygulaması (ADR-005 D3, TaskDeps.stage) çekirdek
-        # bağlamasında (D adımı) gelir; o zamana dek STAGING → APPROVED hemen ardışık geçer.
-        self._to(TaskState.APPROVED, commit=commit)
-        return self.outcome(commit)
+        """Onay → tek commit → `STAGING` → `deps.stage` → `APPROVED` ya da `ESCALATED` (ADR-005 D3).
 
-    def _escalate(self, failure: FailureDigest, reason: EscalationReason) -> TaskOutcome:
+        Yarış koruması: kapı süreç grubunun kapıdan sonra da yazmış olabileceği (arka plana atılmış
+        torun süreç) değişiklikler commit'ten hemen önce kapı girdisine bir kez daha döndürülür."""
+        assert self.info is not None
+        workdir = Path(self.info.path)
+        try:
+            if self._gate_tree is not None:
+                late = await restore_tree_if_changed(workdir, self._gate_tree)
+                if late:
+                    self._warn_gate_modified(late, "Kapı (kapı bittikten sonra)")
+            commit = await self.deps.wt.commit_work(
+                self.info, f"aios: {self.contract.task_id} {self.contract.title}"[:200]
+            )
+        except (TreeSnapshotError, WorkCommitError) as exc:
+            # İşçi dalı/tabanı değiştirdi ya da görüntü doğrulanamadı: ağaç olduğu gibi kalır.
+            failure = _infra_failure("görev commit'i yazılamadı", exc)
+            self._last_failure = failure
+            return self._escalate(failure, EscalationReason.INFRA)
+        self._work_commit = commit
+        self._to(TaskState.STAGING, commit=commit)
+        res = await self.deps.stage(self.record, commit)
+        if res.approved:
+            self.record.staged_commit = res.staged_commit
+            self._to(TaskState.APPROVED, commit=commit, staged_commit=res.staged_commit)
+            return self.outcome(commit)
+        self._staging_failed = True
+        reason = res.reason or EscalationReason.INFRA
+        failure = res.failure or FailureDigest(
+            source="infra",
+            fingerprint=fingerprint("infra", ["staging", reason.value]),
+            summary=f"staging'e uygulanamadı: {reason.value}",
+        )
+        self._last_failure = failure
+        self._last_verdict = None
+        extra: dict[str, Any] = {"conflict_files": res.conflict_files} if res.conflict_files else {}
+        return self._escalate(failure, reason, **extra)
+
+    def _escalate(
+        self, failure: FailureDigest, reason: EscalationReason, **extra: Any
+    ) -> TaskOutcome:
         self.record.escalation_reason = reason
         self._to(
             TaskState.ESCALATED,
             reason=reason.value,
             source=failure.source,
             summary=failure.summary,
+            **extra,
         )
         return self.outcome()

@@ -1,4 +1,4 @@
-"""Faz 1 kapısı: geçici git reposunda paralel worktree → entegrasyon → birleştirme → temizlik."""
+"""Faz 1 kapısı: geçici git reposunda paralel worktree → staging → birleştirme → temizlik."""
 
 import asyncio
 import os
@@ -11,16 +11,17 @@ import pytest
 
 from aios_daemon.osutil.proc import run
 from aios_daemon.workspace.git import GitError
-from aios_daemon.workspace.integrator import integrate, merge_into_base
+from aios_daemon.workspace.integrator import apply_to_staging, merge_into_base, open_staging
 from aios_daemon.workspace.scope_guard import find_violations
 from aios_daemon.workspace.worktree import WorktreeManager, ro_env
 
 from .conftest import sh_git
 
 
-def test_parallel_worktrees_integrate_merge_and_cleanup(repo: Path, mgr: WorktreeManager) -> None:
+def test_parallel_worktrees_stage_merge_and_cleanup(repo: Path, mgr: WorktreeManager) -> None:
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
         for wt in (w1, w2):
             assert not Path(wt.path).is_relative_to(repo)
@@ -38,20 +39,22 @@ def test_parallel_worktrees_integrate_merge_and_cleanup(repo: Path, mgr: Worktre
         assert d2.paths == ["src/c.py"] and d2.files[0].added == 2
         assert find_violations(d1.paths, ["src/**"], [".env*"]) == []
 
-        assert await mgr.commit_work(w1, "W1: a döndürür 10") is not None
-        assert await mgr.commit_work(w2, "W2: c eklendi") is not None
-
-        result, integ = await integrate(mgr, "r1", base, [w1, w2])
-        assert result.status == "ok" and result.applied_tasks == ["W1", "W2"]
-        assert result.head_commit is not None
-        merged = await merge_into_base(repo, "main", base, result.head_commit)
+        c1 = await mgr.commit_work(w1, "W1: a döndürür 10")
+        c2 = await mgr.commit_work(w2, "W2: c eklendi")
+        assert c1 is not None and c2 is not None
+        r1 = await apply_to_staging(st, base, base, c1)
+        assert r1.status == "ff" and r1.head == c1
+        r2 = await apply_to_staging(st, r1.head, base, c2)
+        assert r2.status == "picked"
+        merged = await merge_into_base(repo, "main", base, r2.head)
         assert merged.status == "merged"
 
         assert (repo / "src" / "a.py").read_text().endswith("return 10\n")
         assert (repo / "src" / "c.py").exists()
         assert sh_git(repo, "status", "--porcelain") == ""
 
-        await mgr.cleanup_run("r1", [w1, w2, integ])
+        await mgr.remove_daemon_owned(st)
+        await mgr.cleanup_run("r1", [w1, w2])
         assert await mgr.list_managed() == []
         assert not (mgr.root / "r1").exists()
         assert not mgr.root.exists()  # boş proje dizini de kaldırıldı
@@ -108,59 +111,68 @@ def test_diff_hash_detects_no_progress(mgr: WorktreeManager) -> None:
 def test_conflict_is_reported_and_aborted(repo: Path, mgr: WorktreeManager) -> None:
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
         Path(w1.path, "src", "a.py").write_text("def a():\n    return 'w1'\n")
         Path(w2.path, "src", "a.py").write_text("def a():\n    return 'w2'\n")
-        await mgr.commit_work(w1, "w1")
-        await mgr.commit_work(w2, "w2")
-        result, integ = await integrate(mgr, "r1", base, [w1, w2])
-        assert result.status == "conflict"
-        assert result.applied_tasks == ["W1"] and result.conflict_task == "W2"
-        assert result.conflict_files == ["src/a.py"]
-        assert sh_git(Path(integ.path), "status", "--porcelain") == ""
+        c1 = await mgr.commit_work(w1, "w1")
+        c2 = await mgr.commit_work(w2, "w2")
+        r1 = await apply_to_staging(st, base, base, c1)
+        r2 = await apply_to_staging(st, r1.head, base, c2)
+        assert r2.status == "conflict" and r2.head == r1.head
+        assert r2.conflict_files == ["src/a.py"]
+        assert sh_git(Path(st.path), "status", "--porcelain") == ""
         assert sh_git(repo, "rev-parse", "main") == base  # ana dala dokunulmadı
 
     asyncio.run(scenario())
 
 
-def test_dependent_task_branch_is_not_reapplied(mgr: WorktreeManager) -> None:
+def test_dependent_task_from_staging_head_fast_forwards(mgr: WorktreeManager) -> None:
+    """ADR-005 D2: bağımlı görev atasının indiği staging HEAD'inden açılır; dalında yalnız kendi
+    commit'i vardır ve staging hâlâ o HEAD'deyse ff ile iner (ata yeniden uygulanmaz)."""
+
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
         w1 = await mgr.create("r1", "W1", base)
         Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n")
-        w1_head = await mgr.commit_work(w1, "w1")
-        assert w1_head is not None
-        w2 = await mgr.create("r1", "W2", w1_head)  # W2, W1'e bağımlı
+        c1 = await mgr.commit_work(w1, "w1")
+        r1 = await apply_to_staging(st, base, base, c1)
+        w2 = await mgr.create("r1", "W2", r1.head)  # W2, W1'e bağımlı
         Path(w2.path, "src", "a.py").write_text("def a():\n    return 12\n")
-        await mgr.commit_work(w2, "w2")
-        result, _ = await integrate(mgr, "r1", base, [w1, w2])
-        assert result.status == "ok" and result.applied_tasks == ["W1", "W2"]
+        c2 = await mgr.commit_work(w2, "w2")
+        assert sh_git(Path(w2.path), "rev-list", "--count", f"{r1.head}..HEAD") == "1"
+        r2 = await apply_to_staging(st, r1.head, r1.head, c2)
+        assert r2.status == "ff" and r2.head == c2
+        log = sh_git(Path(st.path), "log", "--format=%s", f"{base}..HEAD").splitlines()
+        assert log == ["w2", "w1"]
 
     asyncio.run(scenario())
 
 
-def test_diamond_dependency_cherry_picked_branch_integrates(mgr: WorktreeManager) -> None:
-    """W3 hem W1'e (dal tabanı) hem W2'ye (cherry-pick → yeni SHA) bağlı: sahte çakışma yok."""
+def test_diamond_dependency_lands_each_task_once(mgr: WorktreeManager) -> None:
+    """W3 hem W1'e hem W2'ye bağlı: ikisi staging'e indikten sonra W3 staging HEAD'inden açılır
+    (cherry-pick ile kopya commit yok), tek commit'iyle ff iner; her görev bir kez uygulanır."""
 
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
         Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n")
         Path(w2.path, "src", "b.py").write_text("def b():\n    return 22\n")
-        w1_head = await mgr.commit_work(w1, "w1")
-        w2_head = await mgr.commit_work(w2, "w2")
-        assert w1_head is not None and w2_head is not None
-        w3 = await mgr.create("r1", "W3", w1_head)
-        sh_git(Path(w3.path), "cherry-pick", "--allow-empty", w2_head)
-        assert sh_git(Path(w3.path), "rev-parse", "HEAD") != w2_head  # yeni SHA
+        c1 = await mgr.commit_work(w1, "w1")
+        c2 = await mgr.commit_work(w2, "w2")
+        r1 = await apply_to_staging(st, base, base, c1)
+        r2 = await apply_to_staging(st, r1.head, base, c2)
+        assert (r1.status, r2.status) == ("ff", "picked")
+        w3 = await mgr.create("r1", "W3", r2.head)
         Path(w3.path, "src", "c.py").write_text("def c():\n    return 33\n")
-        await mgr.commit_work(w3, "w3")
-        result, integ = await integrate(mgr, "r1", base, [w1, w2, w3])
-        assert result.status == "ok", result
-        assert result.applied_tasks == ["W1", "W2", "W3"]
-        log = sh_git(Path(integ.path), "log", "--format=%s", f"{base}..HEAD").splitlines()
-        assert log == ["w3", "w2", "w1"]  # W2 yalnız bir kez uygulandı
-        assert Path(integ.path, "src", "c.py").exists()
+        c3 = await mgr.commit_work(w3, "w3")
+        r3 = await apply_to_staging(st, r2.head, r2.head, c3)
+        assert r3.status == "ff"
+        log = sh_git(Path(st.path), "log", "--format=%s", f"{base}..HEAD").splitlines()
+        assert log == ["w3", "w2", "w1"]  # her görev yalnız bir kez
+        assert Path(st.path, "src", "c.py").exists()
 
     asyncio.run(scenario())
 
@@ -170,16 +182,16 @@ def test_indented_same_patch_id_is_conflict_not_silent_skip(mgr: WorktreeManager
 
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
         Path(w1.path, "src", "a.py").write_text("def a():\n    return 1\nx = 1\n")
         Path(w2.path, "src", "a.py").write_text("def a():\n    return 1\n    x = 1\n")
-        await mgr.commit_work(w1, "w1")
-        await mgr.commit_work(w2, "w2")
-        # cherry-pick kopyası farklı SHA alsın (commit zamanı değişsin): gerçek koşudaki durum
-        await asyncio.sleep(1.1)
-        result, _ = await integrate(mgr, "r1", base, [w1, w2])
-        assert result.status == "conflict"
-        assert result.applied_tasks == ["W1"] and result.conflict_task == "W2"
+        c1 = await mgr.commit_work(w1, "w1")
+        c2 = await mgr.commit_work(w2, "w2")
+        r1 = await apply_to_staging(st, base, base, c1)
+        r2 = await apply_to_staging(st, r1.head, base, c2)
+        assert r2.status == "conflict" and r2.conflict_files == ["src/a.py"]
+        assert r2.head == r1.head
 
     asyncio.run(scenario())
 
@@ -189,12 +201,11 @@ def test_merge_refuses_when_base_moved(repo: Path, mgr: WorktreeManager) -> None
         base = await mgr.resolve_commit("main")
         w1 = await mgr.create("r1", "W1", base)
         Path(w1.path, "src", "b.py").write_text("def b():\n    return 20\n")
-        await mgr.commit_work(w1, "w1")
-        result, _ = await integrate(mgr, "r1", base, [w1])
+        head = await mgr.commit_work(w1, "w1")
         (repo / "README.md").write_text("# kullanıcı commit'i\n")
         sh_git(repo, "commit", "-qam", "user")
-        assert result.head_commit is not None
-        merged = await merge_into_base(repo, "main", base, result.head_commit)
+        assert head is not None
+        merged = await merge_into_base(repo, "main", base, head)
         assert merged.status == "base_moved"
 
     asyncio.run(scenario())
@@ -206,12 +217,11 @@ def test_merge_when_base_not_checked_out_uses_cas(repo: Path, mgr: WorktreeManag
         base = await mgr.resolve_commit("main")
         w1 = await mgr.create("r1", "W1", base)
         Path(w1.path, "src", "b.py").write_text("def b():\n    return 21\n")
-        await mgr.commit_work(w1, "w1")
-        result, _ = await integrate(mgr, "r1", base, [w1])
-        assert result.head_commit is not None
-        merged = await merge_into_base(repo, "main", base, result.head_commit)
+        head = await mgr.commit_work(w1, "w1")
+        assert head is not None
+        merged = await merge_into_base(repo, "main", base, head)
         assert merged.status == "merged"
-        assert sh_git(repo, "rev-parse", "main") == result.head_commit
+        assert sh_git(repo, "rev-parse", "main") == head
         assert sh_git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "feature"
 
     asyncio.run(scenario())

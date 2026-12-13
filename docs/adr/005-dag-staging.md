@@ -85,6 +85,21 @@ Onay (SKIP kademesi ya da denetçi onayı) → `commit_work` → `STAGING` → k
 Kapı yan ürünüyle kirlenmiş staging ağacı uygulamadan önce `reset --hard <staging_head>` +
 `clean -fd` ile temizlenir (daemon'a ait ağaç; işçi işi içermez).
 
+**İçerik çakışması dışı uygulama hatası → `infra`.** Ebeveyn uyuşmazlığı (görev commit'i
+`base_commit` üzerine tek commit değil; merge commit dahil), beklenmeyen cherry-pick hatası ya da
+ön adımın (staging temizliği, ref çözümleme) git/OS hatası `StagingError` olarak yükselir; çekirdek
+bunu (ve kaçabilecek ham `GitError`/`OSError`'ı) içerik hatası saymaz: staging `staging_head`'e geri
+alınır, `staging_head` değişmez, görev `ESCALATED(infra)` olur, yeniden deneme yapılmaz (ADR-001 K6).
+`commit_work` görev commit'ini yazamazsa (`WorkCommitError`: HEAD görev dalında değil ya da
+`base_commit` soyundan gelmiyor — işçi dalı/tabanı değiştirdi) görev `STAGING`'e hiç girmeden
+`ESCALATED(infra)` olur; işçinin ağacı ve dalı olduğu gibi bırakılır (sessiz ezme yok).
+
+*Notlar:* (i) staging commit'lerinin committer tarihi deterministik değildir; aynı görevin `picked`
+SHA'sı yeniden üretilemez (yalnız `staging_head` kaydı bağlayıcıdır). (ii) `reset --hard` ve
+`update-ref` depo kancalarından yalnız `reference-transaction`'ı tetikler; yükümlülük 5'teki kanca
+kapatma yalnız cherry-pick'in commit kancalarını kapsar, `reference-transaction` kancası olan
+depolarda kanca staging ref güncellemelerinde de çalışır (yan etkisi olan kanca proje sorumluluğu).
+
 - **Temizlik bayrağı `-fd` (gitignore'lu dosyalar korunur), `-fdx` değil.** Uzun ömürlü staging
   ağacında `-fdx` her uygulamada bağımlılıkları (`node_modules/`, `.venv/`) silerdi: her staging
   kapısı yeniden kurulum maliyeti öder ya da kurulum adımı olmayan kapı `exit 127` ile `infra`'ya
@@ -146,10 +161,17 @@ katar; commit'lenen hâl kapıdan geçen hâl olmaz ve S'nin (ii) adımı bu yol
   görüntü ağacı ≠ kapı sonrası `add -A → write-tree` ağacı ise ağaç görüntüye döndürülür
   (`read-tree -u --reset` + `clean -fd`, gitignore'lu dosyalar korunur) ve `task.progress`
   uyarısı yayınlanır; yük `{gate_modified_tracked: [yol…]}` (ilk 5 yol; `kept_worktrees` gibi
-  liste alanı). **Görüntü alınamazsa** (önce ya da sonra `write-tree` başarısız) kapı sonucu
-  kullanılmaz ve hata `infra` sayılır: geri alma doğrulanamadan devam etmek S'yi sessizce
-  bozabilirdi. Böylece `commit_work`'ün yazdığı
-  içerik bire bir kapının girdisi olur. Aynı geri alma, görev worktree'sinde hesaplanan baseline
+  liste alanı). **Kapsam:** görüntü `add -A` ile alındığından geri alınan küme izlenen dosyalar
+  **ve gitignore'lanmamış izlenmeyen** yan ürünlerdir (alan adı `gate_modified_tracked` kalır;
+  UI metni "kapı dosyaları değiştirdi/üretti, geri alındı"). Gitignore'lu dosyalar ne
+  karşılaştırılır ne geri alınır (hermetiklik varsayımı). **Görüntü alınamazsa** (önce ya da
+  sonra `write-tree` başarısız) ya da geri alma (`read-tree`/`clean`) başarısız olursa kapı
+  sonucu kullanılmaz ve hata `infra` sayılır: geri alma doğrulanamadan devam etmek S'yi sessizce
+  bozabilirdi. **Yarış:** kapı komutu bittikten sonra da çalışan (arka plana atılmış torun)
+  süreç ağaca yazabilir — `osutil/proc.run` ana süreci ve çıktı borularını bekler, süreç
+  grubunu yalnız zaman aşımı/iptalde öldürür. Bu yüzden `commit_work`'ten hemen önce ağaç
+  görüntüyle bir kez daha karşılaştırılır ve gerekirse yine geri alınır (uyarı ile). Böylece
+  `commit_work`'ün yazdığı içerik bire bir kapının girdisi olur. Aynı geri alma, görev worktree'sinde hesaplanan baseline
   (ADR-002 §10, olağan ıska) için de uygulanır; staging kapısında ise bir sonraki uygulamadan
   önceki `reset --hard` (D3) aynı işi görür ve staging commit'leri kapıdan önce üretildiğinden
   kapı çıktısı hiçbir zaman staging commit'ine girmez.
@@ -160,9 +182,10 @@ katar; commit'lenen hâl kapıdan geçen hâl olmaz ve S'nin (ii) adımı bu yol
   gereken tam olarak budur); uyarı yapılandırma sorununu görünür kılar.
 - Uygulama D adımına bırakılır (bkz. "Uygulama durumu").
 
-**Staging kapısında altyapı hatası.** Kapı `infra` olarak sınıflanırsa (`is_infra_failure`: zaman
-aşımı, exit 126/127, "command not found" …; ya da baseline hesabında `BaselineTreeError` — ADR-001 K2'deki
-"koşu `infra` ile ESCALATED" kuralının istisnası, orada not edildi) ADR-001 K6'ya uygun olarak model/görev hatası sayılmaz ve yeniden deneme yapılmaz: staging yine
+**Staging kapısında altyapı hatası.** Kapı `infra` olarak sınıflanırsa (`is_infra_failure`:
+zaman aşımı, exit 126/127, "command not found" …; ya da baseline hesabında `BaselineTreeError` —
+ADR-001 K2'deki "koşu `infra` ile ESCALATED" kuralının istisnası, orada not edildi) ADR-001 K6'ya
+uygun olarak model/görev hatası sayılmaz ve yeniden deneme yapılmaz: staging yine
 `reset --hard <staging_head>` ile geri alınır (doğrulanmamış commit `staging_head` olamaz), görev
 `ESCALATED(infra)` olur (`integration_gate_failed` değil — görev içerikten suçlanmaz; UI nedeni
 altyapı olarak gösterir), alt görevleri D8 ile `BLOCKED_UPSTREAM`'e geçer, bağımsız dallar sürer.
@@ -231,7 +254,10 @@ ve saflık testiyle zorlanır). İçerik:
 - `PlanError` buraya taşınır (`core/orchestrator` yeniden export eder; `api/errors.py` import'u
   güncellenir).
 - `task_id` deseni `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; `_` öneki daemon'a ayrılmıştır
-  (`_baseline`, `_staging`). Planlayıcı istemi kuralı bildirir (`core/prompts.planner_prompt`).
+  (`_baseline`, `_staging`). Desene uyup git dal adı olamayan kimlikler (`..` içeren, `.` ya da
+  `.lock` ile biten; `git check-ref-format` ile tutarlı) de reddedilir; yineleme büyük/küçük harf
+  duyarsız denetlenir (`W1`/`w1` duyarsız dosya sisteminde aynı worktree dizinidir). Planlayıcı
+  istemi kuralı bildirir (`core/prompts.planner_prompt`).
 - Kahn topolojik sırası; döngü varsa döngüdeki düğümleri listeleyen `PlanError`.
 - `with_auto_edges(contracts)`: `enforce_disjoint`'i sarar ve eklenen kenarları
   `DependencyEdge{from_task, to_task, patterns}` olarak döner.
@@ -260,7 +286,10 @@ dallar sürer; koşu yalnız çalışan görev kalmayınca `ESCALATED` olur (mev
 `BLOCKED_UPSTREAM` görevler değil): W1 `ESCALATED`, W2 ← W1, W3 ← W2 ise W2 ve W3 için
 `blocked_by = ["W1"]`. Çoklu atada liste `dag.schedule` tarafından her adımda yeniden hesaplanır:
 engelleyicilerden biri `APPROVED` olunca listeden düşer (diğerleri kaldıkça görev
-`BLOCKED_UPSTREAM`'de kalır), yeni bir ata eskale olursa eklenir.
+`BLOCKED_UPSTREAM`'de kalır), yeni bir ata eskale olursa eklenir. `PENDING`'e dönüş için
+engelleyici kalmaması yetmez: kayıtlı `blocked_by` öğelerinin tümü `APPROVED` olmalıdır (kayıtlı
+ata `INTERRUPTED` ise ya da çağıran yeniden denenen atayı `retrying`'e eklemeyi unuttuysa sahte
+açılma olmaz).
 
 **UI bildirimi:** ayrı olay türü eklenmez (`OSEvent.event_type` listesi değişmez). Her
 `task.state_changed` yükü, hedef durum `BLOCKED_UPSTREAM` iken `blocked_by` listesini taşır.
@@ -274,8 +303,17 @@ yükü idempotent uygular (ARCHITECTURE §7).
 `ESCALATED` olan görev yeniden denenirken: eski worktree kaldırılır, eski commit checkpoint
 ref'inde saklanır, **güncel `staging_head`'den** (D2: staging kilidi altında okunur; git dal
 HEAD'inden değil) yeni worktree açılır ve `TaskRecord.base_commit` güncellenir. Eski commit
-`cherry-pick --no-commit` ile temiz uygulanıyorsa korunur (FixPacket'e staging kapı digest'i eklenir); çakışırsa iş boş başlar ve FixPacket'e
-çakışan dosyalar eklenir.
+`cherry-pick --no-commit` ile temiz uygulanıyorsa korunur (FixPacket'e staging kapı digest'i
+eklenir); çakışırsa iş boş başlar ve FixPacket'e çakışan dosyalar eklenir.
+
+*Uygulama:* eski commit `refs/aios/ckpt/<run>/<task>/staged-a<deneme>` ref'inde saklanır
+(`WorktreeManager.keep_commit`; `cleanup_run` koşu sonunda siler), eski worktree `--force`'suz
+kaldırılır, yeniden açılış `task.state_changed` (`ESCALATED → WORKTREE_READY`, yükte
+`reopened: true`, `base_commit`) ile görünür; taşıma `workspace/integrator.carry_over` (kancasız,
+rerere kapalı). Kaldırma/açma git hatası verirse görev `ESCALATED(infra)` kalır (durum geçişi yok,
+`task.progress` uyarısı) ve koşu yeniden insan kararına döner. FixPacket kaynağı: staging kapı
+digest'i (`gate`), çakışmada `gate` kaynaklı çakışma özeti (`focus_files` = çakışan yollar),
+altyapıda `infra`.
 
 ### D10 — Temizlik
 `_staging` daemon'a aittir (işçi işi değil; onaylı commit'lerin kopyası — asıl iş görev
@@ -294,6 +332,15 @@ bağımsızdır.
 `STAGING`'de de slot tutar. Aktif = başlatılmış **ve** `APPROVED`, `SKIPPED`, `ESCALATED`,
 `BLOCKED_UPSTREAM`, `INTERRUPTED` dışında bir durumda. `ESCALATED`'dan yeniden denenen görev
 yeniden aktif sayılır. Hesap `dag.active_count`'tadır.
+
+**Yeniden deneme ve sınır (M-a):** `RETRY_ESCALATED` / `SWITCH_PROFILE_RETRY` kararı slot
+beklemeden hemen uygulanır (durum `ESCALATED → WORKTREE_READY/WORKING`; `PENDING`'e dönüş yok,
+`started`'a eklenir); bu yüzden aktif sayı sınırı **geçici olarak aşabilir**, o sırada yeni
+başlatma olmaz (`schedule` boş slot görmez) ve sınır, aktifler düşünce kendiliğinden geri gelir.
+Bugünkü orkestratörde kararlar yalnız koşu sakinleşince (aktif görev yokken) işlendiğinden aşım
+fiilen oluşmaz; kural, kararların sakinleşmeden alınabileceği ileriki bir sürüm için bağlayıcıdır.
+*Alternatif:* sınır doluyken yeniden denemeyi bekletmek/reddetmek (`can_admit_retry`).
+Reddedildi: kullanıcının açık kararı görünmez bir kuyrukta bekler (UX bozulur).
 
 ### D12 — UI asgarisi
 Yeni durum etiketleri (`STAGING`: "Staging'e uygulanıyor", `BLOCKED_UPSTREAM`: "Üst görev
@@ -346,51 +393,66 @@ sonraki UI fazına bırakılır.
   açılmalı.
 
 ## Uygulama durumu
-- **B0 (bu belge ile):** sözleşmeler (`TaskState.STAGING`, `TaskState.BLOCKED_UPSTREAM`,
+- **B0:** sözleşmeler (`TaskState.STAGING`, `TaskState.BLOCKED_UPSTREAM`,
   `TaskRecord.base_commit/staged_commit/blocked_by`, `RunSnapshot.staging_branch/staging_head/
   auto_edges`, `DependencyEdge`, `ProjectConfig.max_parallel_tasks`, `StagingApplyResult`),
-  durum tablosu, planlayıcı istemi, UI etiketleri. **Geçici köprü:** çekirdek bağlaması (D adımı)
-  yapılana dek `core/task_runner.TaskRunner._approve` `STAGING → APPROVED` geçişini staging
-  uygulaması olmadan ardışık yapar; entegrasyon hâlâ `_integration` üzerinden yürür.
+  durum tablosu, planlayıcı istemi, UI etiketleri. B0'daki geçici köprü (`_approve`'da staging
+  uygulamasız ardışık `STAGING → APPROVED`, `_integration` üzerinden entegrasyon) D adımında
+  **kaldırıldı**.
 - **A (`core/dag.py`):** `PlanError` (orkestratör yeniden export eder, `api/errors.py` buradan
   import eder), `validate_task_ids`, `validate_plan`, `topo_order` (döngü üyelerini listeler),
-  `with_auto_edges`, `TaskGraph`, `downstream`, `is_blocker`, `active_count`,
-  `schedule(graph, states, max_parallel, *, started, retrying, blocked_by) -> Step`; saflık
-  `tests/unit/test_import_rules.py` ile zorlanır. Orkestratöre bağlama D adımındadır.
-- **Sonraki adımlar:** C `workspace` staging işlemleri; E UI; D çekirdek bağlaması (köprü
-  kaldırılır); G uçtan uca DAG testleri.
-- **C/D adımlarına aktarılan uygulama yükümlülükleri (bu ADR'nin düzeltme turundan):**
-  1. Görev tabanı ve D9 yeniden açılışı yalnız `RunSnapshot.staging_head`'den, staging kilidi
+  `with_auto_edges`, `TaskGraph` (salt okunur eşlemeler), `downstream`, `is_blocker`,
+  `active_count`, `schedule(graph, states, max_parallel, *, started, retrying, blocked_by) ->
+  Step`; saflık `tests/unit/test_import_rules.py` ile zorlanır (kara liste + `dag` için standart
+  kitaplık izin listesi).
+- **C (`workspace/`):** `open_staging`, `apply_to_staging` (`StagingError`), `reset_staging`,
+  `remove_daemon_owned`, `snapshot_tree` / `restore_tree_if_changed` (`TreeSnapshotError`),
+  `commit_work` tek commit değişmezi (`WorkCommitError`); `tests/integration/test_staging.py`.
+- **E (UI):** durum etiketleri, `blocked_by` rozeti, otomatik kenar işareti, son kapı ayrımı
+  (`scope: "staging"` + `task_id` yok; eski `"integration"` de kabul), `gate_modified_tracked`.
+- **D (çekirdek bağlaması):** `core/orchestrator` (staging açılışı, `dag.schedule` döngüsü,
+  `_stage` geri çağrısı + staging kapısı, son kapı, `_staging` temizliği, D9 için
+  `staging_base`), `core/task_runner` (anlık görüntü/geri alma, `_approve` → `STAGING` →
+  `deps.stage`, D9 yeniden açılış), `core/reconciler` (sahipsiz `_staging`/`_baseline` GC),
+  `api/routes_runs.task_diff` tabanı `record.base_commit or snap.base_commit`. Eski yollar
+  kaldırıldı: `workspace/integrator.integrate`, `IntegrationOutcome`,
+  `contracts/workspace.IntegrationResult`, `worktree.INTEGRATION_TASK_ID`, orkestratörün
+  `_topo_order` / `_skip_orphaned` / `_start` / `_deps_done`'ı, `extra_bases`. Yeni yardımcılar:
+  `integrator.carry_over` (D9 `cherry-pick --no-commit`), `WorktreeManager.keep_commit`.
+  Bağlama testleri `tests/e2e/test_e2e_staging_wiring.py`.
+- **Sonraki adım:** G uçtan uca DAG testleri (`tests/e2e/test_e2e_dag.py`).
+- **C/D adımlarına aktarılan uygulama yükümlülükleri** (durum: ✔ yapıldı):
+  1. ✔ Görev tabanı ve D9 yeniden açılışı yalnız `RunSnapshot.staging_head`'den, staging kilidi
      altında okunur; `staging_head` yalnız başarılı uygulama (+ `picked`'de yeşil kapı) sonrası
      güncellenir ve runs.db'ye yazılır; `ff` kararı `staging_head == record.base_commit` ile
      verilir (D2, D3, D4).
-  2. Kırmızı / `infra` staging kapısında `reset --hard <staging_head>`; `infra` → görev
+  2. ✔ Kırmızı / `infra` staging kapısında `reset --hard <staging_head>`; `infra` → görev
      `ESCALATED(infra)`, içerik kırmızısı → `ESCALATED(integration_gate_failed)` (D4).
-  3. Uygulama öncesi temizlik `reset --hard <staging_head>` + `clean -fd` (D3).
-  4. Görev kapısından önce anlık görüntü; kapının izlenen dosyalarda yaptığı değişiklik geri
-     alınır + `task.progress` uyarısı `gate_modified_tracked`; görev worktree'sinde hesaplanan
-     baseline için de aynısı (D4). Test: izlenen dosyayı değiştiren kapı → commit kapı girdisine
+  3. ✔ Uygulama öncesi temizlik `reset --hard <staging_head>` + `clean -fd` (D3); son kapıdan
+     önce de aynı temizlik yapılır.
+  4. ✔ Görev kapısından önce anlık görüntü; kapının izlenen (ve gitignore'lanmamış izlenmeyen)
+     dosyalarda yaptığı değişiklik geri alınır + `task.progress` uyarısı `gate_modified_tracked`;
+     görev worktree'sinde hesaplanan baseline için de aynısı; commit'ten hemen önce ikinci
+     karşılaştırma (yarış) (D4). Test: izlenen dosyayı değiştiren kapı → commit kapı girdisine
      eşit.
-  5. `_staging` kancalarla açılır (`temporary()`'nin kancasız yolu kullanılmaz); C adımı
-     cherry-pick'in commit kancalarını çalıştırıp çalıştırmadığını testle sabitler, çalıştırıyorsa
-     yalnız o çağrıda `-c core.hooksPath=/dev/null` kullanılır (D1).
-  6. Staging kapısının `gate.completed` olayı `task_id` + `scope: "staging"`; son kapı
+  5. ✔ `_staging` kancalarla açılır; cherry-pick'in commit kancaları yalnız o çağrıda kapatılır
+     (C adımında testle sabitlendi) (D1).
+  6. ✔ Staging kapısının `gate.completed` olayı `task_id` + `scope: "staging"`; son kapı
      `task_id`'siz `scope: "staging"` (D4, D6).
-  7. Son kapı kırmızısı → koşu `ESCALATED` (`infra` / `integration_gate_failed`), yalnız `ABORT`
+  7. ✔ Son kapı kırmızısı → koşu `ESCALATED` (`infra` / `integration_gate_failed`), yalnız `ABORT`
      (D6).
-  8. `dag.schedule` engelleyici tanımını (yeniden denenen ata dahil) ve kök-ata `blocked_by`
+  8. ✔ `dag.schedule` engelleyici tanımını (yeniden denenen ata dahil) ve kök-ata `blocked_by`
      hesabını uygular; `blocked_by` değişiminde `task.state_changed` (`from == to`) yeniden
-     yayınlanır (D8).
-  9. **M1 (D11):** slot `schedule().start` anında ayrılır; çağıran başlattığı görevi `started`'a,
-     `RETRY_ESCALATED` / `SWITCH_PROFILE_RETRY` ile yeniden denenen görevi `retrying`'e ekler
-     (D8 engelleyici tanımı) ve `APPROVED` olunca düşürür. Yeniden deneme de `max_parallel_tasks`
-     sınırına tabidir.
-  10. **M2 (D4):** geri alma karşılaştırması görüntü ağacı ≠ kapı sonrası `add -A → write-tree`
-      ağacı; görüntü alınamazsa `infra`. Test: izlenen dosyayı değiştiren kapı → commit kapı
-      girdisine eşit; `write-tree` hatası → `infra`.
-  11. **M4 (D, E):** `gate.completed` yükünde `scope: "integration"` → `"staging"`. UI okuyan
-      yerler (`ui/src/screens/Audit.tsx` son kapı filtresi, `ui/src/api/types.ts`,
-      `ui/src/lib/labels.ts`): son kapı = `scope: "staging"` ve `task_id` yok; eski koşu
-      olayları için `"integration"` da kabul edilir.
-  12. **M6 (D, E):** `gate_modified_tracked` uyarı yükü `{gate_modified_tracked: [yol…]}`
+     yayınlanır; `PENDING`'e dönüş kayıtlı `blocked_by`'nin tümü `APPROVED` iken (D8).
+  9. ✔ **M1 (D11):** slot `schedule().start` anında ayrılır; çağıran başlattığı görevi `started`'a,
+     `RETRY_ESCALATED` / `SWITCH_PROFILE_RETRY` ile yeniden denenen görevi `retrying`'e (ve
+     `started`'a) ekler (D8 engelleyici tanımı) ve `APPROVED` (ya da `SKIPPED`) olunca düşürür.
+     Yeniden deneme slot beklemez; sınırı geçici aşabilir, o sırada yeni başlatma olmaz (D11,
+     M-a).
+  10. ✔ **M2 (D4):** geri alma karşılaştırması görüntü ağacı ≠ kapı sonrası `add -A → write-tree`
+      ağacı; görüntü alınamazsa ya da geri alma başarısızsa `infra`. Test: izlenen dosyayı
+      değiştiren kapı → commit kapı girdisine eşit; görüntü hatası → `infra`.
+  11. ✔ **M4 (D, E):** `gate.completed` yükünde `scope: "integration"` → `"staging"`; UI son
+      kapı = `scope: "staging"` ve `task_id` yok; eski koşu olayları için `"integration"`.
+  12. ✔ **M6 (D, E):** `gate_modified_tracked` uyarı yükü `{gate_modified_tracked: [yol…]}`
       (`kept_worktrees` gibi); UI `describeEvent` bunu gösterir.

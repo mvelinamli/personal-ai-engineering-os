@@ -2,9 +2,12 @@
 
 Yarım kalan koşuları INTERRUPTED yapar; worktree'leri yalnızca sahipsizse siler. INTERRUPTED ve
 ESCALATED koşuların worktree'leri sürdürülebilirlik için KORUNUR. Silinen: hiçbir kayıtlı koşuya
-ait olmayan ya da terminal (COMPLETED/ABORTED) koşulara ait worktree'ler.
+ait olmayan ya da terminal (COMPLETED/ABORTED) koşulara ait worktree'ler. Daemon'a ait sahipsiz
+ağaçlar (`_staging`, `_baseline`) `remove_daemon_owned` ile (gerekirse `--force`, ADR-005 D10)
+kaldırılır; görev worktree'lerinde `--force` yoktur.
 """
 
+import logging
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
@@ -18,7 +21,9 @@ from aios_daemon.core.state_machine import (
 )
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.workspace.git import GitError, git
-from aios_daemon.workspace.worktree import WorktreeManager
+from aios_daemon.workspace.worktree import DAEMON_OWNED, WorktreeManager
+
+logger = logging.getLogger(__name__)
 
 # İnsan kararı bekleyen ya da zaten kesilmiş koşular/görevler olduğu gibi bırakılır.
 _KEEP_RUN = frozenset({RunState.ESCALATED, RunState.INTERRUPTED})
@@ -140,6 +145,16 @@ async def collect_orphan_worktrees(
     # Terminal olmayan her kayıtlı koşunun (INTERRUPTED/ESCALATED dahil) worktree'si korunur.
     keep = {s.run_id for s in store.list_runs() if not is_terminal_run(s.state)}
     for orphan in await wt.find_orphans(keep):
+        if orphan.task_id in DAEMON_OWNED:
+            try:
+                await wt.remove_daemon_owned(orphan)
+            except (GitError, ValueError, OSError) as exc:
+                # Ör. run_id daemon desenine uymuyor ya da yol/dal birebir eşleşmiyor: dokunulmaz.
+                logger.warning("sahipsiz daemon ağacı kaldırılamadı: %s (%s)", orphan.path, exc)
+                report.skipped_dirty.append(orphan.path)
+            else:
+                report.removed_worktrees.append(orphan.path)
+            continue
         try:
             await wt.remove(orphan, force=False)
         except GitError:

@@ -96,9 +96,9 @@
       `~/.aios/worktrees/<proje>/<run>/_baseline` (dal `aios/<run>/_baseline`) açılır — depo
       kancaları (`post-checkout` vb.) çalıştırılmadan (`-c core.hooksPath=/dev/null`) —, temizliği
       yeniden doğrulanır (kirliyse hata mesajı ilk 5 kirli yolu listeler), baseline hesaplanır
-      ve `finally` içinde (iptal dahil, `shield` ile) kaldırılır. Bu ağaç işçi işi içermez: kaldırma önce `--force`'suz denenir; git reddederse
-      (kapının izlenen dosyayı değiştirmesi) yalnız bu daemon'a ait geçici ağaç için `--force`
-      kullanılır (§6'nın tek istisnası).
+      ve `finally` içinde (iptal dahil, `shield` ile) kaldırılır. Bu ağaç işçi işi içermez:
+      kaldırma önce `--force`'suz denenir; git reddederse (kapının izlenen dosyayı değiştirmesi)
+      yalnız bu daemon'a ait geçici ağaç için `--force` kullanılır (§6'nın tek istisnası).
     - **İhlal:** uygun ağaç yoksa ve geçici ağaç açma yolu da verilmemişse baseline hesaplanmaz,
       `BaselineTreeError` yükselir; orkestratör bunu `infra` eskalasyonuna çevirir.
     - **Kilit** önbellekle birlikte proje başına, `(base_sha, gates_hash)` anahtarı başınadır.

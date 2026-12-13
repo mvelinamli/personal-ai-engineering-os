@@ -11,7 +11,7 @@ from aios_daemon.workspace.git import GitError
 from aios_daemon.workspace.integrator import (
     StagingError,
     apply_to_staging,
-    integrate,
+    carry_over,
     open_staging,
     reset_staging,
 )
@@ -149,7 +149,7 @@ def test_pick_after_staging_advanced(mgr: WorktreeManager) -> None:
         assert (p / "src" / "a.py").read_text() == "A = 10\n"
         assert (p / "src" / "c.py").read_text() == "C = 3\n"
         assert _status(st.path) == "" and not _has_cherry_pick_head(st.path)
-        # Committer daemon kimliği (commit_work/integrate ile aynı), yazar korunur.
+        # Committer daemon kimliği (commit_work ile aynı), yazar korunur.
         assert sh_git(p, "log", "-1", "--format=%cn <%ce>") == "aios <aios@localhost>"
         assert sh_git(p, "log", "-1", "--format=%s") == "W2: iş"
 
@@ -622,10 +622,10 @@ def test_conflict_files_spaces_unicode_binary_modify_delete(
         assert r2.conflict_files == sorted(["bin.dat", "del.txt", "my file.txt", "ü.txt"])
         assert _status(st.path) == "" and not _has_cherry_pick_head(st.path)
 
-        # Eski entegrasyon yolu da aynı yardımcıyı kullanır.
-        result, _ = await integrate(mgr, "r9", base, [wt1, wt2])
-        assert result.status == "conflict"
-        assert result.conflict_files == sorted(["bin.dat", "del.txt", "my file.txt", "ü.txt"])
+        # D9 taşıma yolu da aynı yardımcıyı kullanır: W2'nin commit'i W1'in indiği taban üzerine.
+        wt3 = await mgr.create("r1", "W2b", r1.head)
+        assert await carry_over(wt3, c2) == sorted(["bin.dat", "del.txt", "my file.txt", "ü.txt"])
+        assert _status(wt3.path) == "" and not _has_cherry_pick_head(wt3.path)
 
     asyncio.run(scenario())
 
@@ -682,5 +682,41 @@ def test_remove_daemon_owned_requires_exact_registration(repo: Path, mgr: Worktr
         await mgr.remove_daemon_owned(st)
         assert sh_git(repo, "branch", "--list", st.branch) == ""
         await mgr.remove_daemon_owned(st)
+
+    asyncio.run(scenario())
+
+
+# --- D adımı: D9 taşıma (`carry_over`) ---------------------------------------------------------
+
+
+def test_carry_over_clean_keeps_changes_uncommitted(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "a = 9\n"})
+        _, other = await _task_commit(mgr, "r1", "W2", base, {"src/b.py": "b = 8\n"})
+        wt = await mgr.create("r1", "W1b", other)  # yeni taban: başka görev inmiş
+        assert await carry_over(wt, c1) == []
+        assert _head(wt.path) == other  # HEAD değişmez, commit yok
+        assert Path(wt.path, "src/a.py").read_text() == "a = 9\n"
+        assert not _has_cherry_pick_head(wt.path)
+        sha = await mgr.commit_work(wt, "W1 yeniden")
+        assert sha is not None
+        assert sh_git(Path(wt.path), "rev-parse", f"{sha}^") == other
+
+    asyncio.run(scenario())
+
+
+def test_keep_commit_stores_ref_under_checkpoint_namespace(
+    repo: Path, mgr: WorktreeManager
+) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "x = 1\n"})
+        ref = await mgr.keep_commit(wt, "staged-a1", c1)
+        assert ref == "refs/aios/ckpt/r1/W1/staged-a1"
+        await mgr.remove(wt)
+        assert sh_git(repo, "rev-parse", ref) == c1  # dal silindi, commit erişilebilir
+        await mgr.cleanup_run("r1", [])
+        assert sh_git(repo, "for-each-ref", "refs/aios/") == ""
 
     asyncio.run(scenario())

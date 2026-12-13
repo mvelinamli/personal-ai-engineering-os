@@ -85,6 +85,10 @@ def test_valid_task_ids(tid: str) -> None:
         (worktree.BASELINE_TASK_ID, "ayrılmış task_id"),
         ("_integration", "ayrılmış task_id"),
         ("_x", "ayrılmış task_id"),
+        # Desene uyan ama git dal adı olamayanlar (M-c; `git check-ref-format` ile tutarlı).
+        ("a..b", "'..' içeremez"),
+        ("v1.", "'..' içeremez"),
+        ("main.lock", "'..' içeremez"),
     ],
 )
 def test_invalid_task_ids(tid: str, fragment: str) -> None:
@@ -93,8 +97,33 @@ def test_invalid_task_ids(tid: str, fragment: str) -> None:
 
 
 def test_duplicate_ids_listed() -> None:
-    with pytest.raises(PlanError, match=r"yinelenen task_id: \['A'\]"):
+    with pytest.raises(PlanError, match=r"yinelenen task_id.*: \['A'\]"):
         validate_task_ids([c("A"), c("B"), c("A")])
+
+
+def test_duplicate_ids_case_insensitive() -> None:
+    # Büyük/küçük harf duyarsız dosya sisteminde `W1` ve `w1` aynı worktree dizinidir.
+    with pytest.raises(PlanError, match=r"yinelenen task_id \(büyük/küçük.*\['W1', 'w1'\]"):
+        validate_task_ids([c("W1"), c("w1")])
+
+
+@pytest.mark.parametrize("tid", ["a..b", "v1.", "main.lock", "T1", "x.y", "a.lockx", "lock"])
+def test_task_id_rules_agree_with_git_check_ref_format(tid: str) -> None:
+    import subprocess
+
+    ok = (
+        subprocess.run(
+            ["git", "check-ref-format", f"refs/heads/aios/r1/{tid}"], capture_output=True
+        ).returncode
+        == 0
+    )
+    try:
+        validate_task_ids([c(tid)])
+    except PlanError:
+        accepted = False
+    else:
+        accepted = True
+    assert accepted == ok, tid
 
 
 def test_unknown_and_self_dependency() -> None:
@@ -139,15 +168,25 @@ def test_validate_plan_reports_cycle() -> None:
         validate_plan([c("A", ["B"]), c("B", ["A"])])
 
 
-def test_topo_order_matches_orchestrator_on_random_dags() -> None:
-    from aios_daemon.core.orchestrator import (
-        _topo_order,  # pyright: ignore[reportPrivateUsage]
-    )
+def _reference_topo(tasks: list[TaskContract]) -> list[str]:
+    """Faz 6A orkestratörünün (`_topo_order`, D adımında kaldırıldı) kararlı Kahn sırası."""
+    done: set[str] = set()
+    out: list[str] = []
+    remaining = list(tasks)
+    while remaining:
+        ready = [t for t in remaining if set(t.depends_on) <= done]
+        assert ready
+        out.extend(t.task_id for t in ready)
+        done.update(t.task_id for t in ready)
+        remaining = [t for t in remaining if t.task_id not in done]
+    return out
 
+
+def test_topo_order_matches_previous_orchestrator_order_on_random_dags() -> None:
     rng = random.Random(6061)
     for _ in range(200):
         tasks = _random_tasks(rng)
-        assert [t.task_id for t in topo_order(tasks)] == [t.task_id for t in _topo_order(tasks)]
+        assert [t.task_id for t in topo_order(tasks)] == _reference_topo(tasks)
 
 
 # --- otomatik kenarlar -------------------------------------------------------------------------
@@ -314,7 +353,8 @@ def test_blocked_by_lists_multiple_roots_sorted_and_only_changes() -> None:
 
 def test_blocked_by_excludes_blocker_below_another_blocker() -> None:
     g = graph({"A": [], "B": ["A"], "C": ["B"]})
-    # A yeniden deneniyor (henüz APPROVED değil); B de ESCALATED (yapay ama mümkün sınır durumu).
+    # A yeniden deneniyor (henüz APPROVED değil); B de ESCALATED. Orkestratörde oluşmaz (B ancak
+    # A APPROVED olunca başlar ve APPROVED terminaldir); `schedule`'ın saf sözleşmesini sınar.
     states = {"A": S.WORKING, "B": S.ESCALATED, "C": S.PENDING}
     assert schedule(g, states, 3, retrying={"A"}).block == {"C": ("A",)}
 
@@ -341,6 +381,31 @@ def test_unblock_only_when_all_blockers_approved_then_start() -> None:
     assert step.unblock == ("C",)
     assert step.start == ("C",)  # tüm atalar APPROVED → aynı adımda başlatılabilir
     assert not is_blocker("B", states, {"B"})
+
+
+def test_unblock_requires_recorded_blockers_approved() -> None:
+    """M-b: engelleyici kalmasa bile kayıtlı `blocked_by` öğelerinin tümü APPROVED değilse açılmaz
+    (ör. ata INTERRUPTED ya da çağıran `retrying`'e eklemeyi unuttu)."""
+    g = graph({"W1": [], "W2": ["W1"]})
+    for state in (S.INTERRUPTED, S.WORKING, S.STAGING):
+        states = {"W1": state, "W2": S.BLOCKED_UPSTREAM}
+        assert schedule(g, states, 3, blocked_by={"W2": ["W1"]}).empty, state
+    states = {"W1": S.APPROVED, "W2": S.BLOCKED_UPSTREAM}
+    assert schedule(g, states, 3, blocked_by={"W2": ["W1"]}).unblock == ("W2",)
+
+
+def test_graph_mappings_are_read_only() -> None:
+    g = graph({"A": [], "B": ["A"]})
+    with pytest.raises(TypeError):
+        g.deps["C"] = frozenset()  # type: ignore[index]
+    with pytest.raises(TypeError):
+        g.children["A"] = frozenset()  # type: ignore[index]
+
+
+def test_active_count_in_schedule_ignores_non_graph_ids() -> None:
+    g = graph({"A": []})
+    states = {"A": S.PENDING, "X": S.WORKING, "Y": S.WORKING}
+    assert schedule(g, states, 1).start == ("A",)
 
 
 def test_unblocked_task_waits_for_non_blocking_running_dep() -> None:

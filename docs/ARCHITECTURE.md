@@ -80,7 +80,7 @@ Mevcut kodlama ajanlarının tek bir sağlayıcıya kilitlenen ve uzun sohbetler
                                               │                             │
                                      (Tüm görevler PASS)                    │
                                               ▼                             │
-                                 [INTEGRATING (Sıralı Merge)] ◄─────────────┘
+                                 [INTEGRATING (Son Kapı)]     ◄─────────────┘
                                               │
                                               ▼
                                   [AWAITING_MERGE_APPROVAL]
@@ -141,10 +141,13 @@ Mevcut kodlama ajanlarının tek bir sağlayıcıya kilitlenen ve uzun sohbetler
   görev `ESCALATED(integration_gate_failed)` (kapı altyapı hatasıysa `ESCALATED(infra)`, staging yine
   geri alınır). `staging_head` yalnız başarılı uygulama + gerekiyorsa yeşil kapıdan sonra ilerler;
   görevler ve yeniden denemeler yalnız ondan (staging kilidi altında) dallanır. Görev kapısının
-  izlenen dosyalarda yaptığı değişiklikler commit'ten önce geri alınır (uyarı
-  `gate_modified_tracked`; autofix değişiklikleri korunur). `APPROVED`'a yalnız `STAGING`'den girilir.
-  `STAGING → {APPROVED, ESCALATED, INTERRUPTED}`.
-* `BLOCKED_UPSTREAM` (6B D adımından itibaren; B0 köprüsünde henüz kullanılmaz): `PENDING` görevin
+  izlenen (ve gitignore'lanmamış izlenmeyen) dosyalarda yaptığı değişiklikler commit'ten önce geri
+  alınır (uyarı `gate_modified_tracked`; autofix değişiklikleri korunur). İçerik çakışması dışı
+  uygulama hatası ve görev commit'inin yazılamaması (`WorkCommitError`) `ESCALATED(infra)`'dır.
+  `APPROVED`'a yalnız `STAGING`'den girilir. `STAGING → {APPROVED, ESCALATED, INTERRUPTED}`.
+  Staging'de düşen görev yeniden denenirken güncel `staging_head`'den yeniden açılır, eski commit
+  temizse taşınır (ADR-005 D9).
+* `BLOCKED_UPSTREAM`: `PENDING` görevin
   herhangi bir atası `ESCALATED` ise ya da `ESCALATED`'dan yeniden deneniyor ve henüz `APPROVED`
   değilse görev bu duruma alınır (`TaskRecord.blocked_by` = engelleyen kök atalar). Engelleyen
   atalarının tümü `APPROVED` olunca `PENDING`'e döner; herhangi bir ata `SKIPPED` olunca `SKIPPED`.
@@ -373,7 +376,7 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 * **Açılışta yarım koşular** `INTERRUPTED` durumuna alınır; `EscalationReason`: blocked, no_progress, infra, repeated_fingerprint, max_attempts, base_moved, worktree_dirty, integration_conflict, integration_gate_failed, plan_invalid, no_approved_tasks. Her eskalasyonun bir nedeni vardır (`None` yok).
 * **Durum tablosu eklemeleri:** `AWAITING_MERGE_APPROVAL → ESCALATED` (base_moved / worktree_dirty). `WORKING → RETRY_CHECK` (sürücü hatası) ve `PRECHECK → RETRY_CHECK` (boş diff / scope ihlali): hak varsa taze işçi, yoksa `max_attempts`/`repeated_fingerprint` ile `ESCALATED`. Sürücü hatası ve scope ihlalinde çalışma ağacı hem yeniden denemeden hem eskalasyondan önce son checkpoint'e döndürülür.
 * **K6 yedeğe geçiş:** `switch_to_fallback` (timeout / schema_error / crash) → sonraki deneme profil zincirinde başarısız adaydan sonraki adaylarla yapılır; zincirde aday kalmadıysa aynı zincir kullanılır.
-* **Bağımlılık atlanırsa** (`skip_task`) bağımlı görevler de zincirleme `SKIPPED` olur; bağımlılığı `ESCALATED` olan görev insan kararına dek `BLOCKED_UPSTREAM` durumunda (`blocked_by` ile) bekler (Faz 6B D adımından itibaren, ADR-005 D8; o zamana dek ve önceden `PENDING`); ata yeniden denenirken de engel sürer, tüm engelleyen atalar `APPROVED` olunca `PENDING`'e döner. Koşu sonundaki staging kapısı kırmızıysa suçlanacak görev yoktur: koşu `ESCALATED` (`integration_gate_failed` ya da `infra`) olur ve yalnız `abort` kabul edilir (ADR-005 D6). Bir görev coroutine'i çökerse çalışan diğer görevler iptal edilip `INTERRUPTED` olur, koşu `infra` ile `ESCALATED` olur.
+* **Bağımlılık atlanırsa** (`skip_task`) bağımlı görevler de zincirleme `SKIPPED` olur; bağımlılığı `ESCALATED` olan görev insan kararına dek `BLOCKED_UPSTREAM` durumunda (`blocked_by` ile) bekler (ADR-005 D8; Faz 6B öncesi koşularda `PENDING`); ata yeniden denenirken de engel sürer, tüm engelleyen atalar `APPROVED` olunca `PENDING`'e döner. Koşu sonundaki staging kapısı kırmızıysa suçlanacak görev yoktur: koşu `ESCALATED` (`integration_gate_failed` ya da `infra`) olur ve yalnız `abort` kabul edilir (ADR-005 D6). Bir görev coroutine'i çökerse çalışan diğer görevler iptal edilip `INTERRUPTED` olur, koşu `infra` ile `ESCALATED` olur.
 * **Kararlar tek seferliktir:** işlenmemiş bir karar varken ya da koşu karar beklemiyorken gelen `resolve` `ValueError` ile reddedilir; koşu durumu değişmez.
 * `core/state_machine.py`, `core/router.py` ve `core/dag.py` (Faz 6B, ADR-005 D7; asyncio da yok) de `control_loop.py` gibi saf kalır (I/O, LLM, saat, rastgelelik yok).
 

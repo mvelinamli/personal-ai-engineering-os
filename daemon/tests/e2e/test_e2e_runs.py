@@ -15,13 +15,13 @@ from aios_daemon.contracts.run import (
     RunState,
     TaskState,
 )
+from aios_daemon.contracts.workspace import StagingApplyResult
 from aios_daemon.core import orchestrator as orchestrator_mod
 from aios_daemon.core.reconciler import reconcile_on_startup
 from aios_daemon.drivers.mock import MockAdapter, mock_result
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.osutil.proc import ProcResult
 from aios_daemon.workspace.git import GitError
-from aios_daemon.workspace.integrator import IntegrationOutcome
 
 from .helpers import (
     Harness,
@@ -136,6 +136,18 @@ async def _parallel(tmp_path: Path) -> None:
         assert "aios: T1" in log and "aios: T2" in log
         integ = [e for e in h.events if e.event_type == "gate.completed" and e.task_id is None]
         assert integ and integ[-1].payload["passed"] is True
+        assert integ[-1].payload["scope"] == "staging"  # son kapı (ADR-005 D6)
+        # İkinci inen görev cherry-pick edildi → staging kapısı görevin task_id'siyle koştu.
+        staged = [
+            e
+            for e in h.events
+            if e.event_type == "gate.completed"
+            and e.payload.get("scope") == "staging"
+            and e.task_id
+        ]
+        assert len(staged) == 1 and staged[0].payload["passed"] is True
+        assert snap.staging_head == sh_git(h.repo, "rev-parse", "main")
+        assert all(t.staged_commit for t in snap.tasks)
         _assert_clean(h)
     finally:
         h.close()
@@ -370,7 +382,9 @@ async def _half_run(tmp_path: Path) -> None:
             assert [t.state for t in store2.load_tasks(run_id)] == [TaskState.INTERRUPTED]
         assert Path(wt_path).exists()  # sürdürülebilirlik: worktree korunur
         managed = await h.wt.list_managed()
-        assert [w.path for w in managed] == [wt_path]
+        # Staging de korunur (koşu INTERRUPTED: yalnız ABORT ile temizlenir).
+        assert sorted(w.task_id for w in managed) == ["T1", "_staging"]
+        assert next(w.path for w in managed if w.task_id == "T1") == wt_path
         await h.wt.cleanup_run(run_id, managed)  # test temizliği (force yok)
         _assert_clean(h)
     finally:
@@ -653,7 +667,10 @@ async def _skip_cascade(tmp_path: Path) -> None:
         await h.orch.resolve(run_id, APPROVE_PLAN)
         snap = await h.orch.wait_for_state(run_id, RunState.ESCALATED)
         states = {t.task_id: t.state for t in snap.tasks}
-        assert states["T1"] is TaskState.ESCALATED and states["T2"] is TaskState.PENDING
+        # ADR-005 D8: ESCALATED atanın alt görevi açık durumla bekler.
+        assert states["T1"] is TaskState.ESCALATED and states["T2"] is TaskState.BLOCKED_UPSTREAM
+        assert states["T3"] is TaskState.APPROVED  # bağımsız dal sürdü
+        assert next(t for t in snap.tasks if t.task_id == "T2").blocked_by == ["T1"]
         await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.SKIP_TASK, task_id="T1"))
         await _merge_and_finish(h, run_id)
         final = h.orch.snapshot(run_id)
@@ -755,18 +772,15 @@ def test_skipped_empty_event_reaches_on_event(
 
 
 async def _skipped_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Aynı dosyayı yazan görevler artık sıralanır; skipped_empty yayını meşru yolla, entegrasyon
-    # sonucu IntegrationOutcome(skipped_empty=...) olarak enjekte edilerek doğrulanır.
-    real_integrate = orchestrator_mod.integrate
+    # Boş pick meşru yolla (aynı değişikliği taşıyan iki bağımsız görev) planlayıcıda sıralanır;
+    # staging sonucu `empty` olarak enjekte edilir (ADR-005 D3: uyarı olayı + APPROVED).
+    real_apply = orchestrator_mod.apply_to_staging
 
-    async def fake_integrate(*args: Any, **kwargs: Any) -> Any:
-        result, integ = await real_integrate(*args, **kwargs)
-        outcome = IntegrationOutcome.model_validate(
-            {**result.model_dump(), "skipped_empty": ["W1"]}
-        )
-        return outcome, integ
+    async def fake_apply(staging: Any, head: str, task_base: str, commit: Any) -> Any:
+        await real_apply(staging, head, task_base, None)  # temizlik yine yapılır
+        return StagingApplyResult(status="empty", head=head)
 
-    monkeypatch.setattr(orchestrator_mod, "integrate", fake_integrate)
+    monkeypatch.setattr(orchestrator_mod, "apply_to_staging", fake_apply)
     h = make_harness(
         tmp_path,
         triage=triage_result(fast=False),
@@ -776,11 +790,16 @@ async def _skipped_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     try:
         run_id = await h.orch.start_run("a değişsin", h.repo)
         await h.orch.wait_for_state(run_id, RunState.AWAITING_PLAN_APPROVAL)
+        base = sh_git(h.repo, "rev-parse", "main")
         await h.orch.resolve(run_id, APPROVE_PLAN)
         await _merge_and_finish(h, run_id)
         skipped = [e for e in h.events if e.event_type == "integration.skipped_empty"]
         assert len(skipped) == 1 and skipped[0].payload["tasks"] == ["W1"]
-        assert sh_git(h.repo, "show", "main:src/a.py").endswith("return 42")
+        assert skipped[0].task_id == "W1"
+        snap = h.orch.snapshot(run_id)
+        assert snap is not None and snap.tasks[0].state is TaskState.APPROVED
+        assert snap.tasks[0].staged_commit is None
+        assert sh_git(h.repo, "rev-parse", "main") == base  # staging'e hiçbir şey inmedi
         _assert_clean(h)
     finally:
         h.close()

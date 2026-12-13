@@ -1,4 +1,4 @@
-"""İzolasyon katmanı sözleşmeleri (worktree, entegrasyon, birleştirme)."""
+"""İzolasyon katmanı sözleşmeleri (worktree, staging uygulaması, birleştirme)."""
 
 from typing import Literal
 
@@ -11,16 +11,6 @@ class WorktreeInfo(BaseModel):
     path: str
     branch: str
     base_commit: str
-
-
-class IntegrationResult(BaseModel):
-    status: Literal["ok", "conflict"]
-    branch: str
-    worktree_path: str
-    head_commit: str | None = None
-    applied_tasks: list[str] = Field(default_factory=list[str])
-    conflict_task: str | None = None
-    conflict_files: list[str] = Field(default_factory=list[str])
 
 
 class StagingApplyResult(BaseModel):

@@ -180,6 +180,14 @@ IMPURE_IMPORTS = (
     "uuid",
     "pathlib",
     "socket",
+    "importlib",
+    "shutil",
+    "tempfile",
+    "io",
+    "sys",
+    "threading",
+    "signal",
+    "logging",
     "aios_daemon.workspace.worktree",
     "aios_daemon.workspace.git",
     "aios_daemon.workspace.integrator",
@@ -205,6 +213,15 @@ def test_dag_imports_only_contracts_and_pure_workspace() -> None:
     internal = _hits(_imports(PKG / "core" / "dag.py"), ("aios_daemon",))
     assert internal
     assert [i for i in internal if not _hits({i}, allowed)] == []
+
+
+# `core/dag.py` için standart kitaplık izin listesi (kara listeye ek, dar kapı).
+DAG_STDLIB = ("re", "collections.abc", "dataclasses", "types")
+
+
+def test_dag_stdlib_imports_are_allowlisted() -> None:
+    external = [i for i in _imports(PKG / "core" / "dag.py") if not i.startswith("aios_daemon")]
+    assert [i for i in external if not _hits({i}, DAG_STDLIB)] == []
 
 
 def test_purity_detector_catches_forbidden_import() -> None:

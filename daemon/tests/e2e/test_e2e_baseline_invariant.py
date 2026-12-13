@@ -1,9 +1,10 @@
 """Baseline değişmezi (ADR-001 K2, ADR-002 §10) — uçtan uca.
 
-İki görev ayrı ayrı yeşil, birleşince bir kapı kırılır. Entegrasyon anında baseline önbelleği boşsa
-(kalıcı devam / staging senaryosu) baseline birleşik ağaçta hesaplanırsa kırık "zaten var" sayılıp
-maskelenirdi. Doğrusu: baseline base_commit'ten açılan geçici temiz worktree'de hesaplanır, kırık
-yakalanır → ESCALATED / INTEGRATION_GATE_FAILED; geçici ağaç kaldırılır.
+İki görev ayrı ayrı yeşil, birleşince bir kapı kırılır. İkinci görev staging'e cherry-pick
+edildiğinde staging kapısı koşar (ADR-005 D4). O anda baseline önbelleği boşsa baseline birleşik
+(staging) ağaçta hesaplanırsa kırık "zaten var" sayılıp maskelenirdi. Doğrusu: baseline
+base_commit'ten açılan geçici temiz worktree'de hesaplanır (D5), kırık yakalanır → ikinci görev
+ESCALATED / INTEGRATION_GATE_FAILED (yalnız onu bozan görev suçlanır); geçici ağaç kaldırılır.
 """
 
 import shlex
@@ -15,7 +16,6 @@ from typing import Any
 
 import pytest
 
-from aios_daemon.contracts.blackboard import TaskContract
 from aios_daemon.contracts.config import GateSpec
 from aios_daemon.contracts.run import (
     EscalationReason,
@@ -23,10 +23,12 @@ from aios_daemon.contracts.run import (
     ResolveRequest,
     RunSnapshot,
     RunState,
+    TaskRecord,
+    TaskState,
 )
 from aios_daemon.core import gate_runner
 from aios_daemon.core.gate_runner import GateBaseline
-from aios_daemon.core.task_runner import TaskOutcome
+from aios_daemon.core.task_runner import StageResult
 from aios_daemon.workspace.worktree import BASELINE_TASK_ID
 
 from .helpers import contract, make_harness, run_async, triage_result, worker_step
@@ -76,16 +78,14 @@ async def _scenario(
         extra_gates=[COMBO_GATE],
     )
     if clear_cache:
-        orig = h.orch._integrate  # pyright: ignore[reportPrivateUsage]
+        orig = h.orch._stage  # pyright: ignore[reportPrivateUsage]
 
-        async def integ(
-            ctx: Any, tasks: list[TaskContract], outcomes: dict[str, TaskOutcome]
-        ) -> bool:
-            # Kalıcı devam / yeniden başlatma: entegrasyon anında önbellek boş.
+        async def stage(ctx: Any, record: TaskRecord, commit: str | None) -> StageResult:
+            # Kalıcı devam / yeniden başlatma: staging uygulaması anında önbellek boş.
             h.orch.baselines._items.clear()  # pyright: ignore[reportPrivateUsage]
-            return await orig(ctx, tasks, outcomes)
+            return await orig(ctx, record, commit)
 
-        monkeypatch.setattr(h.orch, "_integrate", integ)
+        monkeypatch.setattr(h.orch, "_stage", stage)
     try:
         run_id = await h.orch.start_run("a ve b", h.repo)
         await h.orch.wait_for_state(run_id, RunState.AWAITING_PLAN_APPROVAL)
@@ -110,6 +110,15 @@ def _assert_clean_base(calls: list[dict[str, Any]], base: str) -> None:
         assert c["head"] == base and not c["dirty"], c
 
 
+def _assert_only_second_blamed(snap: RunSnapshot) -> None:
+    states = sorted(t.state for t in snap.tasks)
+    assert states == sorted([TaskState.APPROVED, TaskState.ESCALATED])
+    bad = next(t for t in snap.tasks if t.state is TaskState.ESCALATED)
+    assert bad.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
+    good = next(t for t in snap.tasks if t.state is TaskState.APPROVED)
+    assert snap.staging_head == good.staged_commit  # kırmızı pick geri alındı, head ilerlemedi
+
+
 def test_integration_break_caught_with_warm_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -118,6 +127,7 @@ def test_integration_break_caught_with_warm_cache(
     _assert_clean_base(calls, base)
     assert snap.state is RunState.ESCALATED
     assert snap.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
+    _assert_only_second_blamed(snap)
 
 
 def test_integration_break_caught_with_empty_cache(
@@ -129,9 +139,10 @@ def test_integration_break_caught_with_empty_cache(
     )
     assert len(calls) == 2
     _assert_clean_base(calls, base)
-    assert calls[1]["workdir"] == tmp_tree  # entegrasyon worktree'si değil
+    assert calls[1]["workdir"] == tmp_tree  # staging worktree'si değil
     assert snap.state is RunState.ESCALATED
     assert snap.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
+    _assert_only_second_blamed(snap)
     # Geçici baseline ağacı, eskalasyon anında zaten kaldırılmış.
     assert not tmp_tree.exists() and tmp_tree.resolve() not in _worktree_paths(worktrees)
 
@@ -207,7 +218,7 @@ def test_dependent_task_baseline_falls_back_to_temporary_tree(
     assert run_root / "T1" in used  # bağımsız görev: kendi taze worktree'si
     assert run_root / "T2" not in used  # bağımlı görev: HEAD≠base → asla kaynak değil
     tmp_tree = run_root / BASELINE_TASK_ID
-    # T1 kendi ağacında; T2 ve entegrasyon (soğuk önbellek) geçici ağaçta.
+    # T1 kendi ağacında; T2 (staging HEAD'inden açıldı) ve son kapı (soğuk önbellek) geçici ağaçta.
     assert used == [run_root / "T1", tmp_tree, tmp_tree]
     assert not tmp_tree.exists() and tmp_tree.resolve() not in _worktree_paths(worktrees)
 

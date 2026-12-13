@@ -80,3 +80,27 @@ async def _dirty(mgr: WorktreeManager, tmp_path: Path) -> None:
         assert Path(info.path).exists()
         (Path(info.path) / "dirty.txt").unlink()  # test temizliği (--force yok)
         await mgr.remove(info)
+
+
+def test_orphan_daemon_owned_trees_are_force_removed(mgr: WorktreeManager, tmp_path: Path) -> None:
+    """ADR-005 D10: sahipsiz `_staging` / `_baseline` kirli olsa da `remove_daemon_owned` ile
+    kaldırılır; daemon desenine uymayan run_id'li ağaç (ValueError) dokunulmadan raporlanır."""
+    asyncio.run(_daemon_owned(mgr, tmp_path))
+
+
+async def _daemon_owned(mgr: WorktreeManager, tmp_path: Path) -> None:
+    with RunStore(tmp_path / "runs.db") as store:
+        store.create_run(_run("done", RunState.COMPLETED))
+        staging = await mgr.create("done", "_staging", "main")
+        baseline = await mgr.create("unknown", "_baseline", "main")
+        odd = await mgr.create("Odd", "_staging", "main")  # büyük harf: daemon üretimi değil
+        Path(staging.path, "src", "a.py").write_text("kapı yan ürünü\n")  # izlenen değişiklik
+        Path(baseline.path, "artefakt.txt").write_text("x\n")
+
+        report = await reconcile_on_startup(store, mgr)
+
+        assert sorted(report.removed_worktrees) == sorted([staging.path, baseline.path])
+        assert report.skipped_dirty == [odd.path]
+        assert not Path(staging.path).exists() and not Path(baseline.path).exists()
+        assert [w.path for w in await mgr.list_managed()] == [odd.path]
+        await mgr.remove(odd)

@@ -159,7 +159,6 @@ async def discard_new_untracked(cwd: Path, before: frozenset[str] | None) -> lis
 
 _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
-INTEGRATION_TASK_ID = "_integration"  # ADR-005 D1: D adımında kaldırılır (yerini `_staging` alır)
 BASELINE_TASK_ID = "_baseline"
 STAGING_TASK_ID = "_staging"
 # Daemon'a ait (işçi işi içermeyen) ağaçlar: `--force` ile kaldırılabilir (ADR-005 D10).
@@ -669,6 +668,14 @@ class WorktreeManager:
         )
         ref = f"refs/aios/ckpt/{wt.run_id}/{wt.task_id}/a{attempt}"
         await git(cwd, "update-ref", ref, sha)
+        return ref
+
+    async def keep_commit(self, wt: WorktreeInfo, label: str, sha: str) -> str:
+        """`sha`'yı görevin checkpoint ref alanında saklar: `refs/aios/ckpt/<run>/<task>/<label>`
+        (ADR-005 D9: worktree ve dal kaldırılsa da eski commit erişilebilir kalır; `cleanup_run`
+        koşu bitince siler). Ref adını döner."""
+        ref = f"refs/aios/ckpt/{wt.run_id}/{wt.task_id}/{label}"
+        await git(self.repo, "update-ref", ref, sha)
         return ref
 
     async def restore(self, wt: WorktreeInfo, ref: str) -> None:
