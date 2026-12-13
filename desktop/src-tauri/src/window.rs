@@ -168,10 +168,13 @@ impl QuitState {
     }
 
     /// Webview `aios://quit-requested`'i aldı (`ack_quit_request`): bekleyen istek bir daha
-    /// kendiliğinden çıkmaz. Bekleyen istek yoksa etkisizdir.
-    pub fn on_ack(&self) {
+    /// kendiliğinden çıkmaz. Yalnız `id` bekleyen isteğin kimliğiyse ack'ler; eski/bilinmeyen
+    /// kimlik (geç gelen ack) ve bekleyen istek yokken etkisizdir.
+    pub fn on_ack(&self, id: u64) {
         if let Some(p) = self.lock().pending.as_mut() {
-            p.acked = true;
+            if p.id == id {
+                p.acked = true;
+            }
         }
     }
 
@@ -247,13 +250,14 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
 pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     show_main(app);
     let Some(state) = app.try_state::<QuitState>() else {
-        let _ = app.emit(EVENT_QUIT_REQUESTED, ());
+        let _ = app.emit(EVENT_QUIT_REQUESTED, serde_json::json!({ "id": 0u64 }));
         return;
     };
     match state.on_quit_request(Instant::now()) {
         QuitAction::AlreadyQuitting => {}
         QuitAction::AskWebview { id, arm_fallback } => {
-            let _ = app.emit(EVENT_QUIT_REQUESTED, ());
+            // Yük: `{ "id": <u64> }`; webview aynı kimlikle `ack_quit_request(id)` çağırır.
+            let _ = app.emit(EVENT_QUIT_REQUESTED, serde_json::json!({ "id": id }));
             if arm_fallback {
                 let app = app.clone();
                 // `quit_now` bloklar; menü olayı ana iş parçacığında gelir.
@@ -274,9 +278,9 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// `ack_quit_request` komutu: webview çıkış isteğini aldı.
-pub fn ack_quit_request<R: Runtime>(app: &AppHandle<R>) {
+pub fn ack_quit_request<R: Runtime>(app: &AppHandle<R>, id: u64) {
     if let Some(q) = app.try_state::<QuitState>() {
-        q.on_ack();
+        q.on_ack(id);
     }
 }
 
@@ -309,7 +313,7 @@ mod tests {
         let t0 = Instant::now();
         let (id, arm) = ask(&q, t0);
         assert!(arm);
-        q.on_ack();
+        q.on_ack(id);
         for s in [0, 10, 11, 120, 3600] {
             assert!(!q.on_fallback_check(id, t0 + Duration::from_secs(s)));
         }
@@ -339,14 +343,14 @@ mod tests {
         let q = QuitState::default();
         let t0 = Instant::now();
         let (id1, _) = ask(&q, t0);
-        q.on_ack(); // uyarı gösterildi, kullanıcı "Vazgeç" dedi
-                    // Eskiden 10–120 sn içindeki ikinci "Çık" onaysız çıkıyordu; artık yeniden sorulur.
+        q.on_ack(id1); // uyarı gösterildi, kullanıcı "Vazgeç" dedi
+                       // Eskiden 10–120 sn içindeki ikinci "Çık" onaysız çıkıyordu; artık yeniden sorulur.
         let t1 = t0 + Duration::from_secs(30);
         let (id2, arm) = ask(&q, t1);
         assert_ne!(id1, id2);
         assert!(arm);
         assert!(!q.on_fallback_check(id1, t1 + QUIT_ACK_TIMEOUT));
-        q.on_ack();
+        q.on_ack(id2);
         assert!(!q.on_fallback_check(id2, t1 + QUIT_ACK_TIMEOUT));
         assert!(!q.on_fallback_check(id2, t1 + Duration::from_secs(600)));
     }
@@ -356,8 +360,8 @@ mod tests {
         // Webview ilk isteği aldıktan sonra öldüyse sonraki istek yine yedekle çıkar.
         let q = QuitState::default();
         let t0 = Instant::now();
-        ask(&q, t0);
-        q.on_ack();
+        let (id1, _) = ask(&q, t0);
+        q.on_ack(id1);
         let t1 = t0 + Duration::from_secs(30);
         let (id2, _) = ask(&q, t1);
         assert!(q.on_fallback_check(id2, t1 + QUIT_ACK_TIMEOUT));
@@ -366,7 +370,7 @@ mod tests {
     #[test]
     fn ack_without_request_is_noop() {
         let q = QuitState::default();
-        q.on_ack();
+        q.on_ack(1);
         let t0 = Instant::now();
         let (id, arm) = ask(&q, t0);
         assert!(arm);
@@ -380,6 +384,30 @@ mod tests {
         let (id, _) = ask(&q, t0);
         q.mark_quitting();
         assert_eq!(q.on_quit_request(t0), QuitAction::AlreadyQuitting);
+        assert!(!q.on_fallback_check(id, t0 + QUIT_ACK_TIMEOUT));
+    }
+
+    #[test]
+    fn late_ack_with_old_id_does_not_ack_new_request() {
+        let q = QuitState::default();
+        let t0 = Instant::now();
+        let (id1, _) = ask(&q, t0);
+        q.on_ack(id1); // "Vazgeç"
+        let t1 = t0 + Duration::from_secs(30);
+        let (id2, arm) = ask(&q, t1);
+        assert!(arm);
+        q.on_ack(id1); // eski isteğin geç ack'i
+        q.on_ack(id2 + 100); // bilinmeyen kimlik
+        assert!(!q.on_fallback_check(id2, t1 + QUIT_ACK_TIMEOUT - Duration::from_millis(1)));
+        assert!(q.on_fallback_check(id2, t1 + QUIT_ACK_TIMEOUT));
+    }
+
+    #[test]
+    fn matching_ack_acks_current_request() {
+        let q = QuitState::default();
+        let t0 = Instant::now();
+        let (id, _) = ask(&q, t0);
+        q.on_ack(id);
         assert!(!q.on_fallback_check(id, t0 + QUIT_ACK_TIMEOUT));
     }
 }

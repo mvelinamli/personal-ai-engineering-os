@@ -4,13 +4,14 @@
 //
 // Akış nesnesi bileşen ömrü boyunca tektir: token değişince yeniden bağlanır ama son görülen seq
 // korunur, böylece daemon yeniden başlarken (token yazılmadan önce) yazılan `run.interrupted`
-// after_seq ile yakalanır (ADR-003 §7). Geçmişten gelenler `backlogSpecs` ile seyreltilir.
+// after_seq ile yakalanır (ADR-003 §7). Geçmişten gelenler `backlogSpecs` ile catch-up oturumu
+// başına toplam BACKLOG_MAX bildirimle sınırlanır.
 import { useEffect, useRef } from "react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { baseUrl } from "../api/client";
 import { isTauri } from "../desktop/bridge";
 import { EventsStream } from "./eventsSocket";
-import { backlogSpecs, mapEvent, NOTIFY_TYPES, type NotificationSpec } from "./rules";
+import { backlogSpecs, mapEvent, newBacklogBudget, NOTIFY_TYPES, type BacklogBudget, type NotificationSpec } from "./rules";
 
 export interface NotifierProps {
   /** Geçerli daemon token'ı; yoksa bağlanılmaz. */
@@ -49,6 +50,8 @@ export function Notifier({ token, refreshToken }: NotifierProps) {
         if (ok) specs.forEach((s) => sendNotification({ title: s.title, body: s.body }));
       });
     };
+    // Catch-up oturumu başına tek bütçe: kopuşla bölünen partiler toplamda BACKLOG_MAX'ı aşmaz.
+    let budget: { session: number; b: BacklogBudget } | null = null;
     const stream = new EventsStream({
       httpBase: baseUrl(),
       token: tokenRef.current,
@@ -57,7 +60,10 @@ export function Notifier({ token, refreshToken }: NotifierProps) {
         const spec = mapEvent(ev);
         if (spec) notify([spec]);
       },
-      onBacklog: (evs) => notify(backlogSpecs(evs)),
+      onBacklog: (evs, session) => {
+        if (budget?.session !== session) budget = { session, b: newBacklogBudget() };
+        notify(backlogSpecs(evs, budget.b));
+      },
       refreshToken: () => (refreshRef.current ? refreshRef.current() : Promise.resolve(null)),
     }).start();
     streamRef.current = stream;

@@ -2,8 +2,18 @@ import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OSEvent } from "../api/types";
 import type { WsLike } from "../api/ws";
-import { EventsStream, LONG_BACKOFF_MS, NO_OPEN_LIMIT, type EventsStreamOptions } from "./eventsSocket";
-import { backlogSpecs, BACKLOG_MAX, mapEvent } from "./rules";
+import {
+  CLOSE_SERVICE_RESTART,
+  EventsStream,
+  LONG_BACKOFF_MS,
+  MIN_RETRY_MS,
+  NO_OPEN_LIMIT,
+  RESTART_RETRY_MS,
+  STABLE_MS,
+  TOKEN_CHANGE_LIMIT,
+  type EventsStreamOptions,
+} from "./eventsSocket";
+import { backlogSpecs, BACKLOG_MAX, mapEvent, newBacklogBudget } from "./rules";
 
 const m = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -55,12 +65,16 @@ function mk(extra: Partial<EventsStreamOptions> = {}) {
   const delays: number[] = [];
   const got: OSEvent[] = [];
   const backlogs: OSEvent[][] = [];
+  const sessions: number[] = [];
   const s = new EventsStream({
     httpBase: "http://127.0.0.1:7337",
     token: "tok",
     types: ["run.completed"],
     onEvent: (e) => got.push(e),
-    onBacklog: (b) => backlogs.push(b),
+    onBacklog: (b, session) => {
+      backlogs.push(b);
+      sessions.push(session);
+    },
     createSocket: (u) => {
       const f = new FakeSock(u);
       socks.push(f);
@@ -75,7 +89,7 @@ function mk(extra: Partial<EventsStreamOptions> = {}) {
   }).start();
   /** Son kurulan zamanlayıcıyı çalıştırır. */
   const fire = () => timers[timers.length - 1]!();
-  return { s, socks, timers, delays, got, backlogs, fire };
+  return { s, socks, timers, delays, got, backlogs, sessions, fire };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -122,6 +136,18 @@ describe("backlogSpecs", () => {
     expect(specs[BACKLOG_MAX - 1]!.body).toBe("4 koşu güncellendi");
     expect(backlogSpecs(evs.slice(0, BACKLOG_MAX))).toHaveLength(BACKLOG_MAX);
   });
+  it("aynı oturum bütçesi partiler arasında paylaşılır: toplam en fazla BACKLOG_MAX", () => {
+    const evs = Array.from({ length: 9 }, (_, i) => ev(i + 1, "run.interrupted", {}, `run${i}aaaaaa`));
+    const b = newBacklogBudget();
+    const a1 = backlogSpecs(evs.slice(0, 3), b);
+    const a2 = backlogSpecs([evs[2]!, ...evs.slice(3, 7)], b); // tekrar eden (run2) sayılmaz
+    const a3 = backlogSpecs(evs.slice(7), b);
+    expect(a1).toHaveLength(3);
+    expect(a2.map((x) => x.title)).toEqual(["Koşu yarıda kaldı", "Koşular güncellendi"]);
+    expect(a2[1]!.body).toBe("3 koşu güncellendi");
+    expect(a3).toHaveLength(0);
+    expect(a1.length + a2.length + a3.length).toBe(BACKLOG_MAX);
+  });
 });
 
 describe("EventsStream", () => {
@@ -157,13 +183,13 @@ describe("EventsStream", () => {
     s.setToken("tok");
     expect(socks).toHaveLength(2);
   });
-  it("açılmadan 1006 (el sıkışmada 403): refresh çağrılır, yeni token'la hemen bağlanır", async () => {
+  it("açılmadan 1006 (el sıkışmada 403): refresh çağrılır, yeni token'la kısa beklemeyle bağlanır", async () => {
     const refreshToken = vi.fn(async () => "yeni");
     const { socks, delays, fire } = mk({ refreshToken });
     socks[0]!.drop(1006);
     await flush();
     expect(refreshToken).toHaveBeenCalledTimes(1);
-    expect(delays[delays.length - 1]).toBe(0);
+    expect(delays[delays.length - 1]).toBe(MIN_RETRY_MS);
     fire();
     expect(socks).toHaveLength(2);
     expect(socks[1]!.url).toContain("token=yeni");
@@ -282,6 +308,189 @@ describe("EventsStream", () => {
   });
 });
 
+/** Sahte saat + zamanlayıcı kuyruğu: gerçek bekleme sürelerini simüle eder. */
+function clocked(opts: {
+  refreshToken?: () => Promise<string | null>;
+  /** Her yeni sokete ne olacağı (mikro görevde çalışır). */
+  behavior: (s: FakeSock, n: number) => void;
+}) {
+  let now = 0;
+  let id = 0;
+  const timers = new Map<number, { fn: () => void; at: number }>();
+  const socks: FakeSock[] = [];
+  const backlogs: { evs: OSEvent[]; session: number }[] = [];
+  const s = new EventsStream({
+    httpBase: "http://127.0.0.1:7337",
+    token: "t0",
+    types: ["run.completed"],
+    onEvent: () => {},
+    onBacklog: (evs, session) => backlogs.push({ evs, session }),
+    refreshToken: opts.refreshToken,
+    createSocket: (u) => {
+      const f = new FakeSock(u);
+      socks.push(f);
+      const n = socks.length;
+      queueMicrotask(() => opts.behavior(f, n));
+      return f;
+    },
+    setTimer: (fn, ms) => {
+      timers.set(++id, { fn, at: now + ms });
+      return id;
+    },
+    clearTimer: (h) => {
+      timers.delete(h as number);
+    },
+    now: () => now,
+  });
+  const advance = async (ms: number) => {
+    const end = now + ms;
+    for (let guard = 0; guard < 5000; guard++) {
+      await flush();
+      let next: [number, { fn: () => void; at: number }] | null = null;
+      for (const e of timers) if (e[1].at <= end && (!next || e[1].at < next[1].at)) next = e;
+      if (!next) break;
+      timers.delete(next[0]);
+      now = next[1].at;
+      next[1].fn();
+    }
+    now = end;
+  };
+  const at = () => now;
+  return { s, socks, backlogs, advance, at };
+}
+
+describe("EventsStream yeniden bağlanma sınırları (sahte saat)", () => {
+  it("refresh her seferinde FARKLI token döndürse de 10 dakikada bağlantı sayısı sınırlı", async () => {
+    let n = 0;
+    const h = clocked({ refreshToken: async () => `tok${++n}`, behavior: (f) => f.drop(1006) });
+    h.s.start();
+    await h.advance(10 * 60_000);
+    // Dakikada en fazla TOKEN_CHANGE_LIMIT değişim (≥1 sn, üstel), sonra 60 sn: ~41 (eskiden 3001+).
+    expect(h.socks.length).toBeLessThanOrEqual(10 * (TOKEN_CHANGE_LIMIT + 1));
+    expect(h.socks.length).toBeGreaterThan(TOKEN_CHANGE_LIMIT);
+    h.s.stop();
+  });
+  it("açılmadan kapanışlar arası en az MIN_RETRY_MS (token değişse de)", async () => {
+    let n = 0;
+    const opened: number[] = [];
+    const h = clocked({
+      refreshToken: async () => `tok${++n}`,
+      behavior: (f) => {
+        opened.push(h.at());
+        f.drop(1006);
+      },
+    });
+    h.s.start();
+    await h.advance(60_000);
+    for (let i = 1; i < opened.length; i++) expect(opened[i]! - opened[i - 1]!).toBeGreaterThanOrEqual(MIN_RETRY_MS);
+    h.s.stop();
+  });
+  it("aynı token ve açılamama: 10 dakikada sınırlı", async () => {
+    const h = clocked({ refreshToken: async () => "t0", behavior: (f) => f.drop(1006) });
+    h.s.start();
+    await h.advance(10 * 60_000);
+    expect(h.socks.length).toBeLessThan(20);
+    h.s.stop();
+  });
+  it("açılıp mesajsız 1011/1013 ile kapanan soket attempt'i sıfırlamaz (üstel bekleme)", async () => {
+    const h = clocked({
+      behavior: (f, n) => {
+        f.open();
+        f.drop(n % 2 ? 1011 : 1013);
+      },
+    });
+    h.s.start();
+    await h.advance(60_000);
+    // 0.5+1+2+4+8+15+15+15 sn → ~8 bağlantı (eskiden ~121).
+    expect(h.socks.length).toBeLessThanOrEqual(10);
+    h.s.stop();
+  });
+  it("hello gelip STABLE_MS'ten önce kapanan soket beklemeyi sıfırlamaz; kararlı soket sıfırlar", async () => {
+    let holdOpen = false;
+    let sock5: FakeSock | null = null;
+    const h = clocked({
+      behavior: (f, n) => {
+        f.open();
+        f.msg({ type: "hello", last_seq: 1 });
+        if (n === 5) {
+          sock5 = f;
+          holdOpen = true;
+        } else if (!holdOpen) f.drop(1011);
+      },
+    });
+    h.s.start();
+    await h.advance(0.5e3 + 1e3 + 2e3 + 4e3); // 500, 1000, 2000, 4000 → 5. soket
+    expect(h.socks).toHaveLength(5);
+    await h.advance(STABLE_MS);
+    holdOpen = false;
+    sock5!.drop(1011); // kararlıydı → ilk bekleme yeniden 500
+    await h.advance(500);
+    expect(h.socks).toHaveLength(6);
+    h.s.stop();
+  });
+  it("açık soket 1012 (daemon yeniden başlıyor): refresh + kısa beklemeyle 10 sn içinde yeni token'la bağlanır", async () => {
+    let restarted = false;
+    const refreshToken = vi.fn(async () => (restarted ? "t1" : null)); // daemon kapalıyken edinilemez
+    const h = clocked({
+      refreshToken,
+      behavior: (f, n) => {
+        if (n === 1) {
+          f.open();
+          f.msg({ type: "hello", last_seq: 3 });
+          f.drop(CLOSE_SERVICE_RESTART);
+        } else if (!f.url.includes("token=t1")) f.drop(1006);
+        else f.open();
+      },
+    });
+    h.s.start();
+    await h.advance(7_000);
+    restarted = true; // daemon ~7 sn sonra yeni token ile döndü
+    await h.advance(3_000);
+    const ok = h.socks.find((f) => f.url.includes("token=t1"));
+    expect(ok).toBeDefined();
+    expect(ok!.url).not.toContain("after_seq"); // probe: seq doğrulanır
+    // Ardışık denemeler RESTART_RETRY_MS aralıklı, LONG_BACKOFF'a düşülmedi.
+    expect(h.socks.length).toBeLessThanOrEqual(Math.ceil(10_000 / RESTART_RETRY_MS) + 2);
+    h.s.stop();
+  });
+  it("hello sonrası sürekli 1012 ile kapanan sunucu sıcak döngüye sokmaz", async () => {
+    const h = clocked({
+      refreshToken: async () => "t0",
+      behavior: (f) => {
+        f.open();
+        f.msg({ type: "hello", last_seq: 1 });
+        f.drop(CLOSE_SERVICE_RESTART);
+      },
+    });
+    h.s.start();
+    await h.advance(10 * 60_000);
+    // Dakikada en fazla bir 1012 ödeneği; geri kalanı normal üstel bekleme.
+    expect(h.socks.length).toBeLessThan(10 * 15);
+    h.s.stop();
+  });
+  it("catch-up ortasında kopuş: partiler aynı oturum kimliğiyle gelir; yeni token yeni oturum", async () => {
+    const { s, socks, timers, backlogs, sessions } = mk();
+    socks[0]!.msg({ type: "hello", last_seq: 10 });
+    s.setToken("t2");
+    socks[1]!.msg({ type: "hello", last_seq: 30 });
+    socks[2]!.msg(ev(11, "run.interrupted"));
+    socks[2]!.msg(ev(12, "run.interrupted"));
+    socks[2]!.drop(1006); // açılmıştı (mesaj geldi) → normal backoff, parti teslim edilir
+    timers[timers.length - 1]!();
+    expect(socks[3]!.url).toContain("after_seq=12");
+    socks[3]!.msg(ev(20, "run.interrupted"));
+    socks[3]!.msg(ev(30, "run.completed"));
+    expect(backlogs.map((b) => b.map((e) => e.seq_id))).toEqual([[11, 12], [20, 30]]);
+    expect(sessions[0]).toBe(sessions[1]);
+    // Yeni token değişimi → yeni catch-up oturumu.
+    s.setToken("t3");
+    last(socks).msg({ type: "hello", last_seq: 40 });
+    last(socks).msg(ev(40, "run.completed"));
+    expect(sessions).toHaveLength(3);
+    expect(sessions[2]).not.toBe(sessions[0]);
+  });
+});
+
 describe("Notifier", () => {
   let socks: FakeSock[];
   beforeEach(() => {
@@ -338,11 +547,32 @@ describe("Notifier", () => {
     await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(1));
     expect(m.send.mock.calls[0]![0].title).toBe("Koşu yarıda kaldı");
   });
+  it("catch-up ortasında kopuş: geçmiş bildirimleri oturum boyunca toplam BACKLOG_MAX", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { rerender } = render(<Notifier token="a" />);
+      socks[0]!.msg({ type: "hello", last_seq: 10 });
+      rerender(<Notifier token="b" />);
+      socks[1]!.msg({ type: "hello", last_seq: 30 });
+      for (let i = 0; i < 4; i++) socks[2]!.msg(ev(11 + i, "run.interrupted", {}, `runA${i}xxxx`));
+      socks[2]!.drop(1006); // kopuş: ilk parti (4) teslim
+      await vi.advanceTimersByTimeAsync(500);
+      for (let i = 0; i < 5; i++) last(socks).msg(ev(20 + i, "run.interrupted", {}, `runB${i}xxxx`));
+      last(socks).msg(ev(30, "run.completed", {}, "runCxxxxxx"));
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(BACKLOG_MAX));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(m.send).toHaveBeenCalledTimes(BACKLOG_MAX);
+      expect(m.send.mock.calls[BACKLOG_MAX - 1]![0].body).toBe("6 koşu güncellendi");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("açılmadan kapanışta refreshToken prop'u çağrılır, yeni token'la bağlanır", async () => {
     const refreshToken = vi.fn(async () => "taze");
     render(<Notifier token="eski" refreshToken={refreshToken} />);
     socks[0]!.drop(1006);
-    await vi.waitFor(() => expect(socks).toHaveLength(2));
+    await vi.waitFor(() => expect(socks).toHaveLength(2), { timeout: 3000 });
     expect(refreshToken).toHaveBeenCalledTimes(1);
     expect(socks[1]!.url).toContain("token=taze");
   });

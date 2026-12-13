@@ -4,8 +4,8 @@
 // Denetim (durum + listRuns) QUIT_CHECK_TIMEOUT_MS ile sınırlıdır; aşılırsa doğrudan çıkılır.
 // `confirm_quit` daemon'un temiz kapanmasını 35 sn'ye kadar bekleyebilir: bu sürede "Kapanıyor…"
 // gösterilir ve düğmeler devre dışıdır. Tarayıcıda (`!isTauri()`) hiçbir şey yapmaz.
-// Olay gelir gelmez (denetimden ve meşgul kontrolünden önce) `ackQuitRequest()` çağrılır: Rust ack
-// görmezse 10 sn sonra webview'ı ölü sayıp onaysız çıkar (ADR-003 §6).
+// Olay gelir gelmez (denetimden ve meşgul kontrolünden önce) olaydaki kimlikle `ackQuitRequest(id)`
+// çağrılır: Rust o kimlikle ack görmezse 10 sn sonra webview'ı ölü sayıp onaysız çıkar (ADR-003 §6).
 import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
 import type { RunState } from "../api/types";
@@ -68,8 +68,8 @@ export function QuitGuard({ api }: QuitGuardProps) {
     let un: (() => void) | null = null;
     let dead = false;
     let checking = false;
-    void onQuitRequested(() => {
-      ackQuitRequest().catch(() => {}); // ack başarısızsa Rust yedeği 10 sn sonra çıkar
+    void onQuitRequested((id) => {
+      ackQuitRequest(id).catch(() => {}); // ack başarısızsa Rust yedeği 10 sn sonra çıkar
       if (busy.current || checking) return;
       checking = true;
       const ctl = new AbortController();

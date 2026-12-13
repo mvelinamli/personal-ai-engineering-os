@@ -449,3 +449,70 @@ def test_bearer_authorization_masked() -> None:
 def test_bearer_pattern_is_linear(line: str) -> None:
     best = min(_timed(lambda s: BEARER_RE.sub(r"\1***", s), line) for _ in range(3))
     assert best < 0.05, best
+
+
+class _ReprLeaks:
+    """`str()` temiz, `repr()` sır içerir."""
+
+    def __str__(self) -> str:
+        return "temiz"
+
+    def __repr__(self) -> str:
+        return f"_ReprLeaks(token={_SECRET})"
+
+
+class _StrRaises:
+    def __str__(self) -> str:
+        raise RuntimeError("str yok")
+
+
+def test_non_str_extra_secret_beyond_limit_never_leaks() -> None:
+    """Sır kırpma sınırının ötesindeyse kırpılmış metinde görünmez; özgün nesne yine de
+    korunmamalı (biçimleyici onu tam hâliyle basar)."""
+    register_secret(_SECRET)
+    pad = "x" * (LOG_LINE_LIMIT + 1000)
+    record = _record()
+    record.__dict__["ctx"] = {"a": pad, "b": _SECRET}
+    record.__dict__["lst"] = [pad, f"token={_SECRET}"]
+    record.__dict__["raw"] = pad.encode() + _SECRET.encode()
+    record.__dict__["uzun_temiz"] = {"a": pad}  # sırsız ama uzun: yine kırpılmış dizge
+    TokenRedactFilter().filter(record)
+    for key in ("ctx", "lst", "raw", "uzun_temiz"):
+        value = record.__dict__[key]
+        assert isinstance(value, str), key
+        assert _SECRET not in value and len(value) <= LOG_LINE_LIMIT + 16, key
+    h = _ListHandler()
+    h.setFormatter(logging.Formatter("%(message)s %(ctx)s %(ctx)r %(lst)s %(raw)s"))
+    h.handle(record)
+    assert _SECRET not in h.messages[0]
+
+
+def test_non_str_extra_repr_and_unprintable_masked() -> None:
+    register_secret(_SECRET)
+    record = _record()
+    record.__dict__["rp"] = _ReprLeaks()
+    record.__dict__["bozuk"] = _StrRaises()
+    TokenRedactFilter().filter(record)
+    assert _SECRET not in repr(record.__dict__["rp"])
+    assert record.__dict__["bozuk"] == "<_StrRaises: maskelenemedi>"
+
+
+def test_unformattable_record_non_str_args_masked() -> None:
+    """Biçimlenemeyen kayıtta logging msg/args'ı ham basar: dizge olmayan parçalar da maskelenir."""
+    register_secret(_SECRET)
+    pad = "y" * (LOG_LINE_LIMIT + 10)
+    record = _record(msg="%d %d", args=({"k": _SECRET}, [pad, _SECRET]))
+    TokenRedactFilter().filter(record)
+    assert record.args is not None and _SECRET not in str(record.args)
+    assert _SECRET not in repr(record.args)
+
+
+@pytest.mark.parametrize("n", [100_000, 1_000_000])
+def test_non_str_extra_redaction_stays_fast(n: int) -> None:
+    """Kırpılmamış metinle KARŞILAŞTIRMA yapılır ama maskeleme kırpılmış metinde çalışır."""
+    record = _record()
+    record.__dict__["ctx"] = {"a": "Bearer " * n, "b": "/a" * n + "?token=x"}
+    t0 = time.perf_counter()
+    TokenRedactFilter().filter(record)
+    assert time.perf_counter() - t0 < 0.5
+    assert isinstance(record.__dict__["ctx"], str)

@@ -37,10 +37,11 @@ pub async fn restart_daemon(app: AppHandle) -> Result<(), String> {
 }
 
 /// Webview `aios://quit-requested`'i aldı: bu istek artık kendiliğinden çıkmaz (ADR-003 §6).
+/// `id`: `aios://quit-requested` yükündeki kimlik; eski/bilinmeyen kimlik yok sayılır.
 /// Yalnız bir bayrak çevirir; senkron olması pencereyi dondurmaz.
 #[tauri::command]
-pub fn ack_quit_request(app: AppHandle) {
-    window::ack_quit_request(&app);
+pub fn ack_quit_request(app: AppHandle, id: u64) {
+    window::ack_quit_request(&app, id);
 }
 
 /// Webview onayından sonra: uygulamanın başlattığı daemon'u durdurur ve çıkar.

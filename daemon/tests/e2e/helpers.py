@@ -5,7 +5,7 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,14 +61,15 @@ def sh_git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def make_repo(tmp_path: Path) -> Path:
+def make_repo(tmp_path: Path, *, gitignore: bool = True) -> Path:
     r = tmp_path / "repo"
     (r / "src").mkdir(parents=True)
     (r / "src" / "a.py").write_text("def a():\n    return 1\n")
     (r / "src" / "b.py").write_text("def b():\n    return 2\n")
     (r / "README.md").write_text("# demo\n")
     (r / "check.py").write_text(CHECK_PY)
-    (r / ".gitignore").write_text("__pycache__/\n")
+    if gitignore:
+        (r / ".gitignore").write_text("__pycache__/\n")
     sh_git(r, "init", "-q", "-b", "main")
     sh_git(r, "add", "-A")
     sh_git(r, "commit", "-q", "-m", "init")
@@ -208,11 +209,14 @@ def make_policy(worker_chain: tuple[str, ...] = ("claude",)) -> RoutingPolicy:
     )
 
 
-def make_project() -> ProjectConfig:
+def make_project(extra_gates: Sequence[GateSpec] = ()) -> ProjectConfig:
     return ProjectConfig(
         project_name="demo",
         primary_language="python",
-        gates=[GateSpec(name="test", command=f"{shlex.quote(sys.executable)} check.py")],
+        gates=[
+            *extra_gates,
+            GateSpec(name="test", command=f"{shlex.quote(sys.executable)} check.py"),
+        ],
     )
 
 
@@ -251,8 +255,10 @@ def make_harness(
     worker_chain: tuple[str, ...] = ("claude",),
     extra: dict[str, MockAdapter] | None = None,
     worker_delay: float = 0.0,
+    gitignore: bool = True,
+    extra_gates: Sequence[GateSpec] = (),
 ) -> Harness:
-    repo = make_repo(tmp_path)
+    repo = make_repo(tmp_path, gitignore=gitignore)
     wt = WorktreeManager(repo, tmp_path / "aios-worktrees", "demo")
     families: dict[str, ModelFamily] = {"local": "local", "claude": "anthropic", "codex": "openai"}
     adapters: dict[str, MockAdapter] = {
@@ -277,7 +283,7 @@ def make_harness(
     orch = Orchestrator(
         pool,
         make_policy(worker_chain),
-        make_project(),
+        make_project(extra_gates),
         wt=wt,
         run_store=run_store,
         lab_store=lab,

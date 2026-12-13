@@ -69,27 +69,43 @@ export function mapEvent(ev: OSEvent): NotificationSpec | null {
 /** Catch-up geçmişinden en fazla bu kadar bildirim (özet dahil). */
 export const BACKLOG_MAX = 5;
 
+/** Bir catch-up oturumunun bildirim bütçesi (partiler arası paylaşılır). */
+export interface BacklogBudget {
+  /** Bu oturumda atılan bildirim sayısı (özet dahil). */
+  used: number;
+  /** Bildirilen (run_id, event_type) anahtarları. */
+  seen: Set<string>;
+}
+
+export function newBacklogBudget(): BacklogBudget {
+  return { used: 0, seen: new Set() };
+}
+
 /**
  * Token değişiminden sonra yakalanan geçmiş olaylar (ör. açılış reconcile'ının yazdığı
- * `run.interrupted`): aynı (run_id, event_type) için tek bildirim; BACKLOG_MAX'ı aşarsa ilk
- * BACKLOG_MAX-1 bildirim + kalanlar için tek özet ("N koşu güncellendi").
+ * `run.interrupted`): aynı (run_id, event_type) için tek bildirim; oturum başına toplam en fazla
+ * BACKLOG_MAX. Partide kalan hakkı aşan öğe varsa son hak "N koşu güncellendi" özetine gider;
+ * bütçe bitince sonraki partiler sessizdir. `budget` verilmezse parti tek başına değerlendirilir.
  */
-export function backlogSpecs(evs: readonly OSEvent[]): NotificationSpec[] {
-  const seen = new Set<string>();
+export function backlogSpecs(evs: readonly OSEvent[], budget: BacklogBudget = newBacklogBudget()): NotificationSpec[] {
   const items: { run: string; spec: NotificationSpec }[] = [];
   for (const ev of evs) {
     const spec = mapEvent(ev);
     if (!spec) continue;
     const key = `${ev.run_id}\u0000${ev.event_type}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (budget.seen.has(key)) continue;
+    budget.seen.add(key);
     items.push({ run: ev.run_id, spec });
   }
-  if (items.length <= BACKLOG_MAX) return items.map((i) => i.spec);
-  const head = items.slice(0, BACKLOG_MAX - 1);
-  const runs = new Set(items.slice(BACKLOG_MAX - 1).map((i) => i.run));
-  return [
-    ...head.map((i) => i.spec),
-    { title: "Koşular güncellendi", body: `${runs.size} koşu güncellendi` },
-  ];
+  const left = BACKLOG_MAX - budget.used;
+  if (left <= 0 || items.length === 0) return [];
+  let out: NotificationSpec[];
+  if (items.length <= left) out = items.map((i) => i.spec);
+  else {
+    const head = items.slice(0, left - 1);
+    const runs = new Set(items.slice(left - 1).map((i) => i.run));
+    out = [...head.map((i) => i.spec), { title: "Koşular güncellendi", body: `${runs.size} koşu güncellendi` }];
+  }
+  budget.used += out.length;
+  return out;
 }

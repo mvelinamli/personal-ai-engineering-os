@@ -127,6 +127,24 @@ def _redact_obj(value: object) -> object:
     return redact_token(value) if isinstance(value, str) else value
 
 
+def _redact_extra_obj(value: object) -> object:
+    """dict/list/bytes/nesne `extra=` değeri. Karşılaştırma KIRPILMAMIŞ tam metinle yapılır:
+    `redact_token` metni kırptıysa (sınırın ötesindeki sır atılmıştır) ya da sır maskelediyse
+    sonuç tam metinden farklıdır → değer her zaman maskelenmiş (+kırpılmış) dizgeyle değişir.
+    Özgün nesne yalnız `str()` ve `repr()` hâlleri sınır içinde ve sırsızsa korunur (biçim
+    dizgesi `%(alan)s` ya da `%(alan)r` kullanabilir). `str()`/`repr()` hata verirse nesne
+    yer tutucuyla değişir: biçimleyicinin onu başka yoldan basmasına güvenilmez."""
+    try:
+        text = str(value)
+        rtext = repr(value)
+    except Exception:
+        return f"<{type(value).__name__}: maskelenemedi>"
+    masked = redact_token(text)
+    if masked != text or redact_token(rtext) != rtext:
+        return masked
+    return value
+
+
 def _format_message(msg: object, args: object) -> str | None:
     """`LogRecord.getMessage` eşdeğeri; biçimleme hatasında `None`."""
     try:
@@ -170,7 +188,15 @@ def _redact_record(record: logging.LogRecord) -> None:
         mapping: Mapping[str, object] = args
         args = {k: _redact_obj(v) for k, v in mapping.items()}
     if full is None:
-        # Biçimlenemeyen kayıt: logging zaten hata basar; elimizdeki en iyi şey parça maskeleme.
+        # Biçimlenemeyen kayıt: logging `handleError` ile msg/args'ı ham basar; elimizdeki en iyi
+        # şey parça maskeleme. Dizge olmayan parçalar da (sır içeriyor ya da kırpılıyorsa)
+        # maskelenmiş dizgeye çevrilir: biçimleme zaten başarısız, tür korunmasına gerek yok.
+        if isinstance(args, tuple):
+            args = tuple(_redact_extra_obj(a) for a in args)
+        elif isinstance(args, Mapping):
+            args = {k: _redact_extra_obj(v) for k, v in args.items()}
+        if not isinstance(msg, str):
+            msg = _redact_extra_obj(msg)
         record.msg, record.args = msg, args
     else:
         masked = redact_token(full)
@@ -186,14 +212,7 @@ def _redact_record(record: logging.LogRecord) -> None:
         if isinstance(value, str):
             record.__dict__[key] = redact_token(value)
         elif value is not None and not isinstance(value, bool | int | float):
-            # dict/list/bytes/nesne: str() hâlinde sır varsa değer maskelenmiş dizgeyle değişir.
-            try:
-                text = _truncate(str(value))
-            except Exception:
-                continue
-            masked = _mask(text)
-            if masked != text:
-                record.__dict__[key] = masked
+            record.__dict__[key] = _redact_extra_obj(value)
     if record.exc_info and not record.exc_text:
         record.exc_text = _EXC_FORMATTER.formatException(record.exc_info)
     if record.exc_text:

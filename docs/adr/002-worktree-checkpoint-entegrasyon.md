@@ -34,6 +34,30 @@
    işçilerin kendi worktree'lerindeki işleri paralel kalır.
 8. **Alt süreçler** `start_new_session=True` ile açılır; zaman aşımı ya da iptal durumunda tüm süreç
    grubu `killpg` ile öldürülür (torun süreçler dahil). stdout ve stderr hiçbir zaman birleştirilmez.
+9. **Kapı yan ürünleri atılır** (`core/gate_runner.discarding_new_untracked`,
+   `workspace/worktree.untracked_paths` / `discard_new_untracked`). Autofix (K1), kapı (K2) ve
+   baseline komutlarının çağrı süresince bıraktığı **yeni izlenmeyen** dosyalar (gitignore'a
+   takılmayanlar; ör. gitignore'suz depoda `__pycache__/*.pyc`) çağrı bitince (hata olsa da)
+   silinir; boşalan üst dizinler `rmdir` ile kalkar, özyinelemeli silme yoktur. Böylece bunlar
+   kapsam denetimine, checkpoint'e ve görev commit'ine girmez.
+   - **Kalanlar:** izlenen dosyalardaki değişiklikler (autofix biçimlemesi dahil) ve gitignore'lu
+     dosyalar (git onları listelemez) korunur.
+   - **İşçinin dosyaları korunur:** işçinin yazdığı dosyalar K0'da `add -A` ile indekslenmiştir ve
+     çağrıdan önceki anlık görüntüde de vardır; "yeni" sayılmaz.
+   - **Autofix'in ürettiği YENİ dosyalar bilinçli olarak atılır:** autofix yalnız mevcut dosyaları
+     düzeltmekle sınırlıdır; yeni dosya üretimi işçinin işi değildir.
+   - **İhlal değişmez:** işçinin `allowed_paths` dışına yazdığı dosya kapıdan önce zaten vardır,
+     silinmez ve kapsam ihlali olarak kalır.
+   - **Kök şartı:** `workdir` bir git çalışma ağacının kökü değilse hiçbir şey silinmez (üst
+     dizindeki başka depoya dokunulmaz).
+   - **Hata toleransı:** anlık görüntü ya da silme sırasındaki her hata yutulur, yalnız istisna türü
+     uyarı olarak loglanır (yol/sır yok); kapı sonucu (`GateOutcome`/`AutofixResult`/baseline)
+     her durumda korunur. Anlık görüntü alınamadıysa silme **atlanır** (neyin yeni olduğu
+     bilinmeden hiçbir şey silinmez).
+   - **Yol çözümü:** `git ls-files --others` `-z` olmadan, `core.quotePath=true` ile satır başına
+     bir yol okunur (tek dev satır `proc.run` satır sınırına takılmaz); C-tırnaklı adlar bayt
+     düzeyinde çözülüp `os.fsdecode` (surrogateescape) ile dosya adına çevrilir, böylece UTF-8
+     olmayan adlarda da doğru dosya silinir.
 
 ## Açık kalanlar (Faz 3)
 - Son birleşik hâl üzerinde tüm kapının yeniden koşulması (`core/gate_runner`).

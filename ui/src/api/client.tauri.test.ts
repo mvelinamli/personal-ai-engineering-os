@@ -110,6 +110,40 @@ describe("TauriTokenProvider + ApiClient", () => {
     expect(s.api.currentToken()).toBe("T2");
   });
 
+  it("refresh başarısızsa (daemon geçici kapalı) eski token korunur; başarıda yenisiyle değişir", async () => {
+    const valid = new Set(["T1"]);
+    const s = setup(["T1"], valid); // ikinci readToken hata atar (health yanıt vermiyor)
+    expect(await s.provider.get()).toBe("T1");
+    await expect(s.provider.refresh()).resolves.toBeNull();
+    expect(s.provider.current()).toBe("T1"); // koşu WS'leri token'sız bağlanmaz
+    expect(s.provider.state).toBe("ok");
+    expect(s.readToken).toHaveBeenCalledTimes(2);
+    // Ağ hatası da eski token'ı silmez.
+    const failing = vi.fn(async () => {
+      throw new TypeError("bağlantı reddedildi");
+    }) as unknown as typeof fetch;
+    const p2 = new TauriTokenProvider({ baseUrl: "http://x", fetch: failing, readToken: async () => "T9" });
+    (p2 as unknown as { tok: string; st: string }).tok = "T1";
+    (p2 as unknown as { tok: string; st: string }).st = "ok";
+    await expect(p2.refresh()).resolves.toBeNull();
+    expect(p2.current()).toBe("T1");
+    // Yeni token okunup doğrulanınca değişir.
+    s.readToken.mockImplementationOnce(async () => "T2");
+    valid.add("T2");
+    await expect(s.provider.refresh()).resolves.toBe("T2");
+    expect(s.provider.current()).toBe("T2");
+    expect(s.onChange).toHaveBeenLastCalledWith("T2", "ok");
+  });
+
+  it("refresh doğrulamada 401 → reject token'ı temizler (doğrulanamadı)", async () => {
+    const valid = new Set(["T1"]);
+    const s = setup(["T1", "X"], valid);
+    await s.provider.get();
+    await expect(s.provider.refresh()).resolves.toBeNull();
+    expect(s.provider.state).toBe("unverified");
+    expect(s.provider.current()).toBeNull();
+  });
+
   it("daemon_token hatası daemon_unavailable olarak yüzeye çıkar; kalıcı karar verilmez", async () => {
     const s = setup([], new Set(["T1"]));
     await expect(s.api.listRuns()).rejects.toMatchObject({ status: 0, code: "daemon_unavailable" });

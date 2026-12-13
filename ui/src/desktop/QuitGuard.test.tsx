@@ -7,14 +7,14 @@ const m = vi.hoisted(() => ({
   confirmQuit: vi.fn(async () => {}),
   ackQuitRequest: vi.fn(async () => {}),
   daemonStatus: vi.fn(async () => ({ state: "ready", base_url: "http://127.0.0.1:7337", message: null })),
-  cb: null as null | (() => void),
+  cb: null as null | ((id: number) => void),
 }));
 vi.mock("./bridge", () => ({
   isTauri: m.isTauri,
   confirmQuit: m.confirmQuit,
   ackQuitRequest: m.ackQuitRequest,
   daemonStatus: m.daemonStatus,
-  onQuitRequested: vi.fn(async (cb: () => void) => {
+  onQuitRequested: vi.fn(async (cb: (id: number) => void) => {
     m.cb = cb;
     return () => {};
   }),
@@ -25,9 +25,9 @@ import { EXTERNAL_NOTE, QUIT_CHECK_TIMEOUT_MS, QuitGuard } from "./QuitGuard";
 const api = (impl: () => Promise<unknown>) => ({ listRuns: vi.fn(impl) }) as unknown as ApiClient;
 const run = (state: string) => ({ state });
 
-async function request() {
+async function request(id = 1) {
   await waitFor(() => expect(m.cb).not.toBeNull());
-  m.cb!();
+  m.cb!(id);
 }
 
 beforeEach(() => {
@@ -120,13 +120,13 @@ describe("QuitGuard", () => {
       render(<QuitGuard api={a} />);
       await vi.waitFor(() => expect(m.cb).not.toBeNull());
       m.confirmQuit.mockImplementationOnce(async () => Promise.reject(new Error("x")));
-      m.cb!();
+      m.cb!(3);
       await vi.advanceTimersByTimeAsync(QUIT_CHECK_TIMEOUT_MS - 1);
       expect(m.confirmQuit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(m.confirmQuit).toHaveBeenCalledTimes(1);
       // checking sıfırlandı: ikinci çıkış isteği yeniden denetler.
-      m.cb!();
+      m.cb!(3);
       await vi.advanceTimersByTimeAsync(QUIT_CHECK_TIMEOUT_MS);
       expect(a.listRuns).toHaveBeenCalledTimes(2);
       expect(m.confirmQuit).toHaveBeenCalledTimes(2);
@@ -140,10 +140,11 @@ describe("QuitGuard", () => {
     expect(m.cb).toBeNull();
     expect(m.ackQuitRequest).not.toHaveBeenCalled();
   });
-  it("olay gelince hemen ack (denetim bitmeden)", async () => {
+  it("olay gelince hemen ack (denetim bitmeden), olaydaki kimlikle", async () => {
     render(<QuitGuard api={api(() => new Promise(() => {}))} />);
-    await request();
+    await request(42);
     expect(m.ackQuitRequest).toHaveBeenCalledTimes(1);
+    expect(m.ackQuitRequest).toHaveBeenCalledWith(42);
     expect(m.confirmQuit).not.toHaveBeenCalled();
   });
   it("uyarı açıkken (Vazgeç sonrası da) her yeni istek yeniden ack'lenir ve yeniden sorulur", async () => {
@@ -153,8 +154,9 @@ describe("QuitGuard", () => {
     expect(await screen.findByText(/1 koşu sürüyor/)).toBeTruthy();
     fireEvent.click(screen.getByText("Vazgeç"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    m.cb!();
+    m.cb!(2);
     expect(m.ackQuitRequest).toHaveBeenCalledTimes(2);
+    expect(m.ackQuitRequest).toHaveBeenLastCalledWith(2);
     expect(await screen.findByText(/1 koşu sürüyor/)).toBeTruthy();
     expect(a.listRuns).toHaveBeenCalledTimes(2);
     expect(m.confirmQuit).not.toHaveBeenCalled();
@@ -166,8 +168,9 @@ describe("QuitGuard", () => {
     render(<QuitGuard api={a} />);
     await request();
     await waitFor(() => expect(a.listRuns).toHaveBeenCalledTimes(1));
-    m.cb!();
+    m.cb!(7);
     expect(m.ackQuitRequest).toHaveBeenCalledTimes(2);
+    expect(m.ackQuitRequest).toHaveBeenLastCalledWith(7);
     expect(a.listRuns).toHaveBeenCalledTimes(1);
     resolve([]);
     await waitFor(() => expect(m.confirmQuit).toHaveBeenCalledTimes(1));

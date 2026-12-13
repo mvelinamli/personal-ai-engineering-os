@@ -44,6 +44,112 @@ def ro_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in _PATHSPEC_ENV_VARS}
 
 
+async def untracked_paths(cwd: Path) -> frozenset[str] | None:
+    """`cwd` kökündeki izlenmeyen (indekste olmayan, gitignore'a takılmayan) dosyalar.
+
+    `cwd` bir git çalışma ağacının KÖKÜ değilse `None`: üst dizindeki başka bir depoya ait
+    dosyalar asla listelenmez (dolayısıyla `discard_new_untracked` onlara dokunmaz). Salt
+    okunur: indekse yazmaz, kilit almaz."""
+    try:
+        top = await run(
+            (*_RO_GIT, "rev-parse", "--show-toplevel"), cwd=cwd, env=ro_env(), timeout=30.0
+        )
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return None
+    if not top.ok or Path(top.stdout.strip()).resolve() != cwd.resolve():
+        return None
+    # `-z` yerine satır başına bir yol: tek dev satır `proc.run` satır sınırına takılmaz.
+    # `core.quotePath=true` → ASCII dışı / özel baytlar C-tırnaklı sekizlik kaçışla gelir;
+    # bayt düzeyinde çözülüp `os.fsdecode` ile (surrogateescape) doğru dosya adına dönülür.
+    res = await run(
+        (*_RO_GIT, "-c", "core.quotePath=true", "ls-files", "--others", "--exclude-standard"),
+        cwd=cwd,
+        env=ro_env(),
+        timeout=60.0,
+    )
+    if not res.ok:
+        return None
+    return frozenset(_unquote_git_path(line) for line in res.stdout.split("\n") if line)
+
+
+_C_ESCAPES = {
+    "a": 0x07,
+    "b": 0x08,
+    "t": 0x09,
+    "n": 0x0A,
+    "v": 0x0B,
+    "f": 0x0C,
+    "r": 0x0D,
+    '"': 0x22,
+    "\\": 0x5C,
+}
+
+
+def _unquote_git_path(s: str) -> str:
+    """git'in C-tırnaklı yolunu (`"a\\303\\251.txt"`) bayt düzeyinde çözer → `os.fsdecode`.
+
+    Tırnaksız yol olduğu gibi döner (quotePath=true iken yalnız ASCII içerir)."""
+    if len(s) < 2 or not (s.startswith('"') and s.endswith('"')):
+        return s
+    body = s[1:-1]
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\" or i + 1 >= len(body):
+            out += ch.encode("utf-8", "surrogateescape")
+            i += 1
+            continue
+        nxt = body[i + 1]
+        octal = body[i + 1 : i + 4]
+        if len(octal) == 3 and all(c in "01234567" for c in octal):
+            out.append(int(octal, 8) & 0xFF)
+            i += 4
+        elif nxt in _C_ESCAPES:
+            out.append(_C_ESCAPES[nxt])
+            i += 2
+        else:
+            out += nxt.encode("utf-8", "surrogateescape")
+            i += 2
+    return os.fsdecode(bytes(out))
+
+
+async def discard_new_untracked(cwd: Path, before: frozenset[str] | None) -> list[str]:
+    """`before` anlık görüntüsünden sonra ortaya çıkan izlenmeyen dosyaları siler.
+
+    Kapı / autofix / baseline komutlarının yan ürünleri (ör. gitignore'suz depoda
+    `compileall`'ın `__pycache__/*.pyc`'si) böylece ne sonraki checkpoint'e, ne kapsam
+    denetimine, ne de görev commit'ine girer. Yalnız dosyalar (symlink'in kendisi) silinir;
+    iç içe depo dizinleri (`dir/`) atlanır; boşalan üst dizinler `rmdir` ile kaldırılır
+    (özyinelemeli silme yok). `before is None` (git kökü değil) → hiçbir şey yapılmaz."""
+    if before is None:
+        return []
+    after = await untracked_paths(cwd)
+    if after is None:
+        return []
+    root = cwd.resolve()
+    removed: list[str] = []
+    for rel in sorted(after - before):
+        if rel.endswith("/") or ".." in Path(rel).parts:
+            continue
+        path = root / rel
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            continue  # silinemeyen yan ürün kalır; kapsam denetimi onu yine görür
+        removed.append(rel)
+        parent = path.parent
+        while parent != root and parent.is_relative_to(root):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+    return removed
+
+
 _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
 INTEGRATION_TASK_ID = "_integration"

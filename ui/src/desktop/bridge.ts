@@ -35,11 +35,12 @@ export function restartDaemon(): Promise<void> {
 }
 
 /**
- * `aios://quit-requested` alındı bildirimi. Olay gelir gelmez çağrılmalı: Rust 10 sn içinde ack
- * görmezse webview'ı ölü sayıp onaysız çıkar; ack gelen istek asla kendiliğinden çıkmaz.
+ * `aios://quit-requested` alındı bildirimi. Olay gelir gelmez, olaydaki `id` ile çağrılmalı: Rust
+ * 10 sn içinde o kimlikle ack görmezse webview'ı ölü sayıp onaysız çıkar; ack gelen istek asla
+ * kendiliğinden çıkmaz. Eski bir isteğin kimliğiyle gelen ack Rust'ta yok sayılır.
  */
-export function ackQuitRequest(): Promise<void> {
-  return invoke<void>("ack_quit_request");
+export function ackQuitRequest(id: number): Promise<void> {
+  return invoke<void>("ack_quit_request", { id });
 }
 
 /** Onaylı çıkış: uygulamanın başlattığı daemon durdurulur (yarım koşular INTERRUPTED olur). */
@@ -51,6 +52,15 @@ export function onDaemonStatus(cb: (s: DaemonStatus) => void): Promise<UnlistenF
   return listen<DaemonStatus>(EVENT_DAEMON_STATUS, (e) => cb(e.payload));
 }
 
-export function onQuitRequested(cb: () => void): Promise<UnlistenFn> {
-  return listen<null>(EVENT_QUIT_REQUESTED, () => cb());
+/** `aios://quit-requested` yükü `{ id: number }`; yük yoksa ya da id sayı değilse id=0 (geri uyum). */
+export function quitRequestId(payload: unknown): number {
+  if (typeof payload === "object" && payload !== null) {
+    const id = (payload as { id?: unknown }).id;
+    if (typeof id === "number" && Number.isFinite(id)) return id;
+  }
+  return 0;
+}
+
+export function onQuitRequested(cb: (id: number) => void): Promise<UnlistenFn> {
+  return listen<unknown>(EVENT_QUIT_REQUESTED, (e) => cb(quitRequestId(e.payload)));
 }

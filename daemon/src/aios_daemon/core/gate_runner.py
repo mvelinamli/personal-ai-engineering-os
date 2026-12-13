@@ -2,12 +2,21 @@
 
 Komutlar shell'siz argv olarak çalışır; stdout/stderr ayrı tutulur. Sıkıştırma kuralları
 `failure_digest` modülündedir (saf); burada yalnızca çalıştırma ve birleştirme yapılır.
+
+Yan ürün yalıtımı: autofix, kapı ve baseline çağrılarının çalışma ağacında BIRAKTIĞI yeni
+izlenmeyen dosyalar (gitignore'a takılmayanlar; ör. `__pycache__/*.pyc`) çağrı bitince silinir.
+Bunlar işçinin işi değildir: kapsam denetimine (K0), checkpoint'e ve görev commit'ine girmemeli.
+İşçinin kendi yazdığı dosyalar çağrıdan önce zaten vardır (K0 `add -A` ile indekstedir) →
+dokunulmaz; izlenen dosyalardaki değişiklikler (autofix biçimlemesi) de korunur. Temizlik
+hatası (ör. git çağrısı başarısız) uyarı olarak loglanır ve yutulur; kapı sonucu korunur.
 """
 
+import contextlib
 import hashlib
+import logging
 import os
 import shlex
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,11 +24,14 @@ from aios_daemon.contracts.config import GateSpec, ProjectConfig
 from aios_daemon.contracts.control import FailureDigest
 from aios_daemon.core.failure_digest import digest_gate_failure, is_infra_failure, parse_errors
 from aios_daemon.osutil import proc
+from aios_daemon.workspace.worktree import discard_new_untracked, untracked_paths
 
 # Ucuzdan pahalıya
 _GATE_ORDER = {"lint": 0, "typecheck": 1, "build": 2, "test": 3}
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__", ".mypy_cache"})
 _NOT_FOUND_EXIT = 127
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -89,6 +101,30 @@ async def _exec(argv: list[str], workdir: Path, timeout: float) -> proc.ProcResu
         return proc.ProcResult(tuple(argv), _NOT_FOUND_EXIT, "", f"{exc}: command not found", 0)
 
 
+@contextlib.asynccontextmanager
+async def discarding_new_untracked(workdir: Path) -> AsyncGenerator[None]:
+    """Blok içinde oluşan yeni izlenmeyen dosyaları blok bitince (hata olsa da) siler.
+
+    Temizlik en iyi çabadır: anlık görüntü ya da silme sırasındaki hata yutulur ve yalnız
+    istisna türü loglanır (yol/sır yok); kapı sonucu hiçbir durumda kaybolmaz. Anlık görüntü
+    alınamadıysa silme atlanır (neyin yeni olduğu bilinmeden hiçbir şey silinmez)."""
+    try:
+        before = await untracked_paths(workdir)
+    except Exception as exc:
+        logger.warning(
+            "yan ürün anlık görüntüsü alınamadı; silme atlanacak (%s)", type(exc).__name__
+        )
+        before = None
+    try:
+        yield
+    finally:
+        if before is not None:
+            try:
+                await discard_new_untracked(workdir, before)
+            except Exception as exc:
+                logger.warning("yan ürün temizliği başarısız (%s)", type(exc).__name__)
+
+
 async def run_autofix(
     workdir: Path, project: ProjectConfig, *, timeout: float = 300.0
 ) -> AutofixResult:
@@ -96,14 +132,16 @@ async def run_autofix(
     before = _snapshot(workdir)
     ran: list[str] = []
     failed: list[str] = []
-    for cmd in project.autofix:
-        argv = _argv(cmd)
-        if not argv:
-            continue
-        ran.append(cmd)
-        res = await _exec(argv, workdir, timeout)
-        if not res.ok:
-            failed.append(cmd)
+    if project.autofix:
+        async with discarding_new_untracked(workdir):
+            for cmd in project.autofix:
+                argv = _argv(cmd)
+                if not argv:
+                    continue
+                ran.append(cmd)
+                res = await _exec(argv, workdir, timeout)
+                if not res.ok:
+                    failed.append(cmd)
     return AutofixResult(ran, failed, _snapshot(workdir) != before)
 
 
@@ -148,28 +186,36 @@ async def run_gates(
     baseline: GateBaseline | None = None,
     timeout: float | None = None,
 ) -> GateOutcome:
-    """K2: ucuzdan pahalıya; zorunlu kapı kırmızıysa durur."""
+    """K2: ucuzdan pahalıya; zorunlu kapı kırmızıysa durur. Kapıların bıraktığı yeni
+    izlenmeyen dosyalar sonunda silinir (kapılar arası paylaşılır, ör. build → test)."""
     results: list[GateResult] = []
-    for spec in _order(gates):
-        base_keys = baseline.keys_for(spec.name) if baseline else frozenset[str]()
-        result, log = await _run_one(workdir, spec, timeout, base_keys)
-        results.append(result)
-        if not result.passed and spec.required:
-            return GateOutcome(False, results, workdir, spec.name, result.digest, result.infra, log)
+    async with discarding_new_untracked(workdir):
+        for spec in _order(gates):
+            base_keys = baseline.keys_for(spec.name) if baseline else frozenset[str]()
+            result, log = await _run_one(workdir, spec, timeout, base_keys)
+            results.append(result)
+            if not result.passed and spec.required:
+                return GateOutcome(
+                    False, results, workdir, spec.name, result.digest, result.infra, log
+                )
     return GateOutcome(True, results, workdir)
 
 
 async def compute_baseline(
     workdir: Path, gates: Sequence[GateSpec], *, timeout: float | None = None
 ) -> GateBaseline:
-    """Taban commit: tüm kapıları (fail-fast yok) çalıştırıp hata anahtarlarını toplar."""
+    """Taban commit: tüm kapıları (fail-fast yok) çalıştırıp hata anahtarlarını toplar.
+
+    İşçiden ÖNCE görev worktree'sinde çalışır: yan ürünleri silinmezse ilk checkpoint'e ve
+    işçinin diff'ine girer (Faz 5: gitignore'suz depoda `.pyc` → sahte scope_violation)."""
     keys: dict[str, frozenset[str]] = {}
-    for spec in _order(gates):
-        res = await _exec(_argv(spec.command), workdir, _gate_timeout(spec, timeout))
-        if res.ok:
-            continue
-        log = f"{res.stdout}\n{res.stderr}" if res.stderr else res.stdout
-        keys[spec.name] = frozenset(e.key for e in parse_errors(log))
+    async with discarding_new_untracked(workdir):
+        for spec in _order(gates):
+            res = await _exec(_argv(spec.command), workdir, _gate_timeout(spec, timeout))
+            if res.ok:
+                continue
+            log = f"{res.stdout}\n{res.stderr}" if res.stderr else res.stdout
+            keys[spec.name] = frozenset(e.key for e in parse_errors(log))
     return GateBaseline(keys)
 
 

@@ -41,7 +41,7 @@ Komutlar `build.rs` içindeki `AppManifest::commands` ile listelenir; her biri b
 | `daemon_status` | `DaemonStatus` | anlık durum |
 | `daemon_token` | `Result<String, String>` | yalnız health yanıt verdiyse token dosyasını okur; **önbelleğe alınmaz** |
 | `restart_daemon` | `Result<(), String>` | uygulamanın başlattığı ya da düşmüş (`failed`/`stopped`) daemon için. `external` iken: health **yanıt veriyorsa** `Err` (dış daemon'a dokunulmaz); **yanıt vermiyorsa** izinli (izleyici susturulur, açılış yeniden yoklar, gerekirse yeni daemon başlatır). Her iki durumda da dış sürece **hiçbir sinyal gönderilmez**. Uygulama kapanıyorsa ya da başlatma sürüyorsa `Err`. |
-| `ack_quit_request` | `()` | webview `aios://quit-requested`'i aldı; bu istek artık kendiliğinden çıkmaz (§6) |
+| `ack_quit_request` | `()` | argüman `{ id: u64 }`. Webview `aios://quit-requested`'i (kimliği `id`) aldı; bu istek artık kendiliğinden çıkmaz. Güncel istek dışındaki kimlikle gelen ack yok sayılır (§6) |
 | `confirm_quit` | `()` | uygulamanın başlattığı daemon'u durdurur ve çıkar |
 
 ```text
@@ -62,8 +62,11 @@ senkron komutları ana iş parçacığında koşturur ve pencereyi dondururdu.
 
 ### 3. Rust olayları
 - `aios://daemon-status` — yük `DaemonStatus`; her durum değişiminde.
-- `aios://quit-requested` — yük yok; tepsi "Çık" ya da Cmd+Q sonrası. Webview alır almaz
-  `ack_quit_request` çağırmalıdır (§6).
+- `aios://quit-requested` — yük `{ "id": u64 }` (Rust'ta her istekte artan kimlik); tepsi "Çık"
+  ya da Cmd+Q sonrası. Webview alır almaz `ack_quit_request({ id })` çağırmalıdır (§6). Yük yoksa
+  ya da `id` sayı değilse webview `id = 0` gönderir (`bridge.ts::quitRequestId`). Rust kimlikleri
+  1'den başladığından `id = 0` hiçbir isteği eşlemez: ack etkisizdir ve 10 sn sonra yedek çıkış
+  (`quit_now`) çalışır. Rust her zaman `{ id }` gönderdiği için pratikte bu yola düşülmez.
 
 ### 4. Ortam değişkenleri (geliştirme ve test)
 - `AIOS_DAEMON_CMD`: başlatma komutunu **tümüyle** değiştirir (`$SHELL -lc '<cmd>'`).
@@ -103,9 +106,12 @@ Daemon `external` ise uygulama onu durdurmaz: koşular sürer, uyarı gösterilm
 ("Daemon dışarıda çalıştığı için koşular sürmeye devam edecek.").
 `confirm_quit` sürerken (≤35 sn) `QuitGuard` "Kapanıyor…" gösterir, düğmeler devre dışıdır.
 
-**Ack kuralı (onay atlatılamaz):** `request_quit` her istek için bir kimlik ve zaman kaydeder
-(`window::QuitState`). `QuitGuard` olayı alır almaz — denetimden ve meşgul kontrolünden önce —
-`ack_quit_request` çağırır.
+**Ack kuralı (onay atlatılamaz):** `request_quit` her istek için artan bir kimlik (`u64`) ve zaman
+kaydeder (`window::QuitState`) ve kimliği olay yükünde gönderir (`{ "id": n }`). `QuitGuard` olayı
+alır almaz — denetimden ve meşgul kontrolünden önce — olaydaki kimlikle
+`ack_quit_request({ id })` çağırır (`bridge.ts::ackQuitRequest(id)`).
+- Ack yalnız **güncel** isteğin kimliğiyle eşleşirse sayılır; eski bir isteğe ait (gecikmiş) ack
+  yok sayılır: yeni isteğin 10 sn yedeği eski ack ile susturulamaz.
 - Ack **geldiyse** o istek **asla** kendiliğinden çıkmaz: kullanıcı uyarıyı okurken ya da
   "Vazgeç"e bastıktan sonra koşular zamanlayıcıyla kesilmez. Sonraki her "Çık" isteği yeniden
   webview'a sorulur (uyarı yeniden gösterilir). (Eski kural — yanıtsız istekten 10–120 sn sonra
@@ -153,7 +159,11 @@ bağlanan istemci bu olayı kaçırırdı. Bu yüzden `Notifier` uygulama oturum
   canlı akış olarak sürer; M = S → kaçan yok; M > S → soket bırakılır, `after_seq=S` ile yeniden
   bağlanılır. Bu bağlantıda `seq_id <= M` olaylar **geçmiştir**: aynı (run_id, event_type) için
   tek bildirim, en fazla 5 bildirim (fazlası tek özet: "N koşu güncellendi")
-  (`rules.ts::backlogSpecs`).
+  (`rules.ts::backlogSpecs`). Bütçe **catch-up oturumu** başınadır: token değişiminden canlıya
+  geçişe kadar (kopuşlar ve sessizlik nedeniyle bölünen partiler dahil) toplam 5; bütün partiler
+  aynı oturum kimliğiyle (`onBacklog(evs, session)`) gelir, `Notifier` bütçeyi (`BacklogBudget`:
+  kullanılan hak + görülen anahtarlar) oturum değişene kadar paylaşır. Bütçe bitince sonraki
+  geçmiş partileri sessizdir. Yeni token değişimi yeni oturum (yeni bütçe) başlatır.
 - Aynı token ile kopuşta `after_seq=S` ile devam edilir.
 
 ### 8. Daemon `/ws/events` (yeni uç)
@@ -167,13 +177,34 @@ bağlanan istemci bu olayı kaçırırdı. Bu yüzden `Notifier` uygulama oturum
 - **Kimlik/Host/Origin reddi:** `LocalGuardMiddleware` accept'ten **önce** `websocket.close(1008)`
   gönderir; uvicorn bunu el sıkışmada **HTTP 403** olarak yanıtlar ve tarayıcı/WKWebView istemciye
   1008 değil **1006** bildirir (doğrulama betiğiyle görüldü). Yani istemci "1008 = yetki" dalına
-  güvenemez. `EventsStream` davranışı: `open` (ya da mesaj) görmeden kapanan her bağlantıda
-  `refreshToken()` (Tauri'de `TauriTokenProvider.refresh`, doğrulamalı) ile taze token ister;
-  token değiştiyse hemen yeni token'la (yoklama kipinde, §7) bağlanır. Token değişmeden art arda
-  3 kez açılamazsa 60 sn aralıklı yeniden denemeye geçer (sıcak döngü yok); yeni token gelince
-  (`setToken`) sayaç sıfırlanır. Açılmış soket 1008/1000 ile kapanırsa (ör. bilinmeyen tür) akış
-  durur ve yalnız yeni token ile uyanır. Taze token doğrulamasında 401 → sağlayıcı "doğrulanamadı"ya
-  geçer (Risk 7) ve token null olur; akış kapanır.
+  güvenemez. `EventsStream` yeniden bağlanma kuralları (`notify/eventsSocket.ts`):
+  1. `open` (ya da mesaj) görmeden kapanan her bağlantıda `refreshToken()` (Tauri'de
+     `TauriTokenProvider.refresh`, doğrulamalı) ile taze token istenir; token değiştiyse yeni
+     token'la (yoklama kipinde, §7) bağlanılır.
+  2. Açılmadan kapanan bağlantılar arasında **en az 1 sn** (`MIN_RETRY_MS`) ve üstel artan bekleme
+     (0,5 → 15 sn tavan, alt sınır 1 sn) vardır — **token değişse de** (refresh'in her seferinde
+     farklı token döndürmesi sınırsız hızlı döngü yaratamaz).
+  3. Refresh kaynaklı token değişimleri ayrı sayılır: **60 sn içinde 5'ten fazla** değişim →
+     sonraki deneme 60 sn sonra (`TOKEN_CHANGE_LIMIT` / `TOKEN_CHANGE_WINDOW_MS`). Sürekli değişen
+     token ile ~4 bağlantı/dk (sahte saatle 10 dk'da ~41; düzeltme öncesi 3001+).
+  4. Token değişmeden art arda 3 kez açılamazsa (`NO_OPEN_LIMIT`) 60 sn aralıklı denemeye geçilir.
+     Dışarıdan yeni token gelince (`setToken`) açılamama ve üstel sayaçlar sıfırlanır (refresh
+     kaynaklı değişim penceresi sıfırlanmaz).
+  5. Açılamama sayacı yalnız sunucudan **ilk mesaj** (hello, olay ya da ping) gelince sıfırlanır;
+     üstel bekleme ise ilk mesajdan en az 5 sn (`STABLE_MS`) sonra kapanan ("kararlı") sokette
+     sıfırlanır. Açılıp mesajsız 1011/1013 ile kapanan ya da hello'dan hemen sonra kapanan soket
+     beklemeyi sıfırlamaz (düzeltme öncesi dakikada ~121 bağlantı; şimdi ~8).
+  6. **1012 (daemon yeniden başlıyor):** uvicorn kapanırken açık sokete 1012 gönderir. Açık soket
+     1012 ile kapanırsa refresh + kısa bekleme (1 sn, `RESTART_RETRY_MS`) ile 15 deneme yapılır
+     (`RESTART_GRACE_TRIES`): `external` daemon <10 sn'de yeni token ile dönerse durum `external`
+     kalsa da App beklenmeden bağlanılır (refresh `onChange` ile App token'ını da günceller). Bu
+     ödenek 60 sn'de en fazla bir kez verilir; aksi halde normal üstel bekleme (hello + 1012 döngüsü
+     yapan sunucu sıcak döngü yaratamaz).
+  Açılmış soket 1008/1000 ile kapanırsa (ör. bilinmeyen tür) akış durur ve yalnız yeni token ile
+  uyanır. Taze token doğrulamasında 401 → sağlayıcı "doğrulanamadı"ya geçer (Risk 7) ve token null
+  olur; akış kapanır. `TauriTokenProvider.refresh()` önbellekteki token'ı yalnız yeni token okunup
+  doğrulanınca değiştirir: daemon geçici kapalıyken (okuma/ağ hatası) eski token korunur, koşu
+  WS'leri token'sız bağlanmaz.
 - Geçersiz `types` (bilinmeyen tür) accept'ten sonra 1008 ile kapatılır (istemci gerçekten 1008 görür).
 - Geçersiz `after_seq` (negatif / sayı değil) FastAPI sorgu doğrulamasında accept'ten **önce**
   reddedilir: kimlik reddi gibi el sıkışmada **HTTP 403**, istemci **1006** görür (gerçek uvicorn

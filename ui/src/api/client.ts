@@ -173,9 +173,13 @@ export class TauriTokenProvider implements TokenProvider {
     return this.acquire();
   }
 
+  /**
+   * Taze token ister. Önbellekteki token yalnız yeni token okunup doğrulanınca değişir: daemon
+   * geçici kapalıyken (okuma/ağ hatası) eski token korunur ve `current()` onu döndürmeye devam
+   * eder. 401 durumunda `reject()` token'ı zaten temizler.
+   */
   async refresh(): Promise<string | null> {
     if (this.st === "unverified") return null;
-    this.tok = null;
     try {
       return await this.acquire();
     } catch {
