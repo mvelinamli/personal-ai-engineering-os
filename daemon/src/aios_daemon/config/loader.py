@@ -1,0 +1,92 @@
+"""YAML yapılandırma yükleyicileri: yaml.safe_load + Pydantic doğrulama + çapraz denetim."""
+
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+from pydantic import BaseModel, ValidationError
+
+from aios_daemon.contracts.config import AppConfig, ModelRef, ProjectConfig, RoutingPolicy
+
+
+class ConfigError(Exception):
+    """Okunabilir yapılandırma hatası; ``errors`` her satırda dosya+alan içerir."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = errors
+        super().__init__("\n".join(errors))
+
+
+def _load[M: BaseModel](path: Path | str, model: type[M]) -> M:
+    p = Path(path)
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError([f"{p}: dosya okunamadı: {exc.strerror or exc}"]) from exc
+    try:
+        data: Any = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError([f"{p}: geçersiz YAML: {exc}"]) from exc
+    if not isinstance(data, dict):
+        raise ConfigError([f"{p}: kök öğe bir eşleme (mapping) olmalı"])
+    try:
+        return model.model_validate(cast("dict[str, Any]", data))
+    except ValidationError as exc:
+        raise ConfigError(
+            [
+                f"{p}: {'.'.join(str(x) for x in e['loc']) or '<kök>'}: {e['msg']}"
+                for e in exc.errors()
+            ]
+        ) from exc
+
+
+def load_app_config(path: Path | str) -> AppConfig:
+    return _load(path, AppConfig)
+
+
+def load_routing_policy(path: Path | str) -> RoutingPolicy:
+    return _load(path, RoutingPolicy)
+
+
+def load_project_config(path: Path | str) -> ProjectConfig:
+    return _load(path, ProjectConfig)
+
+
+def _check_ref(app: AppConfig, ref: ModelRef, where: str) -> str | None:
+    provider = app.providers.get(ref.provider)
+    if provider is None:
+        return f"{where}: bilinmeyen sağlayıcı '{ref.provider}'"
+    if ref.model not in provider.models:
+        return f"{where}: '{ref.provider}' sağlayıcısında '{ref.model}' takma adı yok"
+    return None
+
+
+def validate_cross(
+    app: AppConfig, routing: RoutingPolicy, *, raise_on_error: bool = False
+) -> list[str]:
+    """Profillerdeki her ModelRef AppConfig'te çözülüyor mu; by_category profilleri var mı."""
+    errors: list[str] = []
+    for pname, profile in routing.profiles.items():
+        refs: list[tuple[str, ModelRef]] = []
+        if profile.primary is not None:
+            refs.append((f"profiles.{pname}.primary", profile.primary))
+        refs += [(f"profiles.{pname}.fallback[{i}]", r) for i, r in enumerate(profile.fallback)]
+        refs += [(f"profiles.{pname}.candidates[{i}]", r) for i, r in enumerate(profile.candidates)]
+        if not refs:
+            errors.append(f"profiles.{pname}: boş profil (primary/candidates yok)")
+        for where, ref in refs:
+            err = _check_ref(app, ref, where)
+            if err:
+                errors.append(err)
+    for i, ref in enumerate(routing.lab_experiments.candidates):
+        err = _check_ref(app, ref, f"lab_experiments.candidates[{i}]")
+        if err:
+            errors.append(err)
+    for category, profile_name in routing.routing_rules.by_category.items():
+        if profile_name not in routing.profiles:
+            errors.append(
+                f"routing_rules.by_category.{category}: bilinmeyen profil '{profile_name}'"
+            )
+    if errors and raise_on_error:
+        raise ConfigError(errors)
+    return errors

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from aios_daemon.osutil.proc import run
 from aios_daemon.workspace.integrator import integrate, merge_into_base
-from aios_daemon.workspace.proc import run
 from aios_daemon.workspace.scope_guard import find_violations
 from aios_daemon.workspace.worktree import WorktreeManager
 

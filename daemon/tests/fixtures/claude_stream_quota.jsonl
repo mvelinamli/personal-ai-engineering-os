@@ -1,0 +1,3 @@
+{"type": "system", "subtype": "init", "cwd": "/work", "session_id": "00000000-0000-0000-0000-000000000001", "tools": ["Read"], "model": "claude-haiku-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1797168000, "rateLimitType": "five_hour", "utilization": 1.0}}
+{"type": "result", "subtype": "success", "is_error": true, "api_error_status": 429, "result": "You've hit your limit · resets 3pm", "duration_ms": 120, "num_turns": 1, "total_cost_usd": 0, "usage": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}

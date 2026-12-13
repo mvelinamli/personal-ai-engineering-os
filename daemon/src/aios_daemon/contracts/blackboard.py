@@ -57,11 +57,17 @@ class ReviewFinding(BaseModel):
     suggested_fix: str
 
 
+class CriterionCheck(BaseModel):
+    criterion: str
+    met: bool
+
+
 class VerifierVerdict(BaseModel):
     task_id: str
     attempt: int
     verdict: Literal["approve", "request_changes"]
     confidence: float = Field(ge=0.0, le=1.0)
-    criteria_met: dict[str, bool]
+    # dict yerine liste: strict JSON Schema (Codex) serbest anahtarlı nesneye izin vermez.
+    criteria_met: list[CriterionCheck]
     findings: list[ReviewFinding] = Field(default_factory=list[ReviewFinding])
     summary: str = Field(max_length=600)

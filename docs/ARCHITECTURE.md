@@ -212,7 +212,7 @@ class VerifierVerdict(BaseModel):
     attempt: int
     verdict: Literal["approve", "request_changes"]
     confidence: float = Field(ge=0.0, le=1.0)
-    criteria_met: dict[str, bool]
+    criteria_met: list[CriterionCheck]
     findings: list[ReviewFinding] = Field(default_factory=list)
     summary: str = Field(max_length=600)
 
@@ -284,6 +284,14 @@ class OSEvent(BaseModel):
 * **Salt Okunur Denetim:** `verifier` rolü her zaman `mode="read_only"` ile çağrılır.
 * **Eşzamanlılık ve Devre Kesici:** `ProviderPool`, sağlayıcı başına `asyncio.Semaphore` tutar; kota sinyali (`429` / `usage limit`) geldiğinde sağlayıcıyı soğumaya (`OPEN`) alır ve otomatik yedek sürücüye geçer.
 * **Süreç ve Ortam Güvenliği:** Alt süreçler `start_new_session=True` ile kendi PGID'sinde açılır (sıfır zombi süreç); Daemon başlarken `$SHELL -lc 'env'` ile kullanıcının gerçek `PATH` değerini yakalar (GUI `PATH` körlüğünü çözer).
+* **Faz 2 Notları:**
+  * `VerifierVerdict.criteria_met` artık `list[CriterionCheck]`'tir (strict JSON Schema serbest anahtarlı objeye izin vermez).
+  * Claude CLI'da `--bare` kullanılmaz (OAuth yerine API anahtarı ister; sıfır-API-maliyet ihlali); `--restricted` kullanılır.
+  * Worker'lara Bash verilmez; testleri deterministik kapı (gate) koşturur.
+  * Havuz yedeğe yalnız `quota_limit` / `auth_error` / `unavailable` hatalarında geçer.
+  * Yerel modeller dosya düzenleyemez; `docs`/`chore` → `triage_local` yönlendirmesi Faz 3'te ele alınacak (açık madde).
+  * Codex CLI bayrakları henüz canlı doğrulanmadı.
+  * Codex `can_edit_files=False`: `workspace-write` sandbox'ı kabuk komutu çalıştırabilir ve bu "worker'lara Bash verilmez" kuralıyla çelişir; bu yüzden yalnız `read_only`/`text_only` rolde (denetçi/triage) kullanılır. Kabuksuz düzenleme modu canlı doğrulanınca açılacaktır. Havuz `workspace_write` isteğinde `require_edit` uygular; yetenek reddi (`crash`) devre açmaz.
 
 ---
 

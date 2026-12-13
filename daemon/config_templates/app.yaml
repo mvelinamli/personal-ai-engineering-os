@@ -1,0 +1,31 @@
+version: 1
+daemon:
+  host: "127.0.0.1"
+  port: 7337
+  worktree_root: "~/.aios/worktrees"
+  lab_db_path: "~/.aios/lab.db"
+
+providers:
+  claude_cli:
+    driver: "claude_code_cli"
+    binary: "claude"
+    max_concurrency: 2
+    cooldown_on_quota_sec: 900
+    models:
+      fable: "claude-fable-5-2"
+      opus: "claude-opus-5-5"
+      sonnet: "claude-sonnet-5-5"
+      haiku: "claude-haiku-5-5"
+  # Opsiyonel: Codex CLI kuruluysa açın.
+  # codex_cli:
+  #   driver: "openai_codex_cli"
+  #   binary: "codex"
+  #   max_concurrency: 2
+  #   cooldown_on_quota_sec: 900
+  #   models: { default: "gpt-5.3-codex" }
+  # Opsiyonel: yerel OpenAI uyumlu sunucu (Ollama vb.).
+  # local_ollama:
+  #   driver: "openai_compatible_http"
+  #   base_url: "http://127.0.0.1:11434/v1"
+  #   max_concurrency: 1
+  #   models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }

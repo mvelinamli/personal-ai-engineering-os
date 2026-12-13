@@ -9,7 +9,7 @@ Tek kaynak: `docs/ARCHITECTURE.md`. Kontrol döngüsü kararı: `docs/adr/001-to
 
 ## Mimari kurallar
 - `contracts/` yalnızca Pydantic şemalarıdır; `contracts/` dışından hiçbir iç modülü import edemez, I/O yapmaz.
-- İmport yönü: `contracts/ ◄ config/, workspace/, drivers/, lab/ ◄ core/ ◄ api/`.
+- İmport yönü: `osutil/` ve `contracts/` en alt katman (herkes import edebilir; ikisi de hiçbir iç modülü import etmez); `contracts/ ◄ config/, workspace/, drivers/, lab/ ◄ core/ ◄ api/`.
 - `core/` asla `api/` veya somut sürücü (`claude_cli.py` vb.) import edemez; yalnızca `ProviderAdapter` / `ProviderPool` ile konuşur.
 - `core/control_loop.py` ve `core/failure_digest.py` saf kalır: I/O yok, LLM yok, saat/rastgelelik yok.
 - `desktop/` (Rust/Tauri) içine orkestrasyon, Git veya ajan mantığı yazılmaz.

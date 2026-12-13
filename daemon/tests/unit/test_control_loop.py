@@ -1,4 +1,5 @@
 from aios_daemon.contracts.blackboard import (
+    CriterionCheck,
     ReviewFinding,
     TaskCategory,
     TaskContract,
@@ -146,7 +147,7 @@ def verdict(*sevs: str) -> VerifierVerdict:
         attempt=1,
         verdict="request_changes" if sevs else "approve",
         confidence=0.8,
-        criteria_met={"c1": True},
+        criteria_met=[CriterionCheck(criterion="c1", met=True)],
         findings=[finding(s) for s in sevs],
         summary="s",
     )

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from aios_daemon.workspace.proc import ProcResult, run
+from aios_daemon.osutil.proc import ProcResult, run
 
 # Çekirdeğin kendi commit'leri kullanıcının git kimliğine ve imzalama ayarına bağlı olmaz.
 AIOS_IDENTITY = (

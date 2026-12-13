@@ -1,0 +1,13 @@
+project_name: "ornek-proje"
+primary_language: "python"
+base_branch: "main"
+context_file: ".aios/context.md"
+protected_paths: [".env*", ".aios/project.yaml"]
+critical_paths: []
+autofix:
+  - "uv run ruff check --fix ."
+  - "uv run ruff format ."
+gates:
+  - { name: "lint", command: "uv run ruff check .", required: true }
+  - { name: "typecheck", command: "uv run pyright", required: true }
+  - { name: "test", command: "uv run pytest -q", required: true }

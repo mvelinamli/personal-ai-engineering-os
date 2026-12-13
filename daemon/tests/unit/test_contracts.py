@@ -48,7 +48,7 @@ def test_worker_summary_is_capped() -> None:
 def test_verdict_confidence_bounds() -> None:
     with pytest.raises(ValidationError):
         VerifierVerdict(
-            task_id="W1", attempt=1, verdict="approve", confidence=1.5, criteria_met={}, summary=""
+            task_id="W1", attempt=1, verdict="approve", confidence=1.5, criteria_met=[], summary=""
         )
 
 

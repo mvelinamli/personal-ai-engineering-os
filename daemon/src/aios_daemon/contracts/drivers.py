@@ -1,0 +1,57 @@
+"""Sürücü (ProviderAdapter) sözleşmeleri: çekirdek ↔ sağlayıcı arasındaki tek ortak dil."""
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+ModelFamily = Literal["anthropic", "openai", "google", "local"]
+InvokeMode = Literal["read_only", "workspace_write", "text_only"]
+# unavailable: ikili yok / sunucuya ulaşılamıyor → havuz yedeğe geçer (görev hatası sayılmaz)
+ErrorKind = Literal[
+    "none", "quota_limit", "auth_error", "unavailable", "timeout", "schema_error", "crash"
+]
+
+
+class AdapterCapabilities(BaseModel):
+    can_edit_files: bool
+    supports_readonly_sandbox: bool
+    supports_json_schema: bool
+    reports_exact_tokens: bool
+    model_family: ModelFamily
+
+
+class InvokeRequest(BaseModel):
+    prompt: str
+    system_prompt: str = ""
+    workdir: Path
+    mode: InvokeMode
+    model: str = ""  # somut model kimliği; havuz profil takma adından çözer
+    output_schema: dict[str, Any] | None = None
+    timeout_sec: int = 300
+
+
+class NormalizedEvent(BaseModel):
+    kind: Literal["thinking", "tool_call", "file_change", "message", "warning"]
+    summary: str
+    raw_meta: dict[str, Any] = Field(default_factory=dict[str, Any])
+
+
+class InvokeResult(BaseModel):
+    provider: str
+    model: str
+    raw_output: str  # son yanıt metni (ham olay akışı değil)
+    parsed_json: dict[str, Any] | None = None
+    exit_code: int | None  # None → zaman aşımı
+    duration_ms: int
+    tokens_in: int | None = None  # önbellekten okunan/yazılan girdiler dahil
+    tokens_out: int | None = None
+    cached_tokens: int | None = None
+    error_kind: ErrorKind = "none"
+    error_detail: str = ""
+    quota_resets_at: datetime | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error_kind == "none"

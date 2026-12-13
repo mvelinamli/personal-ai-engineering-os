@@ -1,0 +1,52 @@
+version: 1
+policy_revision: "default-v1"
+# Varsayılan şablon yalnızca claude_cli kullanır; codex/local ekledikçe fallback zincirlerini genişletin.
+profiles:
+  triage:
+    primary: { provider: "claude_cli", model: "haiku" }
+    fallback: []
+  err_compressor:
+    primary: { provider: "claude_cli", model: "haiku" }
+    fallback: []
+  planner_default:
+    primary: { provider: "claude_cli", model: "fable" }
+    fallback: [{ provider: "claude_cli", model: "opus" }]
+  coder_standard:
+    primary: { provider: "claude_cli", model: "sonnet" }
+    fallback: []
+  coder_reasoning:
+    primary: { provider: "claude_cli", model: "opus" }
+    fallback: [{ provider: "claude_cli", model: "sonnet" }]
+  verifier_light:
+    candidates:
+      - { provider: "claude_cli", model: "haiku" }
+  verifier_full:
+    candidates:
+      - { provider: "claude_cli", model: "sonnet" }
+
+routing_rules:
+  fast_path_max_files: 1
+  by_category:
+    feature: "coder_standard"
+    bugfix: "coder_reasoning"
+    refactor: "coder_standard"
+    test: "coder_standard"
+    docs: "triage"
+    chore: "triage"
+
+verification:
+  # Tek sağlayıcı ailesiyle çapraz aile denetimi mümkün değil; codex/local eklenince true yapın.
+  require_cross_family: false
+  block_on_severities: ["blocker", "major"]
+  max_attempts: 2
+  skip_categories: ["docs", "chore"]
+  skip_max_changed_lines: 40
+  light_categories: ["test", "refactor", "docs", "chore"]
+  light_max_changed_lines: 120
+  max_findings: 5
+  diff_char_budget: 24000
+
+lab_experiments:
+  shadow_enabled: false
+  shadow_sample_rate: 0.0
+  candidates: []

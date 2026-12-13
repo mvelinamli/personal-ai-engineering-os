@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"i0","type":"command_execution","command":"ls"}}
+{"type":"item.completed","item":{"id":"i0","type":"command_execution","command":"ls","exit_code":0}}
+{"type":"item.completed","item":{"id":"i1","type":"reasoning","text":"düşünüyorum"}}
+{"type":"item.completed","item":{"id":"i2","type":"file_change","changes":[{"path":"a.py","kind":"update"}]}}
+{"type":"mystery.event","x":1}
+not json at all
+{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"{\"answer\": \"tamam\"}"}}
+{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":50,"reasoning_output_tokens":20}}
