@@ -16,6 +16,14 @@ Döngüye LLM'siz yedi aşama ve üç kademeli denetim eklenir (ayrıntı: ARCHI
 1. **K0 Precheck** — blocked rapor, boş diff, aynı diff hash'i (no-progress), scope ihlali kapıdan önce.
 2. **K1 Autofix** — `project.yaml → autofix` komutları kapıdan önce.
 3. **K2 Fail-fast gate + baseline** — taban commit'te zaten kırık olan hatalar işçiye yüklenmez.
+   **Baseline değişmezi:** baseline yalnızca `base_commit`'te, temiz (izlenen değişiklik ve
+   izlenmeyen dosya olmayan) bir ağaçta hesaplanır. Entegrasyon/staging worktree'si baseline
+   kaynağı olamaz. Önbellek ıskasında baseline, `base_commit`'ten açılan geçici temiz bir
+   worktree'de hesaplanır ve iş bitince (hata/iptal dahil) kaldırılır. Hesaplama yeri bu koşulu
+   sağlamıyorsa baseline hesaplanmaz, açık hata (`BaselineTreeError` → koşu `infra` ile
+   ESCALATED) döner; birleştirmenin bozduğu testler asla "zaten kırık" sayılarak maskelenmez.
+   Önbellek anahtarı `(base_sha, gates_hash)`'tir ve eşzamanlı aynı anahtar için tek hesap
+   yapılır (anahtar başına kilit). Ayrıntı: ADR-002 §10.
 4. **K3 Deterministik sıkıştırma** — regex ayrıştırıcı → (gerekirse) yerel LLM → son 40 satır; satır numarasız parmak izi.
 5. **K4 Kademeli denetim** — `skip` / `light` (yerel veya ucuz, yine çapraz aile) / `full`; diff bütçesi; en fazla N blocker/major bulgu.
 6. **K5 Delta yeniden denetim** — önceki bulgular kontrol listesi + artımlı diff; kademe düşmez.

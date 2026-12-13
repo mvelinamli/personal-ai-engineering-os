@@ -43,7 +43,7 @@ from aios_daemon.workspace.worktree import WorktreeManager
 
 # (event_type, payload) — payload `task_id` taşır; orkestratör kalıcılaştırır ve yayınlar.
 EventSink = Callable[[str, dict[str, Any]], None]
-# Taban commit'in kapı hata kümesi (BaselineCache arkasında, koşu başına bir kez).
+# Taban commit'in kapı hata kümesi (BaselineCache arkasında, (base_sha, gates_hash) başına bir kez).
 BaselineProvider = Callable[[Path], Awaitable[GateBaseline]]
 
 FailureTag = Literal[

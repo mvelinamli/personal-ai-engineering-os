@@ -58,7 +58,7 @@ from aios_daemon.workspace.git import GitError, git_out
 from aios_daemon.workspace.globs import normalize_pattern
 from aios_daemon.workspace.integrator import IntegrationOutcome, integrate, merge_into_base
 from aios_daemon.workspace.scope_guard import enforce_disjoint
-from aios_daemon.workspace.worktree import WorktreeManager
+from aios_daemon.workspace.worktree import BASELINE_TASK_ID, WorktreeManager
 
 OSEventSink = Callable[[OSEvent], None]
 
@@ -98,7 +98,6 @@ class _Run:
     merge_head: str | None = None
     aborting: bool = False
     merging: bool = False  # APPROVE_MERGE kabul edildi, birleştirme sonuçlanmadı
-    baseline_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class Orchestrator:
@@ -458,11 +457,19 @@ class Orchestrator:
 
     # --- yürütme ------------------------------------------------------------------------------
 
-    async def _baseline(self, ctx: _Run, workdir: Path) -> GateBaseline:
-        async with ctx.baseline_lock:
-            return await self.baselines.get_or_compute(
-                ctx.snap.base_commit, workdir, self.project.gates
-            )
+    async def _baseline(self, ctx: _Run, workdir: Path | None) -> GateBaseline:
+        """K2 baseline (ADR-001 K2, ADR-002 §10): yalnız `base_commit`'te temiz ağaçta hesaplanır.
+
+        `workdir` uygunsa (yeni açılmış görev worktree'si) orada; değilse ya da verilmediyse
+        (entegrasyon) `base_commit`'ten geçici worktree açılır ve iş bitince kaldırılır.
+        Kilit `BaselineCache` içinde `(base_sha, gates_hash)` anahtarı başınadır."""
+        base = ctx.snap.base_commit
+        return await self.baselines.get_or_compute(
+            base,
+            workdir,
+            self.project.gates,
+            isolated=lambda: self.wt.temporary(ctx.snap.run_id, BASELINE_TASK_ID, base),
+        )
 
     def _deps(self, ctx: _Run) -> TaskDeps:
         def emit(event_type: str, payload: dict[str, Any]) -> None:
@@ -657,12 +664,10 @@ class Orchestrator:
                 conflict_files=result.conflict_files,
             )
             return False
-        # Invariant 5: son birleşik hâl üzerinde TAM kapı (baseline düşülür).
-        gate = await run_gates(
-            Path(integ.path),
-            self.project.gates,
-            baseline=await self._baseline(ctx, Path(integ.path)),
-        )
+        # Invariant 5: son birleşik hâl üzerinde TAM kapı (baseline düşülür). Birleşik ağaç asla
+        # baseline kaynağı değildir: ıskada base_commit'ten geçici temiz worktree kullanılır.
+        baseline = await self._baseline(ctx, None)
+        gate = await run_gates(Path(integ.path), self.project.gates, baseline=baseline)
         self._emit(
             ctx,
             "gate.completed",
