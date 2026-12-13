@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { OSEvent, RunSnapshot } from "../api/types";
-import { autoEdgesOf, describeAutoEdge, downstreamOf, isFinalGate, taskDeps } from "./dag";
+import {
+  autoEdgesOf,
+  describeAutoEdge,
+  downstreamOf,
+  finalGateRed,
+  isFinalGate,
+  stagingRecoveryCommand,
+  taskDeps,
+} from "./dag";
 
 const edge = { from_task: "W2", to_task: "W3", patterns: ["src/**"] };
 
@@ -65,5 +73,24 @@ describe("dag yardımcıları", () => {
     expect(isFinalGate(g(null, "integration"))).toBe(true);
     expect(isFinalGate(g("W1", "staging"))).toBe(false);
     expect(isFinalGate(g("W1"))).toBe(false);
+  });
+
+  it("finalGateRed: yalnız ESCALATED koşu ve en son son-kapı olayı kırmızıyken", () => {
+    const g = (seq: number, passed: boolean, task_id: string | null = null, scope = "staging"): OSEvent => ({
+      seq_id: seq,
+      timestamp: "t",
+      run_id: "r",
+      task_id,
+      event_type: "gate.completed",
+      payload: { scope, passed },
+    });
+    const snap = (state: RunSnapshot["state"]) => ({ state }) as RunSnapshot;
+    expect(finalGateRed(snap("ESCALATED"), [g(1, false)])).toBe(true);
+    expect(finalGateRed(snap("ESCALATED"), [g(1, false, null, "integration")])).toBe(true);
+    expect(finalGateRed(snap("ESCALATED"), [g(1, false), g(2, true)])).toBe(false);
+    expect(finalGateRed(snap("ESCALATED"), [g(1, false, "W1")])).toBe(false); // görev staging kapısı
+    expect(finalGateRed(snap("ABORTED"), [g(1, false)])).toBe(false);
+    expect(finalGateRed(null, [g(1, false)])).toBe(false);
+    expect(stagingRecoveryCommand("abc")).toBe("git branch kurtarma/abc aios/abc/_staging");
   });
 });

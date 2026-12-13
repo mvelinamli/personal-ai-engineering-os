@@ -245,7 +245,9 @@ describe("DAG görünümü (ADR-005 D12)", () => {
       ],
     });
     render(ui("A", mkView(snap)));
-    expect(screen.getByTestId("blocked-W2")).toHaveTextContent("Üst görev bekleniyor engelleyen: W1");
+    // Durum etiketi satırda bir kez (başlıkta); rozet yalnız engelleyenleri gösterir.
+    expect(screen.getByTestId("blocked-W2")).toHaveTextContent(/^engelleyen: W1$/);
+    expect(screen.getAllByText(/Üst görev bekleniyor/)).toHaveLength(3); // W2, W3, W4
     expect(screen.queryByTestId("blocked-W1")).toBeNull();
     expect(screen.getByTestId("task-deps-W2")).toHaveTextContent("bağımlı: W1");
     // W3'ün W2 bağımlılığı otomatik kenar: asıl bağımlılık olarak görünmez.
@@ -301,5 +303,54 @@ describe("DAG görünümü (ADR-005 D12)", () => {
     expect(confirmFn).toHaveBeenLastCalledWith("W1 atlansın mı? Bağımlı görevler de atlanır: W2, W3.");
     fireEvent.click(skips[1] as HTMLElement);
     expect(confirmFn).toHaveBeenLastCalledWith("W5 atlansın mı? Bağımlı görev yok.");
+  });
+
+  it("plan yokken (hızlı yol) atlama onayı genel uyarı gösterir", () => {
+    const confirmFn = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmFn);
+    const { ui } = setup(() => json(200, {}));
+    render(ui("A", mkView(baseSnap({ state: "ESCALATED", tasks: [rec("T1", "ESCALATED")] }))));
+    fireEvent.click(screen.getByRole("button", { name: "Atla" }));
+    expect(confirmFn).toHaveBeenLastCalledWith("T1 atlansın mı? Bu göreve bağlı görevler varsa onlar da atlanır.");
+  });
+
+  const finalGate = (passed: boolean, seq = 5): OSEvent => ({
+    seq_id: seq,
+    timestamp: "2026-12-13T10:00:00Z",
+    run_id: "A",
+    task_id: null,
+    event_type: "gate.completed",
+    payload: { scope: "staging", passed },
+  });
+
+  it("son kapı kırmızısında ABORT yıkıcılık uyarısı ve kurtarma komutu (ADR-005 D6)", () => {
+    const confirmFn = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmFn);
+    const { ui } = setup(() => json(200, {}));
+    const snap = baseSnap({
+      state: "ESCALATED",
+      escalation_reason: "integration_gate_failed",
+      tasks: [rec("W1", "APPROVED")],
+    });
+    render(ui("A", { ...mkView(snap), events: [finalGate(false)] }));
+    const warn = screen.getByTestId("final-gate-abort-warning");
+    expect(warn).toHaveTextContent("İptal yıkıcıdır");
+    expect(warn).toHaveTextContent("git branch kurtarma/A aios/A/_staging");
+    fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
+    const text = String((confirmFn.mock.lastCall as unknown[] | undefined)?.[0]);
+    expect(text).toContain("son kapı kırmızı");
+    expect(text).toContain("git branch kurtarma/A aios/A/_staging");
+  });
+
+  it("son kapı yeşil ya da görev staging kapısı kırmızıyken uyarı yok", () => {
+    const confirmFn = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmFn);
+    const { ui } = setup(() => json(200, {}));
+    const taskGate: OSEvent = { ...finalGate(false, 6), task_id: "W1" };
+    const snap = baseSnap({ state: "ESCALATED", tasks: [rec("W1", "ESCALATED")] });
+    render(ui("A", { ...mkView(snap), events: [finalGate(true), taskGate] }));
+    expect(screen.queryByTestId("final-gate-abort-warning")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
+    expect(confirmFn).toHaveBeenLastCalledWith("Koşu iptal edilsin mi? Çalışan süreçler sonlandırılır.");
   });
 });

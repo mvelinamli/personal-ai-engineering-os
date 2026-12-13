@@ -77,7 +77,12 @@ from aios_daemon.workspace.integrator import (
     open_staging,
     reset_staging,
 )
-from aios_daemon.workspace.worktree import BASELINE_TASK_ID, DAEMON_OWNED, WorktreeManager
+from aios_daemon.workspace.worktree import (
+    BASELINE_TASK_ID,
+    DAEMON_OWNED,
+    STAGING_TASK_ID,
+    WorktreeManager,
+)
 
 OSEventSink = Callable[[OSEvent], None]
 
@@ -524,10 +529,28 @@ class Orchestrator:
 
     async def _open_staging(self, ctx: _Run) -> bool:
         """D1: `EXECUTING_TASKS` / `FAST_PATH` girişinde kalıcı staging worktree'si (kancalarla);
-        `staging_head = base_commit`. Açılamazsa koşu düzeyinde `infra` eskalasyonu."""
+        `staging_head = base_commit`. Açılamazsa koşu düzeyinde `infra` eskalasyonu.
+
+        Yarım açılış sızmaz (NIT-3): `ctx.staging` açılıştan ÖNCE beklenen yol/dalla doldurulur
+        (açılış sırasında iptal → `_cleanup` onu `remove_daemon_owned` ile kaldırır); açılış
+        hata verirse yarım ağaç/dal hemen `remove_daemon_owned` ile temizlenir."""
+        run_id = ctx.snap.run_id
+        expected = WorktreeInfo(
+            run_id=run_id,
+            task_id=STAGING_TASK_ID,
+            path=str(self.wt.root / run_id / STAGING_TASK_ID),
+            branch=f"aios/{run_id}/{STAGING_TASK_ID}",
+            base_commit=ctx.snap.base_commit,
+        )
+        ctx.staging = expected
         try:
-            ctx.staging = await open_staging(self.wt, ctx.snap.run_id, ctx.snap.base_commit)
+            ctx.staging = await open_staging(self.wt, run_id, ctx.snap.base_commit)
         except (GitError, OSError) as exc:
+            ctx.staging = None
+            try:
+                await self.wt.remove_daemon_owned(expected)
+            except (GitError, ValueError, OSError) as cleanup_exc:
+                logger.warning("koşu %s: yarım staging kaldırılamadı (%s)", run_id, cleanup_exc)
             detail = f"staging worktree'si açılamadı: {exc}"
             await self._escalate(ctx, EscalationReason.INFRA, detail)
             return False
@@ -965,8 +988,10 @@ async def abort_detached(
 ) -> RunSnapshot:
     """Bu süreçte yürümeyen (yeniden başlatma sonrası ESCALATED/INTERRUPTED) koşuyu iptal eder.
 
-    runs.db'de ABORTED + olay yazılır, sonra worktree temizliği `--force` OLMADAN yapılır: git
-    reddederse worktree bırakılır ve `task.progress` uyarısı yazılır. `wt=None` (proje kaydı
+    runs.db'de ABORTED + olay yazılır, sonra worktree temizliği yapılır: görev worktree'leri
+    `--force` OLMADAN kaldırılır (git reddederse worktree bırakılır ve `task.progress` uyarısı
+    yazılır); daemon'a ait ağaçlar (`_staging`, kalmış `_baseline`) `remove_daemon_owned` ile
+    (gerekirse `--force`, ADR-005 D10). `wt=None` (proje kaydı
     silinmiş) → yalnız durum değişir. Bilinmeyen → `RunNotFound`; terminal → `DecisionRejected`.
     """
     snap = run_store.load_run(run_id)

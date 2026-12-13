@@ -25,45 +25,27 @@ from aios_daemon.contracts.run import (
 from aios_daemon.contracts.workspace import StagingApplyResult, WorktreeInfo
 from aios_daemon.core import orchestrator as orchestrator_mod
 from aios_daemon.core import task_runner as task_runner_mod
+from aios_daemon.osutil.proc import ProcResult
+from aios_daemon.workspace.git import GitError
 from aios_daemon.workspace.integrator import StagingError
 from aios_daemon.workspace.worktree import TreeSnapshotError, WorkCommitError
 
 from .helpers import (
-    Harness,
+    APPROVE_MERGE,
+    APPROVE_PLAN,
+    assert_clean,
     contract,
     make_harness,
+    merge_and_finish,
+    retry,
     run_async,
     sh_git,
+    transitions,
     triage_result,
     worker_step,
 )
 
-APPROVE_PLAN = ResolveRequest(action=ResolveAction.APPROVE_PLAN)
-APPROVE_MERGE = ResolveRequest(action=ResolveAction.APPROVE_MERGE)
 NEW_A = "def a():\n    return 42\n"
-
-
-def _retry(tid: str) -> ResolveRequest:
-    return ResolveRequest(action=ResolveAction.RETRY_ESCALATED, task_id=tid)
-
-
-async def _merge_and_finish(h: Harness, run_id: str) -> None:
-    await h.orch.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
-    await h.orch.resolve(run_id, APPROVE_MERGE)
-    await h.orch.wait_for_state(run_id, RunState.COMPLETED)
-    await h.orch.join(run_id)
-
-
-def _assert_clean(h: Harness) -> None:
-    assert sh_git(h.repo, "worktree", "list", "--porcelain").count("worktree ") == 1
-    assert sh_git(h.repo, "for-each-ref", "refs/aios/") == ""
-    assert sh_git(h.repo, "branch", "--list", "aios/*") == ""
-
-
-def _transitions(h: Harness, tid: str) -> list[dict[str, Any]]:
-    return [
-        e.payload for e in h.events if e.event_type == "task.state_changed" and e.task_id == tid
-    ]
 
 
 # --- elmas başarı ------------------------------------------------------------------------------
@@ -143,7 +125,7 @@ async def _diamond(tmp_path: Path) -> None:
         assert staged_gates[0].task_id in ("W2", "W3") and staged_gates[0].payload["passed"]
         assert rec["W4"].staged_commit == snap.staging_head == snap.merge_head
         # Onay başına gerçek STAGING ara durumu (çift state_changed).
-        w1 = [(p["from"], p["to"]) for p in _transitions(h, "W1")]
+        w1 = [(p["from"], p["to"]) for p in transitions(h, "W1")]
         assert w1[-2:] == [("GATE_CHECKING", "STAGING"), ("STAGING", "APPROVED")] or w1[-2:] == [
             ("VERIFYING", "STAGING"),
             ("STAGING", "APPROVED"),
@@ -154,7 +136,7 @@ async def _diamond(tmp_path: Path) -> None:
         log = sh_git(h.repo, "log", "--format=%s", "main").splitlines()
         for tid in ("W1", "W2", "W3", "W4"):
             assert sum(1 for m in log if m.startswith(f"aios: {tid}")) == 1
-        _assert_clean(h)
+        assert_clean(h)
     finally:
         h.close()
 
@@ -202,7 +184,7 @@ async def _blocked(tmp_path: Path) -> None:
         for tid in ("W2", "W3", "W4"):
             assert rec[tid].state is TaskState.BLOCKED_UPSTREAM, tid
             assert rec[tid].blocked_by == ["W1"], tid  # kök ata (W4 için de W1)
-            blocked = [p for p in _transitions(h, tid) if p["to"] == "BLOCKED_UPSTREAM"]
+            blocked = [p for p in transitions(h, tid) if p["to"] == "BLOCKED_UPSTREAM"]
             assert blocked and blocked[0]["from"] == "PENDING"
             assert blocked[0]["blocked_by"] == ["W1"]
         assert snap.escalation_reason is EscalationReason.BLOCKED
@@ -210,8 +192,8 @@ async def _blocked(tmp_path: Path) -> None:
         prompts = [c.prompt for c in h.adapters["claude"].calls if c.mode == "workspace_write"]
         assert not any(f"Task {t}:" in p for t in ("W2", "W3", "W4") for p in prompts)
 
-        await h.orch.resolve(run_id, _retry("W1"))
-        await _merge_and_finish(h, run_id)
+        await h.orch.resolve(run_id, retry("W1"))
+        await merge_and_finish(h, run_id)
         final = h.orch.snapshot(run_id)
         assert final is not None
         assert all(t.state is TaskState.APPROVED for t in final.tasks)
@@ -219,13 +201,13 @@ async def _blocked(tmp_path: Path) -> None:
         for tid in ("W2", "W3", "W4"):
             unblocked = [
                 p
-                for p in _transitions(h, tid)
+                for p in transitions(h, tid)
                 if p["from"] == "BLOCKED_UPSTREAM" and p["to"] == "PENDING"
             ]
             assert len(unblocked) == 1 and unblocked[0]["blocked_by"] == [], tid
         files = sh_git(h.repo, "ls-tree", "-r", "--name-only", "main").splitlines()
         assert {"src/a.py", "src/b.py", "src/c.py", "src/d.py", "src/e.py"} <= set(files)
-        _assert_clean(h)
+        assert_clean(h)
     finally:
         h.close()
 
@@ -254,11 +236,11 @@ def test_staging_error_escalates_task_infra_and_keeps_head(
             assert t1.state is TaskState.ESCALATED
             assert t1.escalation_reason is EscalationReason.INFRA
             assert snap.staging_head == snap.base_commit  # doğrulanmamış hiçbir şey inmedi
-            esc = [p for p in _transitions(h, "T1") if p["to"] == "ESCALATED"]
+            esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
             assert esc[-1]["from"] == "STAGING" and "ebeveyn" in esc[-1]["summary"]
             await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
             await h.orch.join(run_id)
-            _assert_clean(h)  # _staging remove_daemon_owned ile kaldırıldı
+            assert_clean(h)  # _staging remove_daemon_owned ile kaldırıldı
         finally:
             h.close()
 
@@ -293,23 +275,23 @@ def test_conflict_escalates_then_retry_reopens_from_staging_head(
             snap = await h.orch.wait_for_state(run_id, RunState.ESCALATED)
             t1 = snap.tasks[0]
             assert t1.escalation_reason is EscalationReason.INTEGRATION_CONFLICT
-            esc = [p for p in _transitions(h, "T1") if p["to"] == "ESCALATED"]
+            esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
             assert esc[-1]["conflict_files"] == ["src/a.py"]
             old_path, old_commit = t1.worktree_path, calls[0]
             assert old_path and old_commit
 
-            await h.orch.resolve(run_id, _retry("T1"))
-            await _merge_and_finish(h, run_id)
+            await h.orch.resolve(run_id, retry("T1"))
+            await merge_and_finish(h, run_id)
             final = h.orch.snapshot(run_id)
             assert final is not None and final.tasks[0].state is TaskState.APPROVED
-            reopened = [p for p in _transitions(h, "T1") if p.get("reopened")]
+            reopened = [p for p in transitions(h, "T1") if p.get("reopened")]
             assert len(reopened) == 1 and reopened[0]["from"] == "ESCALATED"
             worker_calls = [c for c in h.adapters["claude"].calls if c.mode == "workspace_write"]
             assert "korunuyor" in worker_calls[1].prompt  # FixPacket: eski iş taşındı
             # Eski commit (taşındı) + ikinci denemenin işi birlikte indi.
             assert sh_git(h.repo, "show", "main:src/a.py") + "\n" == NEW_A
             assert sh_git(h.repo, "show", "main:src/b.py").endswith("return 9")
-            _assert_clean(h)
+            assert_clean(h)
         finally:
             h.close()
 
@@ -336,7 +318,7 @@ def test_work_commit_error_escalates_infra(tmp_path: Path, monkeypatch: pytest.M
             assert t1.state is TaskState.ESCALATED
             assert t1.escalation_reason is EscalationReason.INFRA
             assert snap.escalation_reason is EscalationReason.INFRA
-            assert "STAGING" not in [p["to"] for p in _transitions(h, "T1")]
+            assert "STAGING" not in [p["to"] for p in transitions(h, "T1")]
             wt = Path(t1.worktree_path or "")
             assert (wt / "src/a.py").read_text() == NEW_A  # ağaç olduğu gibi
         finally:
@@ -365,7 +347,7 @@ def test_gate_modifying_tracked_file_is_reverted_and_warned(tmp_path: Path) -> N
     async def scenario() -> None:
         try:
             run_id = await h.orch.start_run("a() 42", h.repo)
-            await _merge_and_finish(h, run_id)
+            await merge_and_finish(h, run_id)
             warns = [
                 e
                 for e in h.events
@@ -377,7 +359,7 @@ def test_gate_modifying_tracked_file_is_reverted_and_warned(tmp_path: Path) -> N
             # Commit'lenen içerik kapının girdisidir: README değişikliği inmedi.
             assert sh_git(h.repo, "show", "main:README.md") == "# demo"
             assert sh_git(h.repo, "show", "main:src/a.py") + "\n" == NEW_A
-            _assert_clean(h)
+            assert_clean(h)
         finally:
             h.close()
 
@@ -407,7 +389,7 @@ def test_gate_snapshot_failure_is_infra(tmp_path: Path, monkeypatch: pytest.Monk
             snap = await h.orch.wait_for_state(run_id, RunState.ESCALATED)
             t1 = snap.tasks[0]
             assert t1.escalation_reason is EscalationReason.INFRA
-            esc = [p for p in _transitions(h, "T1") if p["to"] == "ESCALATED"]
+            esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
             assert esc[-1]["from"] == "GATE_CHECKING" and "anlık görüntü" in esc[-1]["summary"]
             assert h.adapters["codex"].calls == []  # kapı sonucu kullanılmadı
         finally:
@@ -438,14 +420,14 @@ def test_max_parallel_one_runs_independent_tasks_serially(tmp_path: Path) -> Non
             run_id = await h.orch.start_run("sıralı", h.repo)
             await h.orch.wait_for_state(run_id, RunState.AWAITING_PLAN_APPROVAL)
             await h.orch.resolve(run_id, APPROVE_PLAN)
-            await _merge_and_finish(h, run_id)
+            await merge_and_finish(h, run_id)
             assert h.adapters["claude"].max_active == 1
             snap = h.orch.snapshot(run_id)
             assert snap is not None
             rec = {t.task_id: t for t in snap.tasks}
             # T2, T1 indikten sonra başladı → onun staged commit'inden dallandı, ff ile indi.
             assert rec["T2"].base_commit == rec["T1"].staged_commit
-            _assert_clean(h)
+            assert_clean(h)
         finally:
             h.close()
 
@@ -485,11 +467,173 @@ def test_final_gate_red_escalates_run_and_accepts_only_abort(tmp_path: Path) -> 
             assert len(final) == 1 and final[0].payload["scope"] == "staging"
             assert final[0].payload["passed"] is False
             with pytest.raises(RunNotResumable):  # görev düzeyi eylem yok
-                await h.orch.resolve(run_id, _retry("T1"))
+                await h.orch.resolve(run_id, retry("T1"))
             await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
             done = h.orch.snapshot(run_id)
             assert done is not None and done.state is RunState.ABORTED
-            _assert_clean(h)
+            assert_clean(h)
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+# --- D denetimi bulguları (G adımı) -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("fail_at", ["carry_over", "baseline"])
+def test_reopen_keeps_pending_carry_when_baseline_or_carry_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_at: str
+) -> None:
+    """MINOR-1 (ADR-005 D9): yeniden açılıştan sonra baseline ya da `carry_over` düşerse görev
+    ESCALATED(infra) olur ama eski commit taşınmayı bekler; sonraki RETRY onu yeniden taşır
+    (eski iş yalnız checkpoint ref'inde kalıp kaybolmaz)."""
+    real_apply = orchestrator_mod.apply_to_staging
+    applies: list[str | None] = []
+
+    async def first_conflicts(staging: Any, head: str, base: str, commit: Any) -> Any:
+        applies.append(commit)
+        if len(applies) == 1:
+            return StagingApplyResult(status="conflict", head=head, conflict_files=["src/x.py"])
+        return await real_apply(staging, head, base, commit)
+
+    monkeypatch.setattr(orchestrator_mod, "apply_to_staging", first_conflicts)
+    real_carry = task_runner_mod.carry_over
+    carried: list[str] = []
+
+    async def carry(info: Any, commit: str) -> list[str]:
+        carried.append(commit)
+        if fail_at == "carry_over" and len(carried) == 1:
+            raise OSError("taşıma sırasında disk hatası")
+        return await real_carry(info, commit)
+
+    monkeypatch.setattr(task_runner_mod, "carry_over", carry)
+    real_snap = task_runner_mod.snapshot_tree
+    snaps: list[Path] = []
+
+    async def snap(cwd: Path) -> str:
+        snaps.append(cwd)
+        # 1: ilk baseline, 2: görev kapısı, 3: yeniden açılış baseline'ı.
+        if fail_at == "baseline" and len(snaps) == 3:
+            raise TreeSnapshotError("write-tree başarısız")
+        return await real_snap(cwd)
+
+    monkeypatch.setattr(task_runner_mod, "snapshot_tree", snap)
+    h = make_harness(
+        tmp_path,
+        triage=triage_result(fast=True),
+        worker=worker_step({"T1": [{"src/a.py": NEW_A}, {"src/b.py": "def b():\n    return 9\n"}]}),
+    )
+
+    async def scenario() -> None:
+        try:
+            run_id = await h.orch.start_run("a() 42", h.repo)
+            snap1 = await h.orch.wait_for_state(run_id, RunState.ESCALATED)
+            assert snap1.tasks[0].escalation_reason is EscalationReason.INTEGRATION_CONFLICT
+            old_commit = applies[0]
+            assert old_commit is not None
+
+            await h.orch.resolve(run_id, retry("T1"))
+            snap2 = await h.orch.wait_until(
+                run_id,
+                lambda s: (
+                    s.state is RunState.ESCALATED
+                    and s.tasks[0].escalation_reason is EscalationReason.INFRA
+                ),
+            )
+            assert snap2.tasks[0].state is TaskState.ESCALATED
+            esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
+            assert esc[-1]["from"] == "WORKTREE_READY" and esc[-1]["source"] == "infra"
+            assert len([p for p in transitions(h, "T1") if p.get("reopened")]) == 1
+            # Eski commit checkpoint ref'inde duruyor; işçi bu arada çağrılmadı.
+            assert old_commit in sh_git(h.repo, "for-each-ref", "--format=%(objectname)")
+            workers = [c for c in h.adapters["claude"].calls if c.mode == "workspace_write"]
+            assert len(workers) == 1
+
+            await h.orch.resolve(run_id, retry("T1"))
+            await merge_and_finish(h, run_id)
+            # Taşıma yeniden denendi (yeniden açılış bir daha yapılmadı) ve başarılı oldu.
+            tries = 2 if fail_at == "carry_over" else 1
+            assert carried == [old_commit] * tries
+            assert len([p for p in transitions(h, "T1") if p.get("reopened")]) == 1
+            workers = [c for c in h.adapters["claude"].calls if c.mode == "workspace_write"]
+            assert "korunuyor" in workers[1].prompt  # FixPacket: staging digest'i korundu
+            assert sh_git(h.repo, "show", "main:src/a.py") + "\n" == NEW_A  # eski iş kaybolmadı
+            assert sh_git(h.repo, "show", "main:src/b.py").endswith("return 9")
+            assert_clean(h)
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+@pytest.mark.parametrize("exc_kind", ["git", "os"])
+def test_raw_commit_error_escalates_task_infra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc_kind: str
+) -> None:
+    """MINOR-2 (ADR-005 D3): `commit_work`'ten ham GitError/OSError → görev coroutine'i çökmez;
+    görev STAGING'e girmeden ESCALATED(infra), koşu INTERRUPTED olmaz."""
+    h = make_harness(
+        tmp_path,
+        triage=triage_result(fast=True),
+        worker=worker_step({"T1": [{"src/a.py": NEW_A}]}),
+    )
+
+    async def broken(*_a: Any, **_kw: Any) -> str | None:
+        if exc_kind == "git":
+            raise GitError(ProcResult(("git", "commit"), 128, "", "index.lock var", 0))
+        raise OSError("disk dolu")
+
+    monkeypatch.setattr(h.wt, "commit_work", broken)
+
+    async def scenario() -> None:
+        try:
+            run_id = await h.orch.start_run("a() 42", h.repo)
+            snap = await h.orch.wait_for_state(run_id, RunState.ESCALATED)
+            t1 = snap.tasks[0]
+            assert t1.state is TaskState.ESCALATED
+            assert t1.escalation_reason is EscalationReason.INFRA
+            stored = h.run_store.load_tasks(run_id)
+            assert [t.state for t in stored] == [TaskState.ESCALATED]
+            assert "STAGING" not in [p["to"] for p in transitions(h, "T1")]
+            esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
+            assert "görev commit'i yazılamadı" in esc[-1]["summary"]
+            assert (Path(t1.worktree_path or "") / "src/a.py").read_text() == NEW_A
+            await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
+            await h.orch.join(run_id)
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def test_half_open_staging_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """NIT-3: staging açılışı yarıda kalırsa (ağaç/dal oluştu, sonra hata) yarım ağaç hemen
+    `remove_daemon_owned` ile kaldırılır; koşu ESCALATED(infra)."""
+    real_open = orchestrator_mod.open_staging
+
+    async def half_open(mgr: Any, run_id: str, base: str) -> Any:
+        await real_open(mgr, run_id, base)
+        raise OSError("açılış sonrası hata")
+
+    monkeypatch.setattr(orchestrator_mod, "open_staging", half_open)
+    h = make_harness(
+        tmp_path,
+        triage=triage_result(fast=True),
+        worker=worker_step({"T1": [{"src/a.py": NEW_A}]}),
+    )
+
+    async def scenario() -> None:
+        try:
+            run_id = await h.orch.start_run("a() 42", h.repo)
+            snap = await h.orch.wait_for_state(run_id, RunState.ESCALATED)
+            assert snap.escalation_reason is EscalationReason.INFRA
+            assert snap.staging_branch is None
+            assert sh_git(h.repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+            assert sh_git(h.repo, "branch", "--list", "aios/*") == ""
+            await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
+            await h.orch.join(run_id)
+            assert_clean(h)
         finally:
             h.close()
 

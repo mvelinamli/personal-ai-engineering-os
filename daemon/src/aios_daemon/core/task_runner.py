@@ -182,6 +182,10 @@ class TaskRunner:
         # Son `commit_work` çıktısı ve görev STAGING'de mi düştü (ADR-005 D9 yeniden açılış).
         self._work_commit: str | None = None
         self._staging_failed = False
+        # D9: yeniden açılan ağaca henüz taşınmamış eski commit + o anki staging hatası. Yalnız
+        # `carry_over` başarıyla bitince temizlenir; baseline ya da taşıma düşerse sonraki
+        # RETRY taşımayı yeniden dener (eski iş yalnız checkpoint ref'inde kalıp kaybolmaz).
+        self._pending_carry: tuple[str, FailureDigest | None] | None = None
 
     # --- yardımcılar --------------------------------------------------------------------------
 
@@ -336,6 +340,11 @@ class TaskRunner:
             if (failure := await self._take_baseline()) is not None:
                 self._last_failure = failure
                 return self._escalate(failure, EscalationReason.INFRA)
+        if self._pending_carry is not None:
+            if self.record.state is TaskState.ESCALATED:
+                self._to(TaskState.WORKTREE_READY, worktree=self.info.path)
+            if (early := await self._carry_pending()) is not None:
+                return early
         fix: FixPacket | None = None
         if self._last_failure is not None and self._last_ckpt is not None:
             fix = build_fix_packet(
@@ -364,6 +373,10 @@ class TaskRunner:
         assert self.info is not None
         wt = self.deps.wt
         old, old_commit = self.info, self._work_commit
+        # Sızıntı yok (NIT-1): yeni ağaç eskisiyle AYNI yol (`root/<run>/<task>`) ve dalla
+        # (`aios/<run>/<task>`) açılır; kaldırma ile `_bind` arasında iptal olursa `self.info`
+        # (eski) yine aynı yolu/dalı gösterir ve `_cleanup` → `remove` (yol yoksa yalnız `prune` +
+        # `branch -D`) hem açılmış hem açılmamış ağacı temizler.
         try:
             if old_commit is not None:
                 await wt.keep_commit(old, f"staged-a{self.record.attempt}", old_commit)
@@ -381,9 +394,13 @@ class TaskRunner:
                 },
             )
             return self.outcome()
+        # Yeni ağaç açıldı: yeniden açılış bir daha gerekmez; eski commit ise taşınana dek
+        # `_pending_carry`'de bekler (MINOR-1: baseline/taşıma düşerse sonraki RETRY yeniden dener).
         self._staging_failed = False
         self._work_commit = None
         self._gate_tree = None
+        if old_commit is not None:
+            self._pending_carry = (old_commit, self._last_failure)
         self._bind(info)
         self._to(
             TaskState.WORKTREE_READY,
@@ -391,18 +408,27 @@ class TaskRunner:
             base_commit=info.base_commit,
             reopened=True,
         )
+        self._baseline_ready = False  # yeni ağaçta yeniden (önbellekli) alınır
         if (failure := await self._take_baseline()) is not None:
             self._last_failure = failure
             return self._escalate(failure, EscalationReason.INFRA)
-        prior = self._last_failure
-        if old_commit is None:
-            return None
+        return None
+
+    async def _carry_pending(self) -> TaskOutcome | None:
+        """D9: bekleyen eski commit'i yeniden açılmış ağaca `cherry-pick --no-commit` ile taşır.
+        Git hatasında ağaç HEAD'e döner (`carry_over`), görev `ESCALATED(infra)` olur ve taşıma
+        bekler (sonraki RETRY yeniden dener). Başarıda (temiz ya da çakışmalı) bekleyen kayıt
+        temizlenir ve FixPacket kaynağı hazırlanır."""
+        assert self.info is not None and self._pending_carry is not None
+        info = self.info
+        old_commit, prior = self._pending_carry
         try:
             conflicts = await carry_over(info, old_commit)
-        except GitError as exc:
+        except (GitError, OSError) as exc:
             failure = _infra_failure("önceki commit yeni tabana taşınamadı", exc)
             self._last_failure = failure
             return self._escalate(failure, EscalationReason.INFRA)
+        self._pending_carry = None
         new_base = info.base_commit[:12]
         head = f"Önceki deneme staging'e inemedi; iş güncel staging HEAD'inden ({new_base})"
         if conflicts:
@@ -681,8 +707,9 @@ class TaskRunner:
             commit = await self.deps.wt.commit_work(
                 self.info, f"aios: {self.contract.task_id} {self.contract.title}"[:200]
             )
-        except (TreeSnapshotError, WorkCommitError) as exc:
-            # İşçi dalı/tabanı değiştirdi ya da görüntü doğrulanamadı: ağaç olduğu gibi kalır.
+        except (TreeSnapshotError, WorkCommitError, GitError, OSError) as exc:
+            # İşçi dalı/tabanı değiştirdi, görüntü doğrulanamadı ya da git/OS commit'i yazamadı
+            # (ADR-005 D3): görev STAGING'e girmeden ESCALATED(infra); ağaç olduğu gibi kalır.
             failure = _infra_failure("görev commit'i yazılamadı", exc)
             self._last_failure = failure
             return self._escalate(failure, EscalationReason.INFRA)

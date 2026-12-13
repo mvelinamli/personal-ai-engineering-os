@@ -90,3 +90,19 @@ export function isFinalGate(ev: OSEvent): boolean {
 export function isTaskStagingGate(ev: OSEvent): boolean {
   return ev.event_type === "gate.completed" && ev.payload.scope === "staging" && !!ev.task_id;
 }
+
+/** Koşu ESCALATED ve son kapı (en son `isFinalGate` olayı) kırmızı mı? (ADR-005 D6: bu durumda
+ *  yalnız ABORT kabul edilir ve ABORT staging içeriğini de siler.) */
+export function finalGateRed(snap: RunSnapshot | null, events: readonly OSEvent[]): boolean {
+  if (snap?.state !== "ESCALATED") return false;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (ev && isFinalGate(ev)) return ev.payload.passed === false;
+  }
+  return false;
+}
+
+/** ABORT'tan önce staging içeriğini korumak için elle kurtarma komutu (`aios/` dışı dal). */
+export function stagingRecoveryCommand(runId: string): string {
+  return `git branch kurtarma/${runId} aios/${runId}/_staging`;
+}

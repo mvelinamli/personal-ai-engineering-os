@@ -21,7 +21,13 @@ from aios_daemon.contracts.config import (
 )
 from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult, ModelFamily
 from aios_daemon.contracts.events import OSEvent
-from aios_daemon.contracts.run import RunSnapshot, TaskState
+from aios_daemon.contracts.run import (
+    ResolveAction,
+    ResolveRequest,
+    RunSnapshot,
+    RunState,
+    TaskState,
+)
 from aios_daemon.core.orchestrator import Orchestrator
 from aios_daemon.drivers.base import ProviderAdapter
 from aios_daemon.drivers.mock import MockAdapter, MockStep
@@ -311,3 +317,39 @@ async def _apply(step: MockStep, req: InvokeRequest) -> InvokeResult | dict[str,
             out = await out
         return out
     return step
+
+
+# --- paylaşılan koşu yardımcıları (staging/DAG e2e testleri) -----------------------------------
+
+APPROVE_PLAN = ResolveRequest(action=ResolveAction.APPROVE_PLAN)
+APPROVE_MERGE = ResolveRequest(action=ResolveAction.APPROVE_MERGE)
+ABORT = ResolveRequest(action=ResolveAction.ABORT)
+
+
+def retry(tid: str) -> ResolveRequest:
+    return ResolveRequest(action=ResolveAction.RETRY_ESCALATED, task_id=tid)
+
+
+def skip(tid: str) -> ResolveRequest:
+    return ResolveRequest(action=ResolveAction.SKIP_TASK, task_id=tid)
+
+
+async def merge_and_finish(h: Harness, run_id: str) -> None:
+    await h.orch.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
+    await h.orch.resolve(run_id, APPROVE_MERGE)
+    await h.orch.wait_for_state(run_id, RunState.COMPLETED)
+    await h.orch.join(run_id)
+
+
+def assert_clean(h: Harness) -> None:
+    """Koşu sonrası: yalnız ana worktree; `refs/aios/` ve `aios/*` dalı kalmadı."""
+    assert sh_git(h.repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert sh_git(h.repo, "for-each-ref", "refs/aios/") == ""
+    assert sh_git(h.repo, "branch", "--list", "aios/*") == ""
+
+
+def transitions(h: Harness, tid: str) -> list[dict[str, Any]]:
+    """Görevin `task.state_changed` yükleri (yayın sırasıyla)."""
+    return [
+        e.payload for e in h.events if e.event_type == "task.state_changed" and e.task_id == tid
+    ]

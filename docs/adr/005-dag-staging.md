@@ -91,8 +91,10 @@ Kapı yan ürünüyle kirlenmiş staging ağacı uygulamadan önce `reset --hard
 bunu (ve kaçabilecek ham `GitError`/`OSError`'ı) içerik hatası saymaz: staging `staging_head`'e geri
 alınır, `staging_head` değişmez, görev `ESCALATED(infra)` olur, yeniden deneme yapılmaz (ADR-001 K6).
 `commit_work` görev commit'ini yazamazsa (`WorkCommitError`: HEAD görev dalında değil ya da
-`base_commit` soyundan gelmiyor — işçi dalı/tabanı değiştirdi) görev `STAGING`'e hiç girmeden
-`ESCALATED(infra)` olur; işçinin ağacı ve dalı olduğu gibi bırakılır (sessiz ezme yok).
+`base_commit` soyundan gelmiyor — işçi dalı/tabanı değiştirdi; ya da commit sırasında ham
+`GitError`/`OSError`, ör. `index.lock`, disk dolu) görev `STAGING`'e hiç girmeden
+`ESCALATED(infra)` olur; işçinin ağacı ve dalı olduğu gibi bırakılır (sessiz ezme yok). Görev
+coroutine'i bu hatalarla çökmez (çökme tüm koşuyu `INTERRUPTED`/`infra` yapardı).
 
 *Notlar:* (i) staging commit'lerinin committer tarihi deterministik değildir; aynı görevin `picked`
 SHA'sı yeniden üretilemez (yalnız `staging_head` kaydı bağlayıcıdır). (ii) `reset --hard` ve
@@ -311,7 +313,15 @@ eklenir); çakışırsa iş boş başlar ve FixPacket'e çakışan dosyalar ekle
 kaldırılır, yeniden açılış `task.state_changed` (`ESCALATED → WORKTREE_READY`, yükte
 `reopened: true`, `base_commit`) ile görünür; taşıma `workspace/integrator.carry_over` (kancasız,
 rerere kapalı). Kaldırma/açma git hatası verirse görev `ESCALATED(infra)` kalır (durum geçişi yok,
-`task.progress` uyarısı) ve koşu yeniden insan kararına döner. FixPacket kaynağı: staging kapı
+`task.progress` uyarısı) ve koşu yeniden insan kararına döner. **Bekleyen taşıma:** yeni ağaç
+açılınca yeniden açılış tamamlanmış sayılır, ama eski commit `carry_over` **başarıyla** bitene dek
+"taşınacak" olarak tutulur (`TaskRunner._pending_carry`, o anki staging digest'iyle birlikte).
+Yeniden açılıştan sonra baseline (anlık görüntü) ya da `carry_over` (git/OS hatası; ağaç HEAD'e
+döner) düşerse görev `ESCALATED(infra)` olur ve sonraki `RETRY_ESCALATED`/`SWITCH_PROFILE_RETRY`
+ağacı yeniden açmadan (zaten güncel tabanda) önce gerekiyorsa baseline'ı, sonra taşımayı yeniden
+dener; eski iş yalnız checkpoint ref'inde kalıp (`cleanup_run` siler) kaybolmaz. Yeniden açılış
+eski ağaçla aynı yol ve dalı kullandığından kaldırma ile yeni ağacın kaydı arasındaki iptal de
+`_cleanup`'ta sızıntı bırakmaz. FixPacket kaynağı: staging kapı
 digest'i (`gate`), çakışmada `gate` kaynaklı çakışma özeti (`focus_files` = çakışan yollar),
 altyapıda `infra`.
 
@@ -319,7 +329,9 @@ altyapıda `infra`.
 `_staging` daemon'a aittir (işçi işi değil; onaylı commit'lerin kopyası — asıl iş görev
 dallarında ve checkpoint ref'lerindedir). `_cleanup`, `abort_detached` ve sahipsiz worktree
 GC'si onu `--force` ile kaldırabilir (ADR-002 §6'nın `_baseline` gibi ikinci istisnası). Görev
-worktree'leri için `--force` yasağı aynen sürer. Kesilmede koşu `INTERRUPTED` olur ve yalnız
+worktree'leri için `--force` yasağı aynen sürer. Staging açılışı yarıda kalırsa (ağaç/dal oluştu,
+sonra hata) yarım ağaç hemen `remove_daemon_owned` ile kaldırılır; açılış sırasında iptalde de
+`_cleanup` beklenen staging yolunu/dalını bilir. Kesilmede koşu `INTERRUPTED` olur ve yalnız
 `ABORT` mümkündür (mevcut kural); `STAGING`'de kesilen görev `INTERRUPTED` olur.
 
 ### D11 — Koşu düzeyinde paralellik sınırı (kullanıcı onaylı)
@@ -420,7 +432,19 @@ sonraki UI fazına bırakılır.
   `_topo_order` / `_skip_orphaned` / `_start` / `_deps_done`'ı, `extra_bases`. Yeni yardımcılar:
   `integrator.carry_over` (D9 `cherry-pick --no-commit`), `WorktreeManager.keep_commit`.
   Bağlama testleri `tests/e2e/test_e2e_staging_wiring.py`.
-- **Sonraki adım:** G uçtan uca DAG testleri (`tests/e2e/test_e2e_dag.py`).
+- **G (uçtan uca DoD):** `tests/e2e/test_e2e_dag.py` — plan onayından birleştirmeye elmas
+  (W2/W3 W1'in, W4 W2+W3'ün staging commit'ini görür), kök hata → yalnız soy `BLOCKED_UPSTREAM` +
+  bağımsız dal `APPROVED` + `SKIP` devamı, `RETRY` boyunca engelin sürmesi, elmas ortası hata,
+  birlikte-kırmızı staging kapısı (`staging_head` değişmez) + D9 ile `staging_head`'den yeniden
+  açılış, çoklu engelleyici (`from == to` olayları), görünür otomatik kenar + sıralı yürütme,
+  koşu ortası `ABORT`, yeniden başlatma (`STAGING` → `INTERRUPTED`, sahipsiz `_staging` GC,
+  `abort_detached`), `max_parallel_tasks` 1/2, `SWITCH_PROFILE_RETRY` + D9; her senaryo olay +
+  runs.db + git sonucunu doğrular. D denetimi bulguları: bekleyen D9 taşıması (D9 "Bekleyen
+  taşıma"), `commit_work`'ün ham `GitError`/`OSError`'ı → `ESCALATED(infra)` (D3), yarım staging
+  açılışı temizliği (D10), `abort_detached` belgesi; testleri `test_e2e_staging_wiring.py`'de.
+  UI: plan yokken genel atlama uyarısı, `BLOCKED_UPSTREAM` etiketi satırda bir kez, son kapı
+  kırmızısında `ABORT` yıkıcılık uyarısı + kurtarma komutu (`lib/dag.finalGateRed`,
+  `stagingRecoveryCommand`; D6). Faz 6B tamamlandı.
 - **C/D adımlarına aktarılan uygulama yükümlülükleri** (durum: ✔ yapıldı):
   1. ✔ Görev tabanı ve D9 yeniden açılışı yalnız `RunSnapshot.staging_head`'den, staging kilidi
      altında okunur; `staging_head` yalnız başarılı uygulama (+ `picked`'de yeşil kapı) sonrası

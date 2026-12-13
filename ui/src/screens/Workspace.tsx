@@ -6,7 +6,15 @@ import type { DependencyEdge, OSEvent, ReviewFinding, RunSnapshot, RunState, Tas
 import { TERMINAL_RUN_STATES } from "../api/types";
 import { Button, Empty, ErrorNote, Panel, inputCls } from "../components/ui";
 import { errText, useApi, useLoader, type RunView } from "../hooks";
-import { autoEdgesOf, describeAutoEdge, downstreamOf, taskDeps, type TaskDeps } from "../lib/dag";
+import {
+  autoEdgesOf,
+  describeAutoEdge,
+  downstreamOf,
+  finalGateRed,
+  stagingRecoveryCommand,
+  taskDeps,
+  type TaskDeps,
+} from "../lib/dag";
 import {
   ESCALATION_LABEL,
   RUN_STATE_LABEL,
@@ -322,6 +330,8 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
   const act = useAction(api, view);
   const snap = view.snapshot;
   const autoEdges = useMemo(() => autoEdgesOf(snap, view.events), [snap, view.events]);
+  // ADR-005 D6: son kapı kırmızısında ABORT staging içeriğini de siler; elle kurtarma uyarısı.
+  const finalRed = useMemo(() => finalGateRed(snap, view.events), [snap, view.events]);
 
   return (
     <>
@@ -353,7 +363,7 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
                   className="ml-auto shrink-0"
                   disabled={act.busy}
                   onClick={() => {
-                    if (confirm("Koşu iptal edilsin mi? Çalışan süreçler sonlandırılır.")) {
+                    if (confirm(abortConfirmText(runId, finalRed))) {
                       void act.run((a) => a.abort(runId));
                     }
                   }}
@@ -365,6 +375,15 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
             <p className="whitespace-pre-wrap break-words text-sm text-zinc-300 [overflow-wrap:anywhere]">
               {snap.request}
             </p>
+            {finalRed && (
+              <div className="rounded border border-red-800 p-2 text-xs text-red-300" data-testid="final-gate-abort-warning">
+                <p>
+                  Son kapı (staging) kırmızı: tüm görevler staging'e indi ama birleştirilemedi. İptal yıkıcıdır —
+                  staging dalı ve <code>aios/{runId}/*</code> dalları silinir. Korumak için iptalden önce:
+                </p>
+                <code className="block break-all text-zinc-300">{stagingRecoveryCommand(runId)}</code>
+              </div>
+            )}
             {snap.state === "INTERRUPTED" && (
               <p className="text-sm text-amber-400" data-testid="interrupted-hint">
                 {INTERRUPTED_HINT}
@@ -618,7 +637,7 @@ function Tasks({
             task={t}
             title={titles.get(t.task_id)}
             deps={deps.get(t.task_id)}
-            skipAffects={t.state === "ESCALATED" ? affected(t.task_id) : []}
+            skipAffects={t.state === "ESCALATED" ? (snap.plan ? affected(t.task_id) : null) : []}
             act={act}
             resumable={resumable}
           />
@@ -641,8 +660,8 @@ function TaskRow({
   task: TaskRecord;
   title?: string;
   deps?: TaskDeps;
-  /** ESCALATED görev atlanırsa zincirleme atlanacak alt görevler. */
-  skipAffects: string[];
+  /** ESCALATED görev atlanırsa zincirleme atlanacak alt görevler; `null`: plan yok, bilinmiyor. */
+  skipAffects: string[] | null;
   act: Act;
   resumable: boolean;
 }) {
@@ -663,8 +682,7 @@ function TaskRow({
       <DepsLine deps={deps} testId={`task-deps-${task.task_id}`} />
       {task.state === "BLOCKED_UPSTREAM" && (
         <p className="text-xs" data-testid={`blocked-${task.task_id}`}>
-          <span className="rounded bg-orange-500/20 px-1 text-orange-300">{TASK_STATE_LABEL.BLOCKED_UPSTREAM}</span>{" "}
-          <span className="text-zinc-400">
+          <span className="rounded bg-orange-500/20 px-1 text-orange-300">
             engelleyen: {(task.blocked_by ?? []).length > 0 ? (task.blocked_by ?? []).join(", ") : "—"}
           </span>
         </p>
@@ -730,10 +748,22 @@ function TaskRow({
   );
 }
 
-export function skipConfirmText(taskId: string, affected: readonly string[]): string {
+/** `affected === null`: plan (dolayısıyla bağımlılar) bilinmiyor → genel uyarı. */
+export function skipConfirmText(taskId: string, affected: readonly string[] | null): string {
+  if (affected === null) return `${taskId} atlansın mı? Bu göreve bağlı görevler varsa onlar da atlanır.`;
   return affected.length > 0
     ? `${taskId} atlansın mı? Bağımlı görevler de atlanır: ${affected.join(", ")}.`
     : `${taskId} atlansın mı? Bağımlı görev yok.`;
+}
+
+/** İptal onayı; son kapı kırmızısında yıkıcılık uyarısı + elle kurtarma komutu (ADR-005 D6). */
+export function abortConfirmText(runId: string, finalGateRed: boolean): string {
+  const base = "Koşu iptal edilsin mi? Çalışan süreçler sonlandırılır.";
+  if (!finalGateRed) return base;
+  return (
+    `${base}\n\nDİKKAT: son kapı kırmızı. İptal staging dalını ve aios/${runId}/* dallarını siler; ` +
+    `staging'e inmiş tüm iş kaybolur. Korumak için önce şunu çalıştırın:\n${stagingRecoveryCommand(runId)}`
+  );
 }
 
 /** Olaylar en yeni üstte; ters çevirme yalnız olay dizisi değişince yapılır. */

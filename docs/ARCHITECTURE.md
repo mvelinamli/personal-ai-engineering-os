@@ -545,6 +545,12 @@ Bilinen sınırlamalar (kabul edildi):
 * `.app` derleme anında gömülen repo yoluna (`<repo>/daemon`, `uv` ile) bağlıdır: daemon paketlenmez,
   uygulama yalnız bu repoyu içeren makinede çalışır (imzasız, yalnız `--debug`, macOS arm64).
 
+**Faz 6B durumu — tamamlandı (v0.2, `docs/plan-v0.2.md` §6.2).** Tam DAG yürütücüsü (saf
+`core/dag.py`, `max_parallel_tasks`, görünür otomatik kenarlar), ephemeral staging dalı
+(`aios/<run_id>/_staging`, uygulama sonrası staging kapısı, son TAM kapı) ve `BLOCKED_UPSTREAM`
+hata yayılımı. Kararlar: [ADR-005](adr/005-dag-staging.md). DoD (elmas `W1 → [W2, W3] → W4`, W1
+hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
+
 ---
 
 ## 12. `CLAUDE.md` İçin Hazır Mimari Kurallar
