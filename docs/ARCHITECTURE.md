@@ -277,6 +277,24 @@ class OSEvent(BaseModel):
 * `POST /api/runs/{id}/merge` — Değişiklikleri ana dala birleştirir ve worktree'leri temizler.
 * `POST /api/runs/{id}/abort` — Alt süreç gruplarını (`os.killpg`) sonlandırır ve temizlik yapar.
 
+**Karar kuralları:** terminal (COMPLETED/ABORTED) koşuya her karar, `abort` dahil, 409 `conflict` döner. Birleştirme sürerken (merge kararı kabul edildi, sonuç gelmedi) ikinci `merge` ve `abort` 409 `conflict` alır. Daemon kapanışı yürüyen `merge_into_base`'i yarıda kesmez: en çok 30 sn bitmesi beklenir (kullanıcı reposunda `index.lock` kalmasın), başarılıysa COMPLETED kaydedilir. **Bu süreçte yürümeyen koşular** (yeniden başlatma sonrası ESCALATED/INTERRUPTED): snapshot 200; `abort` runs.db'de ABORTED + `run.state_changed` olayı yazar, sonra worktree/dal/checkpoint temizliği `--force` OLMADAN yapılır (git reddederse worktree bırakılır, `task.progress` uyarısı `kept_worktrees`); diğer kararlar 409 `run_not_resumable`.
+
+`POST /api/runs` gövdesi `{project_id, request}`'tir: koşu yalnız **kayıtlı** bir projede başlar, serbest repo yolu kabul edilmez.
+
+**Proje kaydı uçları** (runs.db `projects` tablosu; koşu → proje eşlemesi `run_projects`):
+* `GET /api/projects` / `GET /api/projects/{id}` — kayıtlı projeler (`ProjectInfo{id, name, path, added_at}`).
+* `POST /api/projects` — `{path, name?}`. Yol mutlak olmalı, symlink'ler çözülür; var olan bir git reposunun **kök** dizini olmalı; `/`, ev dizini, `~/.aios` ve worktree kökü (ya da bunları kapsayan dizinler) reddedilir (422); aynı gerçek yol ikinci kez 409.
+* `DELETE /api/projects/{id}` — yalnız kaydı siler (repo/worktree'ye dokunmaz); etkin (terminal/INTERRUPTED olmayan) koşusu varsa 409 `project_busy` (yeniden başlatma sonrası ESCALATED kalan koşu da sayılır; `abort` ile ABORTED olunca proje serbest kalır). `start_run` ile silme aynı proje kilidi altında sıralanır: başlatılmakta olan koşu silmeyi 409'a düşürür.
+* `GET /api/health` — token'sız; yalnız `{"status":"ok"}` döner.
+
+**Yerel güvenlik modeli (Faz 4):**
+* **Yalnız loopback:** daemon `127.0.0.1`'e bağlanır; `daemon.host` loopback değilse açılış reddedilir.
+* **Tek örnek kilidi:** lifespan'ın EN BAŞINDA (reconcile ve token yazımından önce) `~/.aios/daemon.lock` (aios_home altında) üzerinde `flock(LOCK_EX|LOCK_NB)` alınır; alınamazsa açılış `DaemonAlreadyRunning` ile reddedilir ve runs.db/token'a dokunulmaz (ikinci örnek birincinin koşularını INTERRUPTED yapamaz, token'ını ezemez/silemez). Kilit kapanışta bırakılır; dosya silinmez.
+* **Oturum token'ı:** her açılışta `secrets.token_urlsafe(32)` üretilir, `~/.aios/daemon.token`'a 0600 izinle atomik yazılır, kapanışta silinir. REST: `Authorization: Bearer <token>`; WS: `?token=<token>` sorgu parametresi. Karşılaştırma sabit zamanlıdır. **Günlükte maskeleme:** `access_log=False` yetmez — uvicorn WS el sıkışmasını (`"WebSocket /ws/runs/…?token=…" [accepted]`) `uvicorn.error`'a INFO yazar. Bu yüzden `uvicorn.error` ve `uvicorn.access` günlükçülerine (ve uvicorn işleyicilerine) `TokenRedactFilter` takılır: `token=<değer>` → `token=***` (hem `msg` hem `args`). Gerçek uvicorn ile test edilir (`tests/api/test_log_redaction.py`).
+* **Host beyaz listesi** (`127.0.0.1:<port>`, `localhost:<port>`) DNS rebinding'e karşı (yanlış Host → 400); **Origin beyaz listesi** (`daemon.allowed_origins`, varsayılan Vite dev + `tauri://localhost`) REST ve WS için (yabancı Origin → 403); CORS yalnız bu origin'lere. Origin başlığı olmayan istemciler (CLI/curl) yalnız token ile kabul edilir.
+* Hata gövdesi her zaman `ApiError{code, message}`. Yalnız alan istisnaları (`contracts/errors.py`) eşlenir: `RunNotFound`/`ProjectNotFound`/`TaskNotFound`→404 `not_found`, `DecisionRejected`/`InvalidTransition`→409 `conflict`, `RunNotResumable`→409 `run_not_resumable`, `PlanError`→422 `plan_invalid`, `ConfigError`→422 `config_invalid`. Çıplak `KeyError`/`ValueError` (pydantic `ValidationError`, `JSONDecodeError` dahil) ve diğer her şey 500 `internal_error` döner ve `logger.exception` ile günlüğe yazılır (ayrıntı istemciye gitmez).
+* Orkestratör **proje başınadır** (`Orchestrator` bir `ProjectConfig` ve repoya bağlı `WorktreeManager` ister); `api/hub.py::OrchestratorHub` bunları ilk ihtiyaçta kurar, havuz/politika/depolar paylaşılır. Açılışta yarım koşular projeden bağımsız bir kez INTERRUPTED yapılır (kayıtlı proje olmasa da), sahipsiz worktree GC'si proje başına çalışır.
+
 ---
 
 ## 8. Sürücü Katmanı (`ProviderAdapter` & `ProviderPool`)

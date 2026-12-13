@@ -3,11 +3,13 @@
 import sqlite3
 import threading
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
 from aios_daemon.contracts.telemetry import ExecutionTelemetry, ModelStat
+from aios_daemon.osutil.fsperm import prepare_private_db, restrict_sqlite_files
 
 # Her eleman bir şema sürümü; yalnızca sona ekleme yapılır, mevcut adımlar değiştirilmez.
 _MIGRATIONS: list[str] = [
@@ -50,11 +52,12 @@ COLUMNS: tuple[str, ...] = tuple(ExecutionTelemetry.model_fields)
 class LabStore:
     def __init__(self, path: Path) -> None:
         path = path.expanduser()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        prepare_private_db(path)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=5.0)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
+        restrict_sqlite_files(path)  # WAL/shm şimdi oluştu
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute("PRAGMA busy_timeout=5000")
         self._migrate()
@@ -126,6 +129,82 @@ class LabStore:
             ORDER BY task_category, first_pass_yield DESC, runs DESC
         """
         return [ModelStat.model_validate(dict(r)) for r in self._db.execute(sql, (role,))]
+
+    @staticmethod
+    def _where(
+        project: str | None, since: datetime | None, role: str | None
+    ) -> tuple[str, list[Any]]:
+        conds: list[str] = []
+        params: list[Any] = []
+        if project is not None:
+            conds.append("project_name = ?")
+            params.append(project)
+        if since is not None:
+            if since.tzinfo is None:
+                since = since.replace(tzinfo=UTC)
+            conds.append("started_at >= ?")
+            params.append(since.astimezone(UTC).isoformat())
+        if role is not None:
+            conds.append("role = ?")
+            params.append(role)
+        return (" WHERE " + " AND ".join(conds)) if conds else "", params
+
+    def query_executions(
+        self,
+        *,
+        project: str | None = None,
+        since: datetime | None = None,
+        role: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[ExecutionTelemetry], int]:
+        """Filtreli, sayfalı ham kayıtlar (en yeni önce) ve filtreye uyan toplam sayı."""
+        where, params = self._where(project, since, role)
+        with self._lock:
+            total = int(
+                self._db.execute(f"SELECT COUNT(*) FROM telemetry{where}", params).fetchone()[0]
+            )
+            rows = self._db.execute(
+                "SELECT * FROM telemetry"
+                f"{where} ORDER BY started_at DESC, event_id LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        return [ExecutionTelemetry.model_validate(dict(r)) for r in rows], total
+
+    def aggregate_models(
+        self,
+        *,
+        project: str | None = None,
+        since: datetime | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Sağlayıcı/model/rol başına toplamlar; `durations` sıralı süre listesi (medyan için)."""
+        where, params = self._where(project, since, role)
+        sql = f"""
+            SELECT provider, model_name, role,
+                   COUNT(*) AS calls,
+                   SUM(CASE WHEN failure_tag = 'none' THEN 1 ELSE 0 END) AS successes,
+                   AVG(duration_ms) AS avg_duration_ms,
+                   COALESCE(SUM(tokens_in), 0) AS tokens_in,
+                   COALESCE(SUM(tokens_out), 0) AS tokens_out,
+                   SUM(CASE WHEN verify_tier = 'skip' THEN 1 ELSE 0 END) AS tier_skip,
+                   SUM(CASE WHEN verify_tier = 'light' THEN 1 ELSE 0 END) AS tier_light,
+                   SUM(CASE WHEN verify_tier = 'full' THEN 1 ELSE 0 END) AS tier_full
+            FROM telemetry{where}
+            GROUP BY provider, model_name, role
+            ORDER BY provider, model_name, role
+        """
+        with self._lock:
+            out = [dict(r) for r in self._db.execute(sql, params)]
+            for g in out:
+                ds = self._db.execute(
+                    f"SELECT duration_ms FROM telemetry{where}"
+                    f"{' AND' if where else ' WHERE'} provider = ? AND model_name = ? AND role = ? "
+                    "ORDER BY duration_ms",
+                    [*params, g["provider"], g["model_name"], g["role"]],
+                ).fetchall()
+                g["durations"] = [int(d[0]) for d in ds]
+        return out
 
     # --- yaşam döngüsü ------------------------------------------------------------------------
 

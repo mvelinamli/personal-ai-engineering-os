@@ -1,0 +1,121 @@
+// API tipleri. TEK DOĞRULUK KAYNAĞI: `schema.gen.ts` (daemon OpenAPI'sinden `npm run gen:types` ile
+// üretilir). Bu dosya yalnız (a) üretilen şemaya takma ad verir, (b) OpenAPI'de bulunmayan WS olay
+// sözleşmesini (contracts/events.py, OSEvent) ve olay yüklerini taşır. REST gövde/yanıt tipleri
+// elle yazılmaz. Tarihler JSON'da ISO-8601 metindir.
+import type { components } from "./schema.gen";
+
+type S = components["schemas"];
+/** Pydantic varsayılanlı alanlar OpenAPI'de isteğe bağlı görünür; yanıtta her zaman bulunurlar. */
+type Filled<T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>;
+
+// --- api.py -----------------------------------------------------------------------------------
+
+export interface ApiError {
+  code: string; // unauthorized, not_found, conflict, validation_error, plan_invalid, ...
+  message: string;
+}
+
+export type ProjectCreate = S["ProjectCreate"];
+export type ProjectInfo = S["ProjectInfo"];
+export type StartRunRequest = S["StartRunRequest"];
+export type StartRunResponse = S["StartRunResponse"];
+export type PlanApproveBody = S["PlanApproveBody"];
+export type PlanReviseBody = S["PlanReviseBody"];
+export type TaskResolveBody = S["TaskResolveBody"];
+export type TaskResolveAction = TaskResolveBody["action"];
+export type ResolveAction = S["ResolveAction"];
+export type RunActionResponse = S["RunActionResponse"];
+export type RunSummary = S["RunSummary"];
+export type TaskFileStat = S["TaskFileStat"];
+export type TaskDiffResponse = S["TaskDiffResponse"];
+export type LabModelRow = S["LabModelRow"];
+export type LabModelsResponse = S["LabModelsResponse"];
+export type LabExecutionsResponse = S["LabExecutionsResponse"];
+
+// --- blackboard.py / run.py -------------------------------------------------------------------
+
+export type TaskContract = Filled<S["TaskContract"], "depends_on">;
+export type PlanProposal = Omit<S["PlanProposal"], "tasks"> & { tasks: TaskContract[] };
+export type TaskCategory = TaskContract["task_category"];
+export type RunState = S["RunState"];
+export type TaskState = S["TaskState"];
+export type EscalationReason = S["EscalationReason"];
+export type TaskRecord = Filled<S["TaskRecord"], "fingerprints" | "telemetry_event_ids">;
+export type RunSnapshot = Omit<S["RunSnapshot"], "tasks" | "plan"> & {
+  tasks: TaskRecord[];
+  plan?: PlanProposal | null;
+};
+export type ExecutionTelemetry = S["ExecutionTelemetry"];
+
+export type Severity = "blocker" | "major" | "minor" | "nit";
+
+/** Denetçi bulgusu (contracts/blackboard.py::ReviewFinding); yalnız olay yüklerinde gelir. */
+export interface ReviewFinding {
+  severity: Severity;
+  file_path: string;
+  line_hint?: number | null;
+  issue: string;
+  suggested_fix: string;
+}
+
+export const TERMINAL_RUN_STATES: readonly RunState[] = ["COMPLETED", "ABORTED"];
+
+/** ESCALATED koşuda core'un kabul ettiği eylemler (core/orchestrator.py::_TASK_ACTIONS). */
+export const ESCALATED_ACTIONS: readonly TaskResolveAction[] = [
+  "retry_escalated",
+  "switch_profile_retry",
+  "skip_task",
+];
+
+// --- events.py --------------------------------------------------------------------------------
+
+export type OSEventType =
+  | "run.state_changed"
+  | "plan.proposed"
+  | "task.state_changed"
+  | "task.progress"
+  | "gate.completed"
+  | "verifier.completed"
+  | "quota.circuit_opened"
+  | "run.ready_to_merge"
+  | "run.escalation_needed"
+  | "run.completed"
+  | "run.interrupted"
+  | "integration.skipped_empty";
+
+export interface OSEvent {
+  seq_id: number;
+  timestamp: string;
+  run_id: string;
+  task_id?: string | null;
+  event_type: OSEventType;
+  payload: Record<string, unknown>;
+}
+
+// Bilinen olay yükleri (core/task_runner.py, core/orchestrator.py); hepsi isteğe bağlı okunur.
+
+export interface GateCheckSummary {
+  name: string;
+  passed: boolean;
+  duration_ms: number;
+}
+
+export interface GateCompletedPayload {
+  attempt?: number;
+  scope?: "integration";
+  passed: boolean;
+  failed_gate?: string | null;
+  infra?: boolean;
+  checks?: GateCheckSummary[];
+  summary?: string;
+}
+
+export interface VerifierCompletedPayload {
+  attempt?: number;
+  tier?: "skip" | "light" | "full";
+  delta?: boolean;
+  approved?: boolean;
+  blocking?: number;
+  error?: string;
+  findings?: ReviewFinding[];
+}

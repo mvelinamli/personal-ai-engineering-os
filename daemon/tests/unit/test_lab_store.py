@@ -66,3 +66,33 @@ def test_first_pass_yield(tmp_path: Path) -> None:
         stats = {s.model_name: s for s in store.model_stats()}
         assert stats["sonnet"].runs == 2 and stats["sonnet"].first_pass_yield == 0.5
         assert stats["opus"].first_pass_yield == 1.0
+
+
+def test_concurrent_write_and_read_is_consistent(tmp_path: Path) -> None:
+    import threading
+
+    errors: list[BaseException] = []
+    with LabStore(tmp_path / "lab.db") as store:
+        stop = threading.Event()
+
+        def reader() -> None:
+            try:
+                while not stop.is_set():
+                    items, total = store.query_executions(limit=1000)
+                    assert len(items) == total  # COUNT ve SELECT aynı kilit altında
+                    store.aggregate_models()
+            except BaseException as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=reader) for _ in range(3)]
+        for t in threads:
+            t.start()
+        try:
+            for i in range(0, 200, 5):
+                store.record_many([tel(f"e{j}", "sonnet", offset=j) for j in range(i, i + 5)])
+        finally:
+            stop.set()
+            for t in threads:
+                t.join(timeout=10)
+        assert not errors, errors
+        assert store.query_executions(limit=1000)[1] == 200

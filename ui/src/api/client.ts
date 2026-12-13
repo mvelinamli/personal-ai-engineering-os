@@ -1,0 +1,249 @@
+// REST istemcisi: Bearer token, ApiError ayrıştırma. Orkestrasyon mantığı YOK; yalnız uç çağrıları.
+import type {
+  ApiError,
+  LabExecutionsResponse,
+  LabModelRow,
+  LabModelsResponse,
+  PlanApproveBody,
+  PlanReviseBody,
+  ProjectCreate,
+  ProjectInfo,
+  RunActionResponse,
+  RunSnapshot,
+  RunState,
+  RunSummary,
+  StartRunResponse,
+  TaskDiffResponse,
+  TaskResolveBody,
+} from "./types";
+
+export const DEFAULT_BASE_URL = "http://127.0.0.1:7337";
+const TOKEN_KEY = "aios.token";
+
+export function baseUrl(): string {
+  return (import.meta.env.VITE_AIOS_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
+}
+
+// Token kaynağı sırası: (1) kullanıcının yapıştırdığı değer — sessionStorage'da (sekme kapanınca
+// silinir; localStorage'a bilerek YAZILMAZ), (2) yalnız geliştirmede Vite env VITE_AIOS_TOKEN.
+// Env token production build'e GÖMÜLMEZ: `import.meta.env.DEV` build'de `false` olur ve dal atılır.
+// 401 sonrası env token bu oturum boyunca yok sayılır (yoksa token kapısı sonsuz döngüye girer).
+// TODO(Faz 5): Tauri kabuğunda token ~/.aios/daemon.token'dan otomatik enjekte edilecek.
+const ENV_REJECTED_KEY = "aios.envTokenRejected";
+
+function devEnvToken(): string | undefined {
+  return import.meta.env.DEV ? import.meta.env.VITE_AIOS_TOKEN : undefined;
+}
+
+function storageGet(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function getToken(): string | null {
+  const stored = storageGet(TOKEN_KEY);
+  if (stored) return stored;
+  const fromEnv = devEnvToken();
+  if (fromEnv && storageGet(ENV_REJECTED_KEY) !== "1") return fromEnv;
+  return null;
+}
+
+export function setToken(token: string): void {
+  sessionStorage.setItem(TOKEN_KEY, token.trim());
+}
+
+/** 401 sonrası çağrılır: girilen token silinir, env token da oturum boyunca devre dışı kalır. */
+export function clearToken(): void {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.setItem(ENV_REJECTED_KEY, "1");
+  } catch {
+    /* sessionStorage yoksa yapılacak bir şey yok */
+  }
+}
+
+/** Tüm REST hataları bu sınıfla fırlatılır; `code` daemon'un ApiError.code'udur. */
+export class ApiRequestError extends Error implements ApiError {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+    this.code = code;
+  }
+
+  get isUnauthorized(): boolean {
+    return this.status === 401 || this.code === "unauthorized";
+  }
+}
+
+function isApiError(v: unknown): v is ApiError {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof (v as ApiError).code === "string" &&
+    typeof (v as ApiError).message === "string"
+  );
+}
+
+/** Başarısız yanıttan ApiRequestError üretir (gövde ApiError değilse durum koduna düşer). */
+export async function toApiError(res: Response): Promise<ApiRequestError> {
+  let body: unknown = null;
+  const text = await res.text().catch(() => "");
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+  if (isApiError(body)) return new ApiRequestError(res.status, body.code, body.message);
+  const msg = text && text.length < 300 ? text : res.statusText || `HTTP ${res.status}`;
+  return new ApiRequestError(res.status, `http_${res.status}`, msg);
+}
+
+export type FetchFn = typeof fetch;
+
+export interface ClientOptions {
+  baseUrl?: string;
+  token?: () => string | null;
+  fetch?: FetchFn;
+  onUnauthorized?: () => void;
+}
+
+export class ApiClient {
+  private readonly base: string;
+  private readonly token: () => string | null;
+  private readonly fetchFn: FetchFn;
+  private readonly onUnauthorized: (() => void) | undefined;
+
+  constructor(opts: ClientOptions = {}) {
+    this.base = (opts.baseUrl ?? baseUrl()).replace(/\/+$/, "");
+    this.token = opts.token ?? getToken;
+    this.fetchFn = opts.fetch ?? ((...args) => fetch(...args));
+    this.onUnauthorized = opts.onUnauthorized;
+  }
+
+  get baseUrl(): string {
+    return this.base;
+  }
+
+  /** WS 1008 (yetki/origin) gibi REST dışı yetki hatalarında token kapısını açar. */
+  notifyUnauthorized(): void {
+    this.onUnauthorized?.();
+  }
+
+  currentToken(): string | null {
+    return this.token();
+  }
+
+  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const raw = await this.raw(method, path, body);
+    if (raw.status === 204) return undefined as T;
+    const text = await raw.text();
+    if (!text) return undefined as T;
+    const ctype = raw.headers.get("content-type") ?? "";
+    if (ctype.includes("application/json")) return JSON.parse(text) as T;
+    return text as T;
+  }
+
+  private async raw(method: string, path: string, body?: unknown): Promise<Response> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const tok = this.token();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.base}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (exc) {
+      const detail = exc instanceof Error ? exc.message : String(exc);
+      throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
+    }
+    if (!res.ok) {
+      const err = await toApiError(res);
+      if (err.isUnauthorized) this.onUnauthorized?.();
+      throw err;
+    }
+    return res;
+  }
+
+  // --- projeler ---
+  listProjects = () => this.request<ProjectInfo[]>("GET", "/api/projects");
+  getProject = (id: string) => this.request<ProjectInfo>("GET", `/api/projects/${enc(id)}`);
+  addProject = (body: ProjectCreate) => this.request<ProjectInfo>("POST", "/api/projects", body);
+  deleteProject = (id: string) => this.request<void>("DELETE", `/api/projects/${enc(id)}`);
+
+  // --- koşular ---
+  startRun = (projectId: string, request: string) =>
+    this.request<StartRunResponse>("POST", "/api/runs", { project_id: projectId, request });
+
+  /** Gerçek yanıt çıplak `RunSummary[]`'dir (en yeni önce). */
+  listRuns = (q: { project_id?: string; state?: RunState } = {}) =>
+    this.request<RunSummary[]>("GET", `/api/runs${qs(q)}`);
+
+  snapshot = (runId: string) =>
+    this.request<RunSnapshot>("GET", `/api/runs/${enc(runId)}/snapshot`);
+
+  // Karar uçları 202 + RunActionResponse döner; durum WS/snapshot'tan izlenir.
+  approvePlan = (runId: string, body: PlanApproveBody = {}) =>
+    this.request<RunActionResponse>("POST", `/api/runs/${enc(runId)}/plan/approve`, body);
+  revisePlan = (runId: string, feedback: string) =>
+    this.request<RunActionResponse>("POST", `/api/runs/${enc(runId)}/plan/revise`, {
+      feedback,
+    } satisfies PlanReviseBody);
+  rejectPlan = (runId: string) =>
+    this.request<RunActionResponse>("POST", `/api/runs/${enc(runId)}/plan/reject`);
+  resolveTask = (runId: string, taskId: string, body: TaskResolveBody) =>
+    this.request<RunActionResponse>(
+      "POST",
+      `/api/runs/${enc(runId)}/tasks/${enc(taskId)}/resolve`,
+      stripNull(body),
+    );
+  merge = (runId: string) =>
+    this.request<RunActionResponse>("POST", `/api/runs/${enc(runId)}/merge`);
+  abort = (runId: string) =>
+    this.request<RunActionResponse>("POST", `/api/runs/${enc(runId)}/abort`);
+
+  taskDiff = (runId: string, taskId: string) =>
+    this.request<TaskDiffResponse>(
+      "GET",
+      `/api/runs/${enc(runId)}/tasks/${enc(taskId)}/diff`,
+    );
+
+  // --- lab ---
+  /** Yanıt `{models: LabModelRow[]}`; satır dizisini döndürür. */
+  labModels = async (): Promise<LabModelRow[]> =>
+    (await this.request<LabModelsResponse>("GET", "/api/lab/models")).models;
+
+  /** Yanıt `{items, total, limit, offset}`. */
+  labExecutions = (q: { limit: number; offset: number }) =>
+    this.request<LabExecutionsResponse>("GET", `/api/lab/executions${qs(q)}`);
+}
+
+function enc(s: string): string {
+  return encodeURIComponent(s);
+}
+
+export function qs(q: Record<string, string | number | undefined | null>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+function stripNull<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== ""),
+  ) as Partial<T>;
+}

@@ -1,0 +1,109 @@
+"""Mimari import yönü (ARCHITECTURE.md §10).
+
+contracts ◄ config/workspace/drivers/lab ◄ core ◄ api
+"""
+
+import ast
+from pathlib import Path
+
+import pytest
+
+import aios_daemon
+
+PKG = Path(aios_daemon.__file__).parent
+LOWER_LAYERS = ("core", "workspace", "drivers", "lab", "config", "contracts", "osutil")
+CONCRETE_DRIVERS = (
+    "aios_daemon.drivers.claude_cli",
+    "aios_daemon.drivers.codex_cli",
+    "aios_daemon.drivers.local_http",
+    "aios_daemon.drivers.mock",
+    "aios_daemon.drivers.registry",
+)
+
+
+def _module_name(path: Path) -> str:
+    rel = path.relative_to(PKG.parent).with_suffix("")
+    parts = list(rel.parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _imports(path: Path) -> set[str]:
+    """Dosyanın import ettiği tüm modül adları (göreli importlar mutlaklaştırılır)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    package = _module_name(path)
+    if path.name != "__init__.py":
+        package = package.rpartition(".")[0]
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")
+                base = base[: len(base) - (node.level - 1)]
+                mod = ".".join([*base, node.module] if node.module else base)
+            else:
+                mod = node.module or ""
+            found.add(mod)
+            found.update(f"{mod}.{alias.name}" for alias in node.names)
+    return found
+
+
+def _files(layer: str) -> list[Path]:
+    return sorted((PKG / layer).rglob("*.py"))
+
+
+def _hits(imports: set[str], prefixes: tuple[str, ...]) -> list[str]:
+    return sorted(i for i in imports if any(i == p or i.startswith(p + ".") for p in prefixes))
+
+
+@pytest.mark.parametrize("layer", LOWER_LAYERS)
+def test_lower_layers_never_import_api(layer: str) -> None:
+    files = _files(layer)
+    assert files, layer
+    bad = {
+        str(f.relative_to(PKG)): h for f in files if (h := _hits(_imports(f), ("aios_daemon.api",)))
+    }
+    assert bad == {}
+
+
+def test_contracts_import_only_contracts() -> None:
+    bad: dict[str, list[str]] = {}
+    for f in _files("contracts"):
+        internal = _hits(_imports(f), ("aios_daemon",))
+        outside = [i for i in internal if not i.startswith("aios_daemon.contracts")]
+        if outside:
+            bad[str(f.relative_to(PKG))] = outside
+    assert bad == {}
+
+
+def test_osutil_imports_no_internal_module() -> None:
+    """osutil/ en alt katman: hiçbir aios_daemon modülünü (contracts dahil) import etmez."""
+    files = _files("osutil")
+    assert files
+    bad: dict[str, list[str]] = {}
+    for f in files:
+        internal = _hits(_imports(f), ("aios_daemon",))
+        outside = [i for i in internal if not i.startswith("aios_daemon.osutil")]
+        if outside:
+            bad[str(f.relative_to(PKG))] = outside
+    assert bad == {}
+
+
+def test_core_never_imports_concrete_drivers() -> None:
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in _files("core")
+        if (h := _hits(_imports(f), CONCRETE_DRIVERS))
+    }
+    assert bad == {}
+
+
+def test_detector_sees_relative_and_absolute_imports(tmp_path: Path) -> None:
+    # Kendini denetle: göreli import da yakalanır.
+    sample = PKG / "core" / "orchestrator.py"
+    assert "aios_daemon.drivers.pool" in _imports(sample)
+    assert _hits({"aios_daemon.api.app"}, ("aios_daemon.api",)) == ["aios_daemon.api.app"]
+    assert _hits({"aios_daemon.apix"}, ("aios_daemon.api",)) == []

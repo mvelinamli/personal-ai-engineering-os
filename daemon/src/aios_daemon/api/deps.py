@@ -1,0 +1,65 @@
+"""FastAPI dependency'leri. HTTP ve WebSocket uçlarında aynı şekilde kullanılabilir.
+
+Durum lifespan'da `app.state.aios` (`DaemonState`) içine konur.
+"""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, cast
+
+from fastapi import Depends, HTTPException
+from starlette.requests import HTTPConnection
+
+from aios_daemon.api.hub import OrchestratorHub
+from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy
+from aios_daemon.core.orchestrator import Orchestrator
+from aios_daemon.lab.run_store import RunStore
+from aios_daemon.lab.store import LabStore
+
+if TYPE_CHECKING:
+    from aios_daemon.api.projects import ProjectRegistry
+
+
+@dataclass
+class DaemonState:
+    settings: DaemonSettings
+    token: str
+    app_config: AppConfig
+    policy: RoutingPolicy
+    run_store: RunStore
+    lab_store: LabStore
+    projects: "ProjectRegistry"
+    hub: OrchestratorHub
+
+
+def get_state(conn: HTTPConnection) -> DaemonState:
+    state = getattr(conn.app.state, "aios", None)
+    if state is None:
+        raise HTTPException(503, "daemon hazır değil")
+    return cast(DaemonState, state)
+
+
+def get_settings(conn: HTTPConnection) -> DaemonSettings:
+    return get_state(conn).settings
+
+
+def get_hub(conn: HTTPConnection) -> OrchestratorHub:
+    return get_state(conn).hub
+
+
+def get_run_store(conn: HTTPConnection) -> RunStore:
+    return get_state(conn).run_store
+
+
+def get_lab_store(conn: HTTPConnection) -> LabStore:
+    return get_state(conn).lab_store
+
+
+def get_projects(conn: HTTPConnection) -> "ProjectRegistry":
+    return get_state(conn).projects
+
+
+def get_orchestrator(
+    run_id: str, hub: Annotated[OrchestratorHub, Depends(get_hub)]
+) -> Orchestrator:
+    """`{run_id}` yol parametreli uçlar için koşunun orkestratörü (bilinmeyen koşu → 404)."""
+    return hub.orchestrator_for_run(run_id)

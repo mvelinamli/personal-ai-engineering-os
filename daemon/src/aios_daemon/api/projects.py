@@ -1,0 +1,154 @@
+"""Proje kaydı: ajanlar yalnız kullanıcının açıkça eklediği git repolarında çalışır.
+
+Servis (`ProjectRegistry`) + router (`GET/POST/DELETE /api/projects`). Kayıtlar runs.db'de
+(`projects` tablosu); koşu → proje eşlemesi `run_projects` tablosunda.
+"""
+
+import sqlite3
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, Response
+
+from aios_daemon.api.deps import get_hub, get_projects
+from aios_daemon.api.errors import ApiException
+from aios_daemon.api.hub import OrchestratorHub
+from aios_daemon.contracts.api import ProjectCreate, ProjectInfo
+from aios_daemon.contracts.errors import ProjectNotFound
+from aios_daemon.contracts.run import RunState
+from aios_daemon.core.state_machine import is_terminal_run
+from aios_daemon.lab.run_store import RunStore
+from aios_daemon.workspace.git import GitError, git_out
+
+
+def _invalid(code: str, message: str) -> ApiException:
+    return ApiException(422, code, message)
+
+
+class ProjectRegistry:
+    """Proje kaydı servis katmanı.
+
+    `forbidden_roots`: içine ya da üstüne proje eklenemeyecek dizinler (~/.aios, worktree kökü,
+    veritabanı/token dizinleri). `home`: ev dizininin kendisi proje olamaz.
+    """
+
+    def __init__(
+        self, store: RunStore, *, forbidden_roots: Iterable[Path], home: Path | None = None
+    ) -> None:
+        self.store = store
+        self.home = (home or Path.home()).expanduser().resolve()
+        self.forbidden = tuple(sorted({p.expanduser().resolve() for p in forbidden_roots}, key=str))
+
+    # --- okuma --------------------------------------------------------------------------------
+
+    def list_all(self) -> list[ProjectInfo]:
+        return self.store.list_projects()
+
+    def get(self, project_id: str) -> ProjectInfo:
+        """Kayıtsız kimlik → `ProjectNotFound` (404)."""
+        project = self.store.get_project(project_id)
+        if project is None:
+            raise ProjectNotFound(project_id)
+        return project
+
+    # --- yazma --------------------------------------------------------------------------------
+
+    async def validate_path(self, raw: str) -> Path:
+        """Mutlak, var olan, yasak olmayan bir git reposunun kök dizini; gerçek yolu döner."""
+        if "\x00" in raw:
+            raise _invalid("invalid_project", "yol NUL karakteri içeremez")
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            raise _invalid("invalid_project", f"yol mutlak olmalı: {raw}")
+        try:
+            path = candidate.resolve(strict=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise _invalid("invalid_project", f"yol bulunamadı: {raw}") from exc
+        if not path.is_dir():
+            raise _invalid("invalid_project", f"dizin değil: {path}")
+        if path == Path(path.anchor) or path == self.home:
+            raise _invalid("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
+        for root in self.forbidden:
+            if path.is_relative_to(root) or root.is_relative_to(path):
+                raise _invalid("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+        try:
+            top = await git_out(path, "rev-parse", "--show-toplevel")
+        except (GitError, OSError) as exc:
+            raise _invalid("not_git_repo", f"git reposu değil: {path}") from exc
+        if not top or Path(top).resolve() != path:
+            raise _invalid("not_git_repo", f"git reposunun kök dizini olmalı: {path}")
+        return path
+
+    async def add(self, body: ProjectCreate) -> ProjectInfo:
+        path = await self.validate_path(body.path)
+        project = ProjectInfo(
+            id=uuid4().hex[:12],
+            name=(body.name or path.name).strip() or path.name,
+            path=str(path),
+            added_at=datetime.now(UTC),
+        )
+        try:
+            self.store.add_project(project)
+        except sqlite3.IntegrityError as exc:
+            raise ApiException(409, "project_exists", f"proje zaten kayıtlı: {path}") from exc
+        return project
+
+    def active_runs(self, project_id: str) -> list[str]:
+        """Sonlanmamış (INTERRUPTED hariç) koşular: varken proje silinemez.
+
+        Yeniden başlatma sonrası ESCALATED kalan koşu da sayılır (worktree'leri sürer); kullanıcı
+        `POST /api/runs/{id}/abort` ile iptal edince (ABORTED, terminal) proje serbest kalır."""
+        active: list[str] = []
+        for run_id in self.store.runs_of_project(project_id):
+            snap = self.store.load_run(run_id)
+            if (
+                snap is not None
+                and not is_terminal_run(snap.state)
+                and snap.state is not RunState.INTERRUPTED
+            ):
+                active.append(run_id)
+        return active
+
+    def remove(self, project_id: str) -> None:
+        """Kaydı siler (repo ve worktree'lere dokunmaz). Etkin koşu varsa 409."""
+        self.get(project_id)
+        if active := self.active_runs(project_id):
+            raise ApiException(
+                409, "project_busy", f"projenin etkin koşuları var: {', '.join(active)}"
+            )
+        self.store.delete_project(project_id)
+
+
+# --- router -------------------------------------------------------------------------------------
+
+router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+Registry = Annotated[ProjectRegistry, Depends(get_projects)]
+Hub = Annotated[OrchestratorHub, Depends(get_hub)]
+
+
+@router.get("")
+async def list_projects(projects: Registry) -> list[ProjectInfo]:
+    return projects.list_all()
+
+
+@router.post("", status_code=201)
+async def add_project(body: ProjectCreate, projects: Registry) -> ProjectInfo:
+    return await projects.add(body)
+
+
+@router.get("/{project_id}")
+async def get_project(project_id: str, projects: Registry) -> ProjectInfo:
+    return projects.get(project_id)
+
+
+@router.delete("/{project_id}", status_code=204)
+async def delete_project(project_id: str, projects: Registry, hub: Hub) -> Response:
+    # Proje kilidi: yürüyen bir start_run kaydını bitirmeden silme denetimi yapılmaz.
+    async with hub.project_lock(project_id):
+        projects.remove(project_id)
+        hub.forget(project_id)
+    return Response(status_code=204)

@@ -4,6 +4,10 @@ daemon:
   port: 7337
   worktree_root: "~/.aios/worktrees"
   lab_db_path: "~/.aios/lab.db"
+  runs_db_path: "~/.aios/runs.db"
+  token_path: "~/.aios/daemon.token"  # her açılışta yeniden üretilir (0600)
+  routing_policy_path: "~/.aios/routing_policy.yaml"
+  allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173", "tauri://localhost"]
 
 providers:
   claude_cli:

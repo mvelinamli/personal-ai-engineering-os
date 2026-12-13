@@ -61,12 +61,12 @@ def test_event_seq_and_events_since(tmp_path: Path) -> None:
 def test_migration_idempotent_and_persistent(tmp_path: Path) -> None:
     p = tmp_path / "sub" / "runs.db"
     s = RunStore(p)
-    assert s.schema_version == 1
+    assert s.schema_version == 2
     s.create_run(snap())
     seq = s.append_event("r1", "run.completed", {})
     s.close()
     s2 = RunStore(p)
-    assert s2.schema_version == 1
+    assert s2.schema_version == 2
     assert s2.load_run("r1") is not None
     assert s2.append_event("r1", "run.completed", {}) == seq + 1
     s2.close()

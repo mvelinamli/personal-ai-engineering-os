@@ -116,6 +116,8 @@ class RunSnapshot(BaseModel):
     tasks: list[TaskRecord] = Field(default_factory=list[TaskRecord])
     plan: PlanProposal | None = None
     escalation_reason: EscalationReason | None = None
+    # Onaya sunulan entegrasyon commit'i; birleştirmeden önce kaydedilir (açılışta uzlaştırma).
+    merge_head: str | None = None
     last_seq_id: int = 0
     created_at: datetime
     updated_at: datetime

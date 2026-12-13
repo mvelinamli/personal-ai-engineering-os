@@ -13,11 +13,23 @@ DriverName = Literal["claude_code_cli", "openai_codex_cli", "openai_compatible_h
 # --- ~/.aios/config.yaml ------------------------------------------------------------------------
 
 
+DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "tauri://localhost",
+)
+
+
 class DaemonSettings(BaseModel):
-    host: str = "127.0.0.1"
-    port: int = 7337
+    host: str = "127.0.0.1"  # yalnız loopback kabul edilir (api/security.ensure_loopback)
+    port: int = Field(default=7337, ge=1, le=65535)
+    aios_home: str = "~/.aios"  # tek örnek kilidi (daemon.lock); dizin 0700 açılır
     worktree_root: str = "~/.aios/worktrees"
     lab_db_path: str = "~/.aios/lab.db"
+    runs_db_path: str = "~/.aios/runs.db"  # koşu durumu + proje kaydı
+    token_path: str = "~/.aios/daemon.token"  # her açılışta yeniden üretilir, 0600
+    routing_policy_path: str = "~/.aios/routing_policy.yaml"
+    allowed_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_ALLOWED_ORIGINS))
 
 
 class ProviderConfig(BaseModel):

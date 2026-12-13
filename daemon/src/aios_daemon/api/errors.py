@@ -1,0 +1,117 @@
+"""Hata → HTTP eşlemesi. Tüm hata gövdeleri `ApiError{code, message}`.
+
+| İstisna                                     | HTTP | code               |
+|---------------------------------------------|------|--------------------|
+| ApiException(status, code, message)         | ...  | (verilen)          |
+| RunNotFound/ProjectNotFound/TaskNotFound    | 404  | not_found          |
+| PlanError                                   | 422  | plan_invalid       |
+| ConfigError                                 | 422  | config_invalid     |
+| BaseBranchNotFound                          | 422  | base_branch_not_found |
+| RunNotResumable                             | 409  | run_not_resumable  |
+| DecisionRejected, InvalidTransition         | 409  | conflict           |
+| RequestValidationError                      | 422  | validation_error   |
+| HTTPException (404 yol, 405, 401, 503)      | ...  | _HTTP_CODES        |
+| diğer her şey (çıplak KeyError/ValueError…) | 500  | internal_error     |
+
+Yalnız alan istisnaları eşlenir: çıplak `KeyError`/`ValueError` (pydantic ValidationError,
+JSONDecodeError dahil) gerçek bir hatadır, 500 döner ve `logger.exception` ile günlüğe yazılır.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from aios_daemon.config.loader import ConfigError
+from aios_daemon.contracts.api import ApiError
+from aios_daemon.contracts.errors import (
+    BaseBranchNotFound,
+    DecisionRejected,
+    NotFoundError,
+    RunNotResumable,
+)
+from aios_daemon.core.orchestrator import PlanError
+from aios_daemon.core.state_machine import InvalidTransition
+
+logger = logging.getLogger(__name__)
+
+
+class ApiException(Exception):
+    """Uçların bilinçli olarak fırlattığı, durumu ve kodu belli hata."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+_HTTP_CODES = {
+    400: "bad_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    409: "conflict",
+    422: "validation_error",
+    503: "unavailable",
+}
+
+
+def error_response(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status, content=ApiError(code=code, message=message).model_dump()
+    )
+
+
+def _message(exc: BaseException) -> str:
+    return str(exc) or type(exc).__name__
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    async def api_exc(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, ApiException)
+        return error_response(exc.status, exc.code, exc.message)
+
+    def simple(status: int, code: str) -> Callable[[Request, Exception], Awaitable[JSONResponse]]:
+        async def handler(_: Request, exc: Exception) -> JSONResponse:
+            return error_response(status, code, _message(exc))
+
+        return handler
+
+    async def validation(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, RequestValidationError)
+        parts = [
+            f"{'.'.join(str(x) for x in e.get('loc', ()))}: {e.get('msg', '')}"
+            for e in exc.errors()
+        ]
+        return error_response(422, "validation_error", "; ".join(parts) or "geçersiz istek")
+
+    async def http_exc(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, HTTPException)
+        resp = error_response(
+            exc.status_code, _HTTP_CODES.get(exc.status_code, "http_error"), str(exc.detail)
+        )
+        resp.headers.update(exc.headers or {})
+        return resp
+
+    async def internal(request: Request, exc: Exception) -> JSONResponse:
+        # Ayrıntı istemciye sızmaz; iz günlüğe.
+        logger.exception("beklenmeyen hata: %s %s", request.method, request.url.path, exc_info=exc)
+        return error_response(500, "internal_error", "beklenmeyen sunucu hatası")
+
+    app.add_exception_handler(ApiException, api_exc)
+    app.add_exception_handler(HTTPException, http_exc)
+    app.add_exception_handler(RequestValidationError, validation)
+    app.add_exception_handler(NotFoundError, simple(404, "not_found"))
+    app.add_exception_handler(PlanError, simple(422, "plan_invalid"))
+    app.add_exception_handler(ConfigError, simple(422, "config_invalid"))
+    app.add_exception_handler(BaseBranchNotFound, simple(422, "base_branch_not_found"))
+    # Starlette MRO ile en özel işleyiciyi seçer: RunNotResumable, DecisionRejected'dan önce.
+    app.add_exception_handler(RunNotResumable, simple(409, "run_not_resumable"))
+    app.add_exception_handler(DecisionRejected, simple(409, "conflict"))
+    app.add_exception_handler(InvalidTransition, simple(409, "conflict"))
+    app.add_exception_handler(Exception, internal)

@@ -10,6 +10,7 @@ Havuz dışarıdan enjekte edilir; somut sürücü import edilmez.
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -19,6 +20,12 @@ from uuid import uuid4
 
 from aios_daemon.contracts.blackboard import TaskContract
 from aios_daemon.contracts.config import ProjectConfig, RoutingPolicy
+from aios_daemon.contracts.errors import (
+    BaseBranchNotFound,
+    DecisionRejected,
+    RunNotFound,
+    RunNotResumable,
+)
 from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.run import (
     EscalationReason,
@@ -32,12 +39,13 @@ from aios_daemon.contracts.run import (
     TriageResult,
 )
 from aios_daemon.contracts.telemetry import ExecutionTelemetry
-from aios_daemon.contracts.workspace import WorktreeInfo
+from aios_daemon.contracts.workspace import MergeResult, WorktreeInfo
 from aios_daemon.core.agents import AgentRunner
 from aios_daemon.core.gate_runner import BaselineCache, GateBaseline, run_gates
 from aios_daemon.core.router import Role, UnknownProfile, select_profile, should_fast_path
 from aios_daemon.core.state_machine import (
     can_transition_run,
+    can_transition_task,
     is_terminal_run,
     is_terminal_task,
     transition_run,
@@ -54,8 +62,12 @@ from aios_daemon.workspace.worktree import WorktreeManager
 
 OSEventSink = Callable[[OSEvent], None]
 
+logger = logging.getLogger(__name__)
+
 FAST_PATH_TASK_ID = "T1"
 _REPO_SUMMARY_FILES = 200
+# Kapanışta yürüyen birleştirmenin bitmesi için en çok bu kadar beklenir (index.lock kalmasın).
+MERGE_GRACE_S = 30.0
 _TASK_ACTIONS = frozenset(
     {ResolveAction.RETRY_ESCALATED, ResolveAction.SWITCH_PROFILE_RETRY, ResolveAction.SKIP_TASK}
 )
@@ -85,6 +97,7 @@ class _Run:
     integration: WorktreeInfo | None = None
     merge_head: str | None = None
     aborting: bool = False
+    merging: bool = False  # APPROVE_MERGE kabul edildi, birleştirme sonuçlanmadı
     baseline_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -117,7 +130,12 @@ class Orchestrator:
         repo = repo.expanduser().resolve()
         if repo != self.wt.repo:
             raise ValueError(f"repo WorktreeManager ile uyuşmuyor: {repo} != {self.wt.repo}")
-        base = await self.wt.resolve_commit(self.project.base_branch)
+        branch = self.project.base_branch
+        try:
+            base = await self.wt.resolve_commit(f"refs/heads/{branch}")
+        except GitError as exc:
+            # Birleştirme yalnız yerel dala yapılır (merge_into_base): yoksa koşu başlamaz.
+            raise BaseBranchNotFound(f"base dal repoda bulunamadı: {branch}") from exc
         run_id = uuid4().hex[:12]
         now = datetime.now(UTC)
         snap = RunSnapshot(
@@ -134,6 +152,10 @@ class Orchestrator:
         ctx.task = asyncio.create_task(self._drive(ctx), name=f"aios-run-{run_id}")
         return run_id
 
+    def has_run(self, run_id: str) -> bool:
+        """Koşu bu süreçte (bellekte) mi? Değilse yalnız `abort_detached` ile iptal edilir."""
+        return run_id in self._runs
+
     def snapshot(self, run_id: str) -> RunSnapshot | None:
         ctx = self._runs.get(run_id)
         if ctx is not None:
@@ -146,27 +168,40 @@ class Orchestrator:
         return snap
 
     async def resolve(self, run_id: str, req: ResolveRequest) -> None:
-        """Kullanıcı kararı. Beklenmeyen durumda `ValueError`."""
+        """Kullanıcı kararı.
+
+        Bellekte olmayan koşu → `RunNotFound` (çağıran `abort_detached`'e yönlenir); terminal
+        koşu ya da uygunsuz karar → `DecisionRejected`; akışı bitmiş ama terminal olmayan koşu
+        (ör. base_moved sonrası ESCALATED) → `RunNotResumable` (yalnız iptal edilebilir).
+        """
         ctx = self._runs.get(run_id)
         if ctx is None:
-            raise KeyError(run_id)
+            raise RunNotFound(run_id)
         state = ctx.snap.state
+        if is_terminal_run(state):
+            raise DecisionRejected(f"koşu bitti ({state.value})")
+        live = ctx.task is not None and not ctx.task.done()
+        if ctx.merging and live:
+            # Bayrak yalnız akış yaşarken anlamlıdır; akış bitince (_drive finally) temizlenir.
+            raise DecisionRejected("birleştirme sürüyor")
         if req.action is ResolveAction.ABORT:
             await self._abort(ctx)
             return
+        if not live:
+            raise RunNotResumable(f"koşu karar beklemiyor ({state.value}); yalnız iptal edilebilir")
         if not ctx.decisions.empty():
             # Önceki karar henüz işlenmedi: aynı/bayat karar koşuyu bozmasın, çağırana dönsün.
-            raise ValueError("önceki karar henüz işlenmedi")
-        if ctx.task is None or ctx.task.done():
-            raise ValueError(f"koşu karar beklemiyor ({state.value})")
+            raise DecisionRejected("önceki karar henüz işlenmedi")
         if req.action not in _ACCEPTS.get(state, frozenset()):
-            raise ValueError(f"{state.value} durumunda '{req.action.value}' beklenmiyor")
+            raise DecisionRejected(f"{state.value} durumunda '{req.action.value}' beklenmiyor")
         if req.profile_override is not None and req.profile_override not in self.policy.profiles:
-            raise ValueError(f"profil tanımlı değil: {req.profile_override}")
+            raise DecisionRejected(f"profil tanımlı değil: {req.profile_override}")
         if req.action in _TASK_ACTIONS:
             runner = ctx.runners.get(req.task_id or "")
             if runner is None or runner.record.state is not TaskState.ESCALATED:
-                raise ValueError(f"ESCALATED görev bulunamadı: {req.task_id}")
+                raise DecisionRejected(f"ESCALATED görev bulunamadı: {req.task_id}")
+        if req.action is ResolveAction.APPROVE_MERGE:
+            ctx.merging = True  # ikinci merge/iptal birleştirme sonuçlanana dek 409
         await ctx.decisions.put(req)
 
     async def wait_until(
@@ -225,27 +260,10 @@ class Orchestrator:
         )
 
     def _emit(self, ctx: _Run, event_type: str, payload: dict[str, Any]) -> None:
-        snap = ctx.snap
-        task_id = payload.get("task_id")
-        # Doğrulama yazmadan ÖNCE: geçersiz olay run_store'a asla girmez.
-        event = OSEvent.model_validate(
-            {
-                "seq_id": snap.last_seq_id + 1,
-                "timestamp": datetime.now(UTC),
-                "run_id": snap.run_id,
-                "task_id": task_id if isinstance(task_id, str) else None,
-                "event_type": event_type,
-                "payload": payload,
-            }
-        )
-        seq = self.run_store.append_event(snap.run_id, event_type, payload)
-        snap.last_seq_id = seq
-        snap.updated_at = datetime.now(UTC)
-        self.run_store.save_snapshot(snap)
+        event = _persist_event(self.run_store, ctx.snap, event_type, payload)
         ctx.changed.set()
         ctx.changed = asyncio.Event()
         if self.on_event is not None:
-            event = event.model_copy(update={"seq_id": seq, "timestamp": snap.updated_at})
             with contextlib.suppress(Exception):
                 self.on_event(event)
 
@@ -288,6 +306,12 @@ class Orchestrator:
                 await self._escalate(ctx, EscalationReason.INFRA, f"{type(exc).__name__}: {exc}")
             else:
                 self._emit(ctx, "run.escalation_needed", {"reason": "infra", "detail": str(exc)})
+        finally:
+            # Akış hangi yoldan biterse bitsin (istisna, iptal, kapanış) birleştirme bayrağı ve
+            # işlenmemiş kararlar sızmaz: aksi hâlde koşu kalıcı 409 "birleştirme sürüyor" verir.
+            ctx.merging = False
+            while not ctx.decisions.empty():
+                ctx.decisions.get_nowait()
 
     async def _flow(self, ctx: _Run) -> None:
         await self._set_state(ctx, RunState.TRIAGING)
@@ -656,6 +680,8 @@ class Orchestrator:
             await self._escalate(ctx, reason, f"entegrasyon kapısı kırmızı: {gate.failed_gate}")
             return False
         ctx.merge_head = result.head_commit
+        # runs.db'ye birleştirmeden ÖNCE yazılır: kesilen birleştirme açılışta uzlaştırılabilsin.
+        ctx.snap.merge_head = result.head_commit
         await self._set_state(ctx, RunState.AWAITING_MERGE_APPROVAL)
         minors = [
             {"task_id": tid, **f.model_dump()}
@@ -677,10 +703,12 @@ class Orchestrator:
         while True:
             decision = await ctx.decisions.get()
             if decision.action is not ResolveAction.APPROVE_MERGE or ctx.merge_head is None:
+                ctx.merging = False
                 continue
-            res = await merge_into_base(
-                ctx.repo, self.project.base_branch, ctx.snap.base_commit, ctx.merge_head
-            )
+            try:
+                res = await self._merge_shielded(ctx, ctx.merge_head)
+            finally:
+                ctx.merging = False
             if res.status == "merged":
                 await self._set_state(ctx, RunState.COMPLETED, head=res.new_head)
                 self._emit(ctx, "run.completed", {"head": res.new_head})
@@ -694,6 +722,36 @@ class Orchestrator:
             # Otomatik rebase yok (§8b): AWAITING_MERGE_APPROVAL → ESCALATED, karar kullanıcının.
             await self._escalate(ctx, reason, res.detail)
             return
+
+    async def _merge_shielded(self, ctx: _Run, head: str) -> MergeResult:
+        """İptal (daemon kapanışı) birleştirmeyi yarıda kesmez: yarım git işlemi kullanıcının
+        ana reposunda index.lock bırakabilir. Bitmesi en çok `MERGE_GRACE_S` beklenir; başarılıysa
+        COMPLETED kaydedilir, sonra iptal yeniden yükseltilir."""
+        merge = asyncio.ensure_future(
+            merge_into_base(ctx.repo, self.project.base_branch, ctx.snap.base_commit, head)
+        )
+        try:
+            return await asyncio.shield(merge)
+        except asyncio.CancelledError:
+            await _wait_ignoring_cancel(merge, MERGE_GRACE_S)
+            if not merge.done():
+                # Süre doldu: sonuç açılıştaki uzlaştırmada (merge_head ⊂ base?) kaydedilir.
+                logger.warning("koşu %s: birleştirme kapanışta bitmedi", ctx.snap.run_id)
+                merge.add_done_callback(_log_late_merge_error)
+            elif merge.cancelled():
+                logger.warning("koşu %s: birleştirme iptal edildi", ctx.snap.run_id)
+            elif (exc := merge.exception()) is not None:
+                logger.error(
+                    "koşu %s: kapanış sırasında birleştirme başarısız",
+                    ctx.snap.run_id,
+                    exc_info=exc,
+                )
+            else:
+                res = merge.result()
+                if res.status == "merged":
+                    await self._set_state(ctx, RunState.COMPLETED, head=res.new_head)
+                    self._emit(ctx, "run.completed", {"head": res.new_head})
+            raise
 
     # --- iptal / temizlik ---------------------------------------------------------------------
 
@@ -722,26 +780,133 @@ class Orchestrator:
         infos = [r.info for r in ctx.runners.values() if r.info is not None]
         if ctx.integration is not None:
             infos.append(ctx.integration)
-        kept: list[str] = []
-        for info in infos:
-            try:
-                await self.wt.remove(info, force=False)
-            except GitError:
-                kept.append(info.path)
-        if kept:
-            self._emit(ctx, "task.progress", {"kind": "warning", "kept_worktrees": kept})
-            return  # checkpoint ref'leri kurtarma için kalır
-        try:
-            await self.wt.cleanup_run(ctx.snap.run_id, [])
-        except GitError as exc:
-            # Temizlik hatası koşu sonucunu değiştirmez; olay olarak raporlanır (force yok).
-            self._emit(
-                ctx, "task.progress", {"kind": "warning", "summary": f"temizlik hatası: {exc}"}
-            )
+        warning = await _cleanup_worktrees(self.wt, ctx.snap.run_id, infos)
+        if warning is not None:
+            self._emit(ctx, "task.progress", warning)
 
     def _record(self, tel: ExecutionTelemetry) -> None:
         if self.lab_store is not None:
             self.lab_store.record(tel)
+
+
+# --- süreç dışı koşular / yardımcılar -------------------------------------------------------------
+
+
+async def abort_detached(
+    run_store: RunStore,
+    wt: WorktreeManager | None,
+    run_id: str,
+    *,
+    on_event: OSEventSink | None = None,
+) -> RunSnapshot:
+    """Bu süreçte yürümeyen (yeniden başlatma sonrası ESCALATED/INTERRUPTED) koşuyu iptal eder.
+
+    runs.db'de ABORTED + olay yazılır, sonra worktree temizliği `--force` OLMADAN yapılır: git
+    reddederse worktree bırakılır ve `task.progress` uyarısı yazılır. `wt=None` (proje kaydı
+    silinmiş) → yalnız durum değişir. Bilinmeyen → `RunNotFound`; terminal → `DecisionRejected`.
+    """
+    snap = run_store.load_run(run_id)
+    if snap is None:
+        raise RunNotFound(run_id)
+    if is_terminal_run(snap.state):
+        raise DecisionRejected(f"koşu bitti ({snap.state.value})")
+    tasks = {t.task_id: t for t in snap.tasks}
+    tasks.update({t.task_id: t for t in run_store.load_tasks(run_id)})
+    for t in tasks.values():
+        if not is_terminal_task(t.state) and can_transition_task(t.state, TaskState.INTERRUPTED):
+            t.state = TaskState.INTERRUPTED
+            run_store.upsert_task(run_id, t)
+    snap.tasks = sorted(tasks.values(), key=lambda t: t.task_id)
+    source = snap.state
+    snap.state = transition_run(source, RunState.ABORTED)
+
+    def emit(event_type: str, payload: dict[str, Any]) -> None:
+        event = _persist_event(run_store, snap, event_type, payload)
+        if on_event is not None:
+            with contextlib.suppress(Exception):
+                on_event(event)
+
+    emit(
+        "run.state_changed",
+        {"from": source.value, "to": RunState.ABORTED.value, "reason": "kullanıcı iptali"},
+    )
+    warning: dict[str, Any] | None
+    if wt is None:
+        warning = {"kind": "warning", "summary": "proje kaydı yok: worktree temizlenmedi"}
+    else:
+        try:
+            infos = [w for w in await wt.list_managed() if w.run_id == run_id]
+        except (GitError, OSError) as exc:
+            warning = {"kind": "warning", "summary": f"temizlik hatası: {exc}"}
+        else:
+            warning = await _cleanup_worktrees(wt, run_id, infos)
+    if warning is not None:
+        emit("task.progress", warning)
+    return snap
+
+
+def _persist_event(
+    run_store: RunStore, snap: RunSnapshot, event_type: str, payload: dict[str, Any]
+) -> OSEvent:
+    """Olayı doğrular, runs.db'ye ekler, snapshot'ı (seq/updated_at) kaydeder; olayı döner."""
+    task_id = payload.get("task_id")
+    # Doğrulama yazmadan ÖNCE: geçersiz olay run_store'a asla girmez.
+    event = OSEvent.model_validate(
+        {
+            "seq_id": snap.last_seq_id + 1,
+            "timestamp": datetime.now(UTC),
+            "run_id": snap.run_id,
+            "task_id": task_id if isinstance(task_id, str) else None,
+            "event_type": event_type,
+            "payload": payload,
+        }
+    )
+    seq = run_store.append_event(snap.run_id, event_type, payload)
+    snap.last_seq_id = seq
+    snap.updated_at = datetime.now(UTC)
+    run_store.save_snapshot(snap)
+    return event.model_copy(update={"seq_id": seq, "timestamp": snap.updated_at})
+
+
+async def _cleanup_worktrees(
+    wt: WorktreeManager, run_id: str, infos: list[WorktreeInfo]
+) -> dict[str, Any] | None:
+    """`--force` olmadan worktree + dal sil, sonra `cleanup_run` (checkpoint ref'leri).
+
+    Kirli worktree kalırsa checkpoint ref'leri kurtarma için bırakılır. Uyarı yükü ya da None.
+    """
+    kept: list[str] = []
+    for info in infos:
+        try:
+            await wt.remove(info, force=False)
+        except GitError:
+            kept.append(info.path)
+    if kept:
+        return {"kind": "warning", "kept_worktrees": kept}
+    try:
+        await wt.cleanup_run(run_id, [])
+    except GitError as exc:
+        # Temizlik hatası koşu sonucunu değiştirmez; olay olarak raporlanır (force yok).
+        return {"kind": "warning", "summary": f"temizlik hatası: {exc}"}
+    return None
+
+
+def _log_late_merge_error(fut: asyncio.Future[MergeResult]) -> None:
+    if not fut.cancelled() and (exc := fut.exception()) is not None:
+        logger.error("geç biten birleştirme başarısız", exc_info=exc)
+
+
+async def _wait_ignoring_cancel(fut: asyncio.Future[Any], timeout: float) -> None:
+    """`fut` bitene ya da süre dolana dek bekler; bu arada gelen iptaller yutulur (çağıran
+    zaten iptal yolundadır ve sonra yeniden yükseltir)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not fut.done():
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({fut}, timeout=remaining)
 
 
 def _topo_order(tasks: list[TaskContract]) -> list[TaskContract]:

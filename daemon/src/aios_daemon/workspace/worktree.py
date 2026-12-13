@@ -6,14 +6,174 @@ görev dalında yalnızca işçinin son commit'i kalır ve entegrasyon temiz che
 """
 
 import asyncio
+import contextlib
 import hashlib
+import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from aios_daemon.contracts.control import DiffStats, FileChange
 from aios_daemon.contracts.workspace import WorktreeInfo
-from aios_daemon.workspace.git import git, git_out
+from aios_daemon.osutil.proc import ProcResult, run
+from aios_daemon.workspace.git import AIOS_IDENTITY, GitError, git, git_out
+
+# Salt okunur diff: indekse ve object db'ye yazmaz; kullanıcı yapılandırması çıktıyı değiştirmez.
+_RO_GIT = ("git", *AIOS_IDENTITY, "--no-optional-locks")
+_RO_DIFF_OPTS = (
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+)
+_BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
 INTEGRATION_TASK_ID = "_integration"
+
+
+@dataclass(frozen=True)
+class ReadOnlyDiff:
+    text: str
+    files: list[FileChange]
+    truncated: bool
+
+
+class _DiffLimitReached(Exception):
+    pass
+
+
+class _CappedText:
+    """Akan diff satırlarını `limit` bayta kadar biriktirir; aşınca alt süreci durdurur."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.parts: list[bytes] = []
+        self.size = 0
+        self.truncated = False
+
+    def feed(self, line: str) -> None:
+        data = (line + "\n").encode()
+        room = self.limit - self.size
+        if len(data) > room:
+            self.parts.append(data[: max(room, 0)])
+            self.size = self.limit
+            self.truncated = True
+            raise _DiffLimitReached
+        self.parts.append(data)
+        self.size += len(data)
+
+    def text(self) -> str:
+        return b"".join(self.parts).decode(errors="ignore")
+
+
+async def _stream_git(
+    cwd: Path,
+    args: tuple[str, ...],
+    sink: _CappedText,
+    ok: set[int],
+    *,
+    strict_stderr: bool = False,
+) -> None:
+    """`strict_stderr`: `diff --no-index` hem "fark var" hem gerçek hata için 1 döner; gerçek
+    hata stderr'e `error:`/`fatal:` yazar. O durumda çıkış kodu kabul edilse de hata sayılır
+    (uyarılar — ör. satır sonu dönüşümü — hata değildir)."""
+    if sink.truncated:
+        return
+    try:
+        res = await run((*_RO_GIT, *args), cwd=cwd, on_stdout_line=sink.feed)
+    except _DiffLimitReached:
+        return  # süreç grubu proc.run tarafından öldürüldü
+    except ValueError:  # tek satır akış sınırını aştı → kırpılmış say
+        sink.truncated = True
+        return
+    failed = strict_stderr and any(
+        line.startswith(("error:", "fatal:")) for line in res.stderr.splitlines()
+    )
+    if res.exit_code not in ok or failed:
+        raise GitError(res)
+
+
+def _symlink_diff(rel: str, target: str) -> list[str]:
+    """İzlenmeyen symlink için git biçiminde yeni dosya diff'i (mode 120000, tek satır hedef)."""
+    return [
+        f"diff --git a/{rel} b/{rel}",
+        "new file mode 120000",
+        "--- /dev/null",
+        f"+++ b/{rel}",
+        "@@ -0,0 +1 @@",
+        f"+{target}",
+        "\\ No newline at end of file",
+    ]
+
+
+def _feed_lines(sink: _CappedText, lines: list[str]) -> None:
+    if sink.truncated:
+        return
+    with contextlib.suppress(_DiffLimitReached):
+        for line in lines:
+            sink.feed(line)
+
+
+@dataclass(frozen=True)
+class _UntrackedStat:
+    added: int
+    binary: bool = False
+    unreadable: bool = False
+
+
+def _unreadable_diff(rel: str) -> list[str]:
+    """Okunamayan (ör. 000 izinli) izlenmeyen dosya için başlık + not satırı. Satır sayısı
+    bilinmediğinden hunk yazılmaz; diff'in geri kalanı kaybolmaz."""
+    return [
+        f"diff --git a/{rel} b/{rel}",
+        "new file",
+        "--- /dev/null",
+        f"+++ b/{rel}",
+        "\\ aios: dosya okunamadı (izin yok); içerik ve satır sayısı gösterilmiyor",
+    ]
+
+
+def _untracked_stat(path: Path) -> _UntrackedStat | None:
+    """Eklenen satır / ikili mi / okunamadı mı; dosya bu arada silindiyse None.
+
+    Okunamayan dosya (`PermissionError` ve diğer `OSError`) 0 satır + `unreadable` sayılır:
+    tek bir dosya yüzünden bütün diff kaybolmaz."""
+    try:
+        if path.is_symlink():
+            return _UntrackedStat(1)
+        lines = 0
+        last = b""
+        with path.open("rb") as f:
+            head = f.read(_BINARY_SNIFF)
+            if b"\0" in head:
+                return _UntrackedStat(0, binary=True)
+            chunk = head
+            while chunk:
+                lines += chunk.count(b"\n")
+                last = chunk[-1:]
+                chunk = f.read(1 << 20)
+        return _UntrackedStat(lines + (1 if last not in (b"", b"\n") else 0))
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+    except OSError:
+        return _UntrackedStat(0, unreadable=True)
+
+
+def _parse_numstat(out: str) -> list[FileChange]:
+    files: list[FileChange] = []
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        added, deleted, path = entry.split("\t", 2)
+        files.append(
+            FileChange(
+                path=path,
+                added=int(added) if added != "-" else 0,
+                deleted=int(deleted) if deleted != "-" else 0,
+            )
+        )
+    return files
 
 
 class WorktreeManager:
@@ -68,9 +228,11 @@ class WorktreeManager:
         async with self._meta_lock:
             for ref in refs.splitlines():
                 await git(self.repo, "update-ref", "-d", ref)
-        run_dir = self.root / run_id
-        if run_dir.exists() and not any(run_dir.iterdir()):
-            run_dir.rmdir()
+        # Yalnızca BOŞ dizinler kaldırılır (rmdir; asla özyinelemeli silme). Eşzamanlı `create`
+        # araya girerse rmdir "dizin boş değil" ile başarısız olur ve yutulur.
+        for empty in (self.root / run_id, self.root):
+            with contextlib.suppress(OSError):
+                empty.rmdir()
 
     async def list_managed(self) -> list[WorktreeInfo]:
         """Bu projenin kökü altındaki, git'in bildiği tüm worktree'ler."""
@@ -163,6 +325,71 @@ class WorktreeManager:
                 cwd, "diff", "--cached", "--no-renames", f"-U{context}", since or wt.base_commit
             )
         ).stdout
+
+    async def read_only_diff(
+        self, wt: WorktreeInfo, max_bytes: int, *, since: str | None = None, context: int = 3
+    ) -> ReadOnlyDiff:
+        """API için diff: gerçek indekse dokunmaz, kilit almaz, object db'ye yazmaz.
+
+        İzlenen dosyalar `git diff <base>` (çalışma ağacı ↔ base), izlenmeyenler (gitignore hariç)
+        tek tek `git diff --no-index /dev/null <f>` ile eklenir.
+        Metin akarken `max_bytes`'ta kesilir.
+        Çekirdeğin `add -A` tabanlı ölçümüyle eşzamanlı çalışabilir.
+        """
+        cwd = Path(wt.path)
+        base = since or wt.base_commit
+        sink = _CappedText(max_bytes)
+
+        numstat = await run(
+            (*_RO_GIT, "diff", *_RO_DIFF_OPTS, "--numstat", "-z", base, "--"), cwd=cwd
+        )
+        if not numstat.ok:
+            raise GitError(numstat)
+        files = _parse_numstat(numstat.stdout)
+        tracked = {f.path for f in files}
+
+        listed: ProcResult = await run(
+            (*_RO_GIT, "ls-files", "-z", "--others", "--exclude-standard"), cwd=cwd
+        )
+        if not listed.ok:
+            raise GitError(listed)
+        # "dir/" → iç içe repo; `git rm --cached` edilmiş yol zaten izlenenlerde silme olarak var.
+        untracked = sorted(
+            p for p in listed.stdout.split("\0") if p and not p.endswith("/") and p not in tracked
+        )
+        unreadable: set[str] = set()
+        for rel in untracked:
+            stat = await asyncio.to_thread(_untracked_stat, cwd / rel)
+            if stat is not None:
+                files.append(FileChange(path=rel, added=stat.added, deleted=0))
+                if stat.unreadable:
+                    unreadable.add(rel)
+
+        await _stream_git(cwd, ("diff", *_RO_DIFF_OPTS, f"-U{context}", base, "--"), sink, {0})
+        for rel in untracked:
+            if sink.truncated:
+                break
+            full = cwd / rel
+            if not os.path.lexists(full):
+                continue
+            if full.is_symlink():
+                # `--no-index` dizine giden symlink'i izlemeye çalışır ve hata verir: symlink git'in
+                # kendi gösterimiyle (mode 120000, içerik = hedef yolu) elle yazılır.
+                try:
+                    target = os.readlink(full)
+                except FileNotFoundError:
+                    continue
+                _feed_lines(sink, _symlink_diff(rel, target))
+                continue
+            if rel in unreadable or not os.access(full, os.R_OK):
+                # `--no-index` okunamayan dosyada `error:` yazar → bütün diff GitError olurdu.
+                _feed_lines(sink, _unreadable_diff(rel))
+                continue
+            args = ("diff", "--no-index", *_RO_DIFF_OPTS, f"-U{context}", "--", os.devnull, rel)
+            await _stream_git(cwd, args, sink, {0, 1}, strict_stderr=True)
+
+        files.sort(key=lambda f: f.path)
+        return ReadOnlyDiff(text=sink.text(), files=files, truncated=sink.truncated)
 
     async def commit_work(self, wt: WorktreeInfo, message: str) -> str | None:
         """Onaylanan işi görev dalına tek commit olarak yazar. Değişiklik yoksa None."""

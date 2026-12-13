@@ -15,8 +15,10 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from aios_daemon.contracts.api import ProjectInfo
 from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.run import RunSnapshot, RunState, TaskRecord
+from aios_daemon.osutil.fsperm import prepare_private_db, restrict_sqlite_files
 
 # Yalnızca sona ekleme yapılır, mevcut adımlar değiştirilmez.
 _MIGRATIONS: list[str] = [
@@ -45,6 +47,20 @@ _MIGRATIONS: list[str] = [
     );
     CREATE INDEX ix_events_run ON events(run_id, seq_id);
     """,
+    # 2: proje kaydı (ajanlar yalnız kullanıcının eklediği klasörlerde çalışır) + koşu → proje.
+    """
+    CREATE TABLE projects (
+        project_id TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        path       TEXT NOT NULL UNIQUE,
+        added_at   TEXT NOT NULL
+    );
+    CREATE TABLE run_projects (
+        run_id     TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL
+    );
+    CREATE INDEX ix_run_projects_project ON run_projects(project_id);
+    """,
 ]
 
 
@@ -55,11 +71,12 @@ def _now() -> str:
 class RunStore:
     def __init__(self, db_path: Path) -> None:
         path = db_path.expanduser()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        prepare_private_db(path)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=5.0)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
+        restrict_sqlite_files(path)  # WAL/shm şimdi oluştu
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute("PRAGMA busy_timeout=5000")
         self._migrate()
@@ -172,6 +189,61 @@ class RunStore:
                 )
             )
         return out
+
+    # --- projeler -----------------------------------------------------------------------------
+
+    def add_project(self, project: ProjectInfo) -> None:
+        """Aynı kimlik ya da yol zaten kayıtlıysa `sqlite3.IntegrityError`."""
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO projects (project_id, name, path, added_at) VALUES (?, ?, ?, ?)",
+                (project.id, project.name, project.path, project.added_at.isoformat()),
+            )
+
+    @staticmethod
+    def _project(row: sqlite3.Row) -> ProjectInfo:
+        return ProjectInfo(
+            id=row["project_id"], name=row["name"], path=row["path"], added_at=row["added_at"]
+        )
+
+    def get_project(self, project_id: str) -> ProjectInfo | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM projects WHERE project_id = ?", (project_id,)
+            ).fetchone()
+        return None if row is None else self._project(row)
+
+    def list_projects(self) -> list[ProjectInfo]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM projects ORDER BY added_at, name").fetchall()
+        return [self._project(r) for r in rows]
+
+    def delete_project(self, project_id: str) -> bool:
+        with self._lock:
+            cur = self._db.execute("DELETE FROM projects WHERE project_id = ?", (project_id,))
+            return cur.rowcount > 0
+
+    def set_run_project(self, run_id: str, project_id: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO run_projects (run_id, project_id) VALUES (?, ?)",
+                (run_id, project_id),
+            )
+
+    def project_of_run(self, run_id: str) -> str | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT project_id FROM run_projects WHERE run_id = ?", (run_id,)
+            ).fetchone()
+        return None if row is None else str(row["project_id"])
+
+    def runs_of_project(self, project_id: str) -> list[str]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT run_id FROM run_projects WHERE project_id = ? ORDER BY run_id",
+                (project_id,),
+            ).fetchall()
+        return [str(r["run_id"]) for r in rows]
 
     # --- yaşam döngüsü ------------------------------------------------------------------------
 

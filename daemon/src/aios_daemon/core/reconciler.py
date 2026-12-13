@@ -17,7 +17,7 @@ from aios_daemon.core.state_machine import (
     is_terminal_task,
 )
 from aios_daemon.lab.run_store import RunStore
-from aios_daemon.workspace.git import GitError
+from aios_daemon.workspace.git import GitError, git
 from aios_daemon.workspace.worktree import WorktreeManager
 
 # İnsan kararı bekleyen ya da zaten kesilmiş koşular/görevler olduğu gibi bırakılır.
@@ -27,6 +27,7 @@ _KEEP_TASK = frozenset({TaskState.ESCALATED, TaskState.INTERRUPTED})
 
 class ReconcileReport(BaseModel):
     interrupted_runs: list[str] = Field(default_factory=list[str])
+    completed_runs: list[str] = Field(default_factory=list[str])  # açılışta birleşmiş bulunan
     removed_worktrees: list[str] = Field(default_factory=list[str])  # yollar
     skipped_dirty: list[str] = Field(default_factory=list[str])  # "kirli, dokunulmadı" yolları
 
@@ -60,13 +61,82 @@ def _interrupt(store: RunStore, snap: RunSnapshot) -> None:
     store.save_snapshot(snap)
 
 
-async def reconcile_on_startup(store: RunStore, wt: WorktreeManager) -> ReconcileReport:
-    report = ReconcileReport()
+def interrupt_half_runs(store: RunStore) -> list[str]:
+    """Projeden bağımsız: yarım kalan tüm koşuları INTERRUPTED yapar; kimliklerini döner."""
+    interrupted: list[str] = []
     for snap in store.list_runs():
         if _needs_interrupt(snap.state):
             _interrupt(store, snap)
-            report.interrupted_runs.append(snap.run_id)
+            interrupted.append(snap.run_id)
+    return interrupted
 
+
+def _complete(store: RunStore, snap: RunSnapshot, head: str) -> None:
+    previous = snap.state
+    snap.state = RunState.COMPLETED
+    snap.escalation_reason = None
+    for event_type, payload in (
+        (
+            "run.state_changed",
+            {
+                "from": previous.value,
+                "to": RunState.COMPLETED.value,
+                "head": head,
+                "reason": "açılışta uzlaştırıldı: base dal entegrasyon commit'ini içeriyor",
+            },
+        ),
+        ("run.completed", {"head": head, "reconciled": True}),
+    ):
+        snap.last_seq_id = store.append_event(snap.run_id, event_type, payload)
+    snap.updated_at = datetime.now(UTC)
+    store.save_snapshot(snap)
+
+
+async def settle_merged_runs(
+    store: RunStore, wt: WorktreeManager, base_branch: str, run_ids: list[str]
+) -> list[str]:
+    """Birleştirme sürerken/onay beklerken kesilmiş koşular: base dal kaydedilmiş entegrasyon
+    commit'ini (`merge_head`) içeriyorsa birleştirme gerçekleşmiştir → COMPLETED + olay.
+
+    `interrupt_half_runs`'tan ÖNCE çağrılır (aksi hâlde koşu INTERRUPTED olur). `merge_head`
+    base_commit'e eşitse (boş entegrasyon) ata ilişkisi kanıt sayılmaz; dokunulmaz.
+    Tamamlanan koşu kimliklerini döner.
+    """
+    settled: list[str] = []
+    for run_id in run_ids:
+        snap = store.load_run(run_id)
+        if (
+            snap is None
+            or snap.state is not RunState.AWAITING_MERGE_APPROVAL
+            or not snap.merge_head
+            or snap.merge_head == snap.base_commit
+        ):
+            continue
+        res = await git(
+            wt.repo,
+            "merge-base",
+            "--is-ancestor",
+            snap.merge_head,
+            f"refs/heads/{base_branch}",
+            check=False,
+        )
+        if res.exit_code != 0:  # 1: içermiyor; diğerleri (bilinmeyen nesne/dal): kanıt yok
+            continue
+        _complete(store, snap, snap.merge_head)
+        settled.append(run_id)
+    return settled
+
+
+async def reconcile_on_startup(store: RunStore, wt: WorktreeManager) -> ReconcileReport:
+    report = ReconcileReport(interrupted_runs=interrupt_half_runs(store))
+    await collect_orphan_worktrees(store, wt, report)
+    return report
+
+
+async def collect_orphan_worktrees(
+    store: RunStore, wt: WorktreeManager, report: ReconcileReport
+) -> None:
+    """Proje başına worktree GC; sonuçlar `report`'a eklenir."""
     # Terminal olmayan her kayıtlı koşunun (INTERRUPTED/ESCALATED dahil) worktree'si korunur.
     keep = {s.run_id for s in store.list_runs() if not is_terminal_run(s.state)}
     for orphan in await wt.find_orphans(keep):
@@ -76,4 +146,3 @@ async def reconcile_on_startup(store: RunStore, wt: WorktreeManager) -> Reconcil
             report.skipped_dirty.append(orphan.path)
         else:
             report.removed_worktrees.append(orphan.path)
-    return report

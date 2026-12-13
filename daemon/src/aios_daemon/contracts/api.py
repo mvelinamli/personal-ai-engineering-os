@@ -1,0 +1,107 @@
+"""REST API gövde şemaları (ARCHITECTURE.md §7). Yalnız Pydantic; I/O yok."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from aios_daemon.contracts.run import EscalationReason, ResolveAction, RunState
+
+
+class ApiError(BaseModel):
+    """Tüm hata yanıtlarının gövdesi."""
+
+    code: str  # makine okunur: unauthorized, not_found, conflict, invalid_project, ...
+    message: str
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+
+
+# --- projeler -----------------------------------------------------------------------------------
+
+
+class ProjectCreate(BaseModel):
+    path: str = Field(min_length=1)  # mutlak yol (~ açılır); symlink'ler çözülür
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class ProjectInfo(BaseModel):
+    id: str
+    name: str
+    path: str  # resolve edilmiş gerçek mutlak yol
+    added_at: datetime
+
+
+# --- koşular ------------------------------------------------------------------------------------
+
+
+class StartRunRequest(BaseModel):
+    project_id: str  # yalnız kayıtlı proje; serbest repo yolu kabul edilmez
+    request: str = Field(min_length=1, max_length=20_000)
+
+
+class StartRunResponse(BaseModel):
+    run_id: str
+
+
+class PlanApproveBody(BaseModel):
+    """`POST /api/runs/{id}/plan/approve` → ResolveAction.APPROVE_PLAN."""
+
+    profile_override: str | None = None
+
+
+class PlanReviseBody(BaseModel):
+    """`POST /api/runs/{id}/plan/revise` → ResolveAction.REVISE_PLAN."""
+
+    feedback: str = Field(min_length=1, max_length=4_000)
+
+
+class TaskResolveBody(BaseModel):
+    """`POST /api/runs/{id}/tasks/{tid}/resolve` → görev düzeyi karar (task_id yoldan gelir)."""
+
+    action: Literal[
+        ResolveAction.RETRY_ESCALATED,
+        ResolveAction.SWITCH_PROFILE_RETRY,
+        ResolveAction.SKIP_TASK,
+    ]
+    profile_override: str | None = None
+
+
+# --- koşu uçları: yanıtlar ----------------------------------------------------------------------
+
+
+class RunSummary(BaseModel):
+    """`GET /api/runs` liste öğesi (en yeni önce)."""
+
+    run_id: str
+    project_id: str | None = None
+    state: RunState
+    request: str
+    escalation_reason: EscalationReason | None = None
+    task_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class RunActionResponse(BaseModel):
+    """Karar uçlarının yanıtı: karar kabul edildi, işlem asenkron."""
+
+    run_id: str
+    action: ResolveAction
+    accepted: Literal[True] = True
+
+
+class TaskFileStat(BaseModel):
+    path: str
+    added: int = Field(ge=0)
+    deleted: int = Field(ge=0)
+
+
+class TaskDiffResponse(BaseModel):
+    """`GET /api/runs/{id}/tasks/{tid}/diff`: görev worktree'sinin base_commit'e göre farkı."""
+
+    diff: str  # birleşik diff; `truncated` ise MAX_DIFF_BYTES'ta kırpılmıştır
+    files: list[TaskFileStat]
+    truncated: bool = False

@@ -1,6 +1,7 @@
 """Faz 1 kapısı: geçici git reposunda paralel worktree → entegrasyon → birleştirme → temizlik."""
 
 import asyncio
+import os
 import time
 from pathlib import Path
 
@@ -50,6 +51,8 @@ def test_parallel_worktrees_integrate_merge_and_cleanup(repo: Path, mgr: Worktre
         await mgr.cleanup_run("r1", [w1, w2, integ])
         assert await mgr.list_managed() == []
         assert not (mgr.root / "r1").exists()
+        assert not mgr.root.exists()  # boş proje dizini de kaldırıldı
+        assert mgr.root.parent.exists()  # worktree kökü yerinde
         assert sh_git(repo, "branch", "--list", "aios/*") == ""
         assert sh_git(repo, "for-each-ref", "refs/aios/") == ""
 
@@ -250,3 +253,201 @@ def test_timeout_kills_whole_process_group(tmp_path: Path) -> None:
 def test_stdout_and_stderr_are_separate(tmp_path: Path) -> None:
     res = asyncio.run(run(["sh", "-c", "echo out; echo err >&2"], cwd=tmp_path))
     assert res.stdout == "out\n" and res.stderr == "err\n" and res.ok
+
+
+def _index_fingerprint(wt_path: str) -> tuple[bytes, int]:
+    index = Path(sh_git(Path(wt_path), "rev-parse", "--git-path", "index"))
+    if not index.is_absolute():
+        index = Path(wt_path) / index
+    return index.read_bytes(), index.stat().st_mtime_ns
+
+
+def test_read_only_diff_leaves_index_untouched_and_includes_untracked(
+    mgr: WorktreeManager,
+) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        (root / "src" / "a.py").write_text("def a():\n    return 42\n")
+        (root / "yeni.txt").write_text("bir\niki\n")
+        (root / "blob.bin").write_bytes(b"\0\1\2")
+        (root / "node_modules").mkdir()
+        (root / "node_modules" / "x.js").write_text("ignored\n")
+        before = _index_fingerprint(wt.path)
+        objects_before = sh_git(root, "count-objects")
+
+        ro = await mgr.read_only_diff(wt, 1 << 20)
+
+        assert _index_fingerprint(wt.path) == before
+        assert sh_git(root, "diff", "--cached", "--name-only") == ""
+        assert sh_git(root, "count-objects") == objects_before  # obje yazılmadı
+        assert ro.truncated is False
+        assert "+    return 42" in ro.text
+        assert "+++ b/yeni.txt" in ro.text and "+iki" in ro.text
+        assert "node_modules" not in ro.text
+        by_path = {f.path: (f.added, f.deleted) for f in ro.files}
+        assert by_path == {"blob.bin": (0, 0), "src/a.py": (1, 1), "yeni.txt": (2, 0)}
+        # Çekirdeğin add -A tabanlı ölçümüyle aynı dosya/satır sayıları.
+        core = await mgr.diff_stats(wt)
+        assert {f.path: (f.added, f.deleted) for f in core.files} == by_path
+
+    asyncio.run(scenario())
+
+
+def test_read_only_diff_truncates_while_streaming(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        Path(wt.path, "big.txt").write_text("satır\n" * 50_000)
+        ro = await mgr.read_only_diff(wt, 100)
+        assert ro.truncated is True
+        assert len(ro.text.encode()) <= 100
+        assert ro.files[0].added == 50_000
+
+    asyncio.run(scenario())
+
+
+def test_read_only_diff_does_not_race_with_core_add(mgr: WorktreeManager) -> None:
+    """Eskiden API'nin `add -A`'sı çekirdeğinkiyle index.lock'ta çakışıyordu (GitError)."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        for i in range(20):
+            (root / f"f{i}.txt").write_text(f"{i}\n" * 50)
+
+        async def core_side() -> None:
+            for i in range(30):
+                (root / "src" / "a.py").write_text(f"def a():\n    return {i}\n")
+                await mgr.checkpoint(wt, attempt=i + 1)  # add -A; çakışırsa GitError
+
+        async def api_side() -> None:
+            for _ in range(30):
+                ro = await mgr.read_only_diff(wt, 1 << 20)
+                assert "f19.txt" in ro.text
+
+        await asyncio.gather(core_side(), api_side())
+
+    asyncio.run(scenario())
+
+
+def test_read_only_diff_untracked_symlinks(mgr: WorktreeManager) -> None:
+    """Dizine giden symlink `--no-index` ile hata verirdi ve yutulurdu: artık git biçiminde
+    (mode 120000, içerik = hedef yolu) gösterilir."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        (root / "alt").mkdir()
+        (root / "alt" / "x.txt").write_text("x\n")
+        (root / "dir_link").symlink_to("alt", target_is_directory=True)
+        (root / "file_link").symlink_to("alt/x.txt")
+        (root / "dangling").symlink_to("yok/burada")
+
+        ro = await mgr.read_only_diff(wt, 1 << 20)
+
+        for name, target in (
+            ("dir_link", "alt"),
+            ("file_link", "alt/x.txt"),
+            ("dangling", "yok/burada"),
+        ):
+            block = f"diff --git a/{name} b/{name}\nnew file mode 120000\n"
+            assert block in ro.text
+            assert f"+++ b/{name}\n@@ -0,0 +1 @@\n+{target}\n" in ro.text
+        by_path = {f.path: f.added for f in ro.files}
+        assert by_path["dir_link"] == 1 and by_path["file_link"] == 1
+        # git'in kendi gösterimiyle aynı (izlenen symlink için `git diff`).
+        sh_git(root, "add", "file_link")
+        native = sh_git(root, "diff", "--cached", "--no-color", "--", "file_link")
+        assert "new file mode 120000" in native and "+alt/x.txt" in native
+
+    asyncio.run(scenario())
+
+
+def test_cleanup_keeps_non_empty_project_dir(mgr: WorktreeManager) -> None:
+    """Başka koşunun worktree'si duruyorsa proje dizini silinmez (yalnız boşsa rmdir)."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        w1 = await mgr.create("r1", "T1", base)
+        w2 = await mgr.create("r2", "T1", base)
+        await mgr.cleanup_run("r1", [w1])
+        assert not (mgr.root / "r1").exists()
+        assert Path(w2.path).is_dir()
+        await mgr.cleanup_run("r2", [w2])
+        assert not mgr.root.exists()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+def test_read_only_diff_survives_unreadable_untracked_file(mgr: WorktreeManager) -> None:
+    """000 izinli izlenmeyen dosya bütün diff'i düşürmez: 0 satır + not satırı."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        (root / "src" / "a.py").write_text("def a():\n    return 7\n")
+        (root / "gizli.txt").write_text("sir\n")
+        (root / "acik.txt").write_text("bir\n")
+        os.chmod(root / "gizli.txt", 0)
+        try:
+            ro = await mgr.read_only_diff(wt, 1 << 20)
+        finally:
+            os.chmod(root / "gizli.txt", 0o644)
+        by_path = {f.path: f.added for f in ro.files}
+        assert by_path == {"acik.txt": 1, "gizli.txt": 0, "src/a.py": 1}
+        assert "+    return 7" in ro.text and "+bir" in ro.text
+        assert "+++ b/gizli.txt\n\\ aios: dosya okunamadı" in ro.text
+        assert "sir" not in ro.text
+
+    asyncio.run(scenario())
+
+
+def test_untracked_stat_marks_os_errors_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aios_daemon.workspace.worktree import _untracked_stat  # pyright: ignore[reportPrivateUsage]
+
+    f = tmp_path / "x.txt"
+    f.write_text("a\nb")
+    ok = _untracked_stat(f)
+    assert ok is not None and ok.added == 2 and not ok.unreadable
+    assert _untracked_stat(tmp_path / "yok") is None
+
+    def boom(*_a: object, **_k: object) -> object:
+        raise OSError(5, "EIO")
+
+    monkeypatch.setattr(Path, "open", boom)
+    st = _untracked_stat(f)
+    assert st is not None and st.unreadable and st.added == 0
+
+
+def test_read_only_diff_raises_on_real_no_index_error(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--no-index` exit 1 + `error:` stderr → GitError (yutulmaz)."""
+    from aios_daemon.osutil.proc import ProcResult
+    from aios_daemon.workspace import worktree as worktree_mod
+    from aios_daemon.workspace.git import GitError
+
+    real = worktree_mod.run
+
+    async def fake(args: tuple[str, ...], **kwargs: object) -> ProcResult:
+        if "--no-index" in args:
+            return ProcResult(args, 1, "", "error: could not access 'x'", 1)
+        return await real(args, **kwargs)  # type: ignore[arg-type]
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        Path(wt.path, "yeni.txt").write_text("a\n")
+        monkeypatch.setattr(worktree_mod, "run", fake)
+        with pytest.raises(GitError):
+            await mgr.read_only_diff(wt, 1 << 20)
+
+    asyncio.run(scenario())
