@@ -4,6 +4,7 @@ import type { GateCompletedPayload, OSEvent, ReviewFinding, VerifierCompletedPay
 import { ApiRequestError } from "../api/client";
 import { Empty, ErrorNote, Panel } from "../components/ui";
 import { useApi, useLoader, type RunView } from "../hooks";
+import { isFinalGate, isTaskStagingGate } from "../lib/dag";
 import { DIFF_LINE_CLASS, parseUnifiedDiff, type DiffFile } from "../lib/diff";
 import { SEVERITY_CLASS, SEVERITY_ORDER, TASK_STATE_LABEL, fmtMs, stateTone } from "../lib/labels";
 
@@ -17,9 +18,8 @@ export function Audit({ runId, view }: { runId: string | null; view: RunView }) 
 
   if (!runId) return <Empty>Önce Workspace'te bir koşu seç.</Empty>;
 
-  const integration = view.events.filter(
-    (e) => e.event_type === "gate.completed" && e.payload.scope === "integration",
-  );
+  // Son kapı: scope "staging" + task_id yok; Faz 6B öncesi koşularda scope "integration".
+  const finalGates = view.events.filter(isFinalGate);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
@@ -41,10 +41,10 @@ export function Audit({ runId, view }: { runId: string | null; view: RunView }) 
             </li>
           ))}
         </ul>
-        {integration.length > 0 && (
-          <div className="mt-4 border-t border-zinc-800 pt-2">
-            <p className="mb-1 text-xs text-zinc-400">Entegrasyon kapısı</p>
-            {integration.map((e) => (
+        {finalGates.length > 0 && (
+          <div className="mt-4 border-t border-zinc-800 pt-2" data-testid="final-gates">
+            <p className="mb-1 text-xs text-zinc-400">Son kapı</p>
+            {finalGates.map((e) => (
               <GateLine key={e.seq_id} ev={e} />
             ))}
           </div>
@@ -66,6 +66,7 @@ function GateLine({ ev }: { ev: OSEvent }) {
   const p = ev.payload as unknown as GateCompletedPayload;
   return (
     <div className="text-xs">
+      {isTaskStagingGate(ev) && <span className="text-zinc-500">staging · </span>}
       <span className={p.passed ? "text-emerald-400" : "text-rose-400"}>
         {p.passed ? "geçti" : `kırmızı${p.failed_gate ? `: ${p.failed_gate}` : ""}`}
       </span>

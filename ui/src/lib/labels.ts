@@ -1,5 +1,6 @@
 // Türkçe görüntü etiketleri ve küçük biçimlendiriciler (iş mantığı yok).
 import type { EscalationReason, OSEvent, RunState, Severity, TaskState } from "../api/types";
+import { isFinalGate } from "./dag";
 
 export const RUN_STATE_LABEL: Record<RunState, string> = {
   INTAKE: "Alındı",
@@ -133,16 +134,30 @@ export function shortenPaths(text: string, roots: readonly string[]): string {
 export function describeEvent(ev: OSEvent): string {
   const p = ev.payload;
   const s = (k: string) => (typeof p[k] === "string" || typeof p[k] === "number" ? String(p[k]) : "");
+  const list = (k: string) => (Array.isArray(p[k]) ? (p[k] as unknown[]).map(String) : null);
   switch (ev.event_type) {
     case "run.state_changed":
       return `Koşu: ${s("from")} → ${s("to")}`;
-    case "task.state_changed":
-      return `Görev ${ev.task_id ?? ""}: ${s("from")} → ${s("to")}${s("attempt") ? ` (deneme ${s("attempt")})` : ""}`;
+    case "task.state_changed": {
+      const by = list("blocked_by");
+      const byText = by && by.length > 0 ? by.join(", ") : "—";
+      // ADR-005 D8: durum aynı kalıp yalnız engelleyen listesi değişti (öz-geçiş değil).
+      if (s("from") === "BLOCKED_UPSTREAM" && s("to") === "BLOCKED_UPSTREAM") {
+        return `Görev ${ev.task_id ?? ""}: engelleyen güncellendi: ${byText}`;
+      }
+      const blocked = s("to") === "BLOCKED_UPSTREAM" ? ` (engelleyen: ${byText})` : "";
+      return `Görev ${ev.task_id ?? ""}: ${s("from")} → ${s("to")}${s("attempt") ? ` (deneme ${s("attempt")})` : ""}${blocked}`;
+    }
     case "plan.proposed":
       return "Plan önerildi";
     case "task.progress": {
-      const kept = Array.isArray(p.kept_worktrees) ? (p.kept_worktrees as unknown[]).map(String) : null;
+      const kept = list("kept_worktrees");
       if (kept && kept.length > 0) return `Uyarı: temizlenemeyen worktree'ler korundu: ${kept.join(", ")}`;
+      const modified = list("gate_modified_tracked");
+      if (modified && modified.length > 0) {
+        const msg = `Kapı izlenen dosyaları değiştirdi, geri alındı: ${modified.join(", ")}`;
+        return ev.task_id ? `Görev ${ev.task_id}: ${msg}` : msg;
+      }
       // pool.* köprüsü (ör. pool.circuit_opened) summary taşımaz: type/reason'a düş.
       const pool = [s("type"), s("provider"), s("reason")].filter(Boolean).join(" · ");
       const triage = p.role === "triage" ? describeTriage(s("summary")) : null;
@@ -150,8 +165,15 @@ export function describeEvent(ev: OSEvent): string {
       const what = s("summary") || pool || s("kind");
       return ev.task_id ? `Görev ${ev.task_id}: ${what}` : what;
     }
-    case "gate.completed":
-      return `Kapı ${p.scope === "integration" ? "(entegrasyon)" : ev.task_id ?? ""}: ${p.passed ? "geçti" : `kırmızı ${s("failed_gate")}`}`;
+    case "gate.completed": {
+      // Son kapı: scope "staging" + task_id yok (eski koşularda "integration"); ADR-005 D4/D6.
+      const where = isFinalGate(ev)
+        ? `Son kapı (${p.scope === "integration" ? "entegrasyon" : "staging"})`
+        : p.scope === "staging"
+          ? `Kapı (staging, ${ev.task_id ?? ""})`
+          : `Kapı ${ev.task_id ?? ""}`;
+      return `${where}: ${p.passed ? "geçti" : `kırmızı ${s("failed_gate")}`}`;
+    }
     case "verifier.completed":
       return `Denetim ${ev.task_id ?? ""}: ${p.error ? `hata ${s("error")}` : p.approved ? "onay" : "değişiklik istendi"}${s("tier") ? ` [${s("tier")}]` : ""}`;
     case "quota.circuit_opened":

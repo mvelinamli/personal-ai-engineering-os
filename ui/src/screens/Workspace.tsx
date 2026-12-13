@@ -2,10 +2,11 @@
 // Hangi butonun görüneceği yalnız daemon'un bildirdiği duruma göre seçilir; geçiş kararı daemon'dadır.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
-import type { OSEvent, ReviewFinding, RunSnapshot, RunState, TaskRecord } from "../api/types";
+import type { DependencyEdge, OSEvent, ReviewFinding, RunSnapshot, RunState, TaskRecord } from "../api/types";
 import { TERMINAL_RUN_STATES } from "../api/types";
 import { Button, Empty, ErrorNote, Panel, inputCls } from "../components/ui";
 import { errText, useApi, useLoader, type RunView } from "../hooks";
+import { autoEdgesOf, describeAutoEdge, downstreamOf, taskDeps, type TaskDeps } from "../lib/dag";
 import {
   ESCALATION_LABEL,
   RUN_STATE_LABEL,
@@ -320,6 +321,7 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
   const api = useApi();
   const act = useAction(api, view);
   const snap = view.snapshot;
+  const autoEdges = useMemo(() => autoEdgesOf(snap, view.events), [snap, view.events]);
 
   return (
     <>
@@ -383,9 +385,9 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
         )}
       </Panel>
 
-      {snap?.state === "AWAITING_PLAN_APPROVAL" && <PlanDecision snap={snap} act={act} />}
+      {snap?.state === "AWAITING_PLAN_APPROVAL" && <PlanDecision snap={snap} autoEdges={autoEdges} act={act} />}
       {snap?.state === "AWAITING_MERGE_APPROVAL" && <MergeDecision snap={snap} events={view.events} act={act} />}
-      {snap && <Tasks snap={snap} act={act} resumable={snap.state !== "INTERRUPTED"} />}
+      {snap && <Tasks snap={snap} autoEdges={autoEdges} act={act} resumable={snap.state !== "INTERRUPTED"} />}
       <Timeline events={view.events} roots={worktreeRoots(snap)} />
     </>
   );
@@ -422,10 +424,27 @@ function lastEscalationDetail(events: OSEvent[]): string {
 
 type Act = ReturnType<typeof useAction>;
 
-function PlanDecision({ snap, act }: { snap: RunSnapshot; act: Act }) {
+/** Asıl bağımlılıklar ve otomatik sıralama kenarları; ikisi görsel olarak ayrılır. */
+function DepsLine({ deps, testId }: { deps: TaskDeps | undefined; testId: string }) {
+  if (!deps || (deps.explicit.length === 0 && deps.auto.length === 0)) return null;
+  return (
+    <p className="break-all text-xs text-zinc-500" data-testid={testId}>
+      {deps.explicit.length > 0 && <span>bağımlı: {deps.explicit.join(", ")}</span>}
+      {deps.explicit.length > 0 && deps.auto.length > 0 && " · "}
+      {deps.auto.length > 0 && (
+        <span className="text-violet-300" title="Çekirdek ortak dosya nedeniyle sıraladı (planlayıcı değil)">
+          otomatik sıralı: {deps.auto.map((e) => e.from_task).join(", ")}
+        </span>
+      )}
+    </p>
+  );
+}
+
+function PlanDecision({ snap, autoEdges, act }: { snap: RunSnapshot; autoEdges: DependencyEdge[]; act: Act }) {
   const [feedback, setFeedback] = useState("");
   const [profile, setProfile] = useState("");
   const plan = snap.plan;
+  const deps = useMemo(() => taskDeps(plan?.tasks ?? [], autoEdges), [plan, autoEdges]);
   return (
     <Panel title="Plan onayı">
       {!plan ? (
@@ -433,6 +452,19 @@ function PlanDecision({ snap, act }: { snap: RunSnapshot; act: Act }) {
       ) : (
         <div className="space-y-3">
           <p className="break-words text-sm [overflow-wrap:anywhere]">{plan.summary}</p>
+          {autoEdges.length > 0 && (
+            <div className="rounded border border-violet-800/60 p-2 text-xs" data-testid="auto-edges">
+              <p className="text-zinc-400">
+                Çekirdek, ortak dosyaya dokunan paralel görevleri otomatik sıraladı (planlayıcının
+                bağımlılığı değil):
+              </p>
+              <ul className="ml-4 list-disc text-violet-300">
+                {autoEdges.map((e) => (
+                  <li key={`${e.from_task}->${e.to_task}`}>otomatik sıralandı: {describeAutoEdge(e)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <ol className="space-y-2">
             {plan.tasks.map((t) => (
               <li key={t.task_id} className="rounded border border-zinc-800 p-2 text-sm">
@@ -441,9 +473,9 @@ function PlanDecision({ snap, act }: { snap: RunSnapshot; act: Act }) {
                   <span className="font-medium">{t.title}</span>
                   <span className="text-xs text-zinc-500">
                     {t.task_category} · {t.assigned_profile}
-                    {t.depends_on.length > 0 && ` · bağımlı: ${t.depends_on.join(", ")}`}
                   </span>
                 </div>
+                <DepsLine deps={deps.get(t.task_id)} testId={`plan-deps-${t.task_id}`} />
                 <p className="break-words text-zinc-400 [overflow-wrap:anywhere]">{t.objective}</p>
                 <p className="break-all text-xs text-zinc-500">izinli yollar: {t.allowed_paths.join(", ") || "—"}</p>
                 {t.acceptance_criteria.length > 0 && (
@@ -554,9 +586,28 @@ function MergeDecision({ snap, events, act }: { snap: RunSnapshot; events: OSEve
   );
 }
 
-function Tasks({ snap, act, resumable }: { snap: RunSnapshot; act: Act; resumable: boolean }) {
+function Tasks({
+  snap,
+  autoEdges,
+  act,
+  resumable,
+}: {
+  snap: RunSnapshot;
+  autoEdges: DependencyEdge[];
+  act: Act;
+  resumable: boolean;
+}) {
+  const deps = useMemo(
+    // Plan yoksa (ör. hızlı yol) bağımlılık bilinmez; görevler kayıttan listelenir.
+    () => taskDeps(snap.plan?.tasks ?? snap.tasks.map((t) => ({ task_id: t.task_id })), autoEdges),
+    [snap.plan, snap.tasks, autoEdges],
+  );
   if (snap.tasks.length === 0) return null;
   const titles = new Map(snap.plan?.tasks.map((t) => [t.task_id, t.title]) ?? []);
+  const order = snap.tasks.map((t) => t.task_id);
+  const states = new Map(snap.tasks.map((t) => [t.task_id, t.state]));
+  /** Atlama onayında etkilenecek alt görevler (zaten atlanmış olanlar hariç). */
+  const affected = (id: string) => downstreamOf(id, deps, order).filter((d) => states.get(d) !== "SKIPPED");
   return (
     <Panel title="Görevler">
       <ul className="space-y-2">
@@ -566,6 +617,8 @@ function Tasks({ snap, act, resumable }: { snap: RunSnapshot; act: Act; resumabl
             runId={snap.run_id}
             task={t}
             title={titles.get(t.task_id)}
+            deps={deps.get(t.task_id)}
+            skipAffects={t.state === "ESCALATED" ? affected(t.task_id) : []}
             act={act}
             resumable={resumable}
           />
@@ -579,12 +632,17 @@ function TaskRow({
   runId,
   task,
   title,
+  deps,
+  skipAffects,
   act,
   resumable,
 }: {
   runId: string;
   task: TaskRecord;
   title?: string;
+  deps?: TaskDeps;
+  /** ESCALATED görev atlanırsa zincirleme atlanacak alt görevler. */
+  skipAffects: string[];
   act: Act;
   resumable: boolean;
 }) {
@@ -602,6 +660,25 @@ function TaskRow({
           {TASK_STATE_LABEL[task.state] ?? task.state} · deneme {task.attempt}
         </span>
       </div>
+      <DepsLine deps={deps} testId={`task-deps-${task.task_id}`} />
+      {task.state === "BLOCKED_UPSTREAM" && (
+        <p className="text-xs" data-testid={`blocked-${task.task_id}`}>
+          <span className="rounded bg-orange-500/20 px-1 text-orange-300">{TASK_STATE_LABEL.BLOCKED_UPSTREAM}</span>{" "}
+          <span className="text-zinc-400">
+            engelleyen: {(task.blocked_by ?? []).length > 0 ? (task.blocked_by ?? []).join(", ") : "—"}
+          </span>
+        </p>
+      )}
+      {task.state === "STAGING" && (
+        <p className="text-xs text-sky-300" data-testid={`staging-${task.task_id}`}>
+          Onaylı commit staging dalına uygulanıyor; gerekirse staging kapısı koşuyor.
+        </p>
+      )}
+      {task.staged_commit && task.state === "APPROVED" && (
+        <p className="text-xs text-zinc-500">
+          staging'e indi: <code>{task.staged_commit.slice(0, 10)}</code>
+        </p>
+      )}
       {task.escalation_reason && (
         <p className="text-xs text-amber-400">
           {ESCALATION_LABEL[task.escalation_reason] ?? task.escalation_reason}
@@ -640,7 +717,7 @@ function TaskRow({
             tone="danger"
             disabled={act.busy}
             onClick={() => {
-              if (confirm(`${task.task_id} atlansın mı? Bağımlı görevler de atlanır.`)) {
+              if (confirm(skipConfirmText(task.task_id, skipAffects))) {
                 void act.run((a) => a.resolveTask(runId, task.task_id, { action: "skip_task" }));
               }
             }}
@@ -651,6 +728,12 @@ function TaskRow({
       )}
     </li>
   );
+}
+
+export function skipConfirmText(taskId: string, affected: readonly string[]): string {
+  return affected.length > 0
+    ? `${taskId} atlansın mı? Bağımlı görevler de atlanır: ${affected.join(", ")}.`
+    : `${taskId} atlansın mı? Bağımlı görev yok.`;
 }
 
 /** Olaylar en yeni üstte; ters çevirme yalnız olay dizisi değişince yapılır. */

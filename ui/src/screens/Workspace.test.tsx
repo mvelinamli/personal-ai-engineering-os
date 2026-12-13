@@ -205,3 +205,101 @@ describe("Zaman çizelgesi ve yerleşim", () => {
     expect(screen.getByRole("button", { name: "İptal et" }).className).toContain("shrink-0");
   });
 });
+
+describe("DAG görünümü (ADR-005 D12)", () => {
+  const rec = (task_id: string, state: RunSnapshot["tasks"][number]["state"], over: Partial<RunSnapshot["tasks"][number]> = {}) => ({
+    task_id,
+    state,
+    attempt: 1,
+    fingerprints: [],
+    telemetry_event_ids: [],
+    ...over,
+  });
+  const contract = (task_id: string, depends_on: string[] = []) => ({
+    task_id,
+    title: `başlık ${task_id}`,
+    objective: "amaç",
+    task_category: "feature",
+    assigned_profile: "p",
+    allowed_paths: ["src/**"],
+    acceptance_criteria: [],
+    depends_on,
+  });
+  const plan = {
+    summary: "plan",
+    tasks: [contract("W1"), contract("W2", ["W1"]), contract("W3", ["W2"]), contract("W4", ["W3"]), contract("W5")],
+  } as unknown as RunSnapshot["plan"];
+  const autoEdge = { from_task: "W2", to_task: "W3", patterns: ["src/**"] };
+
+  it("BLOCKED_UPSTREAM rozeti, engelleyen listesi, depends_on ve STAGING görünümü", () => {
+    const { ui } = setup(() => json(200, {}));
+    const snap = baseSnap({
+      plan,
+      auto_edges: [autoEdge],
+      tasks: [
+        rec("W1", "ESCALATED", { escalation_reason: "max_attempts" }),
+        rec("W2", "BLOCKED_UPSTREAM", { blocked_by: ["W1"] }),
+        rec("W3", "BLOCKED_UPSTREAM", { blocked_by: ["W1"] }),
+        rec("W4", "BLOCKED_UPSTREAM", { blocked_by: ["W1"] }),
+        rec("W5", "STAGING"),
+      ],
+    });
+    render(ui("A", mkView(snap)));
+    expect(screen.getByTestId("blocked-W2")).toHaveTextContent("Üst görev bekleniyor engelleyen: W1");
+    expect(screen.queryByTestId("blocked-W1")).toBeNull();
+    expect(screen.getByTestId("task-deps-W2")).toHaveTextContent("bağımlı: W1");
+    // W3'ün W2 bağımlılığı otomatik kenar: asıl bağımlılık olarak görünmez.
+    expect(screen.getByTestId("task-deps-W3")).toHaveTextContent("otomatik sıralı: W2");
+    expect(screen.getByTestId("task-deps-W3")).not.toHaveTextContent("bağımlı:");
+    expect(screen.queryByTestId("task-deps-W5")).toBeNull();
+    expect(screen.getByTestId("staging-W5")).toBeInTheDocument();
+    expect(screen.getByText(/Staging'e uygulanıyor/)).toBeInTheDocument();
+  });
+
+  it("plan onayında otomatik kenarlar işaretlenir (snapshot boşsa plan.proposed yükünden)", () => {
+    const { ui } = setup(() => json(200, {}));
+    const snap = baseSnap({ state: "AWAITING_PLAN_APPROVAL", plan, auto_edges: [] });
+    const proposed: OSEvent = {
+      seq_id: 3,
+      timestamp: "2026-12-13T10:00:00Z",
+      run_id: "A",
+      task_id: null,
+      event_type: "plan.proposed",
+      payload: { auto_edges: [autoEdge] },
+    };
+    render(ui("A", { ...mkView(snap), events: [proposed] }));
+    expect(screen.getByTestId("auto-edges")).toHaveTextContent("otomatik sıralandı: W2 → W3 (ortak dosya: src/**)");
+    expect(screen.getByTestId("plan-deps-W3")).toHaveTextContent("otomatik sıralı: W2");
+    expect(screen.getByTestId("plan-deps-W3")).not.toHaveTextContent("bağımlı:");
+    expect(screen.getByTestId("plan-deps-W2")).toHaveTextContent("bağımlı: W1");
+  });
+
+  it("otomatik kenar yoksa işaret bölümü görünmez", () => {
+    const { ui } = setup(() => json(200, {}));
+    render(ui("A", mkView(baseSnap({ state: "AWAITING_PLAN_APPROVAL", plan }))));
+    expect(screen.queryByTestId("auto-edges")).toBeNull();
+  });
+
+  it("ESCALATED görevin atlama onayı etkilenecek alt görevleri listeler", () => {
+    const confirmFn = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmFn);
+    const { ui } = setup(() => json(200, {}));
+    const snap = baseSnap({
+      plan,
+      auto_edges: [autoEdge],
+      tasks: [
+        rec("W1", "ESCALATED"),
+        rec("W2", "BLOCKED_UPSTREAM", { blocked_by: ["W1"] }),
+        rec("W3", "BLOCKED_UPSTREAM", { blocked_by: ["W1"] }),
+        rec("W4", "SKIPPED"),
+        rec("W5", "ESCALATED"),
+      ],
+    });
+    render(ui("A", mkView(snap)));
+    const skips = screen.getAllByRole("button", { name: "Atla" });
+    fireEvent.click(skips[0] as HTMLElement);
+    expect(confirmFn).toHaveBeenLastCalledWith("W1 atlansın mı? Bağımlı görevler de atlanır: W2, W3.");
+    fireEvent.click(skips[1] as HTMLElement);
+    expect(confirmFn).toHaveBeenLastCalledWith("W5 atlansın mı? Bağımlı görev yok.");
+  });
+});

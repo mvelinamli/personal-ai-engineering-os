@@ -120,3 +120,47 @@ describe("Audit diff", () => {
     expect(await screen.findByTestId("other-events")).toHaveTextContent("future.thing");
   });
 });
+
+describe("Audit son kapı (ADR-005 D4/D6, M4)", () => {
+  const gate = (seq: number, task_id: string | null, scope: string | undefined, passed: boolean): RunView["events"][number] => ({
+    seq_id: seq,
+    timestamp: "2026-12-13T10:00:00Z",
+    run_id: "r1",
+    task_id,
+    event_type: "gate.completed",
+    payload: { scope, passed, failed_gate: passed ? null : `kapi-${seq}` },
+  });
+
+  function renderEvents(events: RunView["events"]) {
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <Audit runId="r1" view={{ ...view, events }} />
+      </ApiContext.Provider>,
+    );
+  }
+
+  it("task_id'siz staging kapısı ve eski integration kapısı son kapıdır; görevli staging kapısı değil", async () => {
+    renderEvents([
+      gate(1, "T1", undefined, true), // görev worktree'si kapısı
+      gate(2, "T1", "staging", false), // uygulama sonrası staging kapısı
+      gate(3, null, "staging", false), // son kapı
+      gate(4, null, "integration", false), // eski koşu son kapısı
+    ]);
+    const final = await screen.findByTestId("final-gates");
+    expect(final).toHaveTextContent("Son kapı");
+    expect(final).toHaveTextContent("kapi-3");
+    expect(final).toHaveTextContent("kapi-4");
+    expect(final).not.toHaveTextContent("kapi-2");
+    // Görevin staging kapısı görev kapı özetinde, "staging" işaretiyle görünür.
+    const taskPanel = screen.getByText("Kapı özeti — T1").closest("section") ?? document.body;
+    expect(taskPanel).toHaveTextContent("staging · kırmızı: kapi-2");
+  });
+
+  it("son kapı yoksa bölüm gösterilmez", async () => {
+    renderEvents([gate(1, "T1", "staging", true)]);
+    await screen.findByText("Kapı özeti — T1");
+    expect(screen.queryByTestId("final-gates")).toBeNull();
+  });
+});

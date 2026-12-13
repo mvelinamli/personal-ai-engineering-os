@@ -53,3 +53,44 @@ describe("shortenPaths", () => {
     expect(shortenPaths("değişmez", [])).toBe("değişmez");
   });
 });
+
+const ev = (event_type: OSEvent["event_type"], payload: Record<string, unknown>, task_id: string | null = null): OSEvent => ({
+  seq_id: 1,
+  timestamp: "2026-12-13T10:00:00Z",
+  run_id: "r",
+  task_id,
+  event_type,
+  payload,
+});
+
+describe("describeEvent Faz 6B (ADR-005)", () => {
+  it("BLOCKED_UPSTREAM öz-olayı engelleyen güncellemesi olarak yazılır", () => {
+    expect(
+      describeEvent(ev("task.state_changed", { from: "BLOCKED_UPSTREAM", to: "BLOCKED_UPSTREAM", blocked_by: ["W1", "W3"] }, "W4")),
+    ).toBe("Görev W4: engelleyen güncellendi: W1, W3");
+    expect(describeEvent(ev("task.state_changed", { from: "PENDING", to: "BLOCKED_UPSTREAM", blocked_by: ["W1"] }, "W2"))).toBe(
+      "Görev W2: PENDING → BLOCKED_UPSTREAM (engelleyen: W1)",
+    );
+    expect(describeEvent(ev("task.state_changed", { from: "BLOCKED_UPSTREAM", to: "PENDING", blocked_by: [] }, "W2"))).toBe(
+      "Görev W2: BLOCKED_UPSTREAM → PENDING",
+    );
+  });
+
+  it("staging kapısı görevli/son kapı ayrımı; eski integration da son kapı", () => {
+    expect(describeEvent(ev("gate.completed", { scope: "staging", passed: true }, "W2"))).toBe("Kapı (staging, W2): geçti");
+    expect(describeEvent(ev("gate.completed", { scope: "staging", passed: false, failed_gate: "test" }))).toBe(
+      "Son kapı (staging): kırmızı test",
+    );
+    expect(describeEvent(ev("gate.completed", { scope: "integration", passed: true }))).toBe("Son kapı (entegrasyon): geçti");
+    expect(describeEvent(ev("gate.completed", { passed: true }, "W1"))).toBe("Kapı W1: geçti");
+  });
+
+  it("gate_modified_tracked uyarısını gösterir (M6)", () => {
+    expect(describeEvent(progress({ kind: "warning", gate_modified_tracked: ["a.py", "b/c.ts"] }, "W1"))).toBe(
+      "Görev W1: Kapı izlenen dosyaları değiştirdi, geri alındı: a.py, b/c.ts",
+    );
+    expect(describeEvent(progress({ kind: "warning", gate_modified_tracked: ["a.py"] }))).toBe(
+      "Kapı izlenen dosyaları değiştirdi, geri alındı: a.py",
+    );
+  });
+});

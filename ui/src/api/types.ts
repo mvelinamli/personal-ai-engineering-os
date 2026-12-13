@@ -41,6 +41,8 @@ export type RunState = S["RunState"];
 export type TaskState = S["TaskState"];
 export type EscalationReason = S["EscalationReason"];
 export type TaskRecord = Filled<S["TaskRecord"], "fingerprints" | "telemetry_event_ids">;
+/** Çekirdeğin eklediği otomatik sıralama kenarı (ADR-005 D7). */
+export type DependencyEdge = Filled<S["DependencyEdge"], "patterns">;
 export type RunSnapshot = Omit<S["RunSnapshot"], "tasks" | "plan"> & {
   tasks: TaskRecord[];
   plan?: PlanProposal | null;
@@ -88,12 +90,20 @@ export interface GateCheckSummary {
 
 export interface GateCompletedPayload {
   attempt?: number;
-  scope?: "integration";
+  /** Görev worktree'sindeki kapıda yok. `"staging"` (ADR-005 D4): `task_id`'li olay uygulama
+   *  sonrası staging kapısı, `task_id`'siz olay koşu sonundaki son kapıdır. `"integration"`:
+   *  Faz 6B öncesi koşuların son kapısı (eski olaylar için okunur). */
+  scope?: "staging" | "integration";
   passed: boolean;
   failed_gate?: string | null;
   infra?: boolean;
   checks?: GateCheckSummary[];
   summary?: string;
+}
+
+/** `plan.proposed` yükü (yalnız UI'nin okuduğu alanlar; ADR-005 D7). */
+export interface PlanProposedPayload {
+  auto_edges?: DependencyEdge[];
 }
 
 export interface VerifierCompletedPayload {
