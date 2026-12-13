@@ -250,6 +250,19 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * DependencyEdge
+         * @description Çekirdeğin eklediği otomatik sıralama kenarı (ADR-005 D7): `allowed_paths` kesişen iki
+         *     paralel görev `from_task → to_task` sırasına bağlanır; `patterns` kesişen kalıplardır.
+         */
+        DependencyEdge: {
+            /** From Task */
+            from_task: string;
+            /** To Task */
+            to_task: string;
+            /** Patterns */
+            patterns?: string[];
+        };
+        /**
          * EscalationReason
          * @enum {string}
          */
@@ -461,6 +474,12 @@ export interface components {
             escalation_reason?: components["schemas"]["EscalationReason"] | null;
             /** Merge Head */
             merge_head?: string | null;
+            /** Staging Branch */
+            staging_branch?: string | null;
+            /** Staging Head */
+            staging_head?: string | null;
+            /** Auto Edges */
+            auto_edges?: components["schemas"]["DependencyEdge"][];
             /**
              * Last Seq Id
              * @default 0
@@ -595,6 +614,12 @@ export interface components {
             worktree_path?: string | null;
             /** Branch */
             branch?: string | null;
+            /** Base Commit */
+            base_commit?: string | null;
+            /** Staged Commit */
+            staged_commit?: string | null;
+            /** Blocked By */
+            blocked_by?: string[];
             /** Fingerprints */
             fingerprints?: string[];
             escalation_reason?: components["schemas"]["EscalationReason"] | null;
@@ -618,7 +643,7 @@ export interface components {
          * TaskState
          * @enum {string}
          */
-        TaskState: "PENDING" | "WORKTREE_READY" | "WORKING" | "PRECHECK" | "AUTOFIX" | "GATE_CHECKING" | "COMPRESSING_ERR" | "VERIFYING" | "RETRY_CHECK" | "APPROVED" | "ESCALATED" | "SKIPPED" | "INTERRUPTED";
+        TaskState: "PENDING" | "WORKTREE_READY" | "WORKING" | "PRECHECK" | "AUTOFIX" | "GATE_CHECKING" | "COMPRESSING_ERR" | "VERIFYING" | "RETRY_CHECK" | "STAGING" | "APPROVED" | "ESCALATED" | "SKIPPED" | "INTERRUPTED" | "BLOCKED_UPSTREAM";
         /** TierCounts */
         TierCounts: {
             /** Skip */

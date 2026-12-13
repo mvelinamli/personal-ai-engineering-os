@@ -106,3 +106,6 @@ class ProjectConfig(BaseModel):
     critical_paths: list[str] = Field(default_factory=list[str])
     autofix: list[str] = Field(default_factory=list[str])
     gates: list[GateSpec] = Field(default_factory=list[GateSpec])
+    # Koşu başına aynı anda aktif (worktree açıldı → APPROVED) görev sayısı (ADR-005 D11).
+    # Sağlayıcı semaforundan (drivers/pool.py) bağımsızdır.
+    max_parallel_tasks: int = Field(default=3, ge=1)

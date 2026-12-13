@@ -174,11 +174,13 @@ async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
         want = await git_out(cwd, "rev-parse", "--verify", f"{commit}^{{commit}}")
         if head != want:
             return f"HEAD taban commit'te değil ({head[:12]} != {want[:12]})"
-        status = await git_out(cwd, "status", "--porcelain=v1", "--untracked-files=all")
+        # Ham stdout: `git_out` baştaki boşluğu da kırpar; porcelain'in ilk satırı ` M yol`
+        # olduğunda `ln[3:]` yolun ilk karakterini keserdi.
+        status = (await git(cwd, "status", "--porcelain=v1", "--untracked-files=all")).stdout
     except (GitError, OSError) as exc:
         return f"ağaç doğrulanamadı ({type(exc).__name__})"
-    if status:
-        lines = status.splitlines()
+    lines = [ln for ln in status.splitlines() if ln.strip()]
+    if lines:
         sample = ", ".join(ln[3:] for ln in lines[:_DIRTY_SAMPLE])
         more = f" (+{len(lines) - _DIRTY_SAMPLE} daha)" if len(lines) > _DIRTY_SAMPLE else ""
         return f"ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya: {sample}{more})"
@@ -378,7 +380,7 @@ class WorktreeManager:
         self, run_id: str, task_id: str, base_commit: str, *, run_hooks: bool = True
     ) -> WorktreeInfo:
         """`run_hooks=False`: `post-checkout` vb. depo kancaları çalışmaz (`core.hooksPath`
-        boş dizine yönlendirilir) — geçici baseline ağacı kanca yan ürünüyle kirlenmesin."""
+        `os.devnull`'a yönlendirilir) — geçici baseline ağacı kanca yan ürünüyle kirlenmesin."""
         path = self.root / run_id / task_id
         branch = f"aios/{run_id}/{task_id}"
         base = await self.resolve_commit(base_commit)

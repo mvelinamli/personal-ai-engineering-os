@@ -38,10 +38,14 @@ class TaskState(StrEnum):
     COMPRESSING_ERR = "COMPRESSING_ERR"
     VERIFYING = "VERIFYING"
     RETRY_CHECK = "RETRY_CHECK"
+    # Onaylanan commit koşunun staging dalına uygulanıyor (ADR-005 D3); APPROVED = "staging'e indi".
+    STAGING = "STAGING"
     APPROVED = "APPROVED"
     ESCALATED = "ESCALATED"
     SKIPPED = "SKIPPED"  # kullanıcı resolve ile atladı
     INTERRUPTED = "INTERRUPTED"
+    # Bir atası ESCALATED; ata yeniden APPROVED olunca PENDING'e döner (ADR-005 D8).
+    BLOCKED_UPSTREAM = "BLOCKED_UPSTREAM"
 
 
 class EscalationReason(StrEnum):
@@ -95,12 +99,27 @@ class PlanProposal(BaseModel):
     tasks: list[TaskContract]
 
 
+class DependencyEdge(BaseModel):
+    """Çekirdeğin eklediği otomatik sıralama kenarı (ADR-005 D7): `allowed_paths` kesişen iki
+    paralel görev `from_task → to_task` sırasına bağlanır; `patterns` kesişen kalıplardır."""
+
+    from_task: str
+    to_task: str
+    patterns: list[str] = Field(default_factory=list[str])
+
+
 class TaskRecord(BaseModel):
     task_id: str
     state: TaskState
     attempt: int = 0
     worktree_path: str | None = None
     branch: str | None = None
+    # Görevin açıldığı staging HEAD SHA'sı (ADR-005 D2); eski kayıtlarda yok.
+    base_commit: str | None = None
+    # Görev commit'inin staging'e indiği hâli (ff'de görev commit'i, pick'te yeni SHA).
+    staged_commit: str | None = None
+    # BLOCKED_UPSTREAM nedeni: ESCALATED atalarının task_id'leri (ADR-005 D8).
+    blocked_by: list[str] = Field(default_factory=list[str])
     fingerprints: list[str] = Field(default_factory=list[str])  # sıralı, tekrar tespiti için
     escalation_reason: EscalationReason | None = None
     telemetry_event_ids: list[str] = Field(default_factory=list[str])  # lab.db event_id referansı
@@ -118,6 +137,11 @@ class RunSnapshot(BaseModel):
     escalation_reason: EscalationReason | None = None
     # Onaya sunulan entegrasyon commit'i; birleştirmeden önce kaydedilir (açılışta uzlaştırma).
     merge_head: str | None = None
+    # Koşunun kalıcı staging dalı ve güncel HEAD'i (ADR-005 D1); eski kayıtlarda yok.
+    staging_branch: str | None = None
+    staging_head: str | None = None
+    # Planda görünür kılınan otomatik sıralama kenarları (ADR-005 D7).
+    auto_edges: list[DependencyEdge] = Field(default_factory=list[DependencyEdge])
     last_seq_id: int = 0
     created_at: datetime
     updated_at: datetime

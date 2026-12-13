@@ -356,6 +356,16 @@ def test_dirty_tree_problem_lists_paths(tmp_path: Path) -> None:
         _run(BaselineCache().get_or_compute(base, repo, [_gate("lint", "pass")]))
 
 
+def test_dirty_tree_problem_keeps_first_char_of_modified_path(tmp_path: Path) -> None:
+    """Porcelain'in ilk satırı ` M src/a.py` (baştaki boşluk) olsa da yol kesilmez."""
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    (repo / "src" / "a.py").write_text("A = 9\n")
+    why = _run(baseline_tree_problem(repo, base))
+    assert why is not None and "src/a.py" in why
+    assert ": rc/a.py" not in why
+
+
 def _install_post_checkout_hook(repo: Path) -> None:
     hook = repo / ".git" / "hooks" / "post-checkout"
     hook.parent.mkdir(parents=True, exist_ok=True)

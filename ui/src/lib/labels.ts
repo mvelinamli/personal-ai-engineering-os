@@ -26,10 +26,12 @@ export const TASK_STATE_LABEL: Record<TaskState, string> = {
   COMPRESSING_ERR: "Hata özetleniyor",
   VERIFYING: "Denetleniyor",
   RETRY_CHECK: "Yeniden deneme kontrolü",
+  STAGING: "Staging'e uygulanıyor",
   APPROVED: "Onaylandı",
   ESCALATED: "Karar bekliyor",
   SKIPPED: "Atlandı",
   INTERRUPTED: "Yarıda kaldı",
+  BLOCKED_UPSTREAM: "Üst görev bekleniyor",
 };
 
 export const ESCALATION_LABEL: Record<EscalationReason, string> = {
@@ -73,6 +75,8 @@ export function stateTone(s: RunState | TaskState): string {
     case "AWAITING_PLAN_APPROVAL":
     case "AWAITING_MERGE_APPROVAL":
       return "text-amber-400";
+    case "BLOCKED_UPSTREAM":
+      return "text-orange-400";
     case "ABORTED":
     case "INTERRUPTED":
     case "SKIPPED":

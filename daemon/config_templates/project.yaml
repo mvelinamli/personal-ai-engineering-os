@@ -4,6 +4,7 @@ base_branch: "main"
 context_file: ".aios/context.md"
 protected_paths: [".env*", ".aios/project.yaml"]
 critical_paths: []
+max_parallel_tasks: 3
 autofix:
   - "uv run ruff check --fix ."
   - "uv run ruff format ."

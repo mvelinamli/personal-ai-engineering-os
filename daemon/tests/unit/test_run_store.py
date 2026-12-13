@@ -79,3 +79,30 @@ def test_duplicate_create_raises(tmp_path: Path) -> None:
         s.create_run(snap())
         with pytest.raises(sqlite3.IntegrityError):
             s.create_run(snap())
+
+
+def test_legacy_rows_without_staging_fields_load(tmp_path: Path) -> None:
+    """ADR-005 öncesi runs.db satırları (yeni alanlar yok) okunabilir kalır."""
+    legacy_snap = (
+        '{"run_id": "old", "state": "INTERRUPTED", "request": "x", "base_commit": "abc",'
+        ' "tasks": [], "plan": null, "escalation_reason": null, "merge_head": null,'
+        ' "last_seq_id": 0, "created_at": "2026-01-01T00:00:00+00:00",'
+        ' "updated_at": "2026-01-01T00:00:00+00:00"}'
+    )
+    legacy_task = '{"task_id": "t1", "state": "ESCALATED", "attempt": 2}'
+    with RunStore(tmp_path / "runs.db") as s:
+        with s._lock:  # pyright: ignore[reportPrivateUsage]
+            s._db.execute(  # pyright: ignore[reportPrivateUsage]
+                "INSERT INTO runs (run_id, state, snapshot_json, created_at, updated_at) "
+                "VALUES ('old', 'INTERRUPTED', ?, '2026-01-01', '2026-01-01')",
+                (legacy_snap,),
+            )
+            s._db.execute(  # pyright: ignore[reportPrivateUsage]
+                "INSERT INTO tasks (run_id, task_id, state, record_json) "
+                "VALUES ('old', 't1', 'ESCALATED', ?)",
+                (legacy_task,),
+            )
+        run = s.load_run("old")
+        assert run is not None and run.auto_edges == [] and run.staging_head is None
+        (task,) = s.load_tasks("old")
+        assert task.blocked_by == [] and task.base_commit is None

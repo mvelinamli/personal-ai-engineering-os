@@ -113,14 +113,14 @@ Mevcut kodlama ajanlarının tek bir sağlayıcıya kilitlenen ve uzun sohbetler
                                           │ (FAIL)               │ (PASS)      │
                                           ▼                      ▼             │
                       K3 [COMPRESSING_ERR]          K4 [VERIFY_TIER]           │
-                         1) deterministik ayrıştırıcı   SKIP  → doğrudan APPROVED
+                         1) deterministik ayrıştırıcı   SKIP  → doğrudan STAGING
                          2) yerel LLM (yalnız ayrışmazsa)  LIGHT → yerel/ucuz çapraz aile
                          3) son 40 satır                FULL  → bulut çapraz aile
                                           │             (delta modu: yalnız önceki
                                           │              bulgular + artımlı diff)
                                           │                  │REJECT   │APPROVE
                                           ▼                  ▼         ▼
-                                     K5 [RETRY_CHECK] ◄──────┘   [APPROVED]
+                                     K5 [RETRY_CHECK] ◄──────┘   [STAGING] ──► [APPROVED]
                                       │            │
                       (deneme < max,  │            │ (deneme == max / aynı parmak izi /
                        yeni parmak izi)            │  altyapı hatası / işçi blocked)
@@ -129,6 +129,27 @@ Mevcut kodlama ajanlarının tek bir sağlayıcıya kilitlenen ve uzun sohbetler
                      (kontrat + ≤15 satır özet       (İnsan müdahalesi)
                       + yalnız blocker/major)
 ```
+
+**Staging ve hata yayılımı (Faz 6B, ADR-005):**
+* `STAGING`: onaylanan görevin (SKIP kademesi ya da denetçi onayı) tek commit'i koşunun kalıcı
+  staging dalına (`aios/<run_id>/_staging`) koşu başına tek kilit altında uygulanır. Staging HEAD
+  (`RunSnapshot.staging_head`, yalnız doğrulanmış HEAD) görevin tabanıysa fast-forward, değilse
+  tek commit cherry-pick. Başarı → `APPROVED`
+  ("staging'e indi"); boş pick → `integration.skipped_empty` uyarısı ile `APPROVED`; çakışma →
+  pick geri alınır, staging değişmez, `ESCALATED(integration_conflict)`. ff olmayan her
+  uygulamadan sonra staging'de TAM kapı koşar; kırmızıysa staging önceki doğrulanmış HEAD'e döner,
+  görev `ESCALATED(integration_gate_failed)` (kapı altyapı hatasıysa `ESCALATED(infra)`, staging yine
+  geri alınır). `staging_head` yalnız başarılı uygulama + gerekiyorsa yeşil kapıdan sonra ilerler;
+  görevler ve yeniden denemeler yalnız ondan (staging kilidi altında) dallanır. Görev kapısının
+  izlenen dosyalarda yaptığı değişiklikler commit'ten önce geri alınır (uyarı
+  `gate_modified_tracked`; autofix değişiklikleri korunur). `APPROVED`'a yalnız `STAGING`'den girilir.
+  `STAGING → {APPROVED, ESCALATED, INTERRUPTED}`.
+* `BLOCKED_UPSTREAM` (6B D adımından itibaren; B0 köprüsünde henüz kullanılmaz): `PENDING` görevin
+  herhangi bir atası `ESCALATED` ise ya da `ESCALATED`'dan yeniden deneniyor ve henüz `APPROVED`
+  değilse görev bu duruma alınır (`TaskRecord.blocked_by` = engelleyen kök atalar). Engelleyen
+  atalarının tümü `APPROVED` olunca `PENDING`'e döner; herhangi bir ata `SKIPPED` olunca `SKIPPED`.
+  `BLOCKED_UPSTREAM → {PENDING, SKIPPED, INTERRUPTED}`.
+  Grafın bağımsız dalları çalışmaya devam eder.
 
 ### C. Kontrol Döngüsü Token Kuralları (v0.1'de zorunlu)
 
@@ -150,8 +171,8 @@ Saf karar mantığı: `daemon/src/aios_daemon/core/control_loop.py` ve `core/fai
 1. **Ölü İşçi Kuralı:** Düzeltme turunda eski işçinin sohbet geçmişi asla canlandırılmaz; sıfır bağlamla taze işçi gider.
 2. **Adım Bazlı Checkpoint:** Her `WORKING` turundan önce worktree içinde hafif Git snapshot alınır.
 3. **Sert Deneme Tavanı (`max_attempts = 2`):** Sonsuz ping-pong döngüsünü önlemek için toplam 2 başarısız denemede (ilk deneme + 1 düzeltme) görev `ESCALATED` olur ve OS bildirimi atılır. Aynı hata parmak izi (fingerprint) iki kez görülürse veya hata altyapı kaynaklıysa tavan beklenmeden erken `ESCALATED` olunur.
-4. **Çakışmasız Paralellik (Disjoint Ownership):** Paralel çalışan iki görev aynı `allowed_paths` dosya yollarına sahip olamaz; çakışan görevler otomatik sıralı (`depends_on`) işaretlenir.
-5. **Sıralı Rebase Entegrasyonu:** Onaylanan görevler geçici entegrasyon dalına sırayla uygulanır ve son birleşik hâl üzerinde tüm test paketi bir kez daha koşulur.
+4. **Çakışmasız Paralellik (Disjoint Ownership):** Paralel çalışan iki görev aynı `allowed_paths` dosya yollarına sahip olamaz; çakışan görevler otomatik sıralı (`depends_on`) işaretlenir. Eklenen otomatik kenarlar gizli kalmaz: `RunSnapshot.auto_edges` (`DependencyEdge{from_task, to_task, patterns}`) ve `plan.proposed` olay yükünde kullanıcıya plan onayından önce gösterilir (ADR-005 D7).
+5. **Staging ve Son Kapı:** Onaylanan her görev anında koşunun staging dalına uygulanır (ff ya da tek commit cherry-pick); ff olmayan her uygulamadan sonra ve koşu sonunda bir kez daha staging HEAD'inde tüm kapı (baseline = `base_commit`) koşulur. Bağımlı görevler güncel **doğrulanmış** staging HEAD'inden (`RunSnapshot.staging_head`) açılır. **Değişmez S:** `staging_head`'in zorunlu kapı hata kümesi her an `baseline(base_commit)` hata kümesinin alt kümesidir; `ff` adımı kapıların hermetik olduğunu (sonucun yalnız izlenen içeriğe bağlı olduğunu) varsayar (ADR-005 D4).
 6. **Açılışta Çöp Toplama (Startup Reconciliation):** Daemon her başladığında yarım kalmış koşuları `INTERRUPTED` işaretler ve sahipsiz worktree/PID'leri temizler.
 
 ---
@@ -269,6 +290,18 @@ class OSEvent(BaseModel):
     payload: dict
 ```
 
+**Faz 6B olay yükleri (ADR-005):** `plan.proposed` yükü çekirdeğin eklediği otomatik sıralama
+kenarlarını `auto_edges: [{from_task, to_task, patterns}]` olarak taşır (planlayıcının
+`PlanProposal` şeması değişmez). Staging'de koşan kapıların `gate.completed` yükü
+`scope: "staging"` taşır (bugünkü `"integration"` değerinin yerini alır): uygulama sonrası kapı
+olay düzeyinde görevin `task_id`'siyle, koşu sonundaki son kapı `task_id`'siz yayınlanır. Görev
+worktree'sindeki kapının yükü değişmez. `task.state_changed`
+yeni durumları (`STAGING`, `BLOCKED_UPSTREAM`) taşır; hedef `BLOCKED_UPSTREAM` iken yükte
+`blocked_by` (engelleyen kök atalar) bulunur. Durum değişmeden yalnız `blocked_by` değişirse aynı
+olay `from == to == "BLOCKED_UPSTREAM"` ile yeniden yayınlanır (yeni olay türü yok); `PENDING`'e
+dönüşte `blocked_by: []`. UI yükü idempotent uygular (ADR-005 D8). Görev kapısı izlenen dosya
+değiştirdiğinde `task.progress` uyarısı `gate_modified_tracked` yayınlanır (ADR-005 D4).
+
 **6 Deterministik REST Komutu:**
 * `POST /api/runs` — Yeni görev başlatır.
 * `POST /api/runs/{id}/plan/approve` — Planı (varsa model override'larıyla) onaylar.
@@ -277,7 +310,7 @@ class OSEvent(BaseModel):
 * `POST /api/runs/{id}/merge` — Değişiklikleri ana dala birleştirir ve worktree'leri temizler.
 * `POST /api/runs/{id}/abort` — Alt süreç gruplarını (`os.killpg`) sonlandırır ve temizlik yapar.
 
-**Karar kuralları:** terminal (COMPLETED/ABORTED) koşuya her karar, `abort` dahil, 409 `conflict` döner. Birleştirme sürerken (merge kararı kabul edildi, sonuç gelmedi) ikinci `merge` ve `abort` 409 `conflict` alır. Daemon kapanışı yürüyen `merge_into_base`'i yarıda kesmez: en çok 30 sn bitmesi beklenir (kullanıcı reposunda `index.lock` kalmasın), başarılıysa COMPLETED kaydedilir. **Bu süreçte yürümeyen koşular** (yeniden başlatma sonrası ESCALATED/INTERRUPTED): snapshot 200; `abort` runs.db'de ABORTED + `run.state_changed` olayı yazar, sonra worktree/dal/checkpoint temizliği `--force` OLMADAN yapılır (git reddederse worktree bırakılır, `task.progress` uyarısı `kept_worktrees`); diğer kararlar 409 `run_not_resumable`. Canlı koşuda `abort` da aynı `--force`'suz temizliği kullanır; `--force` yalnız daemon'un geçici baseline ağacında kullanılır (ADR-002 §6, §10).
+**Karar kuralları:** terminal (COMPLETED/ABORTED) koşuya her karar, `abort` dahil, 409 `conflict` döner. Birleştirme sürerken (merge kararı kabul edildi, sonuç gelmedi) ikinci `merge` ve `abort` 409 `conflict` alır. Daemon kapanışı yürüyen `merge_into_base`'i yarıda kesmez: en çok 30 sn bitmesi beklenir (kullanıcı reposunda `index.lock` kalmasın), başarılıysa COMPLETED kaydedilir. **Bu süreçte yürümeyen koşular** (yeniden başlatma sonrası ESCALATED/INTERRUPTED): snapshot 200; `abort` runs.db'de ABORTED + `run.state_changed` olayı yazar, sonra worktree/dal/checkpoint temizliği `--force` OLMADAN yapılır (git reddederse worktree bırakılır, `task.progress` uyarısı `kept_worktrees`); diğer kararlar 409 `run_not_resumable`. Canlı koşuda `abort` da aynı `--force`'suz temizliği kullanır; `--force` yalnız daemon'a ait ağaçlarda — geçici baseline ağacı ve koşunun `_staging` ağacı — kullanılır (ADR-002 §6, §10; ADR-005 D10).
 
 **Küresel olay akışı `GET /ws/events`** (Faz 5, masaüstü bildirimleri; ayrıntı ADR-003 §8,
 uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=N][&types=a,b]`.
@@ -340,9 +373,9 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 * **Açılışta yarım koşular** `INTERRUPTED` durumuna alınır; `EscalationReason`: blocked, no_progress, infra, repeated_fingerprint, max_attempts, base_moved, worktree_dirty, integration_conflict, integration_gate_failed, plan_invalid, no_approved_tasks. Her eskalasyonun bir nedeni vardır (`None` yok).
 * **Durum tablosu eklemeleri:** `AWAITING_MERGE_APPROVAL → ESCALATED` (base_moved / worktree_dirty). `WORKING → RETRY_CHECK` (sürücü hatası) ve `PRECHECK → RETRY_CHECK` (boş diff / scope ihlali): hak varsa taze işçi, yoksa `max_attempts`/`repeated_fingerprint` ile `ESCALATED`. Sürücü hatası ve scope ihlalinde çalışma ağacı hem yeniden denemeden hem eskalasyondan önce son checkpoint'e döndürülür.
 * **K6 yedeğe geçiş:** `switch_to_fallback` (timeout / schema_error / crash) → sonraki deneme profil zincirinde başarısız adaydan sonraki adaylarla yapılır; zincirde aday kalmadıysa aynı zincir kullanılır.
-* **Bağımlılık atlanırsa** (`skip_task`) bağımlı görevler de zincirleme `SKIPPED` olur; bağımlılığı `ESCALATED` olan görev insan kararına dek `PENDING` bekler. Bir görev coroutine'i çökerse çalışan diğer görevler iptal edilip `INTERRUPTED` olur, koşu `infra` ile `ESCALATED` olur.
+* **Bağımlılık atlanırsa** (`skip_task`) bağımlı görevler de zincirleme `SKIPPED` olur; bağımlılığı `ESCALATED` olan görev insan kararına dek `BLOCKED_UPSTREAM` durumunda (`blocked_by` ile) bekler (Faz 6B D adımından itibaren, ADR-005 D8; o zamana dek ve önceden `PENDING`); ata yeniden denenirken de engel sürer, tüm engelleyen atalar `APPROVED` olunca `PENDING`'e döner. Koşu sonundaki staging kapısı kırmızıysa suçlanacak görev yoktur: koşu `ESCALATED` (`integration_gate_failed` ya da `infra`) olur ve yalnız `abort` kabul edilir (ADR-005 D6). Bir görev coroutine'i çökerse çalışan diğer görevler iptal edilip `INTERRUPTED` olur, koşu `infra` ile `ESCALATED` olur.
 * **Kararlar tek seferliktir:** işlenmemiş bir karar varken ya da koşu karar beklemiyorken gelen `resolve` `ValueError` ile reddedilir; koşu durumu değişmez.
-* `core/state_machine.py` ve `core/router.py` de `control_loop.py` gibi saf kalır (I/O, LLM, saat, rastgelelik yok).
+* `core/state_machine.py`, `core/router.py` ve `core/dag.py` (Faz 6B, ADR-005 D7; asyncio da yok) de `control_loop.py` gibi saf kalır (I/O, LLM, saat, rastgelelik yok).
 
 ---
 
@@ -445,6 +478,7 @@ base_branch: "main"
 context_file: ".aios/context.md"
 protected_paths: [".env*", ".aios/project.yaml"]
 critical_paths: ["src/**/auth/**", "migrations/**"]   # her zaman FULL denetim
+max_parallel_tasks: 3                                # aynı anda aktif görev (ADR-005 D11)
 autofix:                                             # 0 token: kapıdan önce koşar
   - "uv run ruff check --fix ."
   - "uv run ruff format ."

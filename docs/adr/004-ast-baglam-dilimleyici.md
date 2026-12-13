@@ -123,3 +123,10 @@ kalan proje tek satırlık harita olarak verilir.
   istemine eklenir. Saf modüller (`control_loop`, `router`, `state_machine`, `failure_digest`)
   değişmez. Hızlı yolda `allowed_paths=["**"]` tüm repoyu 0. halkaya alır; bağlarken bu durum
   için 0. halka yalnız `context_files` ile sınırlanmalıdır.
+
+## Açık işler
+- **Budama sıklığı (Faz 6B bağlaması):** budama `IndexCache` örneği başına yalnız ilk `put`'ta
+  bir kez yapılır. Uzun ömürlü daemon tek örneği süreç boyunca paylaşırsa önbellek sınırı
+  yalnız açılışta uygulanmış olur. 6B'de orkestratöre bağlanırken `IndexCache` örneği **koşu
+  başına** açılmalı (ya da budama koşu başlangıcında yeniden tetiklenmeli); böylece her koşu
+  en az bir budama denetimi görür.

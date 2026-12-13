@@ -61,22 +61,28 @@ RUN_TRANSITIONS: dict[RunState, frozenset[RunState]] = {
 _TASK_ACTIVE_EXITS = frozenset({_T.ESCALATED, _T.INTERRUPTED})
 
 TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
-    _T.PENDING: frozenset({_T.WORKTREE_READY, _T.SKIPPED, _T.INTERRUPTED}),
+    # Atası ESCALATED olan bekleyen görev BLOCKED_UPSTREAM'e alınır (ADR-005 D8).
+    _T.PENDING: frozenset({_T.WORKTREE_READY, _T.BLOCKED_UPSTREAM, _T.SKIPPED, _T.INTERRUPTED}),
     _T.WORKTREE_READY: frozenset({_T.WORKING}) | _TASK_ACTIVE_EXITS,
     # Sürücü hatası (WORKING) ve K0 precheck hatası (boş diff / scope) da K5 kararına gider.
     _T.WORKING: frozenset({_T.PRECHECK, _T.RETRY_CHECK}) | _TASK_ACTIVE_EXITS,
     _T.PRECHECK: frozenset({_T.AUTOFIX, _T.RETRY_CHECK}) | _TASK_ACTIVE_EXITS,
     _T.AUTOFIX: frozenset({_T.GATE_CHECKING}) | _TASK_ACTIVE_EXITS,
-    _T.GATE_CHECKING: frozenset({_T.COMPRESSING_ERR, _T.VERIFYING, _T.APPROVED})
+    # Onay (SKIP kademesi ya da denetçi) APPROVED'a değil STAGING'e gider (ADR-005 D3).
+    _T.GATE_CHECKING: frozenset({_T.COMPRESSING_ERR, _T.VERIFYING, _T.STAGING})
     | _TASK_ACTIVE_EXITS,
     _T.COMPRESSING_ERR: frozenset({_T.RETRY_CHECK}) | _TASK_ACTIVE_EXITS,
-    _T.VERIFYING: frozenset({_T.RETRY_CHECK, _T.APPROVED}) | _TASK_ACTIVE_EXITS,
+    _T.VERIFYING: frozenset({_T.RETRY_CHECK, _T.STAGING}) | _TASK_ACTIVE_EXITS,
     _T.RETRY_CHECK: frozenset({_T.WORKING}) | _TASK_ACTIVE_EXITS,
+    # Staging'e uygulama: başarı APPROVED; çakışma / staging kapısı kırmızı ESCALATED.
+    _T.STAGING: frozenset({_T.APPROVED}) | _TASK_ACTIVE_EXITS,
     _T.APPROVED: frozenset(),
     # retry_escalated / switch_profile_retry taze işçiyle geri döner; skip_task SKIPPED.
     _T.ESCALATED: frozenset({_T.WORKTREE_READY, _T.WORKING, _T.SKIPPED, _T.INTERRUPTED}),
     _T.SKIPPED: frozenset(),
     _T.INTERRUPTED: frozenset({_T.PENDING, _T.WORKTREE_READY, _T.WORKING, _T.SKIPPED}),
+    # Ata yeniden APPROVED → PENDING; ata SKIPPED → SKIPPED (ADR-005 D8).
+    _T.BLOCKED_UPSTREAM: frozenset({_T.PENDING, _T.SKIPPED, _T.INTERRUPTED}),
 }
 
 _TERMINAL_RUN: frozenset[RunState] = frozenset({_R.COMPLETED, _R.ABORTED})

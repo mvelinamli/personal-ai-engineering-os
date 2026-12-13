@@ -466,6 +466,9 @@ class TaskRunner:
         commit = await self.deps.wt.commit_work(
             self.info, f"aios: {self.contract.task_id} {self.contract.title}"[:200]
         )
+        self._to(TaskState.STAGING, commit=commit)
+        # GEÇİCİ KÖPRÜ (Faz 6B B0): staging uygulaması (ADR-005 D3, TaskDeps.stage) çekirdek
+        # bağlamasında (D adımı) gelir; o zamana dek STAGING → APPROVED hemen ardışık geçer.
         self._to(TaskState.APPROVED, commit=commit)
         return self.outcome(commit)
 

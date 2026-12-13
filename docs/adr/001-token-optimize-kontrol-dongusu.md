@@ -25,7 +25,9 @@ Döngüye LLM'siz yedi aşama ve üç kademeli denetim eklenir (ayrıntı: ARCHI
    sağlamıyorsa baseline hesaplanmaz, açık hata (`BaselineTreeError` → koşu `infra` ile
    ESCALATED) döner; birleştirmenin bozduğu testler asla "zaten kırık" sayılarak maskelenmez.
    Önbellek anahtarı `(base_sha, gates_hash)`'tir ve eşzamanlı aynı anahtar için tek hesap
-   yapılır (anahtar başına kilit). Ayrıntı: ADR-002 §10.
+   yapılır (anahtar başına kilit). Ayrıntı: ADR-002 §10. Koşunun staging dalının güncel
+   HEAD'inden başlayan görev (ADR-005) de baseline'ı yine koşunun `base_commit`'inde hesaplar;
+   staging HEAD'i hiçbir zaman baseline kaynağı değildir.
 4. **K3 Deterministik sıkıştırma** — regex ayrıştırıcı → (gerekirse) yerel LLM → son 40 satır; satır numarasız parmak izi.
 5. **K4 Kademeli denetim** — `skip` / `light` (yerel veya ucuz, yine çapraz aile) / `full`; diff bütçesi; en fazla N blocker/major bulgu.
 6. **K5 Delta yeniden denetim** — önceki bulgular kontrol listesi + artımlı diff; kademe düşmez.

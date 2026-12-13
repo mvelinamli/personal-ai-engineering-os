@@ -60,8 +60,32 @@ def test_happy_path_task() -> None:
     ]  # fmt: skip
     for a, b in itertools.pairwise(path):
         assert can_transition_task(a, b)
-    assert can_transition_task(T.GATE_CHECKING, T.APPROVED)
-    assert can_transition_task(T.VERIFYING, T.APPROVED)
+    # Onay önce staging'e uygulanır (ADR-005 D3).
+    assert can_transition_task(T.GATE_CHECKING, T.STAGING)
+    assert can_transition_task(T.VERIFYING, T.STAGING)
+    assert can_transition_task(T.STAGING, T.APPROVED)
+
+
+def test_approved_only_from_staging() -> None:
+    sources = {a for a, targets in TASK_TRANSITIONS.items() if T.APPROVED in targets}
+    assert sources == {T.STAGING}
+    assert not can_transition_task(T.GATE_CHECKING, T.APPROVED)
+    assert not can_transition_task(T.VERIFYING, T.APPROVED)
+
+
+def test_staging_exits() -> None:
+    assert TASK_TRANSITIONS[T.STAGING] == {T.APPROVED, T.ESCALATED, T.INTERRUPTED}
+    assert not is_terminal_task(T.STAGING)
+
+
+def test_blocked_upstream_transitions() -> None:
+    assert can_transition_task(T.PENDING, T.BLOCKED_UPSTREAM)
+    assert TASK_TRANSITIONS[T.BLOCKED_UPSTREAM] == {T.PENDING, T.SKIPPED, T.INTERRUPTED}
+    assert not is_terminal_task(T.BLOCKED_UPSTREAM)
+    # Yalnız bekleyen görev engellenir; çalışan görev engellenmez.
+    sources = {a for a, targets in TASK_TRANSITIONS.items() if T.BLOCKED_UPSTREAM in targets}
+    assert sources == {T.PENDING}
+    assert not can_transition_task(T.BLOCKED_UPSTREAM, T.WORKTREE_READY)
 
 
 @pytest.mark.parametrize(
@@ -88,6 +112,10 @@ def test_invalid_run_transitions(a: RunState, b: RunState) -> None:
         (T.PRECHECK, T.VERIFYING),
         (T.VERIFYING, T.GATE_CHECKING),
         (T.WORKING, T.WORKING),
+        (T.STAGING, T.WORKING),
+        (T.STAGING, T.PENDING),
+        (T.BLOCKED_UPSTREAM, T.APPROVED),
+        (T.WORKING, T.BLOCKED_UPSTREAM),
     ],
 )
 def test_invalid_task_transitions(a: TaskState, b: TaskState) -> None:

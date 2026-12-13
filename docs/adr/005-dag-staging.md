@@ -1,0 +1,358 @@
+# ADR-005: Tam DAG yürütücüsü ve ephemeral staging dalı
+
+- **Durum:** Kabul edildi (2026-12-13). D4, D7 (otomatik kenarlar) ve D11 kullanıcı onaylı.
+- **Kapsam:** Faz 6B — `core/dag.py` (yeni, saf), `core/task_runner.py`, `core/orchestrator.py`,
+  `core/reconciler.py`, `workspace/worktree.py`, `workspace/integrator.py`, `contracts/run.py`,
+  `contracts/config.py`, `contracts/workspace.py`, UI durum etiketleri.
+- **Değiştirdiği kararlar:** ADR-002 §1, §4, §6, §9, §10 (notlar o belgede); ADR-001 K2 (genişletildi);
+  ARCHITECTURE.md §5.B, Invariant 4–5, §7, §8b.
+- **Kaynak plan:** `docs/plan-v0.2.md` §6.2 (sapmalar aşağıda, "Plandan sapmalar").
+
+## Bağlam
+
+Faz 3–6A'da koşu bir DAG'ı kısmen destekliyor: bağımlı görev bağımlılığının **dalından** açılıyor,
+elmas bağımlılıkta diğer atalar `extra_bases` ile cherry-pick ediliyor (`core/task_runner._prepare`),
+entegrasyon ise koşu sonunda `_integration` worktree'sinde sıralı cherry-pick ile yapılıyor
+(`workspace/integrator.integrate`, `rev-list ^dal` dışlaması). Bunun sonuçları:
+
+- Bağımlı görevin dalı atasının commit'lerini de taşır; diff'i (bugün `api/routes_runs.task_diff`
+  tabanı `snap.base_commit`) atanın değişikliğini içerir.
+- İki görevin birlikte bozduğu kapı yalnız sonda görülür; hangi görevin bozduğu bilinmez.
+- `ESCALATED` atanın alt görevleri açık bir durum olmadan `PENDING`'de bekler; UI nedenini
+  gösteremez.
+- `scope_guard.enforce_disjoint` kesişen paralel görevlere görünmez `depends_on` kenarı ekler.
+- `task_id` LLM çıktısından gelir ve worktree yolu / dal adı olur; desen doğrulaması yok.
+- Koşu düzeyinde paralellik sınırı yok (yalnız sağlayıcı semaforu).
+
+## Kararlar
+
+### D1 — Kalıcı staging worktree'si
+Koşu `EXECUTING_TASKS` ya da `FAST_PATH`'e girerken `base_commit`'ten kalıcı bir staging
+worktree'si açılır: dal `aios/<run_id>/_staging`, yol `~/.aios/worktrees/<proje>/<run_id>/_staging`,
+`STAGING_TASK_ID = "_staging"`. `_integration` worktree'si kaldırılır. `RunSnapshot.staging_branch`
+ve `RunSnapshot.staging_head` kalıcı tutulur (açılışta uzlaştırma ve UI için).
+
+Staging worktree'si görev worktree'leri gibi **depo kancalarıyla** açılır; kancasız açılan tek
+daemon ağacı geçici `_baseline`'dır (ADR-002 §10). Gerekçe: staging kapısı görev kapılarıyla aynı
+ortamı görmelidir. Görev worktree'si kancalarla açıldığından kancanın ürettiği izlenmeyen bir
+dosyaya (ör. `post-checkout` yapılandırması) bağımlı kapı, kancasız staging'de görev ağacından
+farklı sonuç verir: yanlış kırmızı → görev haksız suçlanır; S'nin `ff` adımındaki "görev kapısının
+sonucu staging'e taşınır" çıkarımı (D4) da ortam farkıyla bozulur. `_baseline`'ın kancasız
+ödünleşimi (temiz-ağaç değişmezi için) staging'e taşınmaz, çünkü staging baseline kaynağı değildir
+(D5). Kancalar yalnız açılışta (`worktree add` → `post-checkout`) devreye girer; staging'de commit
+üreten işlemlerin (cherry-pick) commit kancalarını çalıştırıp çalıştırmadığı uygulamada sabitlenir
+(bkz. "Uygulama durumu").
+
+- *Alternatif:* plan belgesindeki `aios/run-{id}/staging`. Reddedildi: `list_managed`, sahipsiz GC
+  ve `cleanup_run` iki seviyeli `aios/<run>/<task>` kuralına dayanır; farklı biçimli dal bu
+  yolların hepsinde özel durum gerektirirdi. `_` öneki daemon'a ayrılmıştır (D7), çakışma olmaz.
+- *Alternatif:* koşu başında (INTAKE) açmak. Reddedildi: planlamada iptal edilen koşular boşuna
+  worktree açmış olurdu.
+
+### D2 — Görevler doğrulanmış staging HEAD'inden dallanır
+Görev, başladığı andaki **doğrulanmış** staging HEAD'inden açılır; bu SHA `TaskRecord.base_commit`'e
+yazılır.
+
+**Taban kuralı:** görev tabanının tek kaynağı `RunSnapshot.staging_head`'dir — staging dalının
+git'teki anlık HEAD'i (`rev-parse aios/<run>/_staging`) hiçbir zaman taban olarak okunmaz.
+`staging_head` yalnız başarılı bir uygulamadan sonra ve gerekiyorsa (`picked`, D4) staging kapısı
+geçtikten **sonra** güncellenir; kapı sürerken dalın git HEAD'i doğrulanmamış pick commit'idir ve
+kimseye verilmez. Kırmızı kapı ya da çakışmada `staging_head` hiç değişmez. Yeni görev başlatma
+(`schedule().start`) ve D9 yeniden açılışı `staging_head`'i **staging kilidi altında** okur: kapı
+sürerken görev açılışı kapının sonucunu bekler, böylece taban hem doğrulanmış hem de en güncel
+olur (kırmızı kapı sonrası geri alınmış bozuk değişikliği içeren bir görev açılamaz, o görev
+haksız suçlanamaz). Staging açıldığında `staging_head = base_commit`'tir.
+Görev dalında yalnız görevin kendi tek commit'i bulunur. `extra_bases` cherry-pick'i ve
+`integrate()`'teki `^dal` dışlaması kalkar (ADR-002 §4'ün yerini alır). Görev diff'i
+(`task_diff`) tabanı `record.base_commit or snap.base_commit` olur; bağımlı görevin diff'i artık
+atasının değişikliğini içermez.
+
+- *Alternatif:* bugünkü "bağımlılığın dalından aç + diğerlerini cherry-pick". Reddedildi: elmas
+  bağımlılıkta kopya commit'ler, patch-id riskleri (ADR-002 §4) ve kirli diff.
+
+### D3 — `TaskState.STAGING` ara durumu
+Onay (SKIP kademesi ya da denetçi onayı) → `commit_work` → `STAGING` → koşu başına **tek**
+`asyncio.Lock` altında staging'e uygulama:
+
+- `staging_head` == görevin `base_commit`'i → fast-forward (`ff`);
+- değilse görevin tek commit'i cherry-pick edilir (`picked`);
+- başarı → `APPROVED` ("staging'e indi"); `TaskRecord.staged_commit` staging'deki SHA'dır;
+- boş pick ya da `commit_work` `None` → `integration.skipped_empty` uyarı olayı, `APPROVED`
+  (`empty`);
+- çakışma → `cherry-pick --abort`, staging değişmez, görev `ESCALATED(integration_conflict)`
+  (`conflict`, `conflict_files` ile).
+
+Kapı yan ürünüyle kirlenmiş staging ağacı uygulamadan önce `reset --hard <staging_head>` +
+`clean -fd` ile temizlenir (daemon'a ait ağaç; işçi işi içermez).
+
+- **Temizlik bayrağı `-fd` (gitignore'lu dosyalar korunur), `-fdx` değil.** Uzun ömürlü staging
+  ağacında `-fdx` her uygulamada bağımlılıkları (`node_modules/`, `.venv/`) silerdi: her staging
+  kapısı yeniden kurulum maliyeti öder ya da kurulum adımı olmayan kapı `exit 127` ile `infra`'ya
+  düşerdi. `-fd`, ADR-002 §2'deki checkpoint geri dönüşü ve görev worktree'lerinin denemeler arası
+  davranışıyla aynıdır (gitignore'lu dosyalar tüm yollarda korunur). *Bedel:* gitignore'lu kapı
+  çıktıları (build/codegen çıktısı, önbellekler) uygulamalar arasında kalır ve bir hatayı
+  maskeleyebilir; bu, kapıların hermetik olduğu varsayımının (D4, Riskler) bir örneğidir ve aynı
+  azaltımlara tabidir. Uygulama `TaskDeps.stage` geri çağrısıyla
+yapılır; git işleri `workspace/integrator.py`'dedir. Sonuç sözleşmesi
+`contracts/workspace.StagingApplyResult{status: ff|picked|empty|conflict, head, conflict_files}`.
+
+Durum tablosu: `GATE_CHECKING`/`VERIFYING`'in `APPROVED` hedefi `STAGING` ile değişir;
+`STAGING → {APPROVED, ESCALATED, INTERRUPTED}`; `APPROVED`'a **yalnız** `STAGING`'den girilir.
+Terminal küme (`APPROVED`, `SKIPPED`) değişmez.
+
+- *Alternatif:* `APPROVED` içinde uygulama (plan belgesi). Reddedildi: `APPROVED` terminaldir;
+  uygulama başarısız olursa terminalden `ESCALATED`'a dönmek gerekirdi. Ara durum, kesilmede
+  (`INTERRUPTED`) ve UI'da "onaylandı ama henüz inmedi" anını görünür kılar.
+
+### D4 — Staging kapısı ve Değişmez S (kullanıcı onaylı)
+`ff` olmayan her uygulamadan sonra staging dalının yeni HEAD'inde (henüz `staging_head` değil, D2)
+**TAM** kapı koşar (baseline = `base_commit`, D5). Yeşilse `staging_head` yeni SHA'ya ilerler ve
+görev `APPROVED` olur. Kırmızıysa staging `reset --hard <staging_head>` ile önceki doğrulanmış
+HEAD'e döner, `staging_head` değişmez, görev `ESCALATED(integration_gate_failed)` olur ve kapı
+digest'i kaydedilir. `ff`'de kapı atlanır: staging HEAD, görevin kendi kapısını geçtiği commit'le
+aynıdır (hermetiklik varsayımı altında, aşağıda). Koşu sonunda bir kez daha TAM kapı koşar (D6).
+
+**Değişmez S:** her an `RunSnapshot.staging_head`'in **zorunlu** (`required`) kapı hata kümesi ⊆
+`baseline(base_commit)` hata kümesi. Zorunlu olmayan kapılar S'nin dışındadır (bugünkü `passed`
+semantiğiyle aynı). İşlemsel tanım: `run_gates(staging_head, baseline=B(base_commit)).passed`,
+`staging_head`'in aldığı her değer için doğrudur — staging açılışında, her başarılı uygulamadan
+sonra ve son kapıda. Kapı sürerken dalın geçici git HEAD'i `staging_head` değildir; S onun için
+iddia edilmez ve D2 gereği kimse ondan dallanmaz. S, (i) `base_commit`'te (staging açılışı, B'nin
+tanımından), (ii) `ff` adımında (yeni `staging_head` = görevin kapıdan geçen commit'i; görev kapısı
+da B(base_commit) ile değerlendirilir, D5), (iii) `picked` adımında (staging kapısı açıkça
+doğrular; kırmızıysa `staging_head` ilerlemez) korunur. Kapı başarısızlığı yalnız onu ilk bozan
+görevi suçlar.
+
+**Hermetiklik varsayımı (`ff` adımı):** (ii) kapı sonucunun yalnız **izlenen içeriğe** (commit
+ağacı) bağlı olduğunu varsayar. Görev worktree'sinde kapı, gitignore'lu işçi çıktılarıyla (işçinin
+kurduğu `node_modules/`, ürettiği codegen çıktısı, önbellekler) birlikte koşar; bunlar commit'e ve
+staging'e girmez. Kapı sonucu bunlara bağlıysa `ff` ile inen commit staging'de aynı sonucu
+vermeyebilir ve S sessizce çiğnenebilir. Kullanıcı kararı (`ff`'de kapıyı atla) korunur; azaltım:
+bu commit'ten dallanan bağımlı görevin kendi kapısı ile sonraki `picked` uygulamasının staging
+kapısı ve son TAM kapı (D6) bozulmayı yakalar — ancak suçlama yanlış göreve (bağımlıya ya da
+sonraki pick'e) düşebilir (Riskler).
+
+**Kapının izlenen dosyaları değiştirmesi (karar: geri al + uyar).** Bugün `commit_work`
+(`workspace/worktree.py`, `add -A`) kapı koşusunun değiştirdiği izlenen dosyaları da commit'e
+katar; commit'lenen hâl kapıdan geçen hâl olmaz ve S'nin (ii) adımı bu yoldan da bozulur. Kural:
+
+- K1 autofix değişiklikleri (kapıdan **önce**) meşrudur ve commit'e girer; kapı onların üstünde
+  koşar.
+- Görev kapısından hemen önce izlenen + izlenmeyen içeriğin anlık görüntüsü alınır (ADR-002 §2'deki
+  `add -A → write-tree` mekanizması; HEAD değişmez). Kapı bittikten sonra (geçse de kalsa da)
+  ağaç bu görüntüyle karşılaştırılır; izlenen dosyalarda fark varsa görüntüye döndürülür
+  (`read-tree -u --reset` + `clean -fd`, gitignore'lu dosyalar korunur) ve `task.progress`
+  uyarısı (`gate_modified_tracked`, ilk 5 yol) yayınlanır. Böylece `commit_work`'ün yazdığı
+  içerik bire bir kapının girdisi olur. Aynı geri alma, görev worktree'sinde hesaplanan baseline
+  (ADR-002 §10, olağan ıska) için de uygulanır; staging kapısında ise bir sonraki uygulamadan
+  önceki `reset --hard` (D3) aynı işi görür ve staging commit'leri kapıdan önce üretildiğinden
+  kapı çıktısı hiçbir zaman staging commit'ine girmez.
+- *Alternatif:* kapı izlenen dosya değiştirdiyse bunu kapı hatası saymak. Reddedildi: biçimleyiciyi
+  `--check`'siz çalıştıran ya da izlenen dosya üreten kapı bir **proje yapılandırması** sorunudur;
+  işçiyi suçlayıp yeniden deneme tokenı yakar ve `repeated_fingerprint` ile kalıcı eskalasyona
+  sürükler. Geri alma, kapının değerlendirdiği girdiyi commit'lenen içerikle eşitler (S için
+  gereken tam olarak budur); uyarı yapılandırma sorununu görünür kılar.
+- Uygulama D adımına bırakılır (bkz. "Uygulama durumu").
+
+**Staging kapısında altyapı hatası.** Kapı `infra` olarak sınıflanırsa (`is_infra_failure`: zaman
+aşımı, exit 126/127, "command not found" …; ya da baseline hesabında `BaselineTreeError`) ADR-001
+K6'ya uygun olarak model/görev hatası sayılmaz ve yeniden deneme yapılmaz: staging yine
+`reset --hard <staging_head>` ile geri alınır (doğrulanmamış commit `staging_head` olamaz), görev
+`ESCALATED(infra)` olur (`integration_gate_failed` değil — görev içerikten suçlanmaz; UI nedeni
+altyapı olarak gösterir), alt görevleri D8 ile `BLOCKED_UPSTREAM`'e geçer, bağımsız dallar sürer.
+Altyapı düzeldikten sonra kullanıcı `RETRY_ESCALATED` / `SWITCH_PROFILE_RETRY` ile D9 yolunu
+kullanır (eski commit güncel `staging_head` üzerine temiz uygulanıyorsa korunur). Koşu düzeyinde
+`infra` eskalasyonu yalnız koşu düzeyinde bir hata (ör. staging worktree'si açılamıyor) için
+kullanılır.
+
+**Olay:** staging kapısı `gate.completed` olayını görevin `task_id`'siyle ve yükte
+`scope: "staging"` ile yayınlar (görev worktree'sindeki kapının yükü değişmez).
+
+- *Alternatif:* yalnız sonda kapı (bugünkü). Reddedildi: birlikte-kırmızı görevler sonda
+  ayrıştırılamaz ve bağımlı görevler bozuk bir staging'den dallanırdı.
+- *Bedel:* kapı kilit altında koşar → seri darboğaz; flaky test yanlış görevi suçlayabilir
+  (Riskler).
+
+### D5 — Baseline her zaman `base_commit`
+Staging HEAD'inden başlayan görevler de baseline'ı koşunun `base_commit`'inde hesaplar; staging
+asla baseline kaynağı değildir (ADR-001 K2 ve ADR-002 §10 aynen geçerli, açıkça genişletilir).
+Görevin `base_commit`'i koşu tabanından farklıysa görev ağacı `HEAD == base_commit` koşulunu
+sağlamaz → önbellek ıskasında `_baseline` geçici temiz ağaç yolu kullanılır. Önbellek anahtarı
+`(base_sha, gates_hash)` olduğundan koşu başına en çok bir baseline hesabı yapılır.
+
+**Analiz:** görev T, `staging_head` H'den açılsın (D2); H, S gereği B(base) dışında hata içermez.
+- *Yanlış suçlama yok:* T'nin kapısı yalnız B(base) dışındaki hatalarda kırmızıdır; H bu tür
+  hata içermediğinden kırmızı, T'nin kendi değişikliğindendir (flaky hariç).
+- *Maskeleme yok (yeni hata için):* B(base)'de olmayan her hata görev kapısında ve staging
+  kapısında yakalanır; birleştirmenin bozduğu test "zaten kırık" sayılmaz. Sınır: karşılaştırma
+  satır numarasız hata anahtarlarıyla (ADR-001 K3 parmak izi) yapılır; B(base)'deki bir hatayla
+  **aynı anahtarı** taşıyan yeni bir hata (ör. zaten kırık testin başka nedenle kırılması)
+  maskelenir. Bugünkü davranışla aynıdır.
+- *Bilinen ödünleşim (gerileme):* B(base)'deki bir hatayı ata W düzeltip T yeniden bozarsa T
+  geçer (hata B(base) içindedir). Bugünkü davranışla aynıdır; ana dala göre gerileme yoktur.
+- *Alternatif:* `baseline(H)` (staging HEAD'inde). Reddedildi: staging daemon'un birleştirdiği
+  işi taşır (K2 değişmezini bozar), her yeni HEAD için TAM kapı maliyeti ve önbellek çalkantısı
+  getirir; S ile B(H) ⊆ B(base) olduğundan kazanç yalnız yukarıdaki gerileme durumudur.
+
+### D6 — Son entegrasyon
+`_integrate` cherry-pick yapmaz: `staging_head`'de son TAM kapı koşar (Invariant 5),
+`merge_head = staging_head` ve `merge_into_base` değişmeden çalışır (yalnız ff / CAS, ADR-002 §5).
+Son kapı `gate.completed` olayını `scope: "staging"` ile, `task_id`'siz yayınlar (bugünkü
+`"integration"` değerinin yerini alır).
+
+**Son kapı kırmızıysa** suçlanacak görev yoktur: S gereği bu ancak flaky test, hermetiklik
+ihlali (D4) ya da altyapı hatasıyla olur. Koşu `ESCALATED` olur — neden `infra` (kapı `infra`
+sınıflandıysa) ya da `integration_gate_failed` —, staging ve görev dalları olduğu gibi kalır.
+`RETRY_ESCALATED` / `SWITCH_PROFILE_RETRY` / `SKIP_TASK` görev düzeyindeki eylemlerdir ve yalnız
+`ESCALATED` **görevlere** uygulanır; son kapı hatasında `ESCALATED` görev yoktur, bu yüzden kabul
+edilmez. Akış bitmiş olduğundan koşu yalnız `ABORT` kabul eder (bugünkü `RunNotResumable`
+semantiği; ARCHITECTURE §7 karar kuralları). "Son kapıyı yeniden koş" eylemi bu fazda yoktur
+(Riskler ve açık işler).
+
+### D7 — Saf `core/dag.py` ve görünür otomatik kenarlar (kullanıcı onaylı)
+Yeni saf modül: I/O, saat, rastgelelik, asyncio yok; yalnız `contracts/` ve saf
+`workspace/scope_guard` / `workspace/globs` import edilir (CLAUDE.md saf modül listesi; import
+ve saflık testiyle zorlanır). İçerik:
+
+- `PlanError` buraya taşınır (`core/orchestrator` yeniden export eder; `api/errors.py` import'u
+  güncellenir).
+- `task_id` deseni `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; `_` öneki daemon'a ayrılmıştır
+  (`_baseline`, `_staging`). Planlayıcı istemi kuralı bildirir (`core/prompts.planner_prompt`).
+- Kahn topolojik sırası; döngü varsa döngüdeki düğümleri listeleyen `PlanError`.
+- `with_auto_edges(contracts)`: `enforce_disjoint`'i sarar ve eklenen kenarları
+  `DependencyEdge{from_task, to_task, patterns}` olarak döner.
+- `downstream(graph, task_id)`: doğrudan ve dolaylı alt görevler.
+- `schedule(graph, states, max_parallel) -> Step{start, block, unblock, skip}`: durumlardan bir
+  sonraki adımı türeten saf zamanlayıcı (D8, D11).
+
+Otomatik kenarlar gizli kalmaz: `RunSnapshot.auto_edges` ve `plan.proposed` olay yükünde
+(`auto_edges`) kullanıcıya plan onayından önce gösterilir. Planlayıcının strict JSON şeması
+`PlanProposal` **değişmez** (kenarlar çekirdeğin eklediği türetilmiş veridir).
+
+- *Alternatif:* kesişen paralel görevli planı reddetmek (plan belgesindeki seçeneklerden biri).
+  Reddedildi: planlayıcı turu ve token harcar; sıralama güvenli ve deterministiktir.
+
+### D8 — Hata yayılımı: `TaskState.BLOCKED_UPSTREAM`
+**Tanım:** bir ata *engelleyicidir* ⇔ `ESCALATED`'dır **ya da** `ESCALATED`'dan yeniden deneniyor
+(`RETRY_ESCALATED` / `SWITCH_PROFILE_RETRY` sonrası aktif) ve henüz `APPROVED` değildir.
+`PENDING` görevin herhangi bir (doğrudan ya da dolaylı) atası engelleyiciyse görev
+`BLOCKED_UPSTREAM` olur. Engelleyici ata yeniden denenirken alt görev `BLOCKED_UPSTREAM`'de
+**kalır**; `PENDING`'e yalnız engelleyicilerinin **tümü** `APPROVED` olunca döner. Herhangi bir
+ata `SKIPPED` → alt görev `SKIPPED` (bugünkü zincirleme atlama). Durum tablosu:
+`PENDING → BLOCKED_UPSTREAM`; `BLOCKED_UPSTREAM → {PENDING, SKIPPED, INTERRUPTED}`. Bağımsız
+dallar sürer; koşu yalnız çalışan görev kalmayınca `ESCALATED` olur (mevcut semantik).
+
+**`blocked_by`:** engelleyici **kök** ataların sıralı `task_id` listesidir (aradaki
+`BLOCKED_UPSTREAM` görevler değil): W1 `ESCALATED`, W2 ← W1, W3 ← W2 ise W2 ve W3 için
+`blocked_by = ["W1"]`. Çoklu atada liste `dag.schedule` tarafından her adımda yeniden hesaplanır:
+engelleyicilerden biri `APPROVED` olunca listeden düşer (diğerleri kaldıkça görev
+`BLOCKED_UPSTREAM`'de kalır), yeni bir ata eskale olursa eklenir.
+
+**UI bildirimi:** ayrı olay türü eklenmez (`OSEvent.event_type` listesi değişmez). Her
+`task.state_changed` yükü, hedef durum `BLOCKED_UPSTREAM` iken `blocked_by` listesini taşır.
+Durum değişmeden yalnız `blocked_by` değiştiğinde aynı olay `from == to == "BLOCKED_UPSTREAM"` ile
+yeniden yayınlanır (durum makinesinde öz-geçiş yoktur; yalnız olay yayınlanır, kayıt
+`TaskRecord.blocked_by` ile güncellenir). `PENDING`'e dönüşte yükte `blocked_by: []` bulunur. UI
+yükü idempotent uygular (ARCHITECTURE §7).
+
+### D9 — Staging hatasından sonra RETRY / SWITCH_PROFILE
+`STAGING` durumundan `integration_conflict`, `integration_gate_failed` ya da `infra` (D4) ile
+`ESCALATED` olan görev yeniden denenirken: eski worktree kaldırılır, eski commit checkpoint
+ref'inde saklanır, **güncel `staging_head`'den** (D2: staging kilidi altında okunur; git dal
+HEAD'inden değil) yeni worktree açılır ve `TaskRecord.base_commit` güncellenir. Eski commit `cherry-pick --no-commit` ile temiz uygulanıyorsa
+korunur (FixPacket'e staging kapı digest'i eklenir); çakışırsa iş boş başlar ve FixPacket'e
+çakışan dosyalar eklenir.
+
+### D10 — Temizlik
+`_staging` daemon'a aittir (işçi işi değil; onaylı commit'lerin kopyası — asıl iş görev
+dallarında ve checkpoint ref'lerindedir). `_cleanup`, `abort_detached` ve sahipsiz worktree
+GC'si onu `--force` ile kaldırabilir (ADR-002 §6'nın `_baseline` gibi ikinci istisnası). Görev
+worktree'leri için `--force` yasağı aynen sürer. Kesilmede koşu `INTERRUPTED` olur ve yalnız
+`ABORT` mümkündür (mevcut kural); `STAGING`'de kesilen görev `INTERRUPTED` olur.
+
+### D11 — Koşu düzeyinde paralellik sınırı (kullanıcı onaylı)
+`ProjectConfig.max_parallel_tasks: int = 3` (`ge=1`): aynı anda **aktif** (worktree açıldı →
+`APPROVED`) görev sayısı. Sağlayıcı semaforu (`drivers/pool.py`) aynen kalır; iki sınır
+bağımsızdır.
+
+### D12 — UI asgarisi
+Yeni durum etiketleri (`STAGING`: "Staging'e uygulanıyor", `BLOCKED_UPSTREAM`: "Üst görev
+bekleniyor"), `depends_on` gösterimi, `BLOCKED_UPSTREAM` rozeti + "engelleyen: W1", plan
+panelinde otomatik kenar işareti, atlama onay metninde etkilenen alt görevler. Tam DAG okları
+sonraki UI fazına bırakılır.
+
+## Plandan sapmalar (`docs/plan-v0.2.md` §6.2)
+1. **Dal adı:** `aios/run-{run_id}/staging` yerine `aios/<run_id>/_staging` (D1 gerekçesi).
+2. **Ara durum:** plan "görev `APPROVED` olduğunda commit'i staging'e uygulanır" diyor; burada
+   uygulama `APPROVED`'dan **önce** `STAGING` durumunda yapılır, `APPROVED` = "staging'e indi" (D3).
+3. **Açılış anı:** staging "koşu başlarken" değil, `EXECUTING_TASKS`/`FAST_PATH`'e girerken açılır.
+4. **Kesişen paralel görevler:** reddetme seçeneği kullanılmaz; otomatik kenar eklenir ve
+   görünür kılınır (D7).
+5. **Ek:** her `ff` olmayan uygulamadan sonra staging kapısı (D4) planda yoktur; kullanıcı onaylı.
+
+### Ekler (planda olmayan, bu ADR'nin eklediği kararlar)
+- **D8 geri açma:** plan yalnız aşağı yönde engellemeyi tanımlar; ata yeniden `APPROVED` olunca
+  alt görevin `PENDING`'e dönmesi, yeniden deneme süresince engelin sürmesi ve çoklu atada
+  `blocked_by` güncellemesi bu ADR'nin eklemesidir.
+- **D10 temizlik istisnası:** `_staging`'in `--force` ile kaldırılabilmesi (ADR-002 §6'ya ikinci
+  istisna).
+- **D11 koşu düzeyinde paralellik sınırı:** `max_parallel_tasks = 3` (kullanıcı onaylı).
+
+## Sonuçlar
+- (+) Bağımlı görevler atalarının doğrulanmış kodunu görür; diff'leri yalnız kendi işidir.
+- (+) Birlikte-kırmızı durum onu ilk yaratan görevde yakalanır; `staging_head` her an S'yi
+  sağlar (hermetiklik varsayımı altında, D4).
+- (+) `ESCALATED` atanın etkisi açık bir durum ve `blocked_by` ile görünür; bağımsız dallar sürer.
+- (+) Otomatik sıralama kullanıcıya görünür; `task_id` yol/dal güvenliği desenle zorlanır.
+- (−) Staging kapısı kilit altında seri koşar; ff olmayan her uygulama bir TAM kapı maliyetidir.
+- (−) Flaky testler staging kapısında yanlış görevi suçlayabilir.
+- (−) D9 çakışmasında iş sıfırdan başlar.
+- (−) Sürüm düşürme (eski daemon): sözleşmelerde `extra="forbid"` yoktur, eski daemon yeni
+  alanları yok sayar; yalnız görevlerinden biri `STAGING` ya da `BLOCKED_UPSTREAM` durumunda olan
+  koşular (bilinmeyen enum değeri) okunamaz. Yeni alanlar opsiyonel olduğundan eski kayıtlar yeni
+  daemon'da okunur.
+
+## Riskler ve açık işler
+- **Hermetik olmayan kapılar (D4):** kapı sonucu gitignore'lu işçi çıktılarına (`node_modules/`,
+  codegen, önbellekler) bağlıysa `ff` adımında S sessizce çiğnenebilir; staging'deki `clean -fd`
+  (D3) gitignore'lu kapı çıktılarını koruduğundan aynı sınıf maskeleme staging'de de olabilir.
+  Azaltım: bağımlı görevin kapısı, sonraki staging kapısı ve son TAM kapı bozulmayı yakalar;
+  suçlama yanlış göreve düşebilir. Kapıların hermetik yazılması proje sorumluluğudur.
+- **Son kapı kırmızısı (D6):** suçlanacak görev yoktur; bu fazda yalnız `ABORT`. "Son kapıyı
+  yeniden koş" eylemi açık iştir.
+- Autofix'in kapsam dışı dosya değiştirmesi (ayrı iş).
+- Worktree'siz kalan `aios/<run>/*` dalları GC'de toplanmıyor (bugün de).
+- ADR-004: `IndexCache` budaması örnek başına ilk `put`'ta; 6B bağlamasında örnek koşu başına
+  açılmalı.
+
+## Uygulama durumu
+- **B0 (bu belge ile):** sözleşmeler (`TaskState.STAGING`, `TaskState.BLOCKED_UPSTREAM`,
+  `TaskRecord.base_commit/staged_commit/blocked_by`, `RunSnapshot.staging_branch/staging_head/
+  auto_edges`, `DependencyEdge`, `ProjectConfig.max_parallel_tasks`, `StagingApplyResult`),
+  durum tablosu, planlayıcı istemi, UI etiketleri. **Geçici köprü:** çekirdek bağlaması (D adımı)
+  yapılana dek `core/task_runner.TaskRunner._approve` `STAGING → APPROVED` geçişini staging
+  uygulaması olmadan ardışık yapar; entegrasyon hâlâ `_integration` üzerinden yürür.
+- **Sonraki adımlar:** A `core/dag.py`; C `workspace` staging işlemleri; E UI; D çekirdek
+  bağlaması (köprü kaldırılır); G uçtan uca DAG testleri.
+- **C/D adımlarına aktarılan uygulama yükümlülükleri (bu ADR'nin düzeltme turundan):**
+  1. Görev tabanı ve D9 yeniden açılışı yalnız `RunSnapshot.staging_head`'den, staging kilidi
+     altında okunur; `staging_head` yalnız başarılı uygulama (+ `picked`'de yeşil kapı) sonrası
+     güncellenir ve runs.db'ye yazılır; `ff` kararı `staging_head == record.base_commit` ile
+     verilir (D2, D3, D4).
+  2. Kırmızı / `infra` staging kapısında `reset --hard <staging_head>`; `infra` → görev
+     `ESCALATED(infra)`, içerik kırmızısı → `ESCALATED(integration_gate_failed)` (D4).
+  3. Uygulama öncesi temizlik `reset --hard <staging_head>` + `clean -fd` (D3).
+  4. Görev kapısından önce anlık görüntü; kapının izlenen dosyalarda yaptığı değişiklik geri
+     alınır + `task.progress` uyarısı `gate_modified_tracked`; görev worktree'sinde hesaplanan
+     baseline için de aynısı (D4). Test: izlenen dosyayı değiştiren kapı → commit kapı girdisine
+     eşit.
+  5. `_staging` kancalarla açılır (`temporary()`'nin kancasız yolu kullanılmaz); C adımı
+     cherry-pick'in commit kancalarını çalıştırıp çalıştırmadığını testle sabitler, çalıştırıyorsa
+     yalnız o çağrıda `-c core.hooksPath=/dev/null` kullanılır (D1).
+  6. Staging kapısının `gate.completed` olayı `task_id` + `scope: "staging"`; son kapı
+     `task_id`'siz `scope: "staging"` (D4, D6).
+  7. Son kapı kırmızısı → koşu `ESCALATED` (`infra` / `integration_gate_failed`), yalnız `ABORT`
+     (D6).
+  8. `dag.schedule` engelleyici tanımını (yeniden denenen ata dahil) ve kök-ata `blocked_by`
+     hesabını uygular; `blocked_by` değişiminde `task.state_changed` (`from == to`) yeniden
+     yayınlanır (D8).

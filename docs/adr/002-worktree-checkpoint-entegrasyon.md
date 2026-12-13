@@ -1,11 +1,15 @@
 # ADR-002: Worktree, checkpoint ve entegrasyon mekaniği
 
-- **Durum:** Kabul edildi (2026-12-13)
+- **Durum:** Kabul edildi (2026-12-13); §1, §4, §6, §9, §10 kısmen ADR-005 (DAG yürütücüsü ve
+  staging, Faz 6B) ile değişti — ilgili maddelerdeki notlara bakın.
 - **Kapsam:** `daemon/src/aios_daemon/workspace/` (Faz 1)
 
 ## Kararlar
 1. **Yerleşim:** `~/.aios/worktrees/<proje>/<run>/<task>`, dal adı `aios/<run>/<task>`. Kök hedef
    reponun içindeyse `WorktreeManager` başlamayı reddeder.
+   > **ADR-005 ile değişti:** koşunun kalıcı staging ağacı da aynı iki seviyeli kurala uyar:
+   > `~/.aios/worktrees/<proje>/<run>/_staging`, dal `aios/<run>/_staging`. Görev worktree'leri
+   > artık `base_commit`'ten değil, görev başladığı andaki staging HEAD'inden açılır.
 2. **Checkpoint dalı ilerletmez.** Anlık görüntü `git add -A → write-tree → commit-tree -p HEAD` ile
    ayrı bir commit nesnesine yazılır ve `refs/aios/ckpt/<run>/<task>/a<n>` altında tutulur. Geri dönüş
    `read-tree -u --reset` + `clean -fd` ile yapılır: HEAD değişmez, gitignore'lu dosyalar
@@ -23,16 +27,28 @@
    hâlde hiçbiri uygulanmayan görev `skipped_empty` ile döner; orchestrator `integration.skipped_empty`
    uyarı olayı yayınlar. Gerçek çakışmada cherry-pick
    geri alınır; çakışan görev ve dosyalar raporlanır.
+   > **ADR-005 ile değişti (yerini aldı):** `_integration` worktree'si ve sona bırakılan sıralı
+   > cherry-pick kalkar. Her görev onaylandığı anda tek commit'i koşu başına kilit altında
+   > staging dalına uygulanır (ff ya da tek commit cherry-pick). Görev dalında yalnız kendi
+   > commit'i bulunduğundan `extra_bases` cherry-pick'i ve `^dal` dışlaması gereksizleşir.
+   > Çakışma `cherry-pick --abort` ile geri alınır, staging değişmez, görev
+   > `ESCALATED(integration_conflict)` olur; boş pick `integration.skipped_empty` uyarısıdır.
 5. **Ana dala birleştirme yalnızca fast-forward'dır.** Taban dal koşu sırasında ilerlediyse `base_moved`
    döner (sessiz rebase yok). Dal kullanıcı reposunda açıksa `merge --ff-only` kullanılır (kirli çalışma
    ağacıyla çakışırsa `worktree_dirty`), açık değilse ref atomik CAS ile (`update-ref new old`)
    güncellenir.
 6. **Temizlik:** `remove()` varsayılan olarak `--force` kullanmaz; kaydedilmemiş iş varsa git reddeder.
-   Görev/entegrasyon worktree'leri için `--force` **hiçbir yolda** kullanılmaz — kullanıcı `abort`
-   dediğinde de (canlı ya da yeniden başlatma sonrası koşu): git reddederse worktree bırakılır,
-   checkpoint ref'leri kurtarma için kalır ve `task.progress` uyarısı (`kept_worktrees`) yayınlanır
-   (`core/orchestrator._cleanup_worktrees`). Tek istisna, işçi işi içermeyen geçici baseline
-   ağacıdır (§10). `cleanup_run()` worktree, dal ve checkpoint ref'lerini birlikte siler.
+   Görev worktree'leri (işçi işi içeren ağaçlar) için `--force` **hiçbir yolda** kullanılmaz —
+   kullanıcı `abort` dediğinde de (canlı ya da yeniden başlatma sonrası koşu): git reddederse
+   worktree bırakılır, checkpoint ref'leri kurtarma için kalır ve `task.progress` uyarısı
+   (`kept_worktrees`) yayınlanır (`core/orchestrator._cleanup_worktrees`). İstisnalar yalnız işçi
+   işi içermeyen, daemon'a ait ağaçlardır: geçici baseline ağacı `_baseline` (§10) ve — ADR-005
+   ile — koşunun staging ağacı `_staging` (aşağıdaki not). (ADR-005 öncesi `_integration` ağacı
+   bu yasağa tabiydi; ADR-005 ile kalktı.) `cleanup_run()` worktree, dal ve checkpoint ref'lerini birlikte siler.
+   > **ADR-005 ile değişti:** `_staging` da daemon'a ait ağaçtır (işçi işi değil, onaylı
+   > commit'lerin kopyası; asıl iş görev dallarında ve checkpoint ref'lerinde kalır). `_cleanup`,
+   > `abort_detached` ve sahipsiz worktree GC'si onu `--force` ile kaldırabilir — `_baseline`
+   > gibi ikinci istisna. Görev worktree'leri için `--force` yasağı aynen sürer.
 7. **Paylaşılan `.git` meta verisi** (worktree add/remove, dal silme) bir `asyncio.Lock` ile sıralanır;
    işçilerin kendi worktree'lerindeki işleri paralel kalır.
 8. **Alt süreçler** `start_new_session=True` ile açılır; zaman aşımı ya da iptal durumunda tüm süreç
@@ -45,6 +61,11 @@
    kapsam denetimine, checkpoint'e ve görev commit'ine girmez.
    - **Kalanlar:** izlenen dosyalardaki değişiklikler (autofix biçimlemesi dahil) ve gitignore'lu
      dosyalar (git onları listelemez) korunur.
+     > **ADR-005 ile değişti (D4):** görev kapısının (K2) ve görev worktree'sinde hesaplanan
+     > baseline'ın izlenen dosyalarda yaptığı değişiklikler artık korunmaz: kapıdan önceki anlık
+     > görüntüye döndürülür ve `task.progress` uyarısı (`gate_modified_tracked`) yayınlanır;
+     > commit'lenen içerik kapının girdisine eşit olur. Autofix (K1) değişiklikleri korunmaya devam
+     > eder.
    - **İşçinin dosyaları korunur:** işçinin yazdığı dosyalar K0'da `add -A` ile indekslenmiştir ve
      çağrıdan önceki anlık görüntüde de vardır; "yeni" sayılmaz.
    - **Autofix'in ürettiği YENİ dosyalar bilinçli olarak atılır:** autofix yalnız mevcut dosyaları
@@ -83,6 +104,16 @@
     - **Kilit** önbellekle birlikte proje başına, `(base_sha, gates_hash)` anahtarı başınadır.
     - **Ayrılmış kimlikler:** `_baseline` / `_integration` daemon'un worktree adlarıdır; planlayıcı
       doğrulaması `_` ile başlayan `task_id`'leri reddeder (`PLAN_INVALID`).
+    - **Bilinen ödünleşim (kancasız ağaç):** geçici baseline ağacı depo kancaları çalıştırılmadan
+      açılır; görev worktree'si ise kancalarla açılır. Kapı, bir kancanın ürettiği izlenmeyen
+      dosyaya (ör. `post-checkout` ile üretilen yapılandırma) bağımlıysa baseline ağacında
+      görev ağacından farklı sonuç verebilir (baseline'da fazladan kırmızı → işçinin hatası
+      maskelenebilir; ya da tersi). Temiz-ağaç değişmezi bunun önüne geçilerek seçildi.
+    > **ADR-005 ile değişti (genişletildi):** staging HEAD'inden açılan görevler de baseline'ı
+    > yalnız `base_commit`'te hesaplar; staging asla baseline kaynağı değildir. Staging HEAD
+    > `base_commit`'ten ileri olduğunda görev ağacı koşulu sağlamaz ve `_baseline` geçici ağaç
+    > yolu kullanılır. `_integration` ayrılmış adının yerini `_staging` alır (task_id deseni
+    > `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, ADR-005 D7).
 
 ## Açık kalanlar (Faz 3)
 - Son birleşik hâl üzerinde tüm kapının yeniden koşulması (`core/gate_runner`).
