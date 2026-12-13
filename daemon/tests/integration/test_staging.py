@@ -11,6 +11,7 @@ from aios_daemon.workspace.git import GitError
 from aios_daemon.workspace.integrator import (
     StagingError,
     apply_to_staging,
+    integrate,
     open_staging,
     reset_staging,
 )
@@ -18,6 +19,7 @@ from aios_daemon.workspace.worktree import (
     DAEMON_OWNED,
     STAGING_TASK_ID,
     TreeSnapshotError,
+    WorkCommitError,
     WorktreeManager,
     restore_tree_if_changed,
     snapshot_tree,
@@ -406,5 +408,279 @@ def test_snapshot_failure_is_typed(tmp_path: Path) -> None:
             await snapshot_tree(plain)
         with pytest.raises(TreeSnapshotError):
             await restore_tree_if_changed(plain, "0" * 40)
+
+    asyncio.run(scenario())
+
+
+# --- düzeltme turu: commit_work tek commit + ebeveyn değişmezi (M1) ---------------------------
+
+
+async def _worker_commit(wt: WorktreeInfo, files: dict[str, str], msg: str = "işçi") -> str:
+    """İşçinin worktree'de kendi başına attığı commit (daemon'un haberi yok)."""
+    p = Path(wt.path)
+    for rel, body in files.items():
+        (p / rel).parent.mkdir(parents=True, exist_ok=True)
+        (p / rel).write_text(body)
+    sh_git(p, "add", "-A")
+    sh_git(p, "commit", "-q", "-m", msg)
+    return _head(p)
+
+
+def test_commit_work_squashes_worker_commits_onto_base(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "W1", base)
+        await _worker_commit(wt, {"src/w1.py": "W1 = 1\n"})
+        await _worker_commit(wt, {"src/w2.py": "W2 = 2\n"})
+        (Path(wt.path) / "src" / "a.py").write_text("A = 10\n")  # commit'lenmemiş iş
+        sha = await mgr.commit_work(wt, "W1: iş")
+        assert sha is not None
+        p = Path(wt.path)
+        assert sh_git(p, "rev-list", "--parents", "-n", "1", sha).split()[1:] == [base]
+        assert sh_git(p, "rev-list", "--count", f"{base}..HEAD") == "1"
+        changed = sh_git(p, "diff", "--name-only", base, sha).splitlines()
+        assert sorted(changed) == ["src/a.py", "src/w1.py", "src/w2.py"]
+        assert _status(p) == ""
+
+    asyncio.run(scenario())
+
+
+def test_commit_work_worker_commit_only_and_cancelling(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        # Yalnız işçi commit'i, commit'lenmemiş iş yok → yine taban üzerine tek commit.
+        wt = await mgr.create("r1", "W1", base)
+        await _worker_commit(wt, {"src/w.py": "W = 1\n"})
+        sha = await mgr.commit_work(wt, "W1")
+        assert sha is not None and sh_git(Path(wt.path), "rev-parse", f"{sha}^") == base
+        # Birbirini götüren işçi commit'leri → None ve dal tabana döner.
+        wt2 = await mgr.create("r1", "W2", base)
+        await _worker_commit(wt2, {"src/x.py": "X\n"})
+        sh_git(Path(wt2.path), "rm", "-q", "src/x.py")
+        sh_git(Path(wt2.path), "commit", "-q", "-m", "geri")
+        assert await mgr.commit_work(wt2, "W2") is None
+        assert _head(wt2.path) == base
+
+    asyncio.run(scenario())
+
+
+def test_worker_commit_lands_fully_on_ff_and_pick(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        wt1 = await mgr.create("r1", "W1", base)
+        await _worker_commit(wt1, {"src/w1.py": "W1 = 1\n"})
+        (Path(wt1.path) / "src" / "a.py").write_text("A = 10\n")
+        c1 = await mgr.commit_work(wt1, "W1")
+        wt2 = await mgr.create("r1", "W2", base)
+        await _worker_commit(wt2, {"src/w2.py": "W2 = 2\n"})
+        (Path(wt2.path) / "src" / "b.py").write_text("B = 20\n")
+        c2 = await mgr.commit_work(wt2, "W2")
+        assert c1 is not None and c2 is not None
+        r1 = await apply_to_staging(st, base, base, c1)
+        assert r1.status == "ff" and r1.head == c1
+        r2 = await apply_to_staging(st, r1.head, base, c2)
+        assert r2.status == "picked"
+        p = Path(st.path)
+        for rel, body in {
+            "src/w1.py": "W1 = 1\n",
+            "src/a.py": "A = 10\n",
+            "src/w2.py": "W2 = 2\n",
+            "src/b.py": "B = 20\n",
+        }.items():
+            assert (p / rel).read_text() == body, rel
+        assert _status(p) == ""
+
+    asyncio.run(scenario())
+
+
+def test_commit_work_rejects_head_off_base(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "A = 10\n"})
+        # Görev c1'den açıldı; işçi dalı base'e reset'leyip yeni commit attı (taban değişti).
+        wt = await mgr.create("r1", "W2", c1)
+        p = Path(wt.path)
+        sh_git(p, "reset", "-q", "--hard", base)
+        moved = await _worker_commit(wt, {"src/z.py": "Z\n"})
+        (p / "src" / "b.py").write_text("B = 1\n")
+        with pytest.raises(WorkCommitError, match="soyundan"):
+            await mgr.commit_work(wt, "W2")
+        assert _head(p) == moved  # sessiz ezme yok, dal olduğu gibi
+        assert (p / "src" / "b.py").read_text() == "B = 1\n"
+        # Ayrık HEAD / başka dal → açık hata.
+        wt3 = await mgr.create("r1", "W3", base)
+        sh_git(Path(wt3.path), "checkout", "-q", "--detach")
+        with pytest.raises(WorkCommitError, match="görev dalında değil"):
+            await mgr.commit_work(wt3, "W3")
+
+    asyncio.run(scenario())
+
+
+def test_pick_parent_mismatch_is_explicit_error(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "A = 10\n"})
+        _, c2 = await _task_commit(mgr, "r1", "W2", base, {"src/c.py": "C = 3\n"})
+        _, c3 = await _task_commit(mgr, "r1", "W3", c2, {"src/d.py": "D = 4\n"})
+        r1 = await apply_to_staging(st, base, base, c1)
+        # c3'ün ebeveyni c2; görev tabanı base iddia ediliyor → pick yolunda da StagingError.
+        with pytest.raises(StagingError, match="ebeveyn"):
+            await apply_to_staging(st, r1.head, base, c3)
+        assert _head(st.path) == r1.head and _status(st.path) == ""
+        assert not (Path(st.path) / "src" / "c.py").exists()
+
+    asyncio.run(scenario())
+
+
+def test_merge_commit_rejected_on_both_paths(mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        wt = await mgr.create("r1", "W1", base)
+        p = Path(wt.path)
+        sh_git(p, "checkout", "-q", "-b", "side")
+        await _worker_commit(wt, {"s.txt": "s\n"})
+        sh_git(p, "checkout", "-q", wt.branch)
+        await _worker_commit(wt, {"t.txt": "t\n"})
+        sh_git(p, "merge", "-q", "--no-edit", "side")
+        merge = _head(p)
+        with pytest.raises(StagingError, match="ebeveyn"):
+            await apply_to_staging(st, base, base, merge)  # ff yolu
+        assert _head(st.path) == base
+        _, c1 = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "A = 10\n"})
+        r1 = await apply_to_staging(st, base, base, c1)
+        with pytest.raises(StagingError, match="ebeveyn"):
+            await apply_to_staging(st, r1.head, base, merge)  # pick yolu
+        assert _head(st.path) == c1 and _status(st.path) == ""
+        assert not _has_cherry_pick_head(st.path)
+
+    asyncio.run(scenario())
+
+
+# --- düzeltme turu: StagingError sarmalama (n5) ----------------------------------------------
+
+
+def test_apply_preflight_errors_are_staging_error(mgr: WorktreeManager, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(st, "0" * 40, base, None)  # reset_staging hatası
+        assert isinstance(ei.value.__cause__, GitError)
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(st, base, "yok-boyle-ref", base)  # rev-parse hatası
+        assert isinstance(ei.value.__cause__, GitError)
+        gone = st.model_copy(update={"path": str(tmp_path / "yok")})
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(gone, base, base, None)
+        assert isinstance(ei.value.__cause__, OSError)
+
+    asyncio.run(scenario())
+
+
+# --- düzeltme turu: conflict_files (m1) ------------------------------------------------------
+
+_ODD = {"my file.txt": "x\n", "ü.txt": "u\n", "del.txt": "d\n"}
+
+
+def _seed_odd_files(repo: Path) -> None:
+    for rel, body in _ODD.items():
+        (repo / rel).write_text(body)
+    (repo / "bin.dat").write_bytes(b"\0\1\2" * 10)
+    sh_git(repo, "add", "-A")
+    sh_git(repo, "commit", "-q", "-m", "tuhaf adlar")
+
+
+def test_conflict_files_spaces_unicode_binary_modify_delete(
+    repo: Path, mgr: WorktreeManager
+) -> None:
+    _seed_odd_files(repo)
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        wt1 = await mgr.create("r1", "W1", base)
+        p1 = Path(wt1.path)
+        (p1 / "my file.txt").write_text("y\n")
+        (p1 / "ü.txt").write_text("v\n")
+        (p1 / "del.txt").write_text("d2\n")
+        (p1 / "bin.dat").write_bytes(b"\0\x09")
+        c1 = await mgr.commit_work(wt1, "W1")
+        wt2 = await mgr.create("r1", "W2", base)
+        p2 = Path(wt2.path)
+        (p2 / "my file.txt").write_text("z\n")
+        (p2 / "ü.txt").write_text("w\n")
+        (p2 / "del.txt").unlink()  # modify/delete
+        (p2 / "bin.dat").write_bytes(b"\0\7")
+        c2 = await mgr.commit_work(wt2, "W2")
+        assert c1 is not None and c2 is not None
+        r1 = await apply_to_staging(st, base, base, c1)
+        r2 = await apply_to_staging(st, r1.head, base, c2)
+        assert r2.status == "conflict"
+        assert r2.conflict_files == sorted(["bin.dat", "del.txt", "my file.txt", "ü.txt"])
+        assert _status(st.path) == "" and not _has_cherry_pick_head(st.path)
+
+        # Eski entegrasyon yolu da aynı yardımcıyı kullanır.
+        result, _ = await integrate(mgr, "r9", base, [wt1, wt2])
+        assert result.status == "conflict"
+        assert result.conflict_files == sorted(["bin.dat", "del.txt", "my file.txt", "ü.txt"])
+
+    asyncio.run(scenario())
+
+
+# --- düzeltme turu: remove_daemon_owned birebir eşleşme (m2) ---------------------------------
+
+
+def test_remove_daemon_owned_rejects_case_variant_run_id(repo: Path, mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        bad = st.model_copy(
+            update={
+                "run_id": "R1",
+                "path": str(mgr.root / "R1" / "_staging"),
+                "branch": "aios/R1/_staging",
+            }
+        )
+        with pytest.raises(ValueError, match="run_id"):
+            await mgr.remove_daemon_owned(bad)
+        assert Path(st.path).exists()
+        assert sh_git(repo, "branch", "--list", "aios/r1/_staging") != ""
+
+    asyncio.run(scenario())
+
+
+def test_remove_daemon_owned_requires_exact_registration(repo: Path, mgr: WorktreeManager) -> None:
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        # Git'te kayıtlı olmayan ama diskte var olan dizin → reddedilir, dokunulmaz.
+        stray = mgr.root / "r9" / "_staging"
+        stray.mkdir(parents=True)
+        (stray / "f").write_text("x")
+        info = WorktreeInfo(
+            run_id="r9",
+            task_id="_staging",
+            path=str(stray),
+            branch="aios/r9/_staging",
+            base_commit=base,
+        )
+        with pytest.raises(ValueError, match="kayıtlı"):
+            await mgr.remove_daemon_owned(info)
+        assert (stray / "f").exists()
+        # Kayıtlı ama başka dalda → reddedilir.
+        st = await open_staging(mgr, "r1", base)
+        sh_git(Path(st.path), "checkout", "-q", "-b", "baska")
+        with pytest.raises(ValueError, match="beklenen dalda"):
+            await mgr.remove_daemon_owned(st)
+        assert Path(st.path).exists()
+        sh_git(Path(st.path), "checkout", "-q", st.branch)
+        # Yarım kalmış kaldırma: ağaç gitti, dal kaldı → yalnız dal silinir; tekrar → no-op.
+        await mgr.remove(st, delete_branch=False)
+        assert sh_git(repo, "branch", "--list", st.branch) != ""
+        await mgr.remove_daemon_owned(st)
+        assert sh_git(repo, "branch", "--list", st.branch) == ""
+        await mgr.remove_daemon_owned(st)
 
     asyncio.run(scenario())

@@ -17,7 +17,7 @@ from aios_daemon.contracts.workspace import (
     StagingApplyResult,
     WorktreeInfo,
 )
-from aios_daemon.workspace.git import git, git_out
+from aios_daemon.workspace.git import GitError, git, git_out
 from aios_daemon.workspace.worktree import (
     INTEGRATION_TASK_ID,
     STAGING_TASK_ID,
@@ -66,7 +66,7 @@ async def integrate(
         skips = 0
         res = await git(cwd, "cherry-pick", *commits, check=False)
         while not res.ok:
-            conflicts = (await git_out(cwd, "diff", "--name-only", "--diff-filter=U")).split()
+            conflicts = await _conflict_files(cwd)
             if not conflicts and await _empty_pick_in_progress(cwd):
                 # Patch-id'si farklı ama etkisi zaten uygulanmış commit: boş kalır, güvenle atlanır.
                 skips += 1
@@ -79,7 +79,7 @@ async def integrate(
                 worktree_path=integ.path,
                 applied_tasks=applied,
                 conflict_task=wt.task_id,
-                conflict_files=sorted(conflicts),
+                conflict_files=conflicts,
                 skipped_empty=skipped_empty,
             ), integ
         if skips >= len(commits):
@@ -101,8 +101,10 @@ async def integrate(
 
 
 class StagingError(RuntimeError):
-    """Staging uygulaması içerik çakışması dışı bir nedenle yapılamadı (ff'de ebeveyn uyuşmazlığı,
-    beklenmeyen cherry-pick hatası). Staging HEAD'i `staging_head`'de bırakılır."""
+    """Staging uygulaması içerik çakışması dışı bir nedenle yapılamadı: ebeveyn uyuşmazlığı
+    (görev commit'i `task_base` üzerine tek commit değil; merge commit dahil), beklenmeyen
+    cherry-pick hatası ya da ön adım (staging temizliği, ref çözümleme) git/OS hatası. Orijinal
+    hata `__cause__`'ta korunur. Çağıran (D adımı) tek tiple `infra` eşlemesi yapabilir."""
 
 
 async def open_staging(mgr: WorktreeManager, run_id: str, base_commit: str) -> WorktreeInfo:
@@ -129,11 +131,24 @@ async def apply_to_staging(
     """Onaylı görev commit'ini staging'e uygular (ADR-005 D3).
 
     Önce staging `staging_head`'e temizlenir (kapı yan ürünleri; daemon'a ait ağaç). Ardından:
-    `commit is None` → `empty`; `staging_head == task_base` → `ff` (`commit`'in tek ebeveyni
-    `task_base` olmalı, değilse `StagingError`); aksi hâlde tek commit cherry-pick → `picked`,
-    boş pick → `empty` (atlanır), içerik çakışması → `cherry-pick --abort` + `conflict`
-    (HEAD `staging_head`'de, ağaç temiz, CHERRY_PICK_HEAD yok). `head` her durumda staging'in
-    uygulamadan sonraki HEAD'idir."""
+    `commit is None` → `empty`. Aksi hâlde `commit`'in ebeveynleri tam olarak `[task_base]`
+    olmalıdır (`commit_work` değişmezi; merge commit ya da başka tabana oturan commit →
+    `StagingError`, staging `staging_head`'de kalır) — iki yolda da: `staging_head == task_base`
+    → `ff`; değilse tek commit cherry-pick → `picked`, boş pick → `empty` (atlanır), içerik
+    çakışması → `cherry-pick --abort` + `conflict` (HEAD `staging_head`'de, ağaç temiz,
+    CHERRY_PICK_HEAD yok). `head` her durumda staging'in uygulamadan sonraki HEAD'idir.
+
+    Hata tipi: çakışma dışı her başarısızlık (ön adımların `GitError`/`OSError`'ı dahil)
+    `StagingError`'dır; orijinal hata `from` ile zincirlenir."""
+    try:
+        return await _apply_to_staging(staging, staging_head, task_base, commit)
+    except (GitError, OSError) as exc:
+        raise StagingError(f"staging uygulaması başarısız: {exc}") from exc
+
+
+async def _apply_to_staging(
+    staging: WorktreeInfo, staging_head: str, task_base: str, commit: str | None
+) -> StagingApplyResult:
     cwd = Path(staging.path)
     await reset_staging(staging, staging_head)
     head = await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
@@ -141,12 +156,15 @@ async def apply_to_staging(
         return StagingApplyResult(status="empty", head=head)
     sha = await git_out(cwd, "rev-parse", "--verify", f"{commit}^{{commit}}")
     base = await git_out(cwd, "rev-parse", "--verify", f"{task_base}^{{commit}}")
+    parents = (await git_out(cwd, "rev-list", "--parents", "-n", "1", sha)).split()[1:]
+    if parents != [base]:
+        # Pick yolunda bu denetim olmasaydı yalnız son commit'in farkı inerdi: işçinin önceki
+        # commit'lerindeki dosyalar sessizce kaybolurdu (ff yolu ile asimetri).
+        raise StagingError(
+            f"{sha[:12]} commit'inin ebeveyni görev tabanı {base[:12]} değil "
+            f"(ebeveynler: {', '.join(p[:12] for p in parents) or 'yok'})"
+        )
     if head == base:
-        parents = (await git_out(cwd, "rev-list", "--parents", "-n", "1", sha)).split()[1:]
-        if parents != [base]:
-            raise StagingError(
-                f"ff yapılamaz: {sha[:12]} commit'inin ebeveyni görev tabanı {base[:12]} değil"
-            )
         # `merge --ff-only` `post-merge` kancasını çalıştırırdı; `reset --hard` kanca çalıştırmaz.
         await git(cwd, "reset", "--quiet", "--hard", sha)
         return StagingApplyResult(status="ff", head=sha)
@@ -168,7 +186,7 @@ async def apply_to_staging(
         return StagingApplyResult(
             status="picked", head=await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
         )
-    conflicts = sorted((await git_out(cwd, "diff", "--name-only", "--diff-filter=U")).split())
+    conflicts = await _conflict_files(cwd)
     if not conflicts and await _empty_pick_in_progress(cwd):
         await git(cwd, "cherry-pick", "--skip")
         return StagingApplyResult(status="empty", head=head)
@@ -177,6 +195,13 @@ async def apply_to_staging(
     if conflicts:
         return StagingApplyResult(status="conflict", head=head, conflict_files=conflicts)
     raise StagingError(f"cherry-pick başarısız: {res.stderr.strip()[:500]}")
+
+
+async def _conflict_files(cwd: Path) -> list[str]:
+    """Birleştirilmemiş (çakışan) yollar, sıralı. `-z`: boşluklu / ASCII dışı / özel karakterli
+    yollar tırnaklanmadan ve bölünmeden gelir (ham stdout; `git_out` kırpması uygulanmaz)."""
+    out = (await git(cwd, "diff", "--name-only", "-z", "--diff-filter=U")).stdout
+    return sorted({p for p in out.split("\0") if p})
 
 
 async def _empty_pick_in_progress(cwd: Path) -> bool:
