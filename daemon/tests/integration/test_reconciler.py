@@ -1,0 +1,82 @@
+import asyncio
+from datetime import UTC, datetime
+from pathlib import Path
+
+from aios_daemon.contracts.run import RunSnapshot, RunState, TaskRecord, TaskState
+from aios_daemon.core.reconciler import reconcile_on_startup
+from aios_daemon.lab.run_store import RunStore
+from aios_daemon.workspace.worktree import WorktreeManager
+
+
+def _run(run_id: str, state: RunState) -> RunSnapshot:
+    now = datetime.now(UTC)
+    return RunSnapshot(
+        run_id=run_id, state=state, request="x", base_commit="main", created_at=now, updated_at=now
+    )
+
+
+def test_interrupts_and_keeps_resumable_worktrees(mgr: WorktreeManager, tmp_path: Path) -> None:
+    asyncio.run(_interrupts(mgr, tmp_path))
+
+
+async def _interrupts(mgr: WorktreeManager, tmp_path: Path) -> None:
+    with RunStore(tmp_path / "runs.db") as store:
+        store.create_run(_run("r1", RunState.EXECUTING_TASKS))
+        store.create_run(_run("esc", RunState.ESCALATED))
+        store.create_run(_run("done", RunState.COMPLETED))
+        store.create_run(_run("gone", RunState.ABORTED))
+        store.upsert_task("r1", TaskRecord(task_id="t1", state=TaskState.WORKING))
+        store.upsert_task("r1", TaskRecord(task_id="t2", state=TaskState.APPROVED))
+        store.upsert_task("esc", TaskRecord(task_id="t1", state=TaskState.ESCALATED))
+        kept = await mgr.create("r1", "t1", "main")
+        kept_esc = await mgr.create("esc", "t1", "main")
+        orphan_done = await mgr.create("done", "t1", "main")
+        orphan_gone = await mgr.create("gone", "t1", "main")
+        orphan_unknown = await mgr.create("unknown", "t1", "main")
+
+        report = await reconcile_on_startup(store, mgr)
+
+        assert report.interrupted_runs == ["r1"]
+        assert sorted(report.removed_worktrees) == sorted(
+            [orphan_done.path, orphan_gone.path, orphan_unknown.path]
+        )
+        assert report.skipped_dirty == []
+        assert Path(kept.path).exists() and Path(kept_esc.path).exists()
+        snap = store.load_run("r1")
+        assert snap is not None and snap.state is RunState.INTERRUPTED
+        states = {t.task_id: t.state for t in store.load_tasks("r1")}
+        assert states == {"t1": TaskState.INTERRUPTED, "t2": TaskState.APPROVED}
+        assert [e.event_type for e in store.events_since("r1", 0)] == ["run.interrupted"]
+        esc = store.load_run("esc")
+        assert esc is not None and esc.state is RunState.ESCALATED
+        assert store.load_tasks("esc")[0].state is TaskState.ESCALATED
+        done = store.load_run("done")
+        assert done is not None and done.state is RunState.COMPLETED
+        assert sorted(w.run_id for w in await mgr.list_managed()) == ["esc", "r1"]
+
+        # İkinci açılış: INTERRUPTED koşu yeniden kesilmez, worktree'si yine korunur.
+        again = await reconcile_on_startup(store, mgr)
+        assert again.interrupted_runs == [] and again.removed_worktrees == []
+        assert Path(kept.path).exists()
+        await mgr.cleanup_run("r1", [kept])
+        await mgr.cleanup_run("esc", [kept_esc])
+
+
+def test_dirty_orphan_preserved(mgr: WorktreeManager, tmp_path: Path) -> None:
+    asyncio.run(_dirty(mgr, tmp_path))
+
+
+async def _dirty(mgr: WorktreeManager, tmp_path: Path) -> None:
+    with RunStore(tmp_path / "runs.db") as store:
+        store.create_run(_run("done", RunState.COMPLETED))
+        info = await mgr.create("done", "t1", "main")
+        (Path(info.path) / "dirty.txt").write_text("kaydedilmemiş\n")
+
+        report = await reconcile_on_startup(store, mgr)
+
+        assert report.interrupted_runs == []
+        assert report.skipped_dirty == [info.path]
+        assert report.removed_worktrees == []
+        assert Path(info.path).exists()
+        (Path(info.path) / "dirty.txt").unlink()  # test temizliği (--force yok)
+        await mgr.remove(info)

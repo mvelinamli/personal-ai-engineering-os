@@ -52,6 +52,15 @@ def load_project_config(path: Path | str) -> ProjectConfig:
     return _load(path, ProjectConfig)
 
 
+# Registry'yi import etmemek için sürücü → dosya düzenleyebilir mi (codex/local düzenleyemez).
+_DRIVER_CAN_EDIT: dict[str, bool] = {
+    "claude_code_cli": True,
+    "openai_codex_cli": False,
+    "openai_compatible_http": False,
+    "mock": True,
+}
+
+
 def _check_ref(app: AppConfig, ref: ModelRef, where: str) -> str | None:
     provider = app.providers.get(ref.provider)
     if provider is None:
@@ -86,6 +95,19 @@ def validate_cross(
         if profile_name not in routing.profiles:
             errors.append(
                 f"routing_rules.by_category.{category}: bilinmeyen profil '{profile_name}'"
+            )
+    for category, profile_name in routing.routing_rules.by_category.items():
+        profile = routing.profiles.get(profile_name)
+        if profile is None:
+            continue
+        can_edit = any(
+            (p := app.providers.get(r.provider)) is not None and _DRIVER_CAN_EDIT.get(p.driver)
+            for r in profile.chain()
+        )
+        if not can_edit:
+            errors.append(
+                f"routing_rules.by_category.{category}: profil '{profile_name}' zincirinde "
+                "dosya düzenleyebilen (claude_code_cli) sağlayıcı yok"
             )
     if errors and raise_on_error:
         raise ConfigError(errors)

@@ -1,5 +1,6 @@
 """Repo-göreli yol glob eşleştirme (`**` dizin sınırlarını aşar, `*` aşmaz)."""
 
+import posixpath
 import re
 from collections.abc import Iterable
 from functools import lru_cache
@@ -28,9 +29,37 @@ def _compile(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
-def path_matches(path: str, pattern: str) -> bool:
-    return _compile(pattern.removeprefix("./")).match(path.removeprefix("./")) is not None
+def normalize_pattern(p: str) -> str:
+    """Yol/glob'u kanonik repo-göreli biçime getirir; geçersizse ValueError.
+
+    `./` öneki, `//`, `.` ve `..` segmentleri çözülür; sondaki `/` atılır. Boş, mutlak (`/x`) ve
+    repo kökünden kaçan (`..`) girdiler reddedilir.
+    `*` ve `?` glob olarak korunur; `[` düz metin işlenir (karakter sınıfı desteklenmez).
+    """
+    if not p or p.startswith("/") or "\\" in p or "\0" in p:
+        raise ValueError(f"geçersiz yol/desen: {p!r}")
+    n = posixpath.normpath(p)
+    if n in (".", "..") or n.startswith(("../", "/")):
+        raise ValueError(f"geçersiz yol/desen: {p!r}")
+    return n
 
 
-def matches_any(path: str, patterns: Iterable[str]) -> bool:
-    return any(path_matches(path, p) for p in patterns)
+normalize_path = normalize_pattern
+
+
+def path_matches(path: str, pattern: str, *, case_insensitive: bool = False) -> bool:
+    """Geçersiz yol veya desen asla eşleşmez (güvenli taraf: kapsam dışı sayılır).
+
+    `case_insensitive=True` iki tarafı casefold eder (macOS APFS; korumalı/kritik yollar için).
+    """
+    try:
+        np, npat = normalize_path(path), normalize_pattern(pattern)
+    except ValueError:
+        return False
+    if case_insensitive:
+        np, npat = np.casefold(), npat.casefold()
+    return _compile(npat).match(np) is not None
+
+
+def matches_any(path: str, patterns: Iterable[str], *, case_insensitive: bool = False) -> bool:
+    return any(path_matches(path, p, case_insensitive=case_insensitive) for p in patterns)

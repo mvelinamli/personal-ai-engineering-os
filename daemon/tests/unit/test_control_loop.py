@@ -118,6 +118,13 @@ def test_critical_path_forces_full() -> None:
     assert plan.tier == "full" and "kritik" in plan.reason
 
 
+def test_critical_path_case_insensitive() -> None:
+    plan = choose_verification(
+        contract("docs"), diff(("SRC/Auth/x.py", 2)), POLICY, critical_paths=["src/**/auth/**"]
+    )
+    assert plan.tier == "full" and "kritik" in plan.reason
+
+
 def test_retry_never_downgrades_tier_and_uses_delta() -> None:
     first = choose_verification(contract("feature"), diff(("src/a.py", 200)), POLICY)
     again = choose_verification(

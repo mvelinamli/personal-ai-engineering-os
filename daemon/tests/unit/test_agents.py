@@ -1,0 +1,214 @@
+import asyncio
+from collections.abc import Awaitable
+from pathlib import Path
+from typing import Any
+
+from aios_daemon.contracts.blackboard import TaskContract
+from aios_daemon.contracts.config import (
+    ModelRef,
+    Profile,
+    ProviderConfig,
+    RoutingPolicy,
+    RoutingRules,
+)
+from aios_daemon.contracts.control import VerificationPolicy
+from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
+from aios_daemon.contracts.run import TriageResult
+from aios_daemon.core.agents import AgentRunner
+from aios_daemon.drivers.mock import MockAdapter, MockStep, mock_result
+from aios_daemon.drivers.pool import ProviderPool
+
+
+def _run[T](coro: Awaitable[T]) -> T:
+    async def wrap() -> T:
+        return await coro
+
+    return asyncio.run(wrap())
+
+
+TASK = TaskContract(
+    task_id="W1",
+    title="t",
+    objective="o",
+    context_files=[],
+    allowed_paths=["src/a.py"],
+    acceptance_criteria=["c1"],
+    task_category="feature",
+    assigned_profile="p",
+)
+TRIAGE = TriageResult(
+    category="feature",
+    complexity="simple",
+    fast_path_eligible=False,
+    estimated_files=2,
+    rationale="r",
+)
+
+
+def _runner(
+    adapters: dict[str, MockAdapter],
+    profiles: dict[str, list[str]],
+    events: list[tuple[str, dict[str, Any]]] | None = None,
+    policy_ver: VerificationPolicy | None = None,
+) -> AgentRunner:
+    pool = ProviderPool(
+        dict(adapters),  # type: ignore[arg-type]
+        {n: ProviderConfig(driver="mock", models={"m": "concrete"}) for n in adapters},
+    )
+    profs = {
+        k: Profile(
+            primary=ModelRef(provider=v[0], model="m"),
+            fallback=[ModelRef(provider=x, model="m") for x in v[1:]],
+        )
+        for k, v in profiles.items()
+    }
+    policy = RoutingPolicy(
+        policy_revision="r",
+        profiles=profs,
+        routing_rules=RoutingRules(by_category={}),
+        verification=policy_ver or VerificationPolicy(),
+    )
+
+    def sink(t: str, p: dict[str, Any]) -> None:
+        if events is not None:
+            events.append((t, p))
+
+    return AgentRunner(
+        pool,
+        policy,
+        on_event=sink if events is not None else None,
+        run_id="R1",
+        project_name="proj",
+    )
+
+
+def _one(step: MockStep, family: Any = "anthropic") -> MockAdapter:
+    return MockAdapter("a", family, script=[step])
+
+
+VERDICT = {
+    "task_id": "W1",
+    "attempt": 1,
+    "verdict": "approve",
+    "confidence": 0.9,
+    "criteria_met": [{"criterion": "c1", "met": True}],
+    "summary": "ok",
+}
+REPORT = {
+    "task_id": "W1",
+    "attempt": 1,
+    "status": "completed",
+    "summary": "s",
+    "modified_files": ["src/a.py"],
+    "decisions_made": [],
+}
+
+
+def test_triage_ok_and_telemetry() -> None:
+    ad = _one(
+        {
+            "category": "feature",
+            "complexity": "simple",
+            "fast_path_eligible": True,
+            "estimated_files": 1,
+            "rationale": "x",
+        }
+    )
+    r = _runner({"a": ad}, {"triage": ["a"]})
+    call = _run(r.triage("do it"))
+    assert call.parsed is not None and call.parsed.fast_path_eligible
+    t = call.telemetry
+    assert t.role == "triage" and t.provider == "a" and t.model_name == "concrete"
+    assert t.model_family == "anthropic" and t.run_id == "R1" and t.prompt_chars > 0
+    assert t.schema_valid and t.failure_tag == "none" and t.process_exit_code == 0
+    assert ad.calls[0].mode == "text_only" and ad.calls[0].output_schema is not None
+
+
+def test_plan_ok() -> None:
+    ad = _one({"summary": "s", "tasks": [TASK.model_dump()]})
+    call = _run(_runner({"a": ad}, {"planner": ["a"]}).plan("req", TRIAGE, "repo"))
+    assert call.parsed is not None and call.parsed.tasks[0].task_id == "W1"
+    assert ad.calls[0].mode == "read_only"
+
+
+def test_work_require_edit_skips_noneditor() -> None:
+    ro = MockAdapter("ro", "openai", script=[REPORT], can_edit=False)
+    rw = MockAdapter("rw", "anthropic", script=[REPORT])
+    r = _runner({"ro": ro, "rw": rw}, {"p": ["ro", "rw"]})
+    call = _run(r.work(TASK, Path(".")))
+    assert call.parsed is not None and call.parsed.status == "completed"
+    assert not ro.calls and rw.calls[0].mode == "workspace_write"
+    assert "src/a.py" in rw.calls[0].prompt
+
+
+def test_verify_excludes_worker_family_and_clips_diff() -> None:
+    same = MockAdapter("same", "anthropic", script=[VERDICT])
+    other = MockAdapter("other", "openai", script=[VERDICT])
+    pol = VerificationPolicy(diff_char_budget=100)
+    r = _runner(
+        {"same": same, "other": other},
+        {"verifier_full": ["same", "other"]},
+        policy_ver=pol,
+    )
+    diff = "".join(f"diff --git a/f{i} b/f{i}\n" + "x" * 80 + "\n" for i in range(5))
+    call = _run(r.verify(TASK, Path("."), diff, "ok", tier="full", worker_family="anthropic"))
+    assert call.parsed is not None and call.parsed.verdict == "approve"
+    assert not same.calls and other.calls[0].mode == "read_only"
+    assert "çıkarıldı" in other.calls[0].prompt
+    assert call.telemetry.verify_tier == "full" and call.telemetry.role == "verifier"
+
+
+def test_verify_light_profile_and_delta_prompt() -> None:
+    ad = _one(VERDICT)
+    r = _runner({"a": ad}, {"verifier_light": ["a"]})
+    first = _run(r.verify(TASK, Path("."), "d", "g", tier="light"))
+    assert first.parsed is not None
+    _run(r.verify(TASK, Path("."), "d", "g", tier="light", delta_of=first.parsed))
+    assert "DELTA" in ad.calls[1].prompt and "DELTA" not in ad.calls[0].prompt
+
+
+def test_bad_json_gives_none_and_schema_error() -> None:
+    bad = InvokeResult(provider="a", model="m", raw_output="not json", exit_code=0, duration_ms=1)
+    call = _run(_runner({"a": _one(bad)}, {"triage": ["a"]}).triage("x"))
+    assert call.parsed is None
+    assert call.result.error_kind == "schema_error"
+    assert call.telemetry.failure_tag == "schema_error" and not call.telemetry.schema_valid
+
+
+def test_invalid_schema_fields_and_fenced_json() -> None:
+    call = _run(_runner({"a": _one({"category": "nope"})}, {"triage": ["a"]}).triage("x"))
+    assert call.parsed is None and call.result.error_kind == "schema_error"
+    fenced = InvokeResult(
+        provider="a",
+        model="m",
+        raw_output='```json\n{"category":"docs","complexity":"trivial",'
+        '"fast_path_eligible":true,"estimated_files":0,"rationale":"r"}\n```',
+        exit_code=0,
+        duration_ms=1,
+    )
+    call2 = _run(_runner({"a": _one(fenced)}, {"triage": ["a"]}).triage("x"))
+    assert call2.parsed is not None and call2.parsed.category == "docs"
+
+
+def test_pool_error_does_not_raise() -> None:
+    err = mock_result("a", None, error_kind="timeout", detail="t")
+    call = _run(_runner({"a": _one(err)}, {"triage": ["a"]}).triage("x"))
+    assert call.parsed is None and call.result.error_kind == "timeout"
+    assert call.telemetry.failure_tag == "timeout"
+    missing = _run(_runner({"a": _one(err)}, {}).triage("x"))
+    assert missing.parsed is None and missing.result.error_kind == "unavailable"
+
+
+def test_pool_exception_is_swallowed() -> None:
+    def boom(_: InvokeRequest) -> dict[str, Any]:
+        raise RuntimeError("x")
+
+    call = _run(_runner({"a": _one(boom)}, {"triage": ["a"]}).triage("x"))
+    assert call.parsed is None and call.result.error_kind == "crash"
+
+
+def test_events_bridged() -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+    r = _runner({"a": _one(REPORT)}, {"p": ["a"]}, events)
+    _run(r.work(TASK, Path(".")))
+    assert any(t == "task.progress" and p.get("role") == "worker" for t, p in events)

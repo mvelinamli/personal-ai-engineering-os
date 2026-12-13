@@ -65,8 +65,9 @@ class WorktreeManager:
         refs = await git_out(
             self.repo, "for-each-ref", "--format=%(refname)", f"refs/aios/ckpt/{run_id}/"
         )
-        for ref in refs.splitlines():
-            await git(self.repo, "update-ref", "-d", ref)
+        async with self._meta_lock:
+            for ref in refs.splitlines():
+                await git(self.repo, "update-ref", "-d", ref)
         run_dir = self.root / run_id
         if run_dir.exists() and not any(run_dir.iterdir()):
             run_dir.rmdir()

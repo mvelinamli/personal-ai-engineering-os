@@ -1,4 +1,7 @@
+import pytest
+
 from aios_daemon.contracts.blackboard import TaskContract
+from aios_daemon.workspace.globs import normalize_pattern, path_matches
 from aios_daemon.workspace.scope_guard import (
     enforce_disjoint,
     find_violations,
@@ -51,3 +54,62 @@ def test_existing_dependency_is_respected_and_no_cycle() -> None:
     plan = [c("W1", ["src/**"], deps=["W2"]), c("W2", ["src/x.py"])]
     assert overlapping_pairs(plan) == []
     assert [x.depends_on for x in enforce_disjoint(plan)] == [["W2"], []]
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("./src/a.py", "src/a.py"),
+        ("./src/*", "src/*"),
+        ("src//a.py", "src/a.py"),
+        ("src/./a.py", "src/a.py"),
+        ("src/x/../a.py", "src/a.py"),
+        ("SRC/a.py", "src/a.py"),
+        ("SRC/*", "src/*"),
+        ("src/a.py/", "src/a.py"),
+    ],
+)
+def test_overlap_is_normalized(a: str, b: str) -> None:
+    assert patterns_overlap(a, b)
+    assert patterns_overlap(b, a)
+
+
+def test_unnormalized_paths_become_sequential() -> None:
+    plan = [c("W1", ["src/a.py"]), c("W2", ["./src/a.py"])]
+    assert [x.depends_on for x in enforce_disjoint(plan)] == [[], ["W1"]]
+
+
+def test_violations_normalize_but_stay_case_sensitive() -> None:
+    assert find_violations(["src/a.py"], ["./src/a.py"], []) == []
+    assert find_violations(["./src/a.py"], ["src/*"], []) == []
+    assert find_violations(["SRC/a.py"], ["src/a.py"], []) == ["SRC/a.py"]
+    assert find_violations(["src/a.py"], ["src/a.py"], ["./src/**"]) == ["src/a.py"]
+    assert find_violations(["../x.py", "/etc/passwd"], ["**"], []) == ["../x.py", "/etc/passwd"]
+
+
+@pytest.mark.parametrize("bad", ["../dışarı.py", "/etc/passwd", "a/../..", "..", ".", "", "//x"])
+def test_invalid_patterns_rejected(bad: str) -> None:
+    with pytest.raises(ValueError):
+        normalize_pattern(bad)
+    assert not path_matches("src/a.py", bad)
+
+
+def test_normalize_keeps_globs() -> None:
+    assert normalize_pattern("./src/**/a?.py") == "src/**/a?.py"
+    assert normalize_pattern("src/[ab]*/") == "src/[ab]*"
+
+
+def test_protected_paths_case_insensitive() -> None:
+    changed = [".ENV", ".Env.local", ".AIOS/project.yaml", "src/a.py"]
+    assert find_violations(changed, ["**"], [".env*", ".aios/**"]) == [
+        ".AIOS/project.yaml",
+        ".ENV",
+        ".Env.local",
+    ]
+
+
+def test_matches_any_case_insensitive_flag() -> None:
+    from aios_daemon.workspace.globs import matches_any
+
+    assert not matches_any("SRC/A.py", ["src/**"])
+    assert matches_any("SRC/A.py", ["src/**"], case_insensitive=True)

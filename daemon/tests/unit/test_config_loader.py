@@ -62,3 +62,28 @@ def test_validate_cross_reports_errors(tmp_path: Path) -> None:
     assert "'nope'" in joined and "'ghost'" in joined and "yok_profil" in joined
     with pytest.raises(ConfigError):
         validate_cross(app, routing, raise_on_error=True)
+
+
+def test_validate_cross_requires_editing_provider_for_worker_profiles(tmp_path: Path) -> None:
+    app_text = (TEMPLATES / "app.yaml").read_text()
+    app_text += (
+        '  codex_cli:\n    driver: "openai_codex_cli"\n    binary: "codex"\n'
+        '    models: { default: "gpt" }\n'
+    )
+    a = tmp_path / "a.yaml"
+    a.write_text(app_text)
+    app = load_app_config(a)
+    text = (
+        (TEMPLATES / "routing.yaml")
+        .read_text()
+        .replace('chore: "coder_light"', 'chore: "codex_only"')
+    )
+    text = text.replace(
+        "profiles:\n",
+        'profiles:\n  codex_only:\n    primary: { provider: "codex_cli", model: "default" }\n',
+        1,
+    )
+    r = tmp_path / "r.yaml"
+    r.write_text(text)
+    errors = validate_cross(app, load_routing_policy(r))
+    assert len(errors) == 1 and "chore" in errors[0] and "codex_only" in errors[0]

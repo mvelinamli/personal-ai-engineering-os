@@ -133,6 +133,51 @@ def test_dependent_task_branch_is_not_reapplied(mgr: WorktreeManager) -> None:
     asyncio.run(scenario())
 
 
+def test_diamond_dependency_cherry_picked_branch_integrates(mgr: WorktreeManager) -> None:
+    """W3 hem W1'e (dal tabanı) hem W2'ye (cherry-pick → yeni SHA) bağlı: sahte çakışma yok."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
+        Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n")
+        Path(w2.path, "src", "b.py").write_text("def b():\n    return 22\n")
+        w1_head = await mgr.commit_work(w1, "w1")
+        w2_head = await mgr.commit_work(w2, "w2")
+        assert w1_head is not None and w2_head is not None
+        w3 = await mgr.create("r1", "W3", w1_head)
+        sh_git(Path(w3.path), "cherry-pick", "--allow-empty", w2_head)
+        assert sh_git(Path(w3.path), "rev-parse", "HEAD") != w2_head  # yeni SHA
+        Path(w3.path, "src", "c.py").write_text("def c():\n    return 33\n")
+        await mgr.commit_work(w3, "w3")
+        result, integ = await integrate(mgr, "r1", base, [w1, w2, w3])
+        assert result.status == "ok", result
+        assert result.applied_tasks == ["W1", "W2", "W3"]
+        log = sh_git(Path(integ.path), "log", "--format=%s", f"{base}..HEAD").splitlines()
+        assert log == ["w3", "w2", "w1"]  # W2 yalnız bir kez uygulandı
+        assert Path(integ.path, "src", "c.py").exists()
+
+    asyncio.run(scenario())
+
+
+def test_indented_same_patch_id_is_conflict_not_silent_skip(mgr: WorktreeManager) -> None:
+    """Patch-id aynı (girinti farkı) ama içerik çakışır: sessiz atlama değil `conflict`."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
+        Path(w1.path, "src", "a.py").write_text("def a():\n    return 1\nx = 1\n")
+        Path(w2.path, "src", "a.py").write_text("def a():\n    return 1\n    x = 1\n")
+        await mgr.commit_work(w1, "w1")
+        await mgr.commit_work(w2, "w2")
+        # cherry-pick kopyası farklı SHA alsın (commit zamanı değişsin): gerçek koşudaki durum
+        await asyncio.sleep(1.1)
+        result, _ = await integrate(mgr, "r1", base, [w1, w2])
+        assert result.status == "conflict"
+        assert result.applied_tasks == ["W1"] and result.conflict_task == "W2"
+
+    asyncio.run(scenario())
+
+
 def test_merge_refuses_when_base_moved(repo: Path, mgr: WorktreeManager) -> None:
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")

@@ -15,7 +15,14 @@
    ile artımlı (delta) diff alınır.
 4. **Entegrasyon:** Taban commit'inden açılan `_integration` worktree'sine görev dalları sırayla
    cherry-pick edilir. Daha önce uygulanmış dalların commit'leri dışlanır (bağımlı görev önceki dalın
-   üstünden açılmış olabilir). Çakışmada cherry-pick geri alınır; çakışan görev ve dosyalar raporlanır.
+   üstünden açılmış olabilir): yalnızca aynı SHA `^dal` ile elenir. `rev-list --cherry-pick`
+   (patch-id) **kullanılmaz**: patch-id boşluk/girinti ve satır numarasını yok sayar; girintisi farklı
+   ama gerçekten çakışan bir commit (ör. aynı satırın `if` bloğu içine eklenmesi) sessizce elenir ve
+   onaylı iş kaybolurdu. Elmas bağımlılıkta cherry-pick ile kopyalanmış commit zaten boş cherry-pick
+   olur (çakışmasız, indeks HEAD ile aynı) ve `--skip` ile atlanır. Savunma: dalında commit olduğu
+   hâlde hiçbiri uygulanmayan görev `skipped_empty` ile döner; orchestrator `integration.skipped_empty`
+   uyarı olayı yayınlar. Gerçek çakışmada cherry-pick
+   geri alınır; çakışan görev ve dosyalar raporlanır.
 5. **Ana dala birleştirme yalnızca fast-forward'dır.** Taban dal koşu sırasında ilerlediyse `base_moved`
    döner (sessiz rebase yok). Dal kullanıcı reposunda açıksa `merge --ff-only` kullanılır (kirli çalışma
    ağacıyla çakışırsa `worktree_dirty`), açık değilse ref atomik CAS ile (`update-ref new old`)

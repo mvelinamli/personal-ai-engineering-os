@@ -21,5 +21,8 @@ class OSEvent(BaseModel):
         "quota.circuit_opened",
         "run.ready_to_merge",
         "run.escalation_needed",
+        "run.completed",
+        "run.interrupted",
+        "integration.skipped_empty",
     ]
     payload: dict[str, Any]

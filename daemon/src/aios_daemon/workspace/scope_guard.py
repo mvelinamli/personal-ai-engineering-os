@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable, Sequence
 
 from aios_daemon.contracts.blackboard import TaskContract
-from aios_daemon.workspace.globs import matches_any, path_matches
+from aios_daemon.workspace.globs import matches_any, normalize_pattern, path_matches
 
 _WILDCARD = re.compile(r"[*?\[]")
 
@@ -17,7 +17,8 @@ def find_violations(
         {
             p
             for p in changed_paths
-            if matches_any(p, protected_paths) or not matches_any(p, allowed_paths)
+            if matches_any(p, protected_paths, case_insensitive=True)
+            or not matches_any(p, allowed_paths)
         }
     )
 
@@ -29,6 +30,12 @@ def _literal_prefix(pattern: str) -> str:
 
 def patterns_overlap(a: str, b: str) -> bool:
     """İki glob aynı dosyayı kapsayabilir mi? Belirsizlikte True (güvenli taraf: sıralı koşu)."""
+    # Büyük/küçük harf duyarsız (macOS APFS): şüpheli çakışma sıraya dizilir. Geçersiz desen
+    # (normalize edilemeyen) → True (güvenli taraf); plan doğrulaması zaten reddeder.
+    try:
+        a, b = normalize_pattern(a).casefold(), normalize_pattern(b).casefold()
+    except ValueError:
+        return True
     a_lit, b_lit = _WILDCARD.search(a) is None, _WILDCARD.search(b) is None
     if a_lit and b_lit:
         return a == b

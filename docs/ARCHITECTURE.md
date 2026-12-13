@@ -263,7 +263,8 @@ class OSEvent(BaseModel):
     event_type: Literal[
         "run.state_changed", "plan.proposed", "task.state_changed",
         "task.progress", "gate.completed", "verifier.completed",
-        "quota.circuit_opened", "run.ready_to_merge", "run.escalation_needed"
+        "quota.circuit_opened", "run.ready_to_merge", "run.escalation_needed",
+        "run.completed", "run.interrupted", "integration.skipped_empty"
     ]
     payload: dict
 ```
@@ -289,9 +290,23 @@ class OSEvent(BaseModel):
   * Claude CLI'da `--bare` kullanılmaz (OAuth yerine API anahtarı ister; sıfır-API-maliyet ihlali); `--restricted` kullanılır.
   * Worker'lara Bash verilmez; testleri deterministik kapı (gate) koşturur.
   * Havuz yedeğe yalnız `quota_limit` / `auth_error` / `unavailable` hatalarında geçer.
-  * Yerel modeller dosya düzenleyemez; `docs`/`chore` → `triage_local` yönlendirmesi Faz 3'te ele alınacak (açık madde).
+  * Yerel modeller dosya düzenleyemez; `docs`/`chore` → `coder_light` (Sonnet) profiline yönlenir (Faz 3 kararı).
   * Codex CLI bayrakları henüz canlı doğrulanmadı.
   * Codex `can_edit_files=False`: `workspace-write` sandbox'ı kabuk komutu çalıştırabilir ve bu "worker'lara Bash verilmez" kuralıyla çelişir; bu yüzden yalnız `read_only`/`text_only` rolde (denetçi/triage) kullanılır. Kabuksuz düzenleme modu canlı doğrulanınca açılacaktır. Havuz `workspace_write` isteğinde `require_edit` uygular; yetenek reddi (`crash`) devre açmaz.
+
+---
+
+## 8b. Faz 3 Kararları
+
+* **Koşu durumu `~/.aios/runs.db`'de** (ayrı SQLite); `lab.db` yalnız analitik/telemetri içindir.
+* **Entegrasyonda `base_moved` → `ESCALATED`:** kullanıcıya sorulur, otomatik rebase yapılmaz.
+* **`docs`/`chore` → Sonnet** (`coder_light`); yerel model kurulu değil, hiçbir varsayılan profil ona bağımlı değildir. `validate_cross`, worker'a yönlenen her profilin zincirinde dosya düzenleyebilen (`claude_code_cli`) sağlayıcı bulunmasını zorlar.
+* **Açılışta yarım koşular** `INTERRUPTED` durumuna alınır; `EscalationReason`: blocked, no_progress, infra, repeated_fingerprint, max_attempts, base_moved, worktree_dirty, integration_conflict, integration_gate_failed, plan_invalid, no_approved_tasks. Her eskalasyonun bir nedeni vardır (`None` yok).
+* **Durum tablosu eklemeleri:** `AWAITING_MERGE_APPROVAL → ESCALATED` (base_moved / worktree_dirty). `WORKING → RETRY_CHECK` (sürücü hatası) ve `PRECHECK → RETRY_CHECK` (boş diff / scope ihlali): hak varsa taze işçi, yoksa `max_attempts`/`repeated_fingerprint` ile `ESCALATED`. Sürücü hatası ve scope ihlalinde çalışma ağacı hem yeniden denemeden hem eskalasyondan önce son checkpoint'e döndürülür.
+* **K6 yedeğe geçiş:** `switch_to_fallback` (timeout / schema_error / crash) → sonraki deneme profil zincirinde başarısız adaydan sonraki adaylarla yapılır; zincirde aday kalmadıysa aynı zincir kullanılır.
+* **Bağımlılık atlanırsa** (`skip_task`) bağımlı görevler de zincirleme `SKIPPED` olur; bağımlılığı `ESCALATED` olan görev insan kararına dek `PENDING` bekler. Bir görev coroutine'i çökerse çalışan diğer görevler iptal edilip `INTERRUPTED` olur, koşu `infra` ile `ESCALATED` olur.
+* **Kararlar tek seferliktir:** işlenmemiş bir karar varken ya da koşu karar beklemiyorken gelen `resolve` `ValueError` ile reddedilir; koşu durumu değişmez.
+* `core/state_machine.py` ve `core/router.py` de `control_loop.py` gibi saf kalır (I/O, LLM, saat, rastgelelik yok).
 
 ---
 
@@ -331,9 +346,12 @@ providers:
 version: 1
 policy_revision: "manual-v1"
 profiles:
-  triage_local:
-    primary: { provider: "local_ollama", model: "fast" }
-    fallback: [{ provider: "claude_cli", model: "sonnet" }]
+  triage:                    # yerel model kurulana dek Claude (haiku); yerel sağlayıcı opsiyonel
+    primary: { provider: "claude_cli", model: "haiku" }
+    fallback: []
+  coder_light:               # docs/chore: Sonnet
+    primary: { provider: "claude_cli", model: "sonnet" }
+    fallback: []
   err_compressor:
     primary: { provider: "local_ollama", model: "fast" }
     fallback: []
@@ -362,8 +380,8 @@ routing_rules:
     bugfix: "coder_reasoning"
     refactor: "coder_standard"
     test: "coder_standard"
-    docs: "triage_local"
-    chore: "triage_local"
+    docs: "coder_light"
+    chore: "coder_light"
 
 verification:
   require_cross_family: true          # router, işçiyle aynı model_family'yi her kademede eler

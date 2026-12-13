@@ -224,3 +224,9 @@ def test_circuit_rechecked_after_semaphore_wait() -> None:
     r1, r2 = _run(both())
     assert r1.provider == "b" and r2.provider == "b"
     assert len(a.calls) == 1  # ikinci çağrı semaforu bekledikten sonra devreyi görüp atladı
+
+
+def test_family_of() -> None:
+    pool = ProviderPool({"a": MockAdapter("a", "openai")}, {"a": _cfg()})
+    assert pool.family_of("a") == "openai"
+    assert pool.family_of("yok") is None

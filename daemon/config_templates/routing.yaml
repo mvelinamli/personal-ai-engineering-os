@@ -1,5 +1,6 @@
 version: 1
 policy_revision: "default-v1"
+# triage/err_compressor yerel model kurulana dek Claude (haiku) kullanır; yerel sağlayıcı opsiyoneldir.
 # Varsayılan şablon yalnızca claude_cli kullanır; codex/local ekledikçe fallback zincirlerini genişletin.
 profiles:
   triage:
@@ -11,6 +12,9 @@ profiles:
   planner_default:
     primary: { provider: "claude_cli", model: "fable" }
     fallback: [{ provider: "claude_cli", model: "opus" }]
+  coder_light:  # docs/chore: yerel model yok, Sonnet
+    primary: { provider: "claude_cli", model: "sonnet" }
+    fallback: []
   coder_standard:
     primary: { provider: "claude_cli", model: "sonnet" }
     fallback: []
@@ -31,8 +35,8 @@ routing_rules:
     bugfix: "coder_reasoning"
     refactor: "coder_standard"
     test: "coder_standard"
-    docs: "triage"
-    chore: "triage"
+    docs: "coder_light"
+    chore: "coder_light"
 
 verification:
   # Tek sağlayıcı ailesiyle çapraz aile denetimi mümkün değil; codex/local eklenince true yapın.

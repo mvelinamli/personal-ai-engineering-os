@@ -34,7 +34,7 @@ class ProcResult:
 
 
 def _kill_group(pid: int) -> None:
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)  # start_new_session=True → pgid == pid
 
 

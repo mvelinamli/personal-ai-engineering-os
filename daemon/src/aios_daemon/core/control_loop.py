@@ -77,7 +77,7 @@ def _base_tier(
     policy: VerificationPolicy,
     critical_paths: Sequence[str],
 ) -> tuple[VerifyTier, str]:
-    critical = [p for p in diff.paths if matches_any(p, critical_paths)]
+    critical = [p for p in diff.paths if matches_any(p, critical_paths, case_insensitive=True)]
     if critical:
         return "full", f"kritik yol: {', '.join(critical[:3])}"
     if diff.paths and all(p.lower().endswith(tuple(policy.doc_extensions)) for p in diff.paths):

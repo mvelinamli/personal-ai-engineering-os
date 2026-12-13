@@ -81,6 +81,16 @@ class ProviderPool:
             return False
         return True
 
+    def family_of(self, provider: str) -> ModelFamily | None:
+        """Sağlayıcının model ailesi; tanımlı değilse None (telemetri / çapraz aile için)."""
+        adapter = self._adapters.get(provider)
+        return adapter.capabilities.model_family if adapter is not None else None
+
+    def model_id(self, ref: ModelRef) -> str | None:
+        """Takma adın somut model kimliği (InvokeResult.model ile eşleştirmek için)."""
+        cfg = self._configs.get(ref.provider)
+        return cfg.models.get(ref.model) if cfg is not None else None
+
     def reset(self, provider: str) -> None:
         """Devreyi elle kapatır (auth düzeltildikten sonra)."""
         self._circuits[provider] = _Circuit()
