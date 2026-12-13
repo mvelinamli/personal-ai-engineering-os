@@ -33,7 +33,7 @@ from aios_daemon.contracts.errors import (
     NotFoundError,
     RunNotResumable,
 )
-from aios_daemon.core.orchestrator import PlanError
+from aios_daemon.core.dag import PlanError
 from aios_daemon.core.state_machine import InvalidTransition
 
 logger = logging.getLogger(__name__)

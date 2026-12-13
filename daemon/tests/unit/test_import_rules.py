@@ -155,3 +155,58 @@ def test_detector_sees_relative_and_absolute_imports(tmp_path: Path) -> None:
     assert "aios_daemon.drivers.pool" in _imports(sample)
     assert _hits({"aios_daemon.api.app"}, ("aios_daemon.api",)) == ["aios_daemon.api.app"]
     assert _hits({"aios_daemon.apix"}, ("aios_daemon.api",)) == []
+
+
+# Saf modüller (CLAUDE.md, ADR-005 D7): I/O, saat, rastgelelik, asyncio, alt süreç yok; somut
+# git/worktree, sürücü, lab ve api katmanlarına bağlanmazlar. `core/dag.py`'nin kullandığı saf
+# workspace modülleri de aynı kurala tabidir.
+PURE_MODULES = (
+    "core/dag.py",
+    "core/control_loop.py",
+    "core/failure_digest.py",
+    "core/state_machine.py",
+    "core/router.py",
+    "workspace/scope_guard.py",
+    "workspace/globs.py",
+)
+IMPURE_IMPORTS = (
+    "asyncio",
+    "os",
+    "subprocess",
+    "time",
+    "datetime",
+    "random",
+    "secrets",
+    "uuid",
+    "pathlib",
+    "socket",
+    "aios_daemon.workspace.worktree",
+    "aios_daemon.workspace.git",
+    "aios_daemon.workspace.integrator",
+    "aios_daemon.drivers",
+    "aios_daemon.lab",
+    "aios_daemon.api",
+)
+
+
+@pytest.mark.parametrize("module", PURE_MODULES)
+def test_pure_modules_import_nothing_impure(module: str) -> None:
+    path = PKG / module
+    assert path.is_file(), module
+    assert _hits(_imports(path), IMPURE_IMPORTS) == []
+
+
+def test_dag_imports_only_contracts_and_pure_workspace() -> None:
+    allowed = (
+        "aios_daemon.contracts",
+        "aios_daemon.workspace.scope_guard",
+        "aios_daemon.workspace.globs",
+    )
+    internal = _hits(_imports(PKG / "core" / "dag.py"), ("aios_daemon",))
+    assert internal
+    assert [i for i in internal if not _hits({i}, allowed)] == []
+
+
+def test_purity_detector_catches_forbidden_import() -> None:
+    assert _hits({"os.path", "asyncio"}, IMPURE_IMPORTS) == ["asyncio", "os.path"]
+    assert _hits({"osutil", "timeit"}, IMPURE_IMPORTS) == []

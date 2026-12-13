@@ -41,6 +41,7 @@ from aios_daemon.contracts.run import (
 from aios_daemon.contracts.telemetry import ExecutionTelemetry
 from aios_daemon.contracts.workspace import MergeResult, WorktreeInfo
 from aios_daemon.core.agents import AgentRunner
+from aios_daemon.core.dag import PlanError as PlanError  # ADR-005 D7: yeniden export
 from aios_daemon.core.gate_runner import BaselineCache, GateBaseline, run_gates
 from aios_daemon.core.router import Role, UnknownProfile, select_profile, should_fast_path
 from aios_daemon.core.state_machine import (
@@ -83,10 +84,6 @@ _ACCEPTS: dict[RunState, frozenset[ResolveAction]] = {
     RunState.AWAITING_MERGE_APPROVAL: frozenset({ResolveAction.APPROVE_MERGE}),
     RunState.ESCALATED: _TASK_ACTIONS,
 }
-
-
-class PlanError(ValueError):
-    """Planlayıcı çıktısı yürütülemez (yinelenen kimlik, bilinmeyen/döngüsel bağımlılık)."""
 
 
 @dataclass
