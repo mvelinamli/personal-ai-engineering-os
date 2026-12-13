@@ -470,6 +470,7 @@ personal-ai-os/
 │       ├── workspace/               # worktree, scope_guard, integrator
 │       ├── drivers/                 # base, pool, claude_cli, codex_cli, local_http
 │       ├── lab/                     # store (SQLite WAL), stats, advisor (v0.2)
+│       ├── context/                 # tree-sitter AST bağlam dilimleyici (v0.2, ADR-004; 0 token)
 │       └── api/                     # FastAPI server, routes, WebSocket event_bus
 ├── ui/                              # Vite + React + TypeScript + Tailwind (3 ekran)
 └── desktop/                         # Thin Tauri v2 kabuğu (pencere, tray, daemon_boot.rs)
@@ -477,6 +478,8 @@ personal-ai-os/
 
 **Tek Yönlü Import Hiyerarşisi:**
 `contracts/  ◄──  config/, workspace/, drivers/, lab/  ◄──  core/  ◄──  api/`
+
+`context/` (v0.2) yalnızca `contracts/`, `osutil/` ve tree-sitter kullanır; LLM çağrısı yapmaz: `contracts/  ◄──  config/, workspace/, drivers/, lab/, context/  ◄──  core/  ◄──  api/`. Ayrıntı: [ADR-004](adr/004-ast-baglam-dilimleyici.md), plan: [plan-v0.2.md](plan-v0.2.md).
 
 ---
 

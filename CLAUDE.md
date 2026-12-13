@@ -1,6 +1,6 @@
 # Personal AI Engineering OS — Ajan Kuralları
 
-Tek kaynak: `docs/ARCHITECTURE.md`. Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`.
+Tek kaynak: `docs/ARCHITECTURE.md` (v0.2 planı: `docs/plan-v0.2.md`). Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`.
 
 ## Çalışma deseni (şema ile aynı)
 - Kullanıcı yalnızca Ana Ajan ile konuşur. Ana Ajan böler, yollar, raporu okur; kirli işe girmez.
@@ -9,7 +9,8 @@ Tek kaynak: `docs/ARCHITECTURE.md`. Kontrol döngüsü kararı: `docs/adr/001-to
 
 ## Mimari kurallar
 - `contracts/` yalnızca Pydantic şemalarıdır; `contracts/` dışından hiçbir iç modülü import edemez, I/O yapmaz.
-- İmport yönü: `osutil/` ve `contracts/` en alt katman (herkes import edebilir; ikisi de hiçbir iç modülü import etmez); `contracts/ ◄ config/, workspace/, drivers/, lab/ ◄ core/ ◄ api/`.
+- İmport yönü: `osutil/` ve `contracts/` en alt katman (herkes import edebilir; ikisi de hiçbir iç modülü import etmez); `contracts/ ◄ config/, workspace/, drivers/, lab/, context/ ◄ core/ ◄ api/`.
+- `context/` (AST bağlam dilimleyici, ADR-004) yalnızca `contracts/`, `osutil/` ve tree-sitter kullanır; LLM çağrısı yok (0 token), saat/rastgelelik yok, I/O yalnız okuma + önbellek.
 - `core/` asla `api/` veya somut sürücü (`claude_cli.py` vb.) import edemez; yalnızca `ProviderAdapter` / `ProviderPool` ile konuşur.
 - `core/control_loop.py`, `core/failure_digest.py`, `core/state_machine.py` ve `core/router.py` saf kalır: I/O yok, LLM yok, saat/rastgelelik yok.
 - `desktop/` (Rust/Tauri) içine orkestrasyon, Git veya ajan mantığı yazılmaz.

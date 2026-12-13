@@ -1,6 +1,6 @@
 """Mimari import yönü (ARCHITECTURE.md §10).
 
-contracts ◄ config/workspace/drivers/lab ◄ core ◄ api
+contracts ◄ config/workspace/drivers/lab/context ◄ core ◄ api
 """
 
 import ast
@@ -11,7 +11,16 @@ import pytest
 import aios_daemon
 
 PKG = Path(aios_daemon.__file__).parent
-LOWER_LAYERS = ("core", "workspace", "drivers", "lab", "config", "contracts", "osutil")
+LOWER_LAYERS = (
+    "core",
+    "workspace",
+    "drivers",
+    "lab",
+    "config",
+    "context",
+    "contracts",
+    "osutil",
+)
 CONCRETE_DRIVERS = (
     "aios_daemon.drivers.claude_cli",
     "aios_daemon.drivers.codex_cli",
@@ -87,6 +96,20 @@ def test_osutil_imports_no_internal_module() -> None:
     for f in files:
         internal = _hits(_imports(f), ("aios_daemon",))
         outside = [i for i in internal if not i.startswith("aios_daemon.osutil")]
+        if outside:
+            bad[str(f.relative_to(PKG))] = outside
+    assert bad == {}
+
+
+def test_context_imports_only_contracts_and_osutil() -> None:
+    """context/ (ADR-004) yalnız contracts/, osutil/ ve kendisini import eder; LLM/sürücü yok."""
+    files = _files("context")
+    assert files
+    allowed = ("aios_daemon.contracts", "aios_daemon.osutil", "aios_daemon.context")
+    bad: dict[str, list[str]] = {}
+    for f in files:
+        internal = _hits(_imports(f), ("aios_daemon",))
+        outside = [i for i in internal if not _hits({i}, allowed)]
         if outside:
             bad[str(f.relative_to(PKG))] = outside
     assert bad == {}
