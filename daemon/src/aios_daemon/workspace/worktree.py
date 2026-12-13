@@ -10,6 +10,9 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
+import shutil
+import tempfile
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -156,10 +159,16 @@ async def discard_new_untracked(cwd: Path, before: frozenset[str] | None) -> lis
 
 _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
-INTEGRATION_TASK_ID = "_integration"
+INTEGRATION_TASK_ID = "_integration"  # ADR-005 D1: D adımında kaldırılır (yerini `_staging` alır)
 BASELINE_TASK_ID = "_baseline"
+STAGING_TASK_ID = "_staging"
+# Daemon'a ait (işçi işi içermeyen) ağaçlar: `--force` ile kaldırılabilir (ADR-005 D10).
+DAEMON_OWNED: frozenset[str] = frozenset({STAGING_TASK_ID, BASELINE_TASK_ID})
 # Daemon'a ayrılmış görev kimliği öneki: planlayıcı `_` ile başlayan task_id üretemez.
 RESERVED_TASK_PREFIX = "_"
+# Daemon'un ürettiği run_id: `uuid4().hex[:12]` (core/orchestrator). Yalnız küçük harf ASCII:
+# büyük/küçük harf duyarsız dosya sisteminde `R1`/`r1` karışıklığı kesilir (ADR-005 D10).
+_RUN_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _DIRTY_SAMPLE = 5  # hata mesajında gösterilen kirli yol sayısı
 
 
@@ -185,6 +194,95 @@ async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
         more = f" (+{len(lines) - _DIRTY_SAMPLE} daha)" if len(lines) > _DIRTY_SAMPLE else ""
         return f"ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya: {sample}{more})"
     return None
+
+
+class TreeSnapshotError(RuntimeError):
+    """Kapı öncesi anlık görüntü alınamadı ya da karşılaştırılamadı (ADR-005 D4, M2).
+
+    Çağıran bunu `infra` sayar: görüntü olmadan kapının izlenen dosyalara dokunup dokunmadığı
+    bilinemez ve Değişmez S sessizce bozulabilirdi."""
+
+
+class WorkCommitError(RuntimeError):
+    """`commit_work` görev commit'ini `base_commit` üzerine tek commit olarak yazamadı: HEAD
+    görev dalında değil ya da `base_commit`'in soyundan gelmiyor (işçi dalı/tabanı değiştirdi).
+    İşçinin ağacı ve dalı olduğu gibi bırakılır (sessiz ezme yok)."""
+
+
+GATE_MODIFIED_SAMPLE = 5  # `gate_modified_tracked` uyarısında gösterilen yol sayısı (ADR-005 D4)
+
+
+async def _scratch_tree(cwd: Path) -> str:
+    """İzlenen + izlenmeyen içeriğin (gitignore hariç) ağacı; gerçek indekse dokunmaz.
+
+    ADR-002 §2'deki `add -A → write-tree` mekanizması, ama indeksin geçici bir kopyası üzerinde
+    (`GIT_INDEX_FILE`): HEAD, gerçek indeks ve çalışma ağacı değişmez. Yazılan blob/ağaç
+    nesneleri object db'ye girer (checkpoint ile aynı; erişilemezse gc toplar)."""
+    index = Path(await git_out(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    fd, tmp_name = tempfile.mkstemp(prefix="aios-index-", dir=index.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        if index.exists():
+            await asyncio.to_thread(shutil.copyfile, index, tmp)
+        else:
+            tmp.unlink()  # git boş indeksten başlar
+        env = {**os.environ, "GIT_INDEX_FILE": str(tmp)}
+        tree = ""
+        for args in (("add", "-A"), ("write-tree",)):
+            res = await run(("git", *AIOS_IDENTITY, *args), cwd=cwd, env=env, timeout=120.0)
+            if not res.ok:
+                raise GitError(res)
+            tree = res.stdout.strip()
+        return tree
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+async def snapshot_tree(cwd: Path) -> str:
+    """Kapıdan hemen önce çalışma ağacının anlık görüntüsü (ağaç SHA'sı; ADR-005 D4).
+
+    HEAD ve gerçek indeks değişmez. Başarısızlık → `TreeSnapshotError` (çağıran `infra`)."""
+    try:
+        return await _scratch_tree(cwd)
+    except (GitError, OSError) as exc:
+        raise TreeSnapshotError(f"anlık görüntü alınamadı: {exc}") from exc
+
+
+async def restore_tree_if_changed(
+    cwd: Path, snapshot: str, *, limit: int = GATE_MODIFIED_SAMPLE
+) -> list[str]:
+    """Kapı sonrası ağaç görüntüden farklıysa görüntüye döndürür; değişen yolları döner.
+
+    Karşılaştırma: kapı sonrası `add -A → write-tree` ağacı ≠ `snapshot` (ADR-005 M2). Fark varsa
+    `read-tree -u --reset <snapshot>` + `clean -fd`: kapının değiştirdiği/sildiği izlenen ve
+    görüntüdeki izlenmeyen dosyalar geri gelir, kapının yarattığı izlenmeyen dosyalar silinir;
+    görüntüdeki (işçinin) dosyalar ve gitignore'lu dosyalar korunur. HEAD değişmez. Değişiklik
+    yoksa boş liste ve hiçbir yazma yapılmaz. Dönen liste sıralı ve en çok `limit` yol.
+    Başarısızlık → `TreeSnapshotError`.
+
+    Geri alınan kapsam: yalnız izlenen dosyalar + gitignore'lanmamış izlenmeyen yan ürünler
+    (görüntü `add -A` ile alındığından). Gitignore'lu dosyalar ne karşılaştırılır ne geri alınır
+    (kapının bunlara yazdığı değişiklik kalır, hermetiklik varsayımı). Alt modüllere inilmez
+    (kapsam dışı; yalnız gitlink kaydı karşılaştırılır).
+
+    Geri alma sonrası yan etkiler: gerçek indeks görüntü ağacına eşitlenir — işçinin izlenmeyen
+    dosyaları artık indekste stage'li görünür (`diff_stats`/`commit_work` zaten `add -A`
+    yaptığından zararsız). `clean -fd` kapının açtığı ve boş kalan dizinleri, ayrıca görüntüde
+    zaten boş olan (git'in izlemediği) dizinleri de siler."""
+    try:
+        after = await _scratch_tree(cwd)
+        if after == snapshot:
+            return []
+        changed = (
+            await git_out(cwd, "diff-tree", "-r", "--name-only", "--no-renames", snapshot, after)
+        ).splitlines()
+        await git(cwd, "read-tree", "-u", "--reset", snapshot)
+        await git(cwd, "clean", "-fdq")
+    except (GitError, OSError) as exc:
+        raise TreeSnapshotError(f"anlık görüntüye dönülemedi: {exc}") from exc
+    return sorted(changed)[:limit]
 
 
 @dataclass(frozen=True)
@@ -409,6 +507,77 @@ class WorktreeManager:
             await git(self.repo, "worktree", "prune")
             if delete_branch:
                 await git(self.repo, "branch", "-D", wt.branch, check=False)
+
+    def _check_daemon_owned(self, info: WorktreeInfo) -> None:
+        """`--force` yalnız daemon'a ait ağaçta ve yalnız beklenen yerde (ADR-005 D10).
+
+        `run_id` daemon üretimi desenine (`uuid4().hex[:12]` → küçük harf ASCII) bağlıdır:
+        büyük/küçük harf duyarsız dosya sisteminde `R1` ile `r1`'in aynı dizine/ref'e çözülmesi
+        burada kesilir."""
+        if info.task_id not in DAEMON_OWNED:
+            raise ValueError(f"daemon'a ait worktree değil: {info.task_id!r}")
+        run_id = info.run_id
+        if not _RUN_ID_RE.fullmatch(run_id):
+            raise ValueError(f"geçersiz run_id: {run_id!r}")
+        expected = self.root / run_id / info.task_id
+        if Path(info.path).expanduser().resolve() != expected:
+            raise ValueError(f"beklenmeyen worktree yolu: {info.path} (beklenen {expected})")
+        if info.branch != f"aios/{run_id}/{info.task_id}":
+            raise ValueError(f"beklenmeyen dal: {info.branch}")
+
+    async def _registered_branch(self, path: Path) -> str | None:
+        """`git worktree list --porcelain`'de yolu BİREBİR (büyük/küçük harf duyarlı string)
+        `path` olan kaydın dalı (`refs/heads/` olmadan); kayıt yoksa None, dalsız kayıtta ""."""
+        out = (await git(self.repo, "worktree", "list", "--porcelain", "-z")).stdout
+        want = str(path)
+        current: str | None = None
+        branch = ""
+        for field in [*out.split("\0"), ""]:
+            if field.startswith("worktree "):
+                current, branch = field[9:], ""
+            elif field.startswith("branch "):
+                branch = field[7:].removeprefix("refs/heads/")
+            elif field == "":
+                if current is not None and current == want:
+                    return branch
+                current = None
+        return None
+
+    async def _branch_exists_exact(self, branch: str) -> bool:
+        """Dal adı ref listesinde birebir (büyük/küçük harf duyarlı) var mı?"""
+        out = await git_out(self.repo, "for-each-ref", "--format=%(refname)", "refs/heads/aios/")
+        return f"refs/heads/{branch}" in out.splitlines()
+
+    async def remove_daemon_owned(self, info: WorktreeInfo, *, delete_branch: bool = True) -> None:
+        """Daemon'a ait ağacı (`_staging`, `_baseline`) kaldırır: önce `--force`'suz, git
+        reddederse `--force` ile (ADR-002 §10, ADR-005 D10). Görev worktree'si ya da beklenen
+        `root/<run_id>/<ad>` dışındaki yol → `ValueError` (hiçbir yazan git komutu çalışmaz).
+
+        Ek doğrulama (büyük/küçük harf duyarsız dosya sistemi): git'in kayıtlı worktree
+        listesinde yol birebir `root/<run_id>/<ad>` ve dalı birebir `aios/<run_id>/<ad>`
+        olmalıdır; aksi hâlde `ValueError`. Yol diskte yoksa ve kayıt da yoksa (yarım kalmış
+        önceki kaldırma) yalnız birebir adla var olan dal silinir; o da yoksa hiçbir şey
+        yapılmaz."""
+        self._check_daemon_owned(info)
+        expected = self.root / info.run_id / info.task_id
+        registered = await self._registered_branch(expected)
+        if registered is None:
+            if os.path.lexists(info.path):
+                raise ValueError(f"git'te birebir kayıtlı worktree değil: {info.path}")
+            if delete_branch and await self._branch_exists_exact(info.branch):
+                async with self._meta_lock:
+                    await git(self.repo, "worktree", "prune")
+                    await git(self.repo, "branch", "-D", info.branch)
+            return
+        if registered != info.branch:
+            raise ValueError(
+                f"worktree {info.path} beklenen dalda değil: {registered or 'ayrık HEAD'} "
+                f"!= {info.branch}"
+            )
+        try:
+            await self.remove(info, delete_branch=delete_branch)
+        except GitError:
+            await self.remove(info, force=True, delete_branch=delete_branch)
 
     @contextlib.asynccontextmanager
     async def temporary(
@@ -656,8 +825,36 @@ class WorktreeManager:
         return ReadOnlyDiff(text=sink.text(), files=files, truncated=sink.truncated)
 
     async def commit_work(self, wt: WorktreeInfo, message: str) -> str | None:
-        """Onaylanan işi görev dalına tek commit olarak yazar. Değişiklik yoksa None."""
+        """Onaylanan işi görev dalına `wt.base_commit` üzerine TEK commit olarak yazar.
+
+        Değişmez: dönen commit'in tek ebeveyni `wt.base_commit`'tir (staging `ff`/`picked`
+        yolları bunu `parents == [task_base]` ile denetler, ADR-005 D2–D3). İşçi worktree'de kendi
+        commit(ler)ini attıysa (HEAD ≠ base_commit) bunlar `reset --soft <base_commit>` ile tek
+        commit'e ezilir: indeks ve çalışma ağacı (işçinin tüm commit'lerindeki ve commit'lenmemiş
+        değişiklikler) korunur, yalnız ara commit'ler daldan düşer (nesneleri ve checkpoint
+        ref'leri yerinde kalır). Ezme yalnız HEAD `wt.branch` üzerindeyse ve `base_commit`'in
+        soyundan geliyorsa yapılır; işçi dalı değiştirdiyse, HEAD'i ayırdıysa ya da tabanı
+        `reset`/`rebase` ile değiştirdiyse sessiz ezme yerine `WorkCommitError`.
+        Taban üzerindeki toplam fark boşsa (işçinin commit'leri birbirini götürdüyse dahil) None;
+        bu durumda dal yine `base_commit`'e döner."""
         cwd = Path(wt.path)
+        base = await git_out(cwd, "rev-parse", "--verify", f"{wt.base_commit}^{{commit}}")
+        ref = (await git(cwd, "symbolic-ref", "-q", "HEAD", check=False)).stdout.strip()
+        if ref != f"refs/heads/{wt.branch}":
+            raise WorkCommitError(
+                f"HEAD görev dalında değil ({ref or 'ayrık HEAD'} != refs/heads/{wt.branch})"
+            )
+        head = await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
+        if head != base:
+            anc = await git(cwd, "merge-base", "--is-ancestor", base, head, check=False)
+            if anc.exit_code == 1:
+                raise WorkCommitError(
+                    f"HEAD {head[:12]} görev tabanı {base[:12]} soyundan gelmiyor "
+                    "(işçi dalı reset/rebase ile değiştirmiş); ezme yapılmadı"
+                )
+            if not anc.ok:
+                raise GitError(anc)
+            await git(cwd, "reset", "--quiet", "--soft", base)
         await git(cwd, "add", "-A")
         if (await git(cwd, "diff", "--cached", "--quiet", check=False)).exit_code == 0:
             return None
