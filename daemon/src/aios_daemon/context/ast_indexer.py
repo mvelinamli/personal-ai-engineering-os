@@ -6,8 +6,11 @@ Ayrıştırma hatası koşuyu düşürmez: `FileIndex.parse_error=True` ile çı
 
 import contextlib
 import hashlib
+import importlib.metadata
 import os
 import re
+import stat
+import tempfile
 from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
@@ -21,7 +24,14 @@ from tree_sitter import Language, Node, Parser
 from aios_daemon.contracts.context import FileIndex, SourceLanguage, SymbolKind, SymbolSignature
 
 # Çıkarım mantığı değişirse artırılır; eski önbellek girdileri kendiliğinden ıskalanır.
-INDEX_VERSION = "1"
+INDEX_VERSION = "2"
+# Grammar/çalışma zamanı sürümü değişirse ağaç biçimi değişebilir: önbellek anahtarına katılır.
+_GRAMMAR_PACKAGES = (
+    "tree-sitter",
+    "tree-sitter-python",
+    "tree-sitter-typescript",
+    "tree-sitter-javascript",
+)
 
 LANGUAGE_BY_SUFFIX: dict[str, SourceLanguage] = {
     ".py": "python",
@@ -30,12 +40,28 @@ LANGUAGE_BY_SUFFIX: dict[str, SourceLanguage] = {
     ".js": "javascript",
     ".jsx": "javascript",
     ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".mts": "typescript",
+    ".cts": "typescript",
 }
 
 _MAX_SIGNATURE = 300  # tek imza satırı üst sınırı (interface/type gövdesi uzun olabilir)
 _MAX_SUMMARY = 120
 _OPEN_PAREN_SPACE = re.compile(r"([(\[{]) ")
 _TRAILING_COMMA = re.compile(r",? ([)\]}])")
+
+
+def _package_version(name: str) -> str:
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return "?"
+
+
+@cache
+def cache_key_version() -> str:
+    """`INDEX_VERSION` + grammar paket sürümleri (önbellek anahtarının sürüm kısmı)."""
+    return ";".join([INDEX_VERSION, *(f"{p}={_package_version(p)}" for p in _GRAMMAR_PACKAGES)])
 
 
 def language_for(path: str) -> SourceLanguage | None:
@@ -71,10 +97,33 @@ def _compact(text: str, limit: int = _MAX_SIGNATURE) -> str:
     return one if len(one) <= limit else one[: limit - 1] + "…"
 
 
-def _head(src: bytes, node: Node, body: Node | None) -> str:
-    """Düğümün gövdeden önceki kısmı (imza)."""
-    end = body.start_byte if body is not None else node.end_byte
-    return src[node.start_byte : end].decode("utf-8", errors="replace")
+def _comments_before(node: Node, end: int) -> list[Node]:
+    """`node` içinde `end` baytından önce başlayan yorum düğümleri (başlangıca göre sıralı)."""
+    out: list[Node] = []
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        for c in cur.children:
+            if c.start_byte >= end:
+                break
+            if c.type == "comment":
+                out.append(c)
+            elif c.children:
+                stack.append(c)
+    return sorted(out, key=lambda c: c.start_byte)
+
+
+def _head(src: bytes, node: Node, body: Node | None, end: int | None = None) -> str:
+    """Düğümün gövdeden önceki kısmı (imza); aradaki yorumlar çıkarılır (gövde sızmasın)."""
+    if end is None:
+        end = body.start_byte if body is not None else node.end_byte
+    pieces: list[bytes] = []
+    pos = node.start_byte
+    for c in _comments_before(node, end):
+        pieces.append(src[pos : c.start_byte])
+        pos = min(c.end_byte, end)
+    pieces.append(src[pos:end])
+    return b" ".join(pieces).decode("utf-8", errors="replace")
 
 
 def _sig(kind: SymbolKind, name: str, signature: str, node: Node) -> SymbolSignature:
@@ -110,47 +159,60 @@ def _is_public_py(name: str) -> bool:
 # --- Python ------------------------------------------------------------------------------------
 
 
-def _py_def(src: bytes, node: Node, kind: SymbolKind) -> SymbolSignature | None:
+def _py_def(
+    src: bytes, node: Node, kind: SymbolKind, outer: Node | None = None
+) -> SymbolSignature | None:
+    """`outer`: varsa `decorated_definition` sarmalayıcısı (decorator'lar imzaya eklenir)."""
     name_node = node.child_by_field_name("name")
     if name_node is None:
         return None
     name = _text(src, name_node)
     if not _is_public_py(name):
         return None
-    head = _head(src, node, node.child_by_field_name("body")).rstrip().removesuffix(":")
-    return _sig(kind, name, head, node)
+    body = node.child_by_field_name("body")
+    # İmza, gövdeyi açan `:` belirtecinde biter (sonrasındaki satır sonu yorumu imzaya girmez).
+    colon = next((c for c in reversed(node.children) if c.type == ":"), None)
+    end = colon.start_byte if colon is not None else None
+    head = _head(src, node, body, end).rstrip().removesuffix(":")
+    decorators = [
+        _text(src, d)
+        for d in (outer.named_children if outer is not None else [])
+        if d.type == "decorator"
+    ]
+    return _sig(kind, name, " ".join([*decorators, head]), outer if outer is not None else node)
 
 
-def _unwrap_decorated(node: Node) -> Node:
+def _unwrap_decorated(node: Node) -> tuple[Node, Node | None]:
+    """(tanım, decorated_definition sarmalayıcısı ya da None)."""
     if node.type == "decorated_definition":
         inner = node.child_by_field_name("definition")
         if inner is not None:
-            return inner
-    return node
+            return inner, node
+    return node, None
 
 
 def _python(src: bytes, root: Node) -> tuple[list[SymbolSignature], list[str], str]:
     sigs: list[SymbolSignature] = []
     for child in root.named_children:
-        node = _unwrap_decorated(child)
+        node, outer = _unwrap_decorated(child)
         if node.type == "function_definition":
-            if (s := _py_def(src, node, "function")) is not None:
+            if (s := _py_def(src, node, "function", outer)) is not None:
                 sigs.append(s)
         elif node.type == "class_definition":
-            cls = _py_def(src, node, "class")
+            cls = _py_def(src, node, "class", outer)
             if cls is None:
                 continue
             sigs.append(cls)
             body = node.child_by_field_name("body")
             for member in body.named_children if body is not None else []:
-                m = _unwrap_decorated(member)
-                if m.type == "function_definition" and (s := _py_def(src, m, "method")):
+                m, m_outer = _unwrap_decorated(member)
+                if m.type == "function_definition" and (s := _py_def(src, m, "method", m_outer)):
                     sigs.append(s)
         elif node.type == "type_alias_statement":
             text = _text(src, node)
             name = text.split()[1].split("[")[0].split("=")[0] if len(text.split()) > 1 else ""
             if name and _is_public_py(name):
-                sigs.append(_sig("type", name, text, node))
+                sigs.append(_sig("type", name, _head(src, node, None), node))
 
     imports: list[str] = []
     for node in _walk(root):
@@ -240,7 +302,7 @@ def _ts_decl(src: bytes, node: Node) -> list[SymbolSignature]:
     if t in _TS_SHAPES:
         if name_node is None:
             return []
-        return [_sig(_TS_SHAPES[t], _text(src, name_node), _text(src, node), node)]
+        return [_sig(_TS_SHAPES[t], _text(src, name_node), _head(src, node, None), node)]
     if t in {"lexical_declaration", "variable_declaration"}:
         keyword = _text(src, node.children[0]) if node.children else "const"
         out: list[SymbolSignature] = []
@@ -253,11 +315,31 @@ def _ts_decl(src: bytes, node: Node) -> list[SymbolSignature]:
                 continue
             body = value.child_by_field_name("body")
             end = body.start_byte if body is not None else value.end_byte
-            head = src[decl.start_byte : end].decode("utf-8", errors="replace").rstrip()
+            head = _head(src, decl, None, end).rstrip()
             head = head.removesuffix("=>").rstrip()
             out.append(_sig("function", _text(src, dname), f"{keyword} {head}", decl))
         return out
     return []
+
+
+def _ts_default_export(src: bytes, export: Node) -> list[SymbolSignature]:
+    """Anonim `export default class {}` / `function () {}` / `(a) => a` → `default` imzası."""
+    if not any(c.type == "default" for c in export.children):
+        return []
+    value = next(
+        (c for c in export.named_children if c.type == "class" or c.type in _TS_FUNC_VALUES),
+        None,
+    )
+    if value is None:
+        return []
+    body = value.child_by_field_name("body")
+    if value.type == "class":
+        out = [_sig("class", "default", "export default " + _head(src, value, body), value)]
+        if body is not None:
+            out.extend(_ts_members(src, body))
+        return out
+    head = _head(src, value, body).rstrip().removesuffix("=>").rstrip()
+    return [_sig("function", "default", f"export default {head}", value)]
 
 
 def _decl_names(src: bytes, node: Node) -> set[str]:
@@ -293,6 +375,8 @@ def _typescript(src: bytes, root: Node) -> tuple[list[SymbolSignature], list[str
                 )
             if decl is not None:
                 sigs.extend(_ts_decl(src, decl))
+            else:
+                sigs.extend(_ts_default_export(src, child))
         elif not exports or (_decl_names(src, child) & exported_names):
             sigs.extend(_ts_decl(src, child))
 
@@ -364,17 +448,32 @@ def default_cache_dir(aios_home: str = "~/.aios") -> Path:
     return Path(aios_home).expanduser() / "context_cache"
 
 
-class IndexCache:
-    """Disk önbelleği: her `(INDEX_VERSION, path, content_sha256)` için bir JSON dosyası.
+DEFAULT_CACHE_MAX_ENTRIES = 20_000
 
-    Bozuk/okunamayan girdi ıskalama sayılır; yazma hatası yutulur (önbellek en iyi çabadır).
+
+def _private_dir(d: Path) -> None:
+    """Dizini oluşturur ve (önceden var olsa bile) 0700 yapar."""
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if stat.S_IMODE(d.stat().st_mode) != 0o700:
+        os.chmod(d, 0o700)
+
+
+class IndexCache:
+    """Disk önbelleği: her `(sürüm, path, content_sha256)` için bir JSON dosyası (0600).
+
+    Sürüm = `INDEX_VERSION` + grammar paket sürümleri. Bozuk/okunamayan girdi ıskalama sayılır;
+    yazma hatası yutulur (önbellek en iyi çabadır). Budama: örnek başına ilk `put`'ta girdi sayısı
+    `max_entries`'i aşıyorsa en eski değişiklik zamanlı (mtime, eşitlikte ad) girdiler silinerek
+    `max_entries`'in %80'ine inilir; `get` isabeti mtime'ı tazeler (LRU yaklaşımı).
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, max_entries: int = DEFAULT_CACHE_MAX_ENTRIES) -> None:
         self.root = root
+        self.max_entries = max_entries
+        self._pruned = False
 
     def _file(self, path: str, sha: str) -> Path:
-        key = hashlib.sha256(f"{INDEX_VERSION}\0{path}\0{sha}".encode()).hexdigest()
+        key = hashlib.sha256(f"{cache_key_version()}\0{path}\0{sha}".encode()).hexdigest()
         return self.root / key[:2] / f"{key}.json"
 
     def get(self, path: str, sha: str) -> FileIndex | None:
@@ -383,19 +482,61 @@ class IndexCache:
             idx = FileIndex.model_validate_json(f.read_bytes())
         except (OSError, ValidationError, ValueError):
             return None
-        return idx if idx.path == path and idx.content_sha256 == sha else None
+        if idx.path != path or idx.content_sha256 != sha:
+            return None
+        with contextlib.suppress(OSError):
+            os.utime(f)  # LRU: kullanılan girdi budamada en sona kalır
+        return idx
 
     def put(self, idx: FileIndex) -> None:
         f = self._file(idx.path, idx.content_sha256)
-        tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+        tmp: str | None = None
         try:
-            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-            f.parent.mkdir(exist_ok=True, mode=0o700)
-            tmp.write_text(idx.model_dump_json(), encoding="utf-8")
+            _private_dir(self.root)
+            _private_dir(f.parent)
+            # mkstemp: benzersiz ad (thread/süreç çakışmaz) ve 0600 izin.
+            fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f".{f.stem}.", suffix=".tmp")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(idx.model_dump_json().encode("utf-8"))
             os.replace(tmp, f)
+            tmp = None
         except OSError:
+            pass
+        finally:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+        if not self._pruned:
+            self._pruned = True
+            self.prune()
+
+    def entries(self) -> list[Path]:
+        try:
+            subdirs = sorted(d for d in self.root.iterdir() if d.is_dir() and not d.is_symlink())
+        except OSError:
+            return []
+        out: list[Path] = []
+        for d in subdirs:
             with contextlib.suppress(OSError):
-                tmp.unlink()
+                out.extend(sorted(d.glob("*.json")))
+        return out
+
+    def prune(self) -> int:
+        """Girdi sayısı sınırı aşıldıysa en eskileri siler; silinen sayıyı döner."""
+        files = self.entries()
+        if len(files) <= self.max_entries:
+            return 0
+        aged: list[tuple[float, str, Path]] = []
+        for p in files:
+            with contextlib.suppress(OSError):
+                aged.append((p.stat().st_mtime, p.name, p))
+        aged.sort()
+        removed = 0
+        for _, _, p in aged[: len(aged) - (self.max_entries * 4) // 5]:
+            with contextlib.suppress(OSError):
+                p.unlink()
+                removed += 1
+        return removed
 
 
 class AstIndexer:

@@ -12,6 +12,8 @@ imzalara, sonra özete düşürülür, o da sığmazsa `omitted_files`'a yazıl�
 import os
 import posixpath
 import re
+import stat
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -27,7 +29,17 @@ _BINARY_SNIFF = 8192
 # .gitignore olmasa da asla taranmayan dizinler.
 _ALWAYS_SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__", ".mypy_cache"})
 
-_TS_EXTS = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs")
+_TS_EXTS = (".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# TS ESM: içe aktarma belirteci derlenmiş uzantıyı yazar; kaynak dosya başka uzantıda olabilir.
+_TS_EMIT_SOURCES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (".js", (".ts", ".tsx", ".jsx")),
+    (".jsx", (".tsx",)),
+    (".mjs", (".mts",)),
+    (".cjs", (".cts",)),
+)
+_STDLIB = frozenset(sys.stdlib_module_names)
+# Tek segmentli / stdlib adlı mutlak importlar yalnız bu kaynak köklerinde aranır.
+_PY_SOURCE_ROOTS = ("", "src/")
 
 H0 = "=== HALKA 0: TAM İÇERİK ===\n"
 H1 = "=== HALKA 1: İMZALAR ===\n"
@@ -205,13 +217,27 @@ def discover_files(root: Path) -> list[str]:
     return found
 
 
-def read_text_file(path: Path, max_bytes: int = DEFAULT_MAX_FILE_BYTES) -> str | None:
-    """Metin dosyasını okur; ikili (NUL / UTF-8 değil), çok büyük ya da okunamaz → None."""
+def read_text_file(
+    path: Path, max_bytes: int = DEFAULT_MAX_FILE_BYTES, *, root: Path | None = None
+) -> str | None:
+    """Metin dosyasını okur; ikili (NUL / UTF-8 değil), çok büyük ya da okunamaz → None.
+
+    Symlink (son bileşen) ve düzenli olmayan dosyalar (FIFO, aygıt…) okunmaz; FIFO'da bloklamamak
+    için `O_NONBLOCK` ile açılıp `fstat` ile `S_ISREG` doğrulanır. `root` verilirse gerçek yol
+    (`resolve`) kökün içinde değilse okunmaz — symlink'li üst dizin üzerinden kaçış kapanır.
+    """
     try:
-        if path.is_symlink() or path.stat().st_size > max_bytes:
+        if root is not None and not path.resolve(strict=True).is_relative_to(root.resolve()):
             return None
-        data = path.read_bytes()
-    except OSError:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+                return None
+            data = fh.read(max_bytes + 1)
+    except (OSError, RuntimeError):  # RuntimeError: resolve döngüsü (eski Python)
+        return None
+    if len(data) > max_bytes:
         return None
     if b"\0" in data[:_BINARY_SNIFF]:
         return None
@@ -241,10 +267,28 @@ def _py_module_map(paths: Iterable[str]) -> dict[str, list[str]]:
     return out
 
 
+def _py_anchored(stem: str, roots: Iterable[str], files: set[str]) -> str | None:
+    for r in roots:
+        for cand in (f"{r}{stem}.py", f"{r}{stem}/__init__.py"):
+            if cand in files:
+                return cand
+    return None
+
+
 def _resolve_py(
     importer: str, spec: str, modmap: Mapping[str, list[str]], files: set[str]
 ) -> str | None:
     if not spec.startswith("."):
+        parts = spec.split(".")
+        stem = "/".join(parts)
+        if parts[0] in _STDLIB:
+            # `import logging` / `json.decoder`: stdlib; yalnız kökte/`src/`'de gölgelenmişse yerel.
+            return _py_anchored(stem, _PY_SOURCE_ROOTS, files)
+        if len(parts) == 1:
+            # Tek segment: son ek eşlemesi `app/x.py`'yi her yerde yakalardı. Yalnız kaynak kökü
+            # ve betik çalıştırmada `sys.path[0]` olan import eden dosyanın dizini kabul edilir.
+            here = posixpath.dirname(importer)
+            return _py_anchored(stem, [*_PY_SOURCE_ROOTS, f"{here}/" if here else ""], files)
         hits = modmap.get(spec)
         return hits[0] if hits else None
     level = len(spec) - len(spec.lstrip("."))
@@ -270,7 +314,7 @@ def _resolve_ts(importer: str, spec: str, files: set[str]) -> str | None:
     if base.startswith("../") or base == "..":
         return None
     stems = [base]
-    for js, tss in ((".js", (".ts", ".tsx")), (".jsx", (".tsx",))):
+    for js, tss in _TS_EMIT_SOURCES:
         if base.endswith(js):  # TS ESM: "./x.js" aslında x.ts olabilir
             stems.extend(base[: -len(js)] + t for t in tss)
     cands = [*stems, *(base + e for e in _TS_EXTS), *(f"{base}/index{e}" for e in _TS_EXTS)]
@@ -304,16 +348,21 @@ def _render_full(path: str, text: str) -> str:
     return f"--- {path} ---\n{body}"
 
 
-def _render_sigs(path: str, sigs: Sequence[SymbolSignature]) -> str:
-    lines = [f"--- {path} ---"]
+# 0. halkadan bütçe nedeniyle düşürülen dosyanın başlık işareti (işçi ayırt edebilsin).
+EDITABLE_TAG = " [düzenlenebilir; bütçe nedeniyle kırpıldı]"
+CONTEXT_TAG = " [bağlam; bütçe nedeniyle kırpıldı]"
+
+
+def _render_sigs(path: str, sigs: Sequence[SymbolSignature], tag: str = "") -> str:
+    lines = [f"--- {path} ---{tag}"]
     for s in sigs:
         indent = "    " if s.kind == "method" else ""
         lines.append(f"{indent}{s.signature}  # L{s.line_start}-{s.line_end}")
     return "\n".join(lines) + "\n"
 
 
-def _render_summary(path: str, summary: str) -> str:
-    return f"{path} — {summary}\n" if summary else f"{path}\n"
+def _render_summary(path: str, summary: str, tag: str = "") -> str:
+    return f"{path}{tag} — {summary}\n" if summary else f"{path}{tag}\n"
 
 
 def compute_slice(
@@ -366,11 +415,11 @@ def compute_slice(
         idx = indexes.get(p)
         return idx.summary if idx is not None else ""
 
-    def place_sigs_or_summary(p: str) -> None:
+    def place_sigs_or_summary(p: str, tag: str = "") -> None:
         idx = indexes.get(p)
-        if idx is not None and fits(1, _render_sigs(p, idx.signatures)):
+        if idx is not None and fits(1, _render_sigs(p, idx.signatures, tag)):
             sig_map[p] = list(idx.signatures)
-        elif fits(2, _render_summary(p, summary_of(p))):
+        elif fits(2, _render_summary(p, summary_of(p), tag)):
             summary_files.append(p)
             if s := summary_of(p):
                 summaries[p] = s
@@ -381,7 +430,7 @@ def compute_slice(
         if fits(0, _render_full(p, sources[p])):
             full.append(p)
         else:
-            place_sigs_or_summary(p)
+            place_sigs_or_summary(p, EDITABLE_TAG if p in allowed_set else CONTEXT_TAG)
     for p in ring1:
         place_sigs_or_summary(p)
     for p in ring2:
@@ -422,13 +471,14 @@ def slice_repo(
     İkili / çok büyük / okunamayan dosyalar aday kümesine girmez.
     """
     candidates = sorted(files) if files is not None else discover_files(root)
+    real_root = root.resolve()
     sources: dict[str, str] = {}
     indexes: dict[str, FileIndex] = {}
     for rel in candidates:
         norm = _norm(rel)
         if norm is None:
             continue
-        text = read_text_file(root / norm, max_file_bytes)
+        text = read_text_file(root / norm, max_file_bytes, root=real_root)
         if text is None:
             continue
         sources[norm] = text

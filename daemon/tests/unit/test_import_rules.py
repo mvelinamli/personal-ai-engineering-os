@@ -115,6 +115,31 @@ def test_context_imports_only_contracts_and_osutil() -> None:
     assert bad == {}
 
 
+# 0 token kuralı (ADR-004 §1): context/ ağ/LLM istemcisi import etmez.
+NETWORK_OR_LLM = (
+    "httpx",
+    "requests",
+    "urllib.request",
+    "http.client",
+    "socket",
+    "aiohttp",
+    "websockets",
+    "anthropic",
+    "openai",
+    "google.generativeai",
+    "litellm",
+    "ollama",
+    "subprocess",
+)
+
+
+def test_context_imports_no_network_or_llm_clients() -> None:
+    files = _files("context")
+    assert files
+    bad = {str(f.relative_to(PKG)): h for f in files if (h := _hits(_imports(f), NETWORK_OR_LLM))}
+    assert bad == {}
+
+
 def test_core_never_imports_concrete_drivers() -> None:
     bad = {
         str(f.relative_to(PKG)): h
