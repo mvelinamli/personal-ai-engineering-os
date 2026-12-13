@@ -102,7 +102,12 @@ export function finalGateRed(snap: RunSnapshot | null, events: readonly OSEvent[
   return false;
 }
 
-/** ABORT'tan önce staging içeriğini korumak için elle kurtarma komutu (`aios/` dışı dal). */
-export function stagingRecoveryCommand(runId: string): string {
+/** Kabuk kaçışı gerektirmeyen, dal adına güvenle girebilen koşu kimliği biçimi. */
+const SAFE_RUN_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** ABORT'tan önce staging içeriğini korumak için elle kurtarma komutu (`aios/` dışı dal).
+ *  runId güvenli biçimde değilse (kaçışsız kabuğa konamaz) `null` döner; komut gösterilmez. */
+export function stagingRecoveryCommand(runId: string): string | null {
+  if (!SAFE_RUN_ID.test(runId)) return null;
   return `git branch kurtarma/${runId} aios/${runId}/_staging`;
 }

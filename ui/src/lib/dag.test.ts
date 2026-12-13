@@ -93,4 +93,12 @@ describe("dag yardımcıları", () => {
     expect(finalGateRed(null, [g(1, false)])).toBe(false);
     expect(stagingRecoveryCommand("abc")).toBe("git branch kurtarma/abc aios/abc/_staging");
   });
+
+  it("stagingRecoveryCommand yalnız güvenli runId biçiminde komut üretir", () => {
+    expect(stagingRecoveryCommand("0f3a_b-c")).toBe("git branch kurtarma/0f3a_b-c aios/0f3a_b-c/_staging");
+    expect(stagingRecoveryCommand("a".repeat(64))).not.toBeNull();
+    for (const bad of ["", "A", "-x", "_x", "a b", "a;rm -rf ~", "a$(id)", "a/b", "a".repeat(65), "a\n"]) {
+      expect(stagingRecoveryCommand(bad)).toBeNull();
+    }
+  });
 });

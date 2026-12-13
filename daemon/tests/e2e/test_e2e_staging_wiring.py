@@ -15,6 +15,7 @@ import pytest
 
 from aios_daemon.contracts.config import GateSpec
 from aios_daemon.contracts.errors import RunNotResumable
+from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.run import (
     EscalationReason,
     ResolveAction,
@@ -509,12 +510,17 @@ def test_reopen_keeps_pending_carry_when_baseline_or_carry_fails(
 
     monkeypatch.setattr(task_runner_mod, "carry_over", carry)
     real_snap = task_runner_mod.snapshot_tree
-    snaps: list[Path] = []
+    events: list[OSEvent] = []  # `h.events` (harness kurulunca bağlanır)
+    snap_failed: list[Path] = []
 
     async def snap(cwd: Path) -> str:
-        snaps.append(cwd)
-        # 1: ilk baseline, 2: görev kapısı, 3: yeniden açılış baseline'ı.
-        if fail_at == "baseline" and len(snaps) == 3:
+        # Çağrı sayısına değil koşula bağlı: yeniden açılış (`reopened`) yayınlandıktan sonraki
+        # ilk görüntü — yeni ağacın baseline'ı — bir kez düşer.
+        reopened = any(
+            e.event_type == "task.state_changed" and e.payload.get("reopened") for e in events
+        )
+        if fail_at == "baseline" and reopened and not snap_failed:
+            snap_failed.append(cwd)
             raise TreeSnapshotError("write-tree başarısız")
         return await real_snap(cwd)
 
@@ -524,6 +530,7 @@ def test_reopen_keeps_pending_carry_when_baseline_or_carry_fails(
         triage=triage_result(fast=True),
         worker=worker_step({"T1": [{"src/a.py": NEW_A}, {"src/b.py": "def b():\n    return 9\n"}]}),
     )
+    events = h.events
 
     async def scenario() -> None:
         try:
@@ -545,6 +552,9 @@ def test_reopen_keeps_pending_carry_when_baseline_or_carry_fails(
             esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
             assert esc[-1]["from"] == "WORKTREE_READY" and esc[-1]["source"] == "infra"
             assert len([p for p in transitions(h, "T1") if p.get("reopened")]) == 1
+            if fail_at == "baseline":  # düşen görüntü yeniden açılan ağacınkiydi
+                reopen = next(p for p in transitions(h, "T1") if p.get("reopened"))
+                assert [str(p) for p in snap_failed] == [reopen["worktree"]]
             # Eski commit checkpoint ref'inde duruyor; işçi bu arada çağrılmadı.
             assert old_commit in sh_git(h.repo, "for-each-ref", "--format=%(objectname)")
             workers = [c for c in h.adapters["claude"].calls if c.mode == "workspace_write"]

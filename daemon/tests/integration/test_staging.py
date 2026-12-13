@@ -706,6 +706,30 @@ def test_carry_over_clean_keeps_changes_uncommitted(mgr: WorktreeManager) -> Non
     asyncio.run(scenario())
 
 
+def test_carry_over_restores_tree_when_conflict_listing_fails(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nit-2: `_conflict_files` hata atsa da cherry-pick geri alınır, ağaç HEAD'e döner."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    async def boom(cwd: Path) -> list[str]:
+        raise RuntimeError("çakışma listesi alınamadı")
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "a = 9\n"})
+        _, other = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "a = 7\n"})
+        wt = await mgr.create("r1", "W1b", other)  # aynı dosya → cherry-pick çakışır
+        monkeypatch.setattr(integrator_mod, "_conflict_files", boom)
+        with pytest.raises(RuntimeError, match="çakışma listesi"):
+            await carry_over(wt, c1)
+        assert _head(wt.path) == other
+        assert _status(wt.path) == "" and not _has_cherry_pick_head(wt.path)
+        assert Path(wt.path, "src/a.py").read_text() == "a = 7\n"
+
+    asyncio.run(scenario())
+
+
 def test_keep_commit_stores_ref_under_checkpoint_namespace(
     repo: Path, mgr: WorktreeManager
 ) -> None:

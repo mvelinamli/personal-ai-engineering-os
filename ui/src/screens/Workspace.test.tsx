@@ -332,14 +332,35 @@ describe("DAG görünümü (ADR-005 D12)", () => {
       escalation_reason: "integration_gate_failed",
       tasks: [rec("W1", "APPROVED")],
     });
-    render(ui("A", { ...mkView(snap), events: [finalGate(false)] }));
+    render(ui("a1", { ...mkView(snap), events: [finalGate(false)] }));
     const warn = screen.getByTestId("final-gate-abort-warning");
     expect(warn).toHaveTextContent("İptal yıkıcıdır");
-    expect(warn).toHaveTextContent("git branch kurtarma/A aios/A/_staging");
+    expect(warn).toHaveTextContent("git branch kurtarma/a1 aios/a1/_staging");
     fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
     const text = String((confirmFn.mock.lastCall as unknown[] | undefined)?.[0]);
     expect(text).toContain("son kapı kırmızı");
-    expect(text).toContain("git branch kurtarma/A aios/A/_staging");
+    expect(text).toContain("git branch kurtarma/a1 aios/a1/_staging");
+  });
+
+  it("güvensiz biçimli runId'de kurtarma komutu gösterilmez, uyarı komutsuz kalır", () => {
+    const confirmFn = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmFn);
+    const { ui } = setup(() => json(200, {}));
+    const snap = baseSnap({
+      state: "ESCALATED",
+      escalation_reason: "integration_gate_failed",
+      tasks: [rec("W1", "APPROVED")],
+    });
+    render(ui("x;rm -rf ~", { ...mkView(snap), events: [finalGate(false)] }));
+    const warn = screen.getByTestId("final-gate-abort-warning");
+    expect(warn).toHaveTextContent("İptal yıkıcıdır");
+    expect(warn).toHaveTextContent("elle yedekleyin");
+    expect(warn).not.toHaveTextContent("git branch");
+    fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
+    const text = String((confirmFn.mock.lastCall as unknown[] | undefined)?.[0]);
+    expect(text).toContain("son kapı kırmızı");
+    expect(text).toContain("elle yedekleyin");
+    expect(text).not.toContain("git branch");
   });
 
   it("son kapı yeşil ya da görev staging kapısı kırmızıyken uyarı yok", () => {

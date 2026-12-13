@@ -156,6 +156,7 @@ DIAMOND = (
     contract("W3", "src/c.py", depends_on=["W1"]),
     contract("W4", "src/d.py", depends_on=["W2", "W3"]),
 )
+B_BASE = "def b():\n    return 2\n"  # `make_repo` tabanındaki src/b.py
 B2 = "def b():\n    return 7\n"
 C3 = "def c():\n    return 3\n"
 D4 = "def d():\n    return 4\n"
@@ -196,7 +197,8 @@ def test_a_diamond_end_to_end(tmp_path: Path) -> None:
             assert ready.payload["applied_tasks"] == ["W1", "W2", "W3", "W4"]
             # Ata görülür: W2/W3 W1'in staging commit'ini, W4 W2+W3'ünkini görür.
             assert seen["W2"]["src/a.py"] == NEW_A and seen["W3"]["src/a.py"] == NEW_A
-            assert seen["W2"]["src/c.py"] is None and seen["W3"]["src/b.py"] != B2
+            # W2/W3 aynı staging HEAD'inden (W1'in commit'i) açılır: W3 b.py'nin taban hâlini görür.
+            assert seen["W2"]["src/c.py"] is None and seen["W3"]["src/b.py"] == B_BASE
             assert seen["W4"] == {"src/a.py": NEW_A, "src/b.py": B2, "src/c.py": C3}
             # runs.db: koşu COMPLETED, görevler APPROVED + staged_commit; staging_head = merge.
             run = h.run_store.load_run(run_id)
@@ -635,7 +637,14 @@ def test_h_abort_mid_run_removes_staging_and_keeps_target(tmp_path: Path) -> Non
             db = stored_tasks(h, run_id)
             assert db["W1"].state is TaskState.APPROVED
             assert db["W2"].state is TaskState.INTERRUPTED
-            assert h.event_types(run_id)[-1] in ("run.state_changed", "task.progress")
+            # Son olay koşunun ABORTED geçişi; temizlik uyarısı (`task.progress`) yok.
+            last = [e for e in h.events if e.run_id == run_id][-1]
+            assert (last.event_type, last.task_id) == ("run.state_changed", None)
+            assert last.payload == {
+                "from": "EXECUTING_TASKS",
+                "to": "ABORTED",
+                "reason": "kullanıcı iptali",
+            }
             assert sh_git(h.repo, "rev-parse", "main") == base  # hedef dal değişmedi
             assert not (h.wt.root / run_id).exists()
             assert_clean(h)  # _staging, görev ağaçları, aios/<run>/* dalları, ckpt ref'leri
@@ -804,12 +813,28 @@ def test_j_max_parallel_one_diamond_is_serial(tmp_path: Path) -> None:
 def test_j_max_parallel_two_caps_active_tasks(tmp_path: Path) -> None:
     files = {"T1": "src/a.py", "T2": "src/b.py", "T3": "src/c.py", "T4": "src/d.py"}
     tasks = [contract(t, p) for t, p in files.items()]
+    arrived: list[str] = []
+    cond = asyncio.Condition()
+
+    async def pair_up() -> None:
+        # Süreye değil olaya bağlı bariyer: işçi çağrısına giren her görev, kendi çiftinin diğer
+        # üyesi de çağrıya girene dek bekler (T-i ve T-(i+1); 1.–2. ve 3.–4. varış). Böylece en
+        # az bir anda 2 işçi kesin olarak eşzamanlı aktiftir. Zaman aşımı yalnız kilitlenmeye
+        # karşı emniyettir (ör. sınır 1'e düşerse bariyer hiç dolmaz → test düşer, asılı kalmaz).
+        async with cond:
+            arrived.append("x")
+            need = (len(arrived) + 1) // 2 * 2
+            cond.notify_all()
+            await asyncio.wait_for(cond.wait_for(lambda: len(arrived) >= need), timeout=30)
+
     h = make_harness(
         tmp_path,
         triage=triage_result(fast=False),
         planner=_plan(*tasks),
-        worker=worker_step({t: [{p: f"{t.lower()} = 1\n"}] for t, p in files.items()}),
-        worker_delay=0.2,
+        worker=gated_worker(
+            {t: [{p: f"{t.lower()} = 1\n"}] for t, p in files.items()},
+            waits=dict.fromkeys(files, pair_up),
+        ),
     )
     h.orch.project = h.orch.project.model_copy(update={"max_parallel_tasks": 2})
 
@@ -817,6 +842,7 @@ def test_j_max_parallel_two_caps_active_tasks(tmp_path: Path) -> None:
         try:
             run_id = await start_planned(h, None)
             await merge_and_finish(h, run_id)
+            # Sınır aşılmadı ve (bekleme sayesinde kesin olarak) en az bir anda 2 görev aktifti.
             assert h.adapters["claude"].max_active == 2  # paralel ama sınırlı
             assert _max_active_from_events(h, run_id) == 2
             db = stored_tasks(h, run_id)

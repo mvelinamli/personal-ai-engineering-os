@@ -332,6 +332,8 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
   const autoEdges = useMemo(() => autoEdgesOf(snap, view.events), [snap, view.events]);
   // ADR-005 D6: son kapı kırmızısında ABORT staging içeriğini de siler; elle kurtarma uyarısı.
   const finalRed = useMemo(() => finalGateRed(snap, view.events), [snap, view.events]);
+  // Güvensiz biçimli runId → null; uyarı komutsuz gösterilir (kaçışsız komut basılmaz).
+  const recoveryCmd = stagingRecoveryCommand(runId);
 
   return (
     <>
@@ -379,9 +381,10 @@ function RunDetail({ runId, view }: { runId: string; view: RunView }) {
               <div className="rounded border border-red-800 p-2 text-xs text-red-300" data-testid="final-gate-abort-warning">
                 <p>
                   Son kapı (staging) kırmızı: tüm görevler staging'e indi ama birleştirilemedi. İptal yıkıcıdır —
-                  staging dalı ve <code>aios/{runId}/*</code> dalları silinir. Korumak için iptalden önce:
+                  staging dalı ve <code>aios/{runId}/*</code> dalları silinir.
+                  {recoveryCmd ? " Korumak için iptalden önce:" : " Korumak için iptalden önce staging dalını elle yedekleyin."}
                 </p>
-                <code className="block break-all text-zinc-300">{stagingRecoveryCommand(runId)}</code>
+                {recoveryCmd && <code className="block break-all text-zinc-300">{recoveryCmd}</code>}
               </div>
             )}
             {snap.state === "INTERRUPTED" && (
@@ -760,10 +763,13 @@ export function skipConfirmText(taskId: string, affected: readonly string[] | nu
 export function abortConfirmText(runId: string, finalGateRed: boolean): string {
   const base = "Koşu iptal edilsin mi? Çalışan süreçler sonlandırılır.";
   if (!finalGateRed) return base;
-  return (
+  const cmd = stagingRecoveryCommand(runId);
+  const warn =
     `${base}\n\nDİKKAT: son kapı kırmızı. İptal staging dalını ve aios/${runId}/* dallarını siler; ` +
-    `staging'e inmiş tüm iş kaybolur. Korumak için önce şunu çalıştırın:\n${stagingRecoveryCommand(runId)}`
-  );
+    `staging'e inmiş tüm iş kaybolur.`;
+  return cmd
+    ? `${warn} Korumak için önce şunu çalıştırın:\n${cmd}`
+    : `${warn} Korumak için önce staging dalını elle yedekleyin.`;
 }
 
 /** Olaylar en yeni üstte; ters çevirme yalnız olay dizisi değişince yapılır. */

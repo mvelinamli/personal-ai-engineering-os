@@ -132,10 +132,13 @@ async def carry_over(wt: WorktreeInfo, commit: str) -> list[str]:
     )
     if res.ok:
         return []
-    conflicts = await _conflict_files(cwd)
-    await git(cwd, "cherry-pick", "--abort", check=False)
-    await git(cwd, "reset", "--quiet", "--hard", "HEAD")
-    await git(cwd, "clean", "-fdq")
+    try:
+        conflicts = await _conflict_files(cwd)
+    finally:
+        # `_conflict_files` hata atsa bile ağaç yarım cherry-pick'te kalmaz (HEAD'e döner).
+        await git(cwd, "cherry-pick", "--abort", check=False)
+        await git(cwd, "reset", "--quiet", "--hard", "HEAD")
+        await git(cwd, "clean", "-fdq")
     if conflicts:
         return conflicts
     raise GitError(res)

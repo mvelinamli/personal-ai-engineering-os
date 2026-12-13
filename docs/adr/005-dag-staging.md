@@ -319,7 +319,9 @@ açılınca yeniden açılış tamamlanmış sayılır, ama eski commit `carry_o
 Yeniden açılıştan sonra baseline (anlık görüntü) ya da `carry_over` (git/OS hatası; ağaç HEAD'e
 döner) düşerse görev `ESCALATED(infra)` olur ve sonraki `RETRY_ESCALATED`/`SWITCH_PROFILE_RETRY`
 ağacı yeniden açmadan (zaten güncel tabanda) önce gerekiyorsa baseline'ı, sonra taşımayı yeniden
-dener; eski iş yalnız checkpoint ref'inde kalıp (`cleanup_run` siler) kaybolmaz. Yeniden açılış
+dener; eski iş yalnız checkpoint ref'inde kalıp (`cleanup_run` siler) kaybolmaz. `_pending_carry` yalnız
+bellektedir ve kalıcılaştırılmaz: daemon yeniden başlatılınca koşu yalnız ABORT kabul ettiği için
+taşıma yeniden denenmez; eski commit ABORT'a dek checkpoint ref'inde durur. Yeniden açılış
 eski ağaçla aynı yol ve dalı kullandığından kaldırma ile yeni ağacın kaydı arasındaki iptal de
 `_cleanup`'ta sızıntı bırakmaz. FixPacket kaynağı: staging kapı
 digest'i (`gate`), çakışmada `gate` kaynaklı çakışma özeti (`focus_files` = çakışan yollar),
