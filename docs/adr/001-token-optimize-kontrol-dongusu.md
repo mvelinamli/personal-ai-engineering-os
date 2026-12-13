@@ -18,8 +18,10 @@ Döngüye LLM'siz yedi aşama ve üç kademeli denetim eklenir (ayrıntı: ARCHI
 3. **K2 Fail-fast gate + baseline** — taban commit'te zaten kırık olan hatalar işçiye yüklenmez.
    **Baseline değişmezi:** baseline yalnızca `base_commit`'te, temiz (izlenen değişiklik ve
    izlenmeyen dosya olmayan) bir ağaçta hesaplanır. Entegrasyon/staging worktree'si baseline
-   kaynağı olamaz. Önbellek ıskasında baseline, `base_commit`'ten açılan geçici temiz bir
-   worktree'de hesaplanır ve iş bitince (hata/iptal dahil) kaldırılır. Hesaplama yeri bu koşulu
+   kaynağı olamaz. Olağan önbellek ıskasında baseline, işçiden önce yeni açılmış (temiz,
+   `HEAD == base_commit`) görev worktree'sinde hesaplanır. Uygun ağaç yoksa (entegrasyon anında
+   boş önbellek, bağımlı görev) `base_commit`'ten geçici temiz bir worktree açılır, baseline orada
+   hesaplanır ve ağaç iş bitince (hata/iptal dahil) kaldırılır. Hesaplama yeri bu koşulu
    sağlamıyorsa baseline hesaplanmaz, açık hata (`BaselineTreeError` → koşu `infra` ile
    ESCALATED) döner; birleştirmenin bozduğu testler asla "zaten kırık" sayılarak maskelenmez.
    Önbellek anahtarı `(base_sha, gates_hash)`'tir ve eşzamanlı aynı anahtar için tek hesap

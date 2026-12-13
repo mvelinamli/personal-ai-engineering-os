@@ -343,6 +343,88 @@ def test_baseline_same_key_computed_once_concurrently(
     assert len(calls) == 1 and a is b
 
 
+def test_dirty_tree_problem_lists_paths(tmp_path: Path) -> None:
+    """Kullanıcı ağacı hangi dosyanın (ör. post-checkout kancası ürünü) kirlettiğini görür."""
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    for i in range(7):
+        (repo / f"junk{i}.txt").write_text("x")
+    why = _run(baseline_tree_problem(repo, base))
+    assert why is not None and "junk0.txt" in why and "junk4.txt" in why
+    assert "junk5.txt" not in why and "+2 daha" in why
+    with pytest.raises(BaselineTreeError, match=r"junk0\.txt"):
+        _run(BaselineCache().get_or_compute(base, repo, [_gate("lint", "pass")]))
+
+
+def _install_post_checkout_hook(repo: Path) -> None:
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\necho kanca > hooked.txt\n")
+    hook.chmod(0o755)
+
+
+def test_baseline_temporary_tree_skips_repo_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """post-checkout kancası geçici baseline ağacını kirletemez (kanca hiç çalışmaz)."""
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    _install_post_checkout_hook(repo)
+    mgr = _mgr(tmp_path, repo)
+    # Akıl sağlığı: olağan create() kancayı çalıştırır (görev worktree'leri değişmedi).
+    task_wt = _run(mgr.create("r0", "T1", base))
+    assert (Path(task_wt.path) / "hooked.txt").exists()
+    calls = _spy_compute(monkeypatch)
+    _run(
+        BaselineCache().get_or_compute(
+            base,
+            None,
+            [_gate("lint", "pass")],
+            isolated=lambda: mgr.temporary("r1", BASELINE_TASK_ID, base),
+        )
+    )
+    assert len(calls) == 1 and calls[0] == mgr.root / "r1" / BASELINE_TASK_ID
+    assert not calls[0].exists()
+
+
+def test_baseline_temporary_tree_removed_on_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    mgr = _mgr(tmp_path, repo)
+    seen: list[Path] = []
+
+    async def hang(workdir: Path, gates: Sequence[GateSpec], **kw: Any) -> GateBaseline:
+        seen.append(workdir)
+        await asyncio.Event().wait()
+        raise AssertionError("ulaşılmaz")
+
+    monkeypatch.setattr(gate_runner, "compute_baseline", hang)
+    cache = BaselineCache()
+    gates = [_gate("lint", "pass")]
+
+    async def scenario() -> None:
+        task = asyncio.create_task(
+            cache.get_or_compute(
+                base, None, gates, isolated=lambda: mgr.temporary("r1", BASELINE_TASK_ID, base)
+            )
+        )
+        while not seen:
+            await asyncio.sleep(0.01)
+        assert seen[0].exists()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    _run(scenario())
+    assert len(seen) == 1 and not seen[0].exists()
+    resolved = {Path(p).resolve() for p in _worktrees(repo)}
+    assert seen[0].resolve() not in resolved
+    assert "aios/r1/_baseline" not in _branches(repo)
+    assert cache.get(base, gates) is None
+
+
 # --- yan ürün yalıtımı (Faz 5: gitignore'suz depoda compileall .pyc) ----------------------------
 
 _IDENT = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]

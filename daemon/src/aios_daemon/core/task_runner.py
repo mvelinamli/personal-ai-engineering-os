@@ -209,7 +209,8 @@ class TaskRunner:
         self.record.worktree_path = self.info.path
         self.record.branch = self.info.branch
         self._to(TaskState.WORKTREE_READY, worktree=self.info.path)
-        # K2 baseline işçi dokunmadan önce alınır (koşu başına önbellekli); kirli ağaçta asla.
+        # K2 baseline işçi dokunmadan önce alınır; (base_sha, gates_hash) başına önbellekli.
+        # Bu ağaç uygun değilse (bağımlı görev: HEAD≠base) geçici temiz ağaçta; kirli ağaçta asla.
         self._baseline = await self.deps.baseline(Path(self.info.path))
         budget = min(self.contract.max_attempts, self.deps.policy.verification.max_attempts)
         return await self._loop(None, budget)

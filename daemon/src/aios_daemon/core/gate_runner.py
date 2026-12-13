@@ -212,8 +212,11 @@ async def compute_baseline(
 ) -> GateBaseline:
     """Taban commit: tüm kapıları (fail-fast yok) çalıştırıp hata anahtarlarını toplar.
 
-    İşçiden ÖNCE görev worktree'sinde çalışır: yan ürünleri silinmezse ilk checkpoint'e ve
-    işçinin diff'ine girer (Faz 5: gitignore'suz depoda `.pyc` → sahte scope_violation)."""
+    Yalnız `HEAD == base_commit` ve temiz ağaçta çağrılır (`BaselineCache.get_or_compute`
+    denetler; ADR-001 K2, ADR-002 §10): olağan ıskada işçiden ÖNCE yeni açılmış görev
+    worktree'sinde, uygun ağaç yoksa geçici `_baseline` worktree'sinde. Yan ürünler silinir; yoksa
+    görev ağacında ilk checkpoint'e ve işçinin diff'ine girerdi (Faz 5: gitignore'suz depoda
+    `.pyc` → sahte scope_violation)."""
     keys: dict[str, frozenset[str]] = {}
     async with discarding_new_untracked(workdir):
         for spec in _order(gates):
@@ -256,9 +259,6 @@ class BaselineCache:
 
     def get(self, base_sha: str, gates: Sequence[GateSpec]) -> GateBaseline | None:
         return self._items.get((base_sha, gates_hash(gates)))
-
-    def put(self, base_sha: str, gates: Sequence[GateSpec], baseline: GateBaseline) -> None:
-        self._items[(base_sha, gates_hash(gates))] = baseline
 
     async def get_or_compute(
         self,

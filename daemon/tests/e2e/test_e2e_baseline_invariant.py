@@ -133,4 +133,101 @@ def test_integration_break_caught_with_empty_cache(
     assert snap.state is RunState.ESCALATED
     assert snap.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
     # Geçici baseline ağacı, eskalasyon anında zaten kaldırılmış.
-    assert not tmp_tree.exists() and str(tmp_tree) not in worktrees
+    assert not tmp_tree.exists() and tmp_tree.resolve() not in _worktree_paths(worktrees)
+
+
+def _worktree_paths(porcelain: str) -> set[Path]:
+    """`git worktree list --porcelain` yolları, gerçek yola çözülmüş (macOS /var → /private/var)."""
+    return {Path(ln[9:]).resolve() for ln in porcelain.splitlines() if ln.startswith("worktree ")}
+
+
+def test_dependent_task_baseline_falls_back_to_temporary_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bağımlı görevin worktree'si (HEAD≠base_commit) baseline kaynağı olamaz: önbellek boşsa
+    baseline geçici temiz ağaçta hesaplanır, ağaç sonra kaldırılır."""
+    calls: list[dict[str, Any]] = []
+    real = gate_runner.compute_baseline
+
+    async def spy(workdir: Path, gates: Sequence[GateSpec], **kw: Any) -> GateBaseline:
+        calls.append(
+            {
+                "workdir": Path(workdir),
+                "head": _git(workdir, "rev-parse", "HEAD"),
+                "dirty": _git(workdir, "status", "--porcelain", "--untracked-files=all"),
+            }
+        )
+        return await real(workdir, gates, **kw)
+
+    monkeypatch.setattr(gate_runner, "compute_baseline", spy)
+    plan = {
+        "summary": "s",
+        "tasks": [contract("T1", "src/a.py"), contract("T2", "src/b.py", depends_on=["T1"])],
+    }
+    h = make_harness(
+        tmp_path,
+        triage=triage_result(fast=False),
+        planner=[plan],
+        worker=worker_step(
+            {
+                "T1": [{"src/a.py": "def a():\n    return 42\n"}],
+                "T2": [{"src/b.py": "def b():\n    return 7\n"}],
+            }
+        ),
+    )
+    orig = h.orch.baselines.get_or_compute
+
+    async def cold(*a: Any, **kw: Any) -> GateBaseline:
+        h.orch.baselines._items.clear()  # pyright: ignore[reportPrivateUsage]
+        return await orig(*a, **kw)
+
+    monkeypatch.setattr(h.orch.baselines, "get_or_compute", cold)
+
+    async def scenario() -> tuple[str, str, Path, str]:
+        try:
+            run_id = await h.orch.start_run("a sonra b", h.repo)
+            await h.orch.wait_for_state(run_id, RunState.AWAITING_PLAN_APPROVAL)
+            first = h.orch.snapshot(run_id)
+            assert first is not None
+            await h.orch.resolve(run_id, APPROVE_PLAN)
+            snap = await h.orch.wait_for_state(
+                run_id, RunState.AWAITING_MERGE_APPROVAL, RunState.ESCALATED
+            )
+            assert snap.state is RunState.AWAITING_MERGE_APPROVAL, snap.escalation_reason
+            worktrees = _git(h.repo, "worktree", "list", "--porcelain")
+            await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
+            await h.orch.join(run_id)
+            return first.base_commit, run_id, h.wt.root / run_id, worktrees
+        finally:
+            h.close()
+
+    base, _, run_root, worktrees = run_async(scenario)
+    _assert_clean_base(calls, base)
+    used = [c["workdir"] for c in calls]
+    assert run_root / "T1" in used  # bağımsız görev: kendi taze worktree'si
+    assert run_root / "T2" not in used  # bağımlı görev: HEAD≠base → asla kaynak değil
+    tmp_tree = run_root / BASELINE_TASK_ID
+    # T1 kendi ağacında; T2 ve entegrasyon (soğuk önbellek) geçici ağaçta.
+    assert used == [run_root / "T1", tmp_tree, tmp_tree]
+    assert not tmp_tree.exists() and tmp_tree.resolve() not in _worktree_paths(worktrees)
+
+
+@pytest.mark.parametrize("tid", [BASELINE_TASK_ID, "_integration", "_x"])
+def test_plan_with_reserved_task_id_is_invalid(tmp_path: Path, tid: str) -> None:
+    plan = {"summary": "s", "tasks": [contract(tid, "src/a.py")]}
+    h = make_harness(
+        tmp_path,
+        triage=triage_result(fast=False),
+        planner=[plan],
+        worker=worker_step({tid: [{"src/a.py": "x = 1\n"}]}),
+    )
+
+    async def scenario() -> RunSnapshot:
+        try:
+            run_id = await h.orch.start_run("ayrılmış", h.repo)
+            return await h.orch.wait_for_state(run_id, RunState.ESCALATED)
+        finally:
+            h.close()
+
+    snap = run_async(scenario)
+    assert snap.escalation_reason is EscalationReason.PLAN_INVALID

@@ -158,6 +158,9 @@ _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
 INTEGRATION_TASK_ID = "_integration"
 BASELINE_TASK_ID = "_baseline"
+# Daemon'a ayrılmış görev kimliği öneki: planlayıcı `_` ile başlayan task_id üretemez.
+RESERVED_TASK_PREFIX = "_"
+_DIRTY_SAMPLE = 5  # hata mesajında gösterilen kirli yol sayısı
 
 
 async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
@@ -175,7 +178,10 @@ async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
     except (GitError, OSError) as exc:
         return f"ağaç doğrulanamadı ({type(exc).__name__})"
     if status:
-        return "ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya var)"
+        lines = status.splitlines()
+        sample = ", ".join(ln[3:] for ln in lines[:_DIRTY_SAMPLE])
+        more = f" (+{len(lines) - _DIRTY_SAMPLE} daha)" if len(lines) > _DIRTY_SAMPLE else ""
+        return f"ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya: {sample}{more})"
     return None
 
 
@@ -368,13 +374,20 @@ class WorktreeManager:
     async def resolve_commit(self, ref: str) -> str:
         return await git_out(self.repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
 
-    async def create(self, run_id: str, task_id: str, base_commit: str) -> WorktreeInfo:
+    async def create(
+        self, run_id: str, task_id: str, base_commit: str, *, run_hooks: bool = True
+    ) -> WorktreeInfo:
+        """`run_hooks=False`: `post-checkout` vb. depo kancaları çalışmaz (`core.hooksPath`
+        boş dizine yönlendirilir) — geçici baseline ağacı kanca yan ürünüyle kirlenmesin."""
         path = self.root / run_id / task_id
         branch = f"aios/{run_id}/{task_id}"
         base = await self.resolve_commit(base_commit)
         path.parent.mkdir(parents=True, exist_ok=True)
+        no_hooks = () if run_hooks else ("-c", f"core.hooksPath={os.devnull}")
         async with self._meta_lock:
-            await git(self.repo, "worktree", "add", "--quiet", "-b", branch, str(path), base)
+            await git(
+                self.repo, *no_hooks, "worktree", "add", "--quiet", "-b", branch, str(path), base
+            )
         return WorktreeInfo(
             run_id=run_id, task_id=task_id, path=str(path), branch=branch, base_commit=base
         )
@@ -402,8 +415,9 @@ class WorktreeManager:
         """Daemon'a ait geçici worktree (ör. baseline): blok bitince (hata/iptal dahil) kaldırılır.
 
         İşçi işi içermez; `--force`'suz kaldırma reddedilirse (kapı izlenen dosyayı değiştirdi)
-        yalnız bu ağaç için `--force` kullanılır (ADR-002 §10). Kaldırma iptale karşı korunur."""
-        info = await self.create(run_id, task_id, base_commit)
+        yalnız bu ağaç için `--force` kullanılır (ADR-002 §10). Kaldırma iptale karşı korunur.
+        Açılışta depo kancaları çalıştırılmaz (`run_hooks=False`)."""
+        info = await self.create(run_id, task_id, base_commit, run_hooks=False)
         try:
             yield info
         finally:
@@ -412,7 +426,7 @@ class WorktreeManager:
     async def _remove_temporary(self, info: WorktreeInfo) -> None:
         try:
             await self.remove(info)
-        except GitError:
+        except (GitError, OSError):
             try:
                 await self.remove(info, force=True)
             except (GitError, OSError) as exc:

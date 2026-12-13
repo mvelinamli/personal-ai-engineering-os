@@ -58,7 +58,11 @@ from aios_daemon.workspace.git import GitError, git_out
 from aios_daemon.workspace.globs import normalize_pattern
 from aios_daemon.workspace.integrator import IntegrationOutcome, integrate, merge_into_base
 from aios_daemon.workspace.scope_guard import enforce_disjoint
-from aios_daemon.workspace.worktree import BASELINE_TASK_ID, WorktreeManager
+from aios_daemon.workspace.worktree import (
+    BASELINE_TASK_ID,
+    RESERVED_TASK_PREFIX,
+    WorktreeManager,
+)
 
 OSEventSink = Callable[[OSEvent], None]
 
@@ -390,6 +394,9 @@ class Orchestrator:
             raise PlanError("plan boş")
         if len(set(ids)) != len(ids):
             raise PlanError("yinelenen task_id")
+        if reserved := sorted(i for i in ids if i.startswith(RESERVED_TASK_PREFIX)):
+            # `_baseline` / `_integration` daemon'un kendi worktree'leri: çakışma yolu/dalı bozar.
+            raise PlanError(f"ayrılmış task_id ('{RESERVED_TASK_PREFIX}' öneki): {reserved}")
         known = set(ids)
         for t in plan.tasks:
             missing = set(t.depends_on) - known
