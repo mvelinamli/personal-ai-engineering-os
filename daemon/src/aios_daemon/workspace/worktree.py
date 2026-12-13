@@ -10,6 +10,8 @@ import contextlib
 import hashlib
 import logging
 import os
+import shutil
+import tempfile
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -156,8 +158,11 @@ async def discard_new_untracked(cwd: Path, before: frozenset[str] | None) -> lis
 
 _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
-INTEGRATION_TASK_ID = "_integration"
+INTEGRATION_TASK_ID = "_integration"  # ADR-005 D1: D adımında kaldırılır (yerini `_staging` alır)
 BASELINE_TASK_ID = "_baseline"
+STAGING_TASK_ID = "_staging"
+# Daemon'a ait (işçi işi içermeyen) ağaçlar: `--force` ile kaldırılabilir (ADR-005 D10).
+DAEMON_OWNED: frozenset[str] = frozenset({STAGING_TASK_ID, BASELINE_TASK_ID})
 # Daemon'a ayrılmış görev kimliği öneki: planlayıcı `_` ile başlayan task_id üretemez.
 RESERVED_TASK_PREFIX = "_"
 _DIRTY_SAMPLE = 5  # hata mesajında gösterilen kirli yol sayısı
@@ -185,6 +190,79 @@ async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
         more = f" (+{len(lines) - _DIRTY_SAMPLE} daha)" if len(lines) > _DIRTY_SAMPLE else ""
         return f"ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya: {sample}{more})"
     return None
+
+
+class TreeSnapshotError(RuntimeError):
+    """Kapı öncesi anlık görüntü alınamadı ya da karşılaştırılamadı (ADR-005 D4, M2).
+
+    Çağıran bunu `infra` sayar: görüntü olmadan kapının izlenen dosyalara dokunup dokunmadığı
+    bilinemez ve Değişmez S sessizce bozulabilirdi."""
+
+
+GATE_MODIFIED_SAMPLE = 5  # `gate_modified_tracked` uyarısında gösterilen yol sayısı (ADR-005 D4)
+
+
+async def _scratch_tree(cwd: Path) -> str:
+    """İzlenen + izlenmeyen içeriğin (gitignore hariç) ağacı; gerçek indekse dokunmaz.
+
+    ADR-002 §2'deki `add -A → write-tree` mekanizması, ama indeksin geçici bir kopyası üzerinde
+    (`GIT_INDEX_FILE`): HEAD, gerçek indeks ve çalışma ağacı değişmez. Yazılan blob/ağaç
+    nesneleri object db'ye girer (checkpoint ile aynı; erişilemezse gc toplar)."""
+    index = Path(await git_out(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    fd, tmp_name = tempfile.mkstemp(prefix="aios-index-", dir=index.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        if index.exists():
+            await asyncio.to_thread(shutil.copyfile, index, tmp)
+        else:
+            tmp.unlink()  # git boş indeksten başlar
+        env = {**os.environ, "GIT_INDEX_FILE": str(tmp)}
+        tree = ""
+        for args in (("add", "-A"), ("write-tree",)):
+            res = await run(("git", *AIOS_IDENTITY, *args), cwd=cwd, env=env, timeout=120.0)
+            if not res.ok:
+                raise GitError(res)
+            tree = res.stdout.strip()
+        return tree
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+async def snapshot_tree(cwd: Path) -> str:
+    """Kapıdan hemen önce çalışma ağacının anlık görüntüsü (ağaç SHA'sı; ADR-005 D4).
+
+    HEAD ve gerçek indeks değişmez. Başarısızlık → `TreeSnapshotError` (çağıran `infra`)."""
+    try:
+        return await _scratch_tree(cwd)
+    except (GitError, OSError) as exc:
+        raise TreeSnapshotError(f"anlık görüntü alınamadı: {exc}") from exc
+
+
+async def restore_tree_if_changed(
+    cwd: Path, snapshot: str, *, limit: int = GATE_MODIFIED_SAMPLE
+) -> list[str]:
+    """Kapı sonrası ağaç görüntüden farklıysa görüntüye döndürür; değişen yolları döner.
+
+    Karşılaştırma: kapı sonrası `add -A → write-tree` ağacı ≠ `snapshot` (ADR-005 M2). Fark varsa
+    `read-tree -u --reset <snapshot>` + `clean -fd`: kapının değiştirdiği/sildiği izlenen ve
+    görüntüdeki izlenmeyen dosyalar geri gelir, kapının yarattığı izlenmeyen dosyalar silinir;
+    görüntüdeki (işçinin) dosyalar ve gitignore'lu dosyalar korunur. HEAD değişmez. Değişiklik
+    yoksa boş liste ve hiçbir yazma yapılmaz. Dönen liste sıralı ve en çok `limit` yol.
+    Başarısızlık → `TreeSnapshotError`."""
+    try:
+        after = await _scratch_tree(cwd)
+        if after == snapshot:
+            return []
+        changed = (
+            await git_out(cwd, "diff-tree", "-r", "--name-only", "--no-renames", snapshot, after)
+        ).splitlines()
+        await git(cwd, "read-tree", "-u", "--reset", snapshot)
+        await git(cwd, "clean", "-fdq")
+    except (GitError, OSError) as exc:
+        raise TreeSnapshotError(f"anlık görüntüye dönülemedi: {exc}") from exc
+    return sorted(changed)[:limit]
 
 
 @dataclass(frozen=True)
@@ -409,6 +487,29 @@ class WorktreeManager:
             await git(self.repo, "worktree", "prune")
             if delete_branch:
                 await git(self.repo, "branch", "-D", wt.branch, check=False)
+
+    def _check_daemon_owned(self, info: WorktreeInfo) -> None:
+        """`--force` yalnız daemon'a ait ağaçta ve yalnız beklenen yerde (ADR-005 D10)."""
+        if info.task_id not in DAEMON_OWNED:
+            raise ValueError(f"daemon'a ait worktree değil: {info.task_id!r}")
+        run_id = info.run_id
+        if not run_id or run_id in (".", "..") or Path(run_id).name != run_id:
+            raise ValueError(f"geçersiz run_id: {run_id!r}")
+        expected = self.root / run_id / info.task_id
+        if Path(info.path).expanduser().resolve() != expected:
+            raise ValueError(f"beklenmeyen worktree yolu: {info.path} (beklenen {expected})")
+        if info.branch != f"aios/{run_id}/{info.task_id}":
+            raise ValueError(f"beklenmeyen dal: {info.branch}")
+
+    async def remove_daemon_owned(self, info: WorktreeInfo, *, delete_branch: bool = True) -> None:
+        """Daemon'a ait ağacı (`_staging`, `_baseline`) kaldırır: önce `--force`'suz, git
+        reddederse `--force` ile (ADR-002 §10, ADR-005 D10). Görev worktree'si ya da beklenen
+        `root/<run_id>/<ad>` dışındaki yol → `ValueError` (hiçbir git komutu çalışmaz)."""
+        self._check_daemon_owned(info)
+        try:
+            await self.remove(info, delete_branch=delete_branch)
+        except GitError:
+            await self.remove(info, force=True, delete_branch=delete_branch)
 
     @contextlib.asynccontextmanager
     async def temporary(
