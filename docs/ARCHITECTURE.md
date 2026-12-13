@@ -1,0 +1,440 @@
+# Personal AI Engineering OS — Mimari ve Uygulama Başlangıç Paketi
+
+Bu doküman, açık kaynaklı **Personal AI Engineering OS** projesinin fikirsel tasarım aşamasında mühürlenen tüm mimari kararlarını, veri sözleşmelerini, protokollerini ve v0.1 uygulama yol haritasını tek bir kaynakta toplar.
+
+---
+
+## 1. Proje Vizyonu ve Temel Amaçlar
+
+Mevcut kodlama ajanlarının tek bir sağlayıcıya kilitlenen ve uzun sohbetlerde bağlamı (context) şişiren yapısını aşarak; farklı markalara ait modelleri (Anthropic, OpenAI, Google/Antigravity) ve yerel modelleri **sıfır API maliyetiyle** (mevcut abonelik CLI'ları + yerel sunucu) tek bir mühendislik işletim sistemi altında birleştirmek.
+
+**5 Temel Hedef:**
+1. **Sıfır Sürtünmeli Çoklu Sağlayıcı İş Birliği:** Farklı model ailelerinin aynı görev hattında birbirinin güçlü yönlerini kullanması.
+2. **Token Minimizasyonu:** Geçici (ephemeral) alt ajanlar, yerel hata sıkıştırma, deterministik ön eleme ve Hızlı Yol (Fast Path) ile karesel token artışını kırmak.
+3. **Verimlilik Maksimizasyonu:** İzole `git worktree` alanlarında paralel yürütme ve çapraz model ailesiyle otomatik kör denetim.
+4. **Ölçülebilir AI Lab Ortamı:** Her koşunun telemetrisini yerel SQLite'ta biriktirmek, A/B (gölge) testleri yapmak ve veriyi insan onaylı politika önerilerine dönüştürmek.
+5. **Sağlayıcıdan Bağımsız İşletim Sistemi:** Ana ajan (Planner) dahil hiçbir katmanın tek bir markaya bağımlı olmaması.
+
+---
+
+## 2. Temel Mimari Kararlar (ADR Özeti)
+
+* **Desen — Ephemeral Orchestrator–Worker–Verifier:** Kullanıcı yalnızca Ana Ajan ile konuşur. Ana ajan işi böler, raporları okur, asla "kirli işe" (kod düzenleme, uzun log tarama) girmez. Alt ajanlar paralel çalışır, standart raporunu bırakır ve ölür. Düzeltme gerekirse eski ajan uyandırılmaz, taze bir alt ajan gönderilir.
+* **Çekirdek Ayrımı — Deterministik Çekirdek vs. Değiştirilebilir Beyin:** İş kuyruğu, `git worktree`, bütçe, zaman aşımı ve devre kesici tamamen deterministik Python koduyla (0 token) yönetilir. LLM'ler yalnızca Kara Tahta (`.aios/` + SQLite) üzerinden kendi bağlam dilimini okuyup karar/kod üretir.
+* **Maliyet Modeli — Sıfır API Maliyeti (CLI-First + Local Runtime):** Varsayılan sürücüler resmi abonelik CLI'ları (`claude -p`, `codex exec`, `gemini -p` / Antigravity) ve yerel OpenAI-uyumlu HTTP sunucularıdır (Ollama, MLX, llama.cpp).
+* **Çekirdek Dili — Python (`uv`):** `Pydantic v2` ile tek kaynaktan JSON Schema üretimi, `asyncio` ile I/O alt süreç yönetimi ve AI Lab analitik ekosistemine doğal uyum.
+* **Arayüz ve Dağıtım — Saf Kabuk (Thin Tauri Shell) + Python Headless Daemon:**
+  * Günlük kullanımda bağımsız, koyu temalı, düşük bellekli bir **Tauri v2 masaüstü uygulaması** (System Tray + yerel OS bildirimleri) olarak çalışır.
+  * Rust katmanında **sıfır iş mantığı** vardır; arayüz Python Daemon ile standart `127.0.0.1:7337` HTTP + WebSocket üzerinden konuşur.
+  * Bu sayede pencere kapansa da görevler arka planda kesintisiz sürer ve tarayıcı erişimi ücretsiz yan özellik olarak kalır.
+
+---
+
+## 3. Teknoloji Yığını
+
+| Katman | Teknoloji / Araç | Gerekçe |
+| :--- | :--- | :--- |
+| **Paket & Ortam** | `uv` + `pyproject.toml` | Hızlı, deterministik kilit dosyası ve kolay açık kaynak kurulumu |
+| **Çekirdek & Süreçler** | Python 3.12+, `asyncio` | Paralel CLI alt süreçleri, semaforlar, PGID süreç temizliği |
+| **Kontrat & Şema** | `Pydantic v2` | Katı doğrulama + CLI'lara doğrudan `--output-schema` / `--json-schema` üretimi |
+| **Daemon API** | `FastAPI` + `WebSocket` | İnce istemci iletişimi ve otomatik OpenAPI -> TypeScript tip üretimi |
+| **Bellek & AI Lab** | `SQLite` (WAL modu) | Sıfır kurulum, tek dosya taşınabilirlik, paralel okuma/yazma güvenliği |
+| **Yerel Model İstemcisi** | `httpx` (Async) | Ollama / MLX / llama.cpp yerel sunucularına düşük gecikmeli bağlantı |
+| **Arayüz (UI)** | `Vite` + `React` + `TypeScript` + `Tailwind` | Hızlı geliştirme, zengin diff ve AI Lab görselleştirme |
+| **Masaüstü Kabuğu** | `Tauri v2` (Thin Shell) | Native WebView (düşük RAM), System Tray, OS bildirimleri, Daemon boot |
+| **Kalite Kapıları** | `ruff`, `pyright`, `pytest` | Statik tip güvenliği ve 0 maliyetli Mock çekirdek testleri |
+
+---
+
+## 4. Yol Haritası ve MVP Sınırları
+
+| Bileşen | v0.1 — Çalışan Çekirdek (MVP) | v0.2 — Optimizasyon & AI Lab | v0.3+ — Ekosistem |
+| :--- | :--- | :--- | :--- |
+| **Orkestratör** | Çift katmanlı durum makinesi, paralel/sıralı görevler, Fast Path, Turn-Level Checkpoint | Tam DAG yürütme, akıllı yeniden planlama | Eklenti mimarisi, özel iş akışı şablonları |
+| **Sürücüler** | 2 Bulut CLI (`claude_cli`, `codex_cli`) + 1 Yerel (`local_http`), semafor & circuit breaker | 3. Bulut sürücüsü (Gemini CLI / Antigravity adaptörü) | Topluluk katkısı için opsiyonel API sürücüleri |
+| **İzolasyon** | Repo dışında `~/.aios/worktrees/`, `scope_guard`, sıralı entegrasyon | `tree-sitter` AST sembol haritası ile otomatik bağlam dilimleme | Çoklu repo desteği |
+| **Doğrulama** | Deterministik kapı (lint/typecheck/test) + yerel hata sıkıştırma + çapraz aile kör denetimi | Değişen satır etkisine göre dinamik denetleyici seçimi | Çoklu hakem (multi-verifier) oylaması |
+| **AI Lab** | `lab.db` eksiksiz telemetri kaydı + temel istatistik tablosu | **A/B Gölge Modu** + **Lab Advisor** (doğal dil yorum + insan onaylı `routing_policy.yaml` diff) | Hata kümeleme, paylaşılabilir benchmark export |
+| **Arayüz** | Thin Tauri + 3 ekran (Workspace, Audit/Diff, temel Lab tablosu) | Lab Advisor etkileşimli yama onay ekranı + opsiyonel FastMCP köprüsü | Bağımsız tek-tık installer / sidecar paketleme |
+
+**v0.1 Bitti Sayılma Kriteri (Definition of Done):** Gerçek bir projede 2–3 dosyaya dokunan bir özelliğin masaüstü uygulamasından tek istekle verilmesi; plan onayından sonra paralel `git worktree` işçilerinin kodu yazması, test kapısından geçmesi, farklı bir model ailesinin `git diff`'i denetlemesi, kullanıcı onayıyla ana dala birleşmesi ve koşu telemetrisinin `lab.db`'de görünmesi.
+
+---
+
+## 5. Çift Katmanlı Durum Makinesi ve Değişmez Kurallar
+
+### A. Koşu Durum Makinesi (`RunState`)
+```text
+[INTAKE] ──► [TRIAGING (Yerel LLM)]
+                  │
+                  ├── (Basit / Tek dosya) ──► [FAST_PATH] ──────────────────┐
+                  │                                                         │
+                  └── (Çok parçalı) ──► [PLANNING (Ana Ajan)]               │
+                                              │                             │
+                                              ▼                             │
+                                   [AWAITING_PLAN_APPROVAL] ◄── (Revizyon)  │
+                                              │                             │
+                                         (Onaylandı)                        │
+                                              ▼                             │
+                                  [EXECUTING_TASKS (Paralel)]               │
+                                              │                             │
+                                     (Tüm görevler PASS)                    │
+                                              ▼                             │
+                                 [INTEGRATING (Sıralı Merge)] ◄─────────────┘
+                                              │
+                                              ▼
+                                  [AWAITING_MERGE_APPROVAL]
+                                              │
+                                         (Onaylandı)
+                                              ▼
+                                         [COMPLETED]
+```
+
+### B. Alt Görev Durum Makinesi (`TaskState`) — Token-Optimize Kontrol Döngüsü
+
+Şemadaki desen aynen korunur (işçi raporunu verir ve ölür; denetimi her zaman **yeni** bir alt ajan yapar; düzeltme gerekirse yine **yeni** alt ajan gider). Değişen tek şey, işçi ile denetleyici arasındaki **kontrol döngüsünün** pahalı LLM çağrısına ancak gerçekten gerektiğinde ulaşmasıdır.
+
+```text
+[PENDING] ──► [WORKTREE_READY + CHECKPOINT] ──► [WORKING (Geçici İşçi)]
+                                                         │ (Rapor & Ölüm)
+                                                         ▼
+                                     K0 [PRECHECK]  — 0 token ────────────────┐
+                                        rapor blocked? / boş diff? /           │
+                                        önceki denemeyle aynı diff? /          │
+                                        scope ihlali?                          │
+                                                         │ (temiz)             │
+                                                         ▼                     │
+                                     K1 [AUTOFIX]   — 0 token                  │
+                                        project.yaml → autofix komutları       │
+                                                         ▼                     │
+                                     K2 [GATE_CHECKING] — 0 token              │
+                                        ucuzdan pahalıya, ilk hatada dur;      │
+                                        baseline'da zaten kırık olanlar düşülür│
+                                          │ (FAIL)               │ (PASS)      │
+                                          ▼                      ▼             │
+                      K3 [COMPRESSING_ERR]          K4 [VERIFY_TIER]           │
+                         1) deterministik ayrıştırıcı   SKIP  → doğrudan APPROVED
+                         2) yerel LLM (yalnız ayrışmazsa)  LIGHT → yerel/ucuz çapraz aile
+                         3) son 40 satır                FULL  → bulut çapraz aile
+                                          │             (delta modu: yalnız önceki
+                                          │              bulgular + artımlı diff)
+                                          │                  │REJECT   │APPROVE
+                                          ▼                  ▼         ▼
+                                     K5 [RETRY_CHECK] ◄──────┘   [APPROVED]
+                                      │            │
+                      (deneme < max,  │            │ (deneme == max / aynı parmak izi /
+                       yeni parmak izi)            │  altyapı hatası / işçi blocked)
+                                      ▼            ▼
+                     Taze işçi + FixPacket      [ESCALATED] ◄─────────────────┘
+                     (kontrat + ≤15 satır özet       (İnsan müdahalesi)
+                      + yalnız blocker/major)
+```
+
+### C. Kontrol Döngüsü Token Kuralları (v0.1'de zorunlu)
+
+| # | Kural | Neyi kurtarır |
+|---|---|---|
+| K0 | **Precheck:** `blocked`/`needs_clarification` raporu doğrudan `ESCALATED` olur (yeniden deneme tokenı harcanmaz); boş diff yeniden denemeye, önceki denemeyle **aynı diff hash'i** `no_progress` ile `ESCALATED`'a gider; scope ihlali kapıdan önce yakalanır. | Anlamsız gate + denetleyici çağrıları |
+| K1 | **Autofix:** `project.yaml → autofix` (ör. `ruff --fix`, formatter) kapıdan önce deterministik koşar. | Yalnızca biçim/lint hatası için açılan düzeltme işçileri |
+| K2 | **Fail-fast + Baseline:** Kapılar ucuzdan pahalıya sıralı, ilk zorunlu hatada durur. Koşu başında taban commit'te kapı bir kez koşulur (önbellek); işçinin hata kümesi taban hatalarının alt kümesiyse **geçti** sayılır. | Önceden var olan hataları kovalayan işçiler |
+| K3 | **Deterministik sıkıştırma önce:** pytest/ruff/pyright/tsc çıktıları regex ile ayrıştırılır, satır numarasız **parmak izi** üretilir. Yerel LLM yalnızca ayrıştırılamayan loglar için; o da yoksa son 40 satır. | Yerel model gecikmesi, bulut tokenı |
+| K4 | **Kademeli denetim (risk tabanlı):** `critical_paths` dokunuşu → FULL; yalnız doküman ya da `skip_categories` + küçük diff → SKIP; küçük `light_categories` diff → LIGHT (yerel/ucuz model, yine çapraz aile); aksi → FULL. Denetleyiciye yalnızca kabul kriterleri + `git diff -U3` (+ diffstat) gider, `diff_char_budget` ile sınırlıdır; en fazla `max_findings` adet **yalnız blocker/major** bulgu istenir. | Denetleyici giriş/çıkış tokenları |
+| K5 | **Delta yeniden denetim:** Ret sonrası yeni denetleyici tüm diff'i baştan okumaz; önceki blocker/major bulgular kontrol listesi + önceki denemeden bu yana artımlı diff alır. Kademe hiçbir zaman düşmez. | Tekrar denetim maliyeti |
+| K6 | **FixPacket:** Taze düzeltme işçisi sohbet geçmişi değil; kontrat + ≤15 satırlık hata özeti + `focus_files` + checkpoint ref'i alır. Altyapı hatası (komut yok, zaman aşımı) model hatası sayılmaz → doğrudan `ESCALATED`. Şema/zaman aşımı hatasında sonraki deneme yedek profile geçer. | Bağlam şişmesi ve boşa denemeler |
+
+Her karar `ExecutionTelemetry.verify_tier` ve `compressor` alanlarıyla `lab.db`'ye yazılır; böylece v0.2'de Lab Advisor SKIP/LIGHT kademelerinin kaçırdığı hataları (sonradan geri alınan merge'ler) ölçüp eşikleri insan onaylı diff olarak önerebilir.
+
+Saf karar mantığı: `daemon/src/aios_daemon/core/control_loop.py` ve `core/failure_digest.py` (I/O yok, LLM yok, birim testli). ADR: `docs/adr/001-token-optimize-kontrol-dongusu.md`.
+
+### 6 Değişmez Mühendislik Kuralı (Invariants)
+1. **Ölü İşçi Kuralı:** Düzeltme turunda eski işçinin sohbet geçmişi asla canlandırılmaz; sıfır bağlamla taze işçi gider.
+2. **Adım Bazlı Checkpoint:** Her `WORKING` turundan önce worktree içinde hafif Git snapshot alınır.
+3. **Sert Deneme Tavanı (`max_attempts = 2`):** Sonsuz ping-pong döngüsünü önlemek için toplam 2 başarısız denemede (ilk deneme + 1 düzeltme) görev `ESCALATED` olur ve OS bildirimi atılır. Aynı hata parmak izi (fingerprint) iki kez görülürse veya hata altyapı kaynaklıysa tavan beklenmeden erken `ESCALATED` olunur.
+4. **Çakışmasız Paralellik (Disjoint Ownership):** Paralel çalışan iki görev aynı `allowed_paths` dosya yollarına sahip olamaz; çakışan görevler otomatik sıralı (`depends_on`) işaretlenir.
+5. **Sıralı Rebase Entegrasyonu:** Onaylanan görevler geçici entegrasyon dalına sırayla uygulanır ve son birleşik hâl üzerinde tüm test paketi bir kez daha koşulur.
+6. **Açılışta Çöp Toplama (Startup Reconciliation):** Daemon her başladığında yarım kalmış koşuları `INTERRUPTED` işaretler ve sahipsiz worktree/PID'leri temizler.
+
+---
+
+## 6. Pydantic v2 Veri Sözleşmeleri (Blackboard ABI)
+
+```python
+from datetime import datetime
+from typing import Literal
+from pydantic import BaseModel, Field
+
+class TaskContract(BaseModel):
+    task_id: str
+    title: str
+    objective: str
+    depends_on: list[str] = Field(default_factory=list)
+    context_files: list[str]
+    allowed_paths: list[str]
+    acceptance_criteria: list[str]
+    task_category: Literal["feature", "bugfix", "refactor", "test", "docs", "chore"]
+    assigned_profile: str
+    max_attempts: int = 2          # toplam deneme tavanı (ilk deneme dahil)
+    timeout_sec: int = 300
+
+class WorkerReport(BaseModel):
+    task_id: str
+    attempt: int
+    status: Literal["completed", "blocked", "needs_clarification"]
+    summary: str = Field(max_length=800)
+    modified_files: list[str]
+    decisions_made: list[str]
+    known_risks: list[str] = Field(default_factory=list)
+    block_reason: str | None = None
+
+class GateCheckItem(BaseModel):
+    name: Literal["build", "lint", "typecheck", "test"]
+    command: str
+    passed: bool
+    duration_ms: int
+    raw_log_path: str
+
+class GateResult(BaseModel):
+    task_id: str
+    attempt: int
+    all_passed: bool
+    checks: list[GateCheckItem]
+    compressed_failure_summary: str | None = None
+
+class ReviewFinding(BaseModel):
+    severity: Literal["blocker", "major", "minor", "nit"]
+    file_path: str
+    line_hint: int | None = None
+    issue: str
+    suggested_fix: str
+
+class VerifierVerdict(BaseModel):
+    task_id: str
+    attempt: int
+    verdict: Literal["approve", "request_changes"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    criteria_met: dict[str, bool]
+    findings: list[ReviewFinding] = Field(default_factory=list)
+    summary: str = Field(max_length=600)
+
+class ExecutionTelemetry(BaseModel):
+    event_id: str
+    run_id: str
+    task_id: str | None = None
+    project_name: str
+    project_lang: str
+    role: Literal["triage", "planner", "worker", "compressor", "verifier"]
+    task_category: str
+    attempt: int
+    provider: str
+    model_family: str
+    model_name: str
+    started_at: datetime
+    duration_ms: int
+    prompt_chars: int
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    lines_added: int = 0
+    lines_deleted: int = 0
+    process_exit_code: int
+    schema_valid: bool
+    gate_passed: bool | None = None
+    verifier_approved: bool | None = None
+    verify_tier: Literal["skip", "light", "full"] | None = None
+    compressor: Literal["deterministic", "local_llm", "tail"] | None = None
+    failure_tag: Literal[
+        "none", "quota_limit", "timeout", "schema_error",
+        "scope_violation", "gate_fail", "verifier_reject",
+        "no_progress", "infra_error", "worker_blocked"
+    ] = "none"
+```
+
+---
+
+## 7. Olay Protokolü ve REST Komutları
+
+Pencere kapanıp açıldığında durum kaybını önlemek için **Snapshot + Monotonik `seq_id` WebSocket Akışı** kullanılır (`GET /api/runs/{id}/snapshot` + `ws://127.0.0.1:7337/ws/runs/{id}?after_seq=N`).
+
+```python
+class OSEvent(BaseModel):
+    seq_id: int
+    timestamp: datetime
+    run_id: str
+    task_id: str | None = None
+    event_type: Literal[
+        "run.state_changed", "plan.proposed", "task.state_changed",
+        "task.progress", "gate.completed", "verifier.completed",
+        "quota.circuit_opened", "run.ready_to_merge", "run.escalation_needed"
+    ]
+    payload: dict
+```
+
+**6 Deterministik REST Komutu:**
+* `POST /api/runs` — Yeni görev başlatır.
+* `POST /api/runs/{id}/plan/approve` — Planı (varsa model override'larıyla) onaylar.
+* `POST /api/runs/{id}/plan/revise` — Ana ajandan plan revizyonu ister.
+* `POST /api/runs/{id}/tasks/{tid}/resolve` — `ESCALATED` görevi çözer (yeniden dene / model değiştir / atla).
+* `POST /api/runs/{id}/merge` — Değişiklikleri ana dala birleştirir ve worktree'leri temizler.
+* `POST /api/runs/{id}/abort` — Alt süreç gruplarını (`os.killpg`) sonlandırır ve temizlik yapar.
+
+---
+
+## 8. Sürücü Katmanı (`ProviderAdapter` & `ProviderPool`)
+
+* **Yetenek Matrisi (`AdapterCapabilities`):** `can_edit_files`, `supports_readonly_sandbox`, `supports_json_schema`, `reports_exact_tokens`, `model_family`.
+* **Salt Okunur Denetim:** `verifier` rolü her zaman `mode="read_only"` ile çağrılır.
+* **Eşzamanlılık ve Devre Kesici:** `ProviderPool`, sağlayıcı başına `asyncio.Semaphore` tutar; kota sinyali (`429` / `usage limit`) geldiğinde sağlayıcıyı soğumaya (`OPEN`) alır ve otomatik yedek sürücüye geçer.
+* **Süreç ve Ortam Güvenliği:** Alt süreçler `start_new_session=True` ile kendi PGID'sinde açılır (sıfır zombi süreç); Daemon başlarken `$SHELL -lc 'env'` ile kullanıcının gerçek `PATH` değerini yakalar (GUI `PATH` körlüğünü çözer).
+
+---
+
+## 9. Üç Katmanlı Yapılandırma Şablonları
+
+### A. `~/.aios/config.yaml` (Makine Altyapısı — AI Lab dokunmaz)
+```yaml
+version: 1
+daemon:
+  host: "127.0.0.1"
+  port: 7337
+  worktree_root: "~/.aios/worktrees"
+  lab_db_path: "~/.aios/lab.db"
+
+providers:
+  claude_cli:
+    driver: "claude_code_cli"
+    binary: "claude"
+    max_concurrency: 2
+    cooldown_on_quota_sec: 900
+    models: { fable: "claude-fable-5-2", opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" }
+  codex_cli:
+    driver: "openai_codex_cli"
+    binary: "codex"
+    max_concurrency: 2
+    cooldown_on_quota_sec: 900
+    models: { default: "gpt-5.3-codex" }
+  local_ollama:
+    driver: "openai_compatible_http"
+    base_url: "http://127.0.0.1:11434/v1"
+    max_concurrency: 1
+    models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }
+```
+
+### B. `~/.aios/routing_policy.yaml` (Yönlendirme Politikası — AI Lab diff önerebilir)
+```yaml
+version: 1
+policy_revision: "manual-v1"
+profiles:
+  triage_local:
+    primary: { provider: "local_ollama", model: "fast" }
+    fallback: [{ provider: "claude_cli", model: "sonnet" }]
+  err_compressor:
+    primary: { provider: "local_ollama", model: "fast" }
+    fallback: []
+  planner_default:
+    primary: { provider: "claude_cli", model: "fable" }   # şemadaki "Ana agent: Fable (bazen Opus)"
+    fallback: [{ provider: "codex_cli", model: "default" }]
+  coder_standard:
+    primary: { provider: "claude_cli", model: "sonnet" }
+    fallback: [{ provider: "codex_cli", model: "default" }]
+  coder_reasoning:
+    primary: { provider: "codex_cli", model: "default" }
+    fallback: [{ provider: "claude_cli", model: "opus" }]
+  verifier_light:            # küçük/düşük riskli diff'ler
+    candidates:
+      - { provider: "local_ollama", model: "balanced" }
+      - { provider: "codex_cli", model: "default" }
+  verifier_full:             # büyük, kritik veya rededilmiş diff'ler
+    candidates:
+      - { provider: "codex_cli", model: "default" }
+      - { provider: "claude_cli", model: "sonnet" }
+
+routing_rules:
+  fast_path_max_files: 1
+  by_category:
+    feature: "coder_standard"
+    bugfix: "coder_reasoning"
+    refactor: "coder_standard"
+    test: "coder_standard"
+    docs: "triage_local"
+    chore: "triage_local"
+
+verification:
+  require_cross_family: true          # router, işçiyle aynı model_family'yi her kademede eler
+  block_on_severities: ["blocker", "major"]
+  max_attempts: 2
+  # Kontrol döngüsü kademe eşikleri (bkz. Bölüm 5.C)
+  skip_categories: ["docs", "chore"]
+  skip_max_changed_lines: 40
+  light_categories: ["test", "refactor", "docs", "chore"]
+  light_max_changed_lines: 120
+  max_findings: 5
+  diff_char_budget: 24000
+
+lab_experiments:
+  shadow_enabled: false
+  shadow_sample_rate: 0.0
+  candidates: []
+```
+
+### C. `<proje>/.aios/project.yaml` (Repo Kontratı)
+```yaml
+project_name: "ornek-proje"
+primary_language: "python"
+base_branch: "main"
+context_file: ".aios/context.md"
+protected_paths: [".env*", ".aios/project.yaml"]
+critical_paths: ["src/**/auth/**", "migrations/**"]   # her zaman FULL denetim
+autofix:                                             # 0 token: kapıdan önce koşar
+  - "uv run ruff check --fix ."
+  - "uv run ruff format ."
+gates:                                               # ucuzdan pahalıya, ilk hatada durur
+  - { name: "lint", command: "uv run ruff check .", required: true }
+  - { name: "typecheck", command: "uv run pyright", required: true }
+  - { name: "test", command: "uv run pytest -q", required: true }
+```
+
+---
+
+## 10. Monorepo Yapısı ve Bağımlılık Kuralı
+
+```text
+personal-ai-os/
+├── CLAUDE.md                        # Kodlama ajanları için değişmez mimari kurallar
+├── docs/ARCHITECTURE.md             # Bu doküman
+├── daemon/                          # Python Headless OS Çekirdeği (uv)
+│   └── src/aios_daemon/
+│       ├── contracts/               # Sadece Pydantic v2 şemaları (0 I/O, 0 iç import)
+│       ├── config/                  # YAML loader & login-shell env_resolver
+│       ├── core/                    # state_machine, orchestrator, router, gate_runner
+│       ├── workspace/               # worktree, scope_guard, integrator
+│       ├── drivers/                 # base, pool, claude_cli, codex_cli, local_http
+│       ├── lab/                     # store (SQLite WAL), stats, advisor (v0.2)
+│       └── api/                     # FastAPI server, routes, WebSocket event_bus
+├── ui/                              # Vite + React + TypeScript + Tailwind (3 ekran)
+└── desktop/                         # Thin Tauri v2 kabuğu (pencere, tray, daemon_boot.rs)
+```
+
+**Tek Yönlü Import Hiyerarşisi:**
+`contracts/  ◄──  config/, workspace/, drivers/, lab/  ◄──  core/  ◄──  api/`
+
+---
+
+## 11. v0.1 Uygulama Fazları (Claude Code Çalışma Planı)
+
+1. **Faz 0 — İskelet & Anayasa:** Monorepo dizinleri, `uv` kurulumu, `CLAUDE.md`, `contracts/` Pydantic şemaları. *(Kapı: `ruff`, `pyright`, `pytest` yeşil)*
+2. **Faz 1 — İzolasyon & Lab Deposu:** `workspace/` (`git worktree`, checkpoint, `scope_guard`, `integrator`) + `lab/store.py` (SQLite WAL). *(Kapı: geçici git reposunda 2 paralel worktree entegrasyon testi)*
+3. **Faz 2 — Sürücüler & Havuz:** `MockAdapter`, `LocalHTTPAdapter`, `ClaudeCLIAdapter`, `CodexCLIAdapter` + `ProviderPool`. *(Kapı: JSON şema smoke testleri ve kota fallback testi)*
+4. **Faz 3 — Orkestratör Çekirdeği:** `core/` (Durum makinesi, router, deterministik kapı, yerel hata sıkıştırıcı, çapraz denetim, açılış çöp temizleyici). *(Kapı: Mock sürücülerle %100 uçtan uca test)*
+5. **Faz 4 — FastAPI + Thin UI:** `api/` (6 REST komutu + `seq_id` WS) + `ui/` (Workspace, Audit/Diff, temel Lab tablosu). *(Kapı: tarayıcıdan gerçek görev koşusu ve merge)*
+6. **Faz 5 — Saf Tauri Kabuğu:** `desktop/` (Tauri v2 pencere, System Tray, OS bildirimleri, `daemon_boot.rs`). *(Kapı: masaüstü uygulaması açılır, pencere kapansa da görev arka planda bitip bildirim atar)*
+
+---
+
+## 12. `CLAUDE.md` İçin Hazır Mimari Kurallar
+
+Implementasyona başlarken reponun kökündeki `CLAUDE.md` dosyasına şu kuralları doğrudan ekleyebilirsin:
+* `contracts/` altındaki dosyalar hiçbir iç modülü import edemez.
+* `core/` asla `api/` veya somut sürücü (`claude_cli.py` vb.) import edemez; yalnızca `ProviderAdapter` ve `ProviderPool` ile konuşur.
+* `desktop/` (Rust/Tauri) içine hiçbir orkestrasyon, Git veya ajan mantığı yazılmaz.
+* Tüm `git worktree` dizinleri mutlaka hedef reponun dışına (`~/.aios/worktrees/`) açılır.
+* Alt süreçlerde `stdout` ve `stderr` asla birleştirilmez; her alt süreç `start_new_session=True` ile açılır.
+* Yeni bir faz başlatılmadan önce mevcut fazın `ruff`, `pyright` ve `pytest` kapıları yeşil olmalıdır.

@@ -1,0 +1,29 @@
+# Personal AI Engineering OS — Ajan Kuralları
+
+Tek kaynak: `docs/ARCHITECTURE.md`. Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`.
+
+## Çalışma deseni (şema ile aynı)
+- Kullanıcı yalnızca Ana Ajan ile konuşur. Ana Ajan böler, yollar, raporu okur; kirli işe girmez.
+- Alt ajanlar paralel çalışır, raporunu verir ve ölür. Denetimi her zaman **yeni** bir alt ajan yapar.
+- Düzeltme gerekirse eski ajan uyandırılmaz; `FixPacket` ile **taze** alt ajan gider.
+
+## Mimari kurallar
+- `contracts/` yalnızca Pydantic şemalarıdır; `contracts/` dışından hiçbir iç modülü import edemez, I/O yapmaz.
+- İmport yönü: `contracts/ ◄ config/, workspace/, drivers/, lab/ ◄ core/ ◄ api/`.
+- `core/` asla `api/` veya somut sürücü (`claude_cli.py` vb.) import edemez; yalnızca `ProviderAdapter` / `ProviderPool` ile konuşur.
+- `core/control_loop.py` ve `core/failure_digest.py` saf kalır: I/O yok, LLM yok, saat/rastgelelik yok.
+- `desktop/` (Rust/Tauri) içine orkestrasyon, Git veya ajan mantığı yazılmaz.
+- Tüm `git worktree` dizinleri hedef reponun dışına (`~/.aios/worktrees/`) açılır.
+- Alt süreçlerde `stdout` ve `stderr` asla birleştirilmez; her alt süreç `start_new_session=True` ile açılır.
+
+## Kontrol döngüsü token kuralları (değiştirmeden önce ADR güncelle)
+- Pahalı LLM denetleyicisinden önce sırayla: precheck → autofix → fail-fast gate (baseline düşülür) → deterministik sıkıştırma.
+- Denetim kademesi `choose_verification()` ile seçilir (skip / light / full); yeniden denemede kademe düşmez, `delta_mode` kullanılır.
+- Yalnızca `blocker`/`major` bulgular döngüyü yeniden başlatır; `minor`/`nit` merge ekranına gider.
+- `blocked`, `no_progress`, `infra` hataları ve tekrarlanan parmak izi → doğrudan `ESCALATED`.
+- Deneme tavanı `max_attempts = 2` (ilk deneme dahil).
+
+## Kalite kapıları (her faz geçişinde yeşil olmalı)
+```bash
+cd daemon && uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -q
+```
