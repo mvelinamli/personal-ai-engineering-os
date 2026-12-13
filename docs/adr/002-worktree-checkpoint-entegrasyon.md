@@ -58,6 +58,24 @@
      bir yol okunur (tek dev satır `proc.run` satır sınırına takılmaz); C-tırnaklı adlar bayt
      düzeyinde çözülüp `os.fsdecode` (surrogateescape) ile dosya adına çevrilir, böylece UTF-8
      olmayan adlarda da doğru dosya silinir.
+10. **Baseline kaynağı (ADR-001 K2 değişmezi).** Baseline yalnızca `base_commit`'te ve temiz
+    ağaçta hesaplanır: `HEAD == base_commit` ve `git status --porcelain --untracked-files=all`
+    boş (gitignore'lu dosyalar sayılmaz). Doğrulama `workspace/worktree.baseline_tree_problem`,
+    zorlama `core/gate_runner.BaselineCache.get_or_compute` içindedir.
+    - **Görev worktree'si** yeni açıldığında (işçiden önce) koşulu sağlıyorsa baseline orada
+      hesaplanır (ek worktree maliyeti yok).
+    - **Entegrasyon/staging worktree'si** hiçbir zaman baseline kaynağı değildir; çağrı yolu ona
+      ağaç vermez. Bağımlı görevin (taban dal başka görevin dalı) worktree'si de koşulu
+      sağlamaz.
+    - **Önbellek ıskası** ve uygun ağaç yoksa `WorktreeManager.temporary()` ile
+      `~/.aios/worktrees/<proje>/<run>/_baseline` (dal `aios/<run>/_baseline`) açılır, temizliği
+      yeniden doğrulanır, baseline hesaplanır ve `finally` içinde (iptal dahil, `shield` ile)
+      kaldırılır. Bu ağaç işçi işi içermez: kaldırma önce `--force`'suz denenir; git reddederse
+      (kapının izlenen dosyayı değiştirmesi) yalnız bu daemon'a ait geçici ağaç için `--force`
+      kullanılır (§6'nın tek istisnası).
+    - **İhlal:** uygun ağaç yoksa ve geçici ağaç açma yolu da verilmemişse baseline hesaplanmaz,
+      `BaselineTreeError` yükselir; orkestratör bunu `infra` eskalasyonuna çevirir.
+    - **Kilit** önbellekle birlikte proje başına, `(base_sha, gates_hash)` anahtarı başınadır.
 
 ## Açık kalanlar (Faz 3)
 - Son birleşik hâl üzerinde tüm kapının yeniden koşulması (`core/gate_runner`).

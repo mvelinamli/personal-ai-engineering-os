@@ -1,0 +1,136 @@
+"""Baseline değişmezi (ADR-001 K2, ADR-002 §10) — uçtan uca.
+
+İki görev ayrı ayrı yeşil, birleşince bir kapı kırılır. Entegrasyon anında baseline önbelleği boşsa
+(kalıcı devam / staging senaryosu) baseline birleşik ağaçta hesaplanırsa kırık "zaten var" sayılıp
+maskelenirdi. Doğrusu: baseline base_commit'ten açılan geçici temiz worktree'de hesaplanır, kırık
+yakalanır → ESCALATED / INTEGRATION_GATE_FAILED; geçici ağaç kaldırılır.
+"""
+
+import shlex
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aios_daemon.contracts.blackboard import TaskContract
+from aios_daemon.contracts.config import GateSpec
+from aios_daemon.contracts.run import (
+    EscalationReason,
+    ResolveAction,
+    ResolveRequest,
+    RunSnapshot,
+    RunState,
+)
+from aios_daemon.core import gate_runner
+from aios_daemon.core.gate_runner import GateBaseline
+from aios_daemon.core.task_runner import TaskOutcome
+from aios_daemon.workspace.worktree import BASELINE_TASK_ID
+
+from .helpers import contract, make_harness, run_async, triage_result, worker_step
+
+COMBO = (
+    "import pathlib,sys\n"
+    "a=pathlib.Path('src/a.py').read_text(); b=pathlib.Path('src/b.py').read_text()\n"
+    "if 'return 42' in a and 'return 7' in b:\n"
+    "    print('FAILED tests/test_combo.py::test_combo - AssertionError: combo'); sys.exit(1)\n"
+)
+COMBO_GATE = GateSpec(name="lint", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(COMBO)}")
+APPROVE_PLAN = ResolveRequest(action=ResolveAction.APPROVE_PLAN)
+
+
+def _git(cwd: Path, *a: str) -> str:
+    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True).stdout.strip()
+
+
+async def _scenario(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, clear_cache: bool
+) -> tuple[str, RunSnapshot, list[dict[str, Any]], Path, str]:
+    calls: list[dict[str, Any]] = []
+    real = gate_runner.compute_baseline
+
+    async def spy(workdir: Path, gates: Sequence[GateSpec], **kw: Any) -> GateBaseline:
+        calls.append(
+            {
+                "workdir": Path(workdir),
+                "head": _git(workdir, "rev-parse", "HEAD"),
+                "dirty": _git(workdir, "status", "--porcelain", "--untracked-files=all"),
+            }
+        )
+        return await real(workdir, gates, **kw)
+
+    monkeypatch.setattr(gate_runner, "compute_baseline", spy)
+    plan = {"summary": "s", "tasks": [contract("T1", "src/a.py"), contract("T2", "src/b.py")]}
+    h = make_harness(
+        tmp_path,
+        triage=triage_result(fast=False),
+        planner=[plan],
+        worker=worker_step(
+            {
+                "T1": [{"src/a.py": "def a():\n    return 42\n"}],
+                "T2": [{"src/b.py": "def b():\n    return 7\n"}],
+            }
+        ),
+        extra_gates=[COMBO_GATE],
+    )
+    if clear_cache:
+        orig = h.orch._integrate  # pyright: ignore[reportPrivateUsage]
+
+        async def integ(
+            ctx: Any, tasks: list[TaskContract], outcomes: dict[str, TaskOutcome]
+        ) -> bool:
+            # Kalıcı devam / yeniden başlatma: entegrasyon anında önbellek boş.
+            h.orch.baselines._items.clear()  # pyright: ignore[reportPrivateUsage]
+            return await orig(ctx, tasks, outcomes)
+
+        monkeypatch.setattr(h.orch, "_integrate", integ)
+    try:
+        run_id = await h.orch.start_run("a ve b", h.repo)
+        await h.orch.wait_for_state(run_id, RunState.AWAITING_PLAN_APPROVAL)
+        first = h.orch.snapshot(run_id)
+        assert first is not None
+        base = first.base_commit
+        await h.orch.resolve(run_id, APPROVE_PLAN)
+        snap = await h.orch.wait_for_state(
+            run_id, RunState.AWAITING_MERGE_APPROVAL, RunState.ESCALATED
+        )
+        tmp_tree = h.wt.root / run_id / BASELINE_TASK_ID
+        worktrees = _git(h.repo, "worktree", "list", "--porcelain")
+        await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
+        await h.orch.join(run_id)
+        return base, snap, calls, tmp_tree, worktrees
+    finally:
+        h.close()
+
+
+def _assert_clean_base(calls: list[dict[str, Any]], base: str) -> None:
+    for c in calls:
+        assert c["head"] == base and not c["dirty"], c
+
+
+def test_integration_break_caught_with_warm_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, snap, calls, _, _ = run_async(lambda: _scenario(tmp_path, monkeypatch, clear_cache=False))
+    assert len(calls) == 1
+    _assert_clean_base(calls, base)
+    assert snap.state is RunState.ESCALATED
+    assert snap.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
+
+
+def test_integration_break_caught_with_empty_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regresyon: önbellek boşken baseline birleşik ağaçta DEĞİL, geçici temiz ağaçta hesaplanır."""
+    base, snap, calls, tmp_tree, worktrees = run_async(
+        lambda: _scenario(tmp_path, monkeypatch, clear_cache=True)
+    )
+    assert len(calls) == 2
+    _assert_clean_base(calls, base)
+    assert calls[1]["workdir"] == tmp_tree  # entegrasyon worktree'si değil
+    assert snap.state is RunState.ESCALATED
+    assert snap.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
+    # Geçici baseline ağacı, eskalasyon anında zaten kaldırılmış.
+    assert not tmp_tree.exists() and str(tmp_tree) not in worktrees

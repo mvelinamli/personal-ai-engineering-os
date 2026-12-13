@@ -11,20 +11,26 @@ dokunulmaz; izlenen dosyalardaki değişiklikler (autofix biçimlemesi) de korun
 hatası (ör. git çağrısı başarısız) uyarı olarak loglanır ve yutulur; kapı sonucu korunur.
 """
 
+import asyncio
 import contextlib
 import hashlib
 import logging
 import os
 import shlex
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from aios_daemon.contracts.config import GateSpec, ProjectConfig
 from aios_daemon.contracts.control import FailureDigest
+from aios_daemon.contracts.workspace import WorktreeInfo
 from aios_daemon.core.failure_digest import digest_gate_failure, is_infra_failure, parse_errors
 from aios_daemon.osutil import proc
-from aios_daemon.workspace.worktree import discard_new_untracked, untracked_paths
+from aios_daemon.workspace.worktree import (
+    baseline_tree_problem,
+    discard_new_untracked,
+    untracked_paths,
+)
 
 # Ucuzdan pahalıya
 _GATE_ORDER = {"lint": 0, "typecheck": 1, "build": 2, "test": 3}
@@ -226,11 +232,27 @@ def gates_hash(gates: Sequence[GateSpec]) -> str:
     return h.hexdigest()[:16]
 
 
+class BaselineTreeError(RuntimeError):
+    """Baseline, `base_commit`'te temiz olmayan bir ağaçta hesaplanmak istendi (ADR-001 K2).
+
+    Sessiz maskeleme yerine açık hata: orkestratör bunu `infra` eskalasyonuna çevirir."""
+
+
+# Önbellek ıskasında `base_commit`'ten geçici temiz worktree açıp blok sonunda kaldıran fabrika.
+IsolatedTree = Callable[[], contextlib.AbstractAsyncContextManager[WorktreeInfo]]
+
+
 class BaselineCache:
-    """Bellek içi önbellek; anahtar: (base commit sha, kapı tanımı hash'i)."""
+    """Bellek içi önbellek; anahtar: (base commit sha, kapı tanımı hash'i).
+
+    Değişmez (ADR-001 K2, ADR-002 §10): baseline yalnız `base_sha`'da ve temiz ağaçta
+    hesaplanır. Anahtar başına kilit: eşzamanlı aynı anahtar tek kez hesaplanır. Anahtar içerik
+    adreslidir (commit + kapı tanımı); aynı anahtar için sonuç değişmez, geçersiz kılma gerekmez.
+    """
 
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], GateBaseline] = {}
+        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     def get(self, base_sha: str, gates: Sequence[GateSpec]) -> GateBaseline | None:
         return self._items.get((base_sha, gates_hash(gates)))
@@ -239,10 +261,34 @@ class BaselineCache:
         self._items[(base_sha, gates_hash(gates))] = baseline
 
     async def get_or_compute(
-        self, base_sha: str, workdir: Path, gates: Sequence[GateSpec]
+        self,
+        base_sha: str,
+        workdir: Path | None,
+        gates: Sequence[GateSpec],
+        *,
+        isolated: IsolatedTree | None = None,
     ) -> GateBaseline:
-        cached = self.get(base_sha, gates)
-        if cached is None:
-            cached = await compute_baseline(workdir, gates)
-            self.put(base_sha, gates, cached)
-        return cached
+        """Önbellekte yoksa hesaplar. `workdir` uygunsa (HEAD == base_sha, temiz) orada; değilse
+        `isolated` ile açılan geçici ağaçta. İkisi de yoksa/uygun değilse `BaselineTreeError`."""
+        key = (base_sha, gates_hash(gates))
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            cached = self._items.get(key)
+            if cached is not None:
+                return cached
+            problem = (
+                await baseline_tree_problem(workdir, base_sha)
+                if workdir is not None
+                else "hesaplama ağacı verilmedi"
+            )
+            if workdir is not None and problem is None:
+                baseline = await compute_baseline(workdir, gates)
+            elif isolated is not None:
+                async with isolated() as info:
+                    tree = Path(info.path)
+                    if why := await baseline_tree_problem(tree, base_sha):
+                        raise BaselineTreeError(f"geçici baseline ağacı uygun değil: {why}")
+                    baseline = await compute_baseline(tree, gates)
+            else:
+                raise BaselineTreeError(f"baseline hesaplanmadı: {problem}")
+            self._items[key] = baseline
+            return baseline

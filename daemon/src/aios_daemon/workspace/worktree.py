@@ -8,7 +8,9 @@ görev dalında yalnızca işçinin son commit'i kalır ve entegrasyon temiz che
 import asyncio
 import contextlib
 import hashlib
+import logging
 import os
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from stat import S_ISLNK, S_ISREG
@@ -17,6 +19,8 @@ from aios_daemon.contracts.control import DiffStats, FileChange
 from aios_daemon.contracts.workspace import WorktreeInfo
 from aios_daemon.osutil.proc import ProcResult, run
 from aios_daemon.workspace.git import AIOS_IDENTITY, GitError, git, git_out
+
+logger = logging.getLogger(__name__)
 
 # Salt okunur diff: indekse ve object db'ye yazmaz; kullanıcı yapılandırması çıktıyı değiştirmez.
 _RO_GIT = ("git", *AIOS_IDENTITY, "--no-optional-locks")
@@ -153,6 +157,26 @@ async def discard_new_untracked(cwd: Path, before: frozenset[str] | None) -> lis
 _BINARY_SNIFF = 8000  # git'in ikili sezgisiyle aynı: ilk 8000 baytta NUL
 
 INTEGRATION_TASK_ID = "_integration"
+BASELINE_TASK_ID = "_baseline"
+
+
+async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
+    """Baseline kaynağı olabilir mi (ADR-002 §10)? `None` → evet; aksi hâlde neden.
+
+    Koşul: `HEAD == commit` ve ağaç temiz (izlenen değişiklik yok, izlenmeyen dosya yok;
+    gitignore'lu dosyalar sayılmaz). Git çağrısı başarısızsa da uygun değildir (sessiz geçiş yok).
+    """
+    try:
+        head = await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
+        want = await git_out(cwd, "rev-parse", "--verify", f"{commit}^{{commit}}")
+        if head != want:
+            return f"HEAD taban commit'te değil ({head[:12]} != {want[:12]})"
+        status = await git_out(cwd, "status", "--porcelain=v1", "--untracked-files=all")
+    except (GitError, OSError) as exc:
+        return f"ağaç doğrulanamadı ({type(exc).__name__})"
+    if status:
+        return "ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya var)"
+    return None
 
 
 @dataclass(frozen=True)
@@ -370,6 +394,30 @@ class WorktreeManager:
             await git(self.repo, "worktree", "prune")
             if delete_branch:
                 await git(self.repo, "branch", "-D", wt.branch, check=False)
+
+    @contextlib.asynccontextmanager
+    async def temporary(
+        self, run_id: str, task_id: str, base_commit: str
+    ) -> AsyncGenerator[WorktreeInfo]:
+        """Daemon'a ait geçici worktree (ör. baseline): blok bitince (hata/iptal dahil) kaldırılır.
+
+        İşçi işi içermez; `--force`'suz kaldırma reddedilirse (kapı izlenen dosyayı değiştirdi)
+        yalnız bu ağaç için `--force` kullanılır (ADR-002 §10). Kaldırma iptale karşı korunur."""
+        info = await self.create(run_id, task_id, base_commit)
+        try:
+            yield info
+        finally:
+            await asyncio.shield(self._remove_temporary(info))
+
+    async def _remove_temporary(self, info: WorktreeInfo) -> None:
+        try:
+            await self.remove(info)
+        except GitError:
+            try:
+                await self.remove(info, force=True)
+            except (GitError, OSError) as exc:
+                # Asıl sonucu/istisnayı örtmez; kalan ağacı açılış çöp toplaması alır.
+                logger.warning("geçici worktree kaldırılamadı (%s)", type(exc).__name__)
 
     async def cleanup_run(self, run_id: str, worktrees: list[WorktreeInfo]) -> None:
         for wt in worktrees:

@@ -1,18 +1,26 @@
 import asyncio
 import os
 import sys
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from aios_daemon.contracts.config import GateSpec, ProjectConfig
+from aios_daemon.core import gate_runner
 from aios_daemon.core.gate_runner import (
     BaselineCache,
+    BaselineTreeError,
     GateBaseline,
     compute_baseline,
     run_autofix,
     run_gates,
+)
+from aios_daemon.workspace.worktree import (
+    BASELINE_TASK_ID,
+    WorktreeManager,
+    baseline_tree_problem,
 )
 
 
@@ -138,13 +146,201 @@ def test_autofix_failure_recorded(tmp_path: Path) -> None:
 
 
 def test_baseline_cache(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path / "r")
+    sha = _head(repo)
     gates = [_gate("lint", RUFF_ERR)]
     cache = BaselineCache()
-    assert cache.get("abc", gates) is None
-    b1 = _run(cache.get_or_compute("abc", tmp_path, gates))
-    assert cache.get("abc", gates) is b1
+    assert cache.get(sha, gates) is None
+    b1 = _run(cache.get_or_compute(sha, repo, gates))
+    assert b1.keys_for("lint")
+    assert cache.get(sha, gates) is b1
     assert cache.get("def", gates) is None
-    assert cache.get("abc", [_gate("lint", "pass")]) is None
+    assert cache.get(sha, [_gate("lint", "pass")]) is None
+
+
+# --- baseline değişmezi (ADR-001 K2, ADR-002 §10) ---------------------------------------------
+
+
+def _head(repo: Path) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _spy_compute(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    calls: list[Path] = []
+    real = gate_runner.compute_baseline
+
+    async def spy(workdir: Path, gates: Sequence[GateSpec], **kw: Any) -> GateBaseline:
+        calls.append(workdir)
+        return await real(workdir, gates, **kw)
+
+    monkeypatch.setattr(gate_runner, "compute_baseline", spy)
+    return calls
+
+
+def _make_dirty(repo: Path, kind: str) -> str:
+    import subprocess
+
+    base = _head(repo)
+    if kind == "tracked":
+        (repo / "src" / "a.py").write_text("A = 2\n")
+    elif kind == "untracked":
+        (repo / "src" / "new.py").write_text("B = 1\n")
+    else:  # head: temiz ama HEAD taban commit'te değil
+        (repo / "src" / "a.py").write_text("A = 3\n")
+        for args in (["add", "-A"], ["commit", "-q", "-m", "ileri"]):
+            subprocess.run(["git", *_IDENT, *args], cwd=repo, check=True, capture_output=True)
+    return base
+
+
+@pytest.mark.parametrize("kind", ["tracked", "untracked", "head"])
+def test_baseline_refused_on_ineligible_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Kirli ağaç ya da HEAD≠base_sha: hesaplanmaz, açık hata; önbelleğe hiçbir şey yazılmaz."""
+    repo = _git_repo(tmp_path / "r")
+    base = _make_dirty(repo, kind)
+    calls = _spy_compute(monkeypatch)
+    gates = [_gate("lint", RUFF_ERR)]
+    cache = BaselineCache()
+    with pytest.raises(BaselineTreeError):
+        _run(cache.get_or_compute(base, repo, gates))
+    assert calls == [] and cache.get(base, gates) is None
+
+
+def test_baseline_refused_without_tree(tmp_path: Path) -> None:
+    with pytest.raises(BaselineTreeError):
+        _run(BaselineCache().get_or_compute("abc", None, [_gate("lint", "pass")]))
+
+
+def test_gitignored_files_do_not_make_tree_dirty(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path / "r")
+    (repo / "build.log").write_text("l")  # gitignore'lu
+    assert _run(baseline_tree_problem(repo, _head(repo))) is None
+
+
+def _mgr(tmp_path: Path, repo: Path) -> WorktreeManager:
+    return WorktreeManager(repo, tmp_path / "aios-worktrees", "demo")
+
+
+def _worktrees(repo: Path) -> list[str]:
+    import subprocess
+
+    out = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return [ln[9:] for ln in out.splitlines() if ln.startswith("worktree ")]
+
+
+@pytest.mark.parametrize("kind", ["tracked", "head"])
+def test_baseline_isolated_tree_used_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Uygun olmayan ağaçta önbellek ıskası → base'ten geçici temiz worktree; sonra kaldırılır.
+
+    Anahtar dosya içeriğinden türer; `test_A1` yalnız taban (`A = 1`) içeriğinden çıkar:
+    kirli/ileri ağaçta hesaplansaydı anahtar farklı olurdu."""
+    repo = _git_repo(tmp_path / "r")
+    base = _make_dirty(repo, kind)
+    mgr = _mgr(tmp_path, repo)
+    calls = _spy_compute(monkeypatch)
+    code = (
+        "import pathlib, sys; t = pathlib.Path('src/a.py').read_text().strip().replace(' = ', '');"
+        "print(f'FAILED tests/test_a.py::test_{t} - AssertionError: x'); sys.exit(1)"
+    )
+    gates = [_gate("test", code)]
+    cache = BaselineCache()
+    bl = _run(
+        cache.get_or_compute(
+            base, repo, gates, isolated=lambda: mgr.temporary("r1", BASELINE_TASK_ID, base)
+        )
+    )
+    assert len(calls) == 1 and calls[0] != repo
+    assert calls[0] == mgr.root / "r1" / BASELINE_TASK_ID
+    assert any("test_A1" in k for k in bl.keys_for("test"))
+    assert not calls[0].exists() and str(calls[0]) not in _worktrees(repo)
+    assert "aios/r1/_baseline" not in _branches(repo)
+    assert cache.get(base, gates) is bl
+
+
+def _branches(repo: Path) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "branch", "--list"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def test_baseline_isolated_tree_removed_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    mgr = _mgr(tmp_path, repo)
+    seen: list[Path] = []
+
+    async def boom(workdir: Path, gates: Sequence[GateSpec], **kw: Any) -> GateBaseline:
+        seen.append(workdir)
+        raise RuntimeError("kapı çöktü")
+
+    monkeypatch.setattr(gate_runner, "compute_baseline", boom)
+    cache = BaselineCache()
+    with pytest.raises(RuntimeError, match="kapı çöktü"):
+        _run(
+            cache.get_or_compute(
+                base,
+                None,
+                [_gate("lint", "pass")],
+                isolated=lambda: mgr.temporary("r1", BASELINE_TASK_ID, base),
+            )
+        )
+    assert len(seen) == 1 and not seen[0].exists()
+    assert str(seen[0]) not in _worktrees(repo)
+    assert "aios/r1/_baseline" not in _branches(repo)
+    assert cache.get(base, [_gate("lint", "pass")]) is None
+
+
+def test_baseline_isolated_tree_removed_when_gate_edits_tracked_file(tmp_path: Path) -> None:
+    """Kapı izlenen dosyayı değiştirirse `--force`'suz kaldırma reddedilir; geçici ağaç yine
+    kaldırılır (yalnız bu daemon ağacı için --force)."""
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    mgr = _mgr(tmp_path, repo)
+    gates = [_gate("build", "import pathlib; pathlib.Path('src/a.py').write_text('A = 9\\n')")]
+    _run(
+        BaselineCache().get_or_compute(
+            base, None, gates, isolated=lambda: mgr.temporary("r1", BASELINE_TASK_ID, base)
+        )
+    )
+    assert not (mgr.root / "r1" / BASELINE_TASK_ID).exists()
+    assert "aios/r1/_baseline" not in _branches(repo)
+
+
+def test_baseline_same_key_computed_once_concurrently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _git_repo(tmp_path / "r")
+    base = _head(repo)
+    calls = _spy_compute(monkeypatch)
+    gates = [_gate("lint", "import time; time.sleep(0.2)")]
+    cache = BaselineCache()
+
+    async def both() -> list[GateBaseline]:
+        return list(
+            await asyncio.gather(
+                cache.get_or_compute(base, repo, gates), cache.get_or_compute(base, repo, gates)
+            )
+        )
+
+    a, b = _run(both())
+    assert len(calls) == 1 and a is b
 
 
 # --- yan ürün yalıtımı (Faz 5: gitignore'suz depoda compileall .pyc) ----------------------------
