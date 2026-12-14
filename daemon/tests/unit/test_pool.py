@@ -14,7 +14,12 @@ from aios_daemon.contracts.drivers import ErrorKind, InvokeRequest, InvokeResult
 from aios_daemon.contracts.health import ProviderHealth
 from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.mock import MockAdapter, mock_result
-from aios_daemon.drivers.pool import HALF_OPEN_BUSY, ProviderPool
+from aios_daemon.drivers.pool import (
+    HALF_OPEN_BUSY,
+    SHADOW_CIRCUIT_PRESSURE,
+    SHADOW_NO_SLOT,
+    ProviderPool,
+)
 
 
 def _run[T](coro: Awaitable[T]) -> T:
@@ -800,3 +805,202 @@ def test_refusal_single_candidate_is_unavailable() -> None:
     r = _run(_pool({"a": a}).invoke(_profile("a"), _req()))
     assert r.error_kind == "unavailable" and "reddedildi" in r.error_detail
     assert not a.calls
+
+
+# --- ADR-007 P: gölge kanalı (lane), öncelikli yuva, küresel abonelik ------------------------
+
+
+class Tagged(MockAdapter):
+    """Her çağrıyı (istem, Future) olarak kuyruğa koyar; test elle tamamlar (zamanlayıcısız)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.pending: list[tuple[str, asyncio.Future[InvokeResult]]] = []
+
+    async def invoke(
+        self, req: InvokeRequest, on_event: Callable[[NormalizedEvent], None] | None = None
+    ) -> InvokeResult:
+        self.calls.append(req)
+        fut: asyncio.Future[InvokeResult] = asyncio.get_running_loop().create_future()
+        self.pending.append((req.prompt, fut))
+        return await fut
+
+    def finish(self, prompt: str, result: InvokeResult | None = None) -> None:
+        for i, (p, fut) in enumerate(self.pending):
+            if p == prompt:
+                self.pending.pop(i)
+                fut.set_result(result or _ok(self.name))
+                return
+        raise AssertionError(f"bekleyen çağrı yok: {prompt}")
+
+    def started(self) -> list[str]:
+        return [p for p, _ in self.pending]
+
+
+def _preq(prompt: str) -> InvokeRequest:
+    return _req().model_copy(update={"prompt": prompt})
+
+
+async def _settle(n: int = 8) -> None:
+    for _ in range(n):
+        await asyncio.sleep(0)
+
+
+def test_shadow_lane_waits_behind_primary_and_respects_limit() -> None:
+    a = Tagged("a")
+    pool = _pool({"a": a}, conc=2)  # type: ignore[dict-item]
+    prof = _profile("a")
+
+    async def go() -> None:
+        p1 = asyncio.create_task(pool.invoke(prof, _preq("p1")))
+        s1 = asyncio.create_task(pool.invoke(prof, _preq("s1"), lane="shadow"))
+        await _settle()
+        assert a.started() == ["p1", "s1"] and pool.slot_usage("a") == (1, 1)
+        s2 = asyncio.create_task(pool.invoke(prof, _preq("s2"), lane="shadow"))
+        await _settle()
+        p2 = asyncio.create_task(pool.invoke(prof, _preq("p2")))  # gölgeden sonra geldi
+        await _settle()
+        assert a.started() == ["p1", "s1"]  # yuva dolu; s2 ve p2 bekliyor
+        a.finish("s1")
+        await _settle()
+        assert a.started() == ["p1", "p2"]  # boşalan yuva bekleyen birincile gitti
+        a.finish("p1")
+        await _settle()
+        assert a.started() == ["p2", "s2"]
+        a.finish("p2")
+        a.finish("s2")
+        results = await asyncio.gather(p1, s1, s2, p2)
+        assert all(r.ok for r in results)
+        assert pool.slot_usage("a") == (0, 0) and pool.status()["a"].active == 0
+
+    _run(go())
+
+
+def test_shadow_limit_leaves_slot_for_primary() -> None:
+    a = Tagged("a")
+    pool = _pool({"a": a}, conc=2)  # type: ignore[dict-item]
+    prof = _profile("a")
+
+    async def go() -> None:
+        s1 = asyncio.create_task(pool.invoke(prof, _preq("s1"), lane="shadow"))
+        s2 = asyncio.create_task(pool.invoke(prof, _preq("s2"), lane="shadow"))
+        await _settle()
+        assert a.started() == ["s1"]  # gölge en çok max_concurrency-1 yuva
+        p = asyncio.create_task(pool.invoke(prof, _preq("p")))
+        await _settle()
+        assert a.started() == ["s1", "p"]  # birincil beklemeden girdi
+        for name in ("p", "s1"):
+            a.finish(name)
+        await _settle()
+        a.finish("s2")
+        await asyncio.gather(s1, s2, p)
+        assert pool.slot_usage("a") == (0, 0)
+
+    _run(go())
+
+
+def test_shadow_cancel_while_waiting_or_running_no_leak() -> None:
+    a = Tagged("a")
+    pool = _pool({"a": a}, conc=2)  # type: ignore[dict-item]
+    prof = _profile("a")
+
+    async def go() -> None:
+        s1 = asyncio.create_task(pool.invoke(prof, _preq("s1"), lane="shadow"))
+        s2 = asyncio.create_task(pool.invoke(prof, _preq("s2"), lane="shadow"))
+        await _settle()
+        s2.cancel()  # yuva bekliyordu
+        s1.cancel()  # çağrı sürüyordu (önalım)
+        for t in (s1, s2):
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
+        assert pool.slot_usage("a") == (0, 0) and pool.status()["a"].active == 0
+        assert a.started() == ["s1"]  # s2 hiç başlamadı
+
+    _run(go())
+    assert pool.health("a") is None  # iptal devreye işlenmez
+
+
+def test_shadow_no_slot_when_max_concurrency_one() -> None:
+    a = MockAdapter("a")
+    events: list[dict[str, Any]] = []
+    pool = _pool({"a": a}, events=events)
+    r = _run(pool.invoke(_profile("a"), _req(), lane="shadow"))
+    assert r.error_kind == "unavailable" and SHADOW_NO_SLOT in r.error_detail
+    assert not a.calls
+    assert events[0]["type"] == "pool.skipped" and events[0]["reason"] == SHADOW_NO_SLOT
+    assert pool.shadow_block_reason("a") == SHADOW_NO_SLOT
+    assert _run(pool.invoke(_profile("a"), _req())).ok  # birincil etkilenmez
+
+
+def test_shadow_uses_no_fallback_and_quota_opens_circuit() -> None:
+    a = MockAdapter("a", script=[_err("quota_limit")])
+    b = MockAdapter("b")
+    events: list[dict[str, Any]] = []
+    pool = _pool({"a": a, "b": b}, events=events, conc=2)
+    r = _run(pool.invoke(_profile("a", "b"), _req(), lane="shadow"))
+    assert r.error_kind == "quota_limit" and not b.calls
+    assert pool.is_open("a")  # gölge kota hatası devreyi normal şekilde açar
+    assert any(e["type"] == "quota.circuit_opened" for e in events)
+
+
+def test_shadow_skips_open_and_half_open_without_consuming_probe() -> None:
+    clock = Clock()
+    a = MockAdapter("a", script=[_err("unavailable"), {"ok": 1}])
+    pool = _pool({"a": a}, clock, conc=2)
+    prof = _profile("a")
+    _run(pool.invoke(prof, _req()))
+    assert pool.is_open("a")
+    block = pool.shadow_block_reason("a")
+    assert block is not None and block.startswith(SHADOW_CIRCUIT_PRESSURE)
+    r = _run(pool.invoke(prof, _req(), lane="shadow"))
+    assert r.error_kind == "unavailable" and len(a.calls) == 1
+    clock.t += 61
+    assert pool.status()["a"].state == "half_open"
+    r = _run(pool.invoke(prof, _req(), lane="shadow"))
+    assert SHADOW_CIRCUIT_PRESSURE in r.error_detail and len(a.calls) == 1
+    assert pool.status()["a"].state == "half_open" and not pool.probe_in_flight("a")
+    assert _run(pool.invoke(prof, _req())).ok  # deneme hakkı birincile kaldı
+    assert pool.status()["a"].state == "closed" and pool.shadow_block_reason("a") is None
+
+
+def test_shadow_rechecks_circuit_after_slot_wait() -> None:
+    a = Tagged("a")
+    pool = _pool({"a": a}, conc=2)  # type: ignore[dict-item]
+    prof = _profile("a")
+
+    async def go() -> None:
+        s1 = asyncio.create_task(pool.invoke(prof, _preq("s1"), lane="shadow"))
+        s2 = asyncio.create_task(pool.invoke(prof, _preq("s2"), lane="shadow"))
+        await _settle()
+        a.finish("s1", _err("quota_limit"))
+        r1, r2 = await asyncio.gather(s1, s2)
+        assert r1.error_kind == "quota_limit"
+        assert r2.error_kind == "unavailable" and "devre açık" in r2.error_detail
+        assert a.started() == []
+
+    _run(go())
+
+
+def test_shadow_block_reason_unknown_provider() -> None:
+    pool = _pool({"a": MockAdapter("a")}, conc=2)
+    assert pool.shadow_block_reason("zz") == "sağlayıcı tanımlı değil"
+    assert pool.shadow_block_reason("a") is None
+
+
+def test_subscribe_receives_all_events_and_errors_are_swallowed() -> None:
+    a = MockAdapter("a", script=[_err("quota_limit")])
+    pool = _pool({"a": a})
+    seen: list[str] = []
+
+    def boom(_: dict[str, Any]) -> None:
+        raise RuntimeError("abone bozuk")
+
+    pool.subscribe(boom)
+    unsub = pool.subscribe(lambda e: seen.append(e["type"]))
+    r = _run(pool.invoke(_profile("a"), _req()))
+    assert r.error_kind == "quota_limit"  # abone hatası çağrıyı düşürmedi
+    assert seen == ["quota.circuit_opened", "pool.fallback"]
+    unsub()
+    unsub()  # ikinci çağrı zararsız
+    pool.reset("a")
+    assert seen == ["quota.circuit_opened", "pool.fallback"]
