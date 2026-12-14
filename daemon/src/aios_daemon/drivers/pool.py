@@ -4,6 +4,13 @@ Devre geçişleri saf ``drivers/circuit.py``'dedir (ADR-006 D5, D6); havuz belle
 başına bir ``ProviderHealth`` tutar (süreç içinde tek doğruluk kaynağı), duvar saatini YALNIZ
 enjekte edilen ``now`` çağrılabilirinden okur ve geçişleri isteğe bağlı ``HealthPersistence``
 deposuna yazar (D7). ``half_open``'da yalnız **tek** deneme çağrısına izin verilir.
+
+Kanallar (ADR-007 D3.4): ``invoke(..., lane="primary")`` (varsayılan) bugünkü davranıştır.
+``lane="shadow"`` gölge deney çağrısıdır: sağlayıcı yuvası ``PrioritySemaphore`` üzerinden düşük
+öncelikle alınır (bekleyen birincil varken alınamaz, en çok ``max_concurrency - 1`` yuva), yedek
+zinciri kullanılmaz (yalnız zincirin ilk adayı), ve devre ``closed`` değilse (``open`` ya da
+``half_open`` — gölge deneme hakkını tüketmez) çağrı yapılmadan atlanır. Gölge çağrısının sonucu
+devreye birincil ile aynı şekilde işlenir (kota paylaşılan aboneliktir).
 """
 
 import asyncio
@@ -22,9 +29,11 @@ from aios_daemon.contracts.drivers import (
     ModelFamily,
 )
 from aios_daemon.contracts.health import ProviderHealth
+from aios_daemon.contracts.telemetry import Lane
 from aios_daemon.drivers import circuit
 from aios_daemon.drivers.base import EventCallback, ProviderAdapter
 from aios_daemon.drivers.circuit import HealthPersistence
+from aios_daemon.drivers.priority import PRIMARY, SHADOW, Priority, PrioritySemaphore
 
 PoolEvent = dict[str, Any]
 PoolEventCallback = Callable[[PoolEvent], None]
@@ -35,6 +44,10 @@ log = logging.getLogger(__name__)
 UNAVAILABLE_COOLDOWN_SEC = circuit.UNAVAILABLE_COOLDOWN.total_seconds()
 _FALLBACK_KINDS: frozenset[ErrorKind] = frozenset({"quota_limit", "auth_error", "unavailable"})
 HALF_OPEN_BUSY = "devre yarı açık (deneme sürüyor)"
+SHADOW_NO_SLOT = "gölge yuvası yok (max_concurrency=1)"
+SHADOW_CIRCUIT_PRESSURE = "gölge: devre baskısı"
+
+_LANE_PRIORITY: dict[Lane, Priority] = {"primary": PRIMARY, "shadow": SHADOW}
 
 
 def _wall_now() -> datetime:
@@ -69,8 +82,10 @@ class ProviderPool:
         self._on_event = on_event
         self._persistence = persistence
         self._sems = {
-            name: asyncio.Semaphore(cfg.max_concurrency) for name, cfg in provider_configs.items()
+            name: PrioritySemaphore(cfg.max_concurrency) for name, cfg in provider_configs.items()
         }
+        # Küresel olay aboneleri (ADR-007 D7: ``circuit_events`` beslemesi); ``subscribe``.
+        self._subscribers: list[PoolEventCallback] = []
         self._active: dict[str, int] = dict.fromkeys(provider_configs, 0)
         # Yalnız kaydı olan (geçiş yaşamış ya da yüklenmiş) sağlayıcılar; yoksa temiz closed.
         self._health: dict[str, ProviderHealth] = {}
@@ -90,8 +105,25 @@ class ProviderPool:
     def _emit(self, event: PoolEvent, extra: PoolEventCallback | None) -> None:
         if self._on_event is not None:
             self._on_event(event)
+        for sub in tuple(self._subscribers):
+            try:
+                sub(event)
+            except Exception:  # abone hatası havuzu/koşuyu etkilemez
+                log.exception("havuz olay abonesi hata verdi (%s)", event.get("type"))
         if extra is not None:
             extra(event)
+
+    def subscribe(self, callback: PoolEventCallback) -> Callable[[], None]:
+        """Küresel olay aboneliği (ADR-007 P): her havuz olayı (``pool.*``, ``quota.*``) —
+        hangi koşudan/kanaldan gelirse gelsin — aboneye de iletilir. Abone hatası yutulur ve
+        günlüğe yazılır. Dönen çağrılabilir aboneliği kaldırır (tekrar çağrılması zararsız)."""
+        self._subscribers.append(callback)
+
+        def unsubscribe() -> None:
+            with contextlib.suppress(ValueError):
+                self._subscribers.remove(callback)
+
+        return unsubscribe
 
     # --- devre durumu -------------------------------------------------------------------------
 
@@ -261,6 +293,29 @@ class ProviderPool:
         else:
             self._persist_errors.pop(provider, None)
 
+    # --- gölge kanalı ---------------------------------------------------------------------------
+
+    def shadow_block_reason(self, provider: str) -> str | None:
+        """Gölge çağrısı bu sağlayıcıda şu an yapılamazsa nedeni, yapılabilirse ``None``
+        (ADR-007 D3.4/D3.5 havuz tarafı): tanımsız sağlayıcı, ``max_concurrency=1`` (gölge yuvası
+        yok) ya da devre ``closed`` değil (``open``/``half_open``). Son 6 saatte ``quota_limit``
+        kuralı ``circuit_events`` geçmişine dayanır; havuzun değil gölge çalıştırıcının işidir.
+        Yan etkisi yalnız tembel ``tick`` (open → half_open) geçişidir."""
+        sem = self._sems.get(provider)
+        if sem is None or provider not in self._adapters:
+            return "sağlayıcı tanımlı değil"
+        if not sem.admits(SHADOW):
+            return SHADOW_NO_SLOT
+        h = self._refresh(provider)
+        if h.state != "closed":
+            return f"{SHADOW_CIRCUIT_PRESSURE} ({h.state}, {h.reason})"
+        return None
+
+    def slot_usage(self, provider: str) -> tuple[int, int]:
+        """``(birincil, gölge)`` tutulan yuva sayıları (gözlem/test)."""
+        sem = self._sems[provider]
+        return sem.in_use(PRIMARY), sem.in_use(SHADOW)
+
     # --- durum özeti --------------------------------------------------------------------------
 
     def status(self) -> dict[str, ProviderStatus]:
@@ -287,10 +342,15 @@ class ProviderPool:
 
     # --- çağrı --------------------------------------------------------------------------------
 
-    def _circuit_skip(self, provider: str, extra: PoolEventCallback | None) -> str | None:
+    def _circuit_skip(
+        self, provider: str, extra: PoolEventCallback | None, lane: Lane = "primary"
+    ) -> str | None:
         h = self._refresh(provider, extra)
         if h.state == "open":
             return f"devre açık ({h.reason})"
+        if lane == "shadow" and h.state != "closed":
+            # Gölge half_open deneme hakkını tüketmez (D3.5: devre baskısında gölge yok).
+            return f"{SHADOW_CIRCUIT_PRESSURE} ({h.state}, {h.reason})"
         if h.state == "half_open" and provider in self._probing:
             return HALF_OPEN_BUSY
         return None
@@ -301,6 +361,7 @@ class ProviderPool:
         require_edit: bool,
         exclude_families: set[ModelFamily] | frozenset[ModelFamily],
         extra: PoolEventCallback | None,
+        lane: Lane = "primary",
     ) -> str | None:
         adapter = self._adapters.get(ref.provider)
         cfg = self._configs.get(ref.provider)
@@ -308,7 +369,9 @@ class ProviderPool:
             return "sağlayıcı tanımlı değil"
         if ref.model not in cfg.models:
             return f"bilinmeyen model takma adı '{ref.model}'"
-        if (busy := self._circuit_skip(ref.provider, extra)) is not None:
+        if lane == "shadow" and not self._sems[ref.provider].admits(SHADOW):
+            return SHADOW_NO_SLOT
+        if (busy := self._circuit_skip(ref.provider, extra, lane)) is not None:
             return busy
         if require_edit and not adapter.capabilities.can_edit_files:
             return "dosya düzenleyemiyor"
@@ -351,13 +414,20 @@ class ProviderPool:
         exclude_families: set[ModelFamily] | frozenset[ModelFamily] = frozenset(),
         on_event: PoolEventCallback | None = None,
         on_adapter_event: EventCallback | None = None,
+        lane: Lane = "primary",
     ) -> InvokeResult:
+        """``lane="shadow"``: düşük öncelikli yuva, yedek zinciri yok, devre ``closed`` değilse
+        atlanır (modül belgesi). ``lane="primary"`` bugünkü davranıştır."""
         # workspace_write dosya düzenleyebilen aday ister; yetenek reddi devre AÇMAZ.
         require_edit = require_edit or req.mode == "workspace_write"
+        priority = _LANE_PRIORITY[lane]
         skipped: list[str] = []
         last: InvokeResult | None = None
-        for ref in profile.chain():
-            reason = self._skip_reason(ref, require_edit, exclude_families, on_event)
+        chain = profile.chain()
+        if lane == "shadow":
+            chain = chain[:1]  # D6: gölgede yedek zinciri kullanılmaz
+        for ref in chain:
+            reason = self._skip_reason(ref, require_edit, exclude_families, on_event, lane)
             if reason is not None:
                 skipped.append(f"{ref.provider}/{ref.model}: {reason}")
                 self._emit(
@@ -389,9 +459,9 @@ class ProviderPool:
                 )
                 continue
             call = req.model_copy(update={"model": cfg.models[ref.model]})
-            async with self._sems[ref.provider]:
+            async with self._sems[ref.provider].slot(priority):
                 # Semafor beklerken başka çağrı devreyi açmış ya da denemeyi almış olabilir.
-                reason = self._circuit_skip(ref.provider, on_event)
+                reason = self._circuit_skip(ref.provider, on_event, lane)
                 if reason is not None:
                     skipped.append(f"{ref.provider}/{ref.model}: {reason}")
                     self._emit(
