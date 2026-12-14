@@ -355,7 +355,7 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 
 * **Yetenek Matrisi (`AdapterCapabilities`):** `can_edit_files`, `supports_readonly_sandbox`, `supports_json_schema`, `reports_exact_tokens`, `model_family`.
 * **Salt Okunur Denetim:** `verifier` rolü her zaman `mode="read_only"` ile çağrılır.
-* **Eşzamanlılık ve Devre Kesici:** `ProviderPool`, sağlayıcı başına `asyncio.Semaphore` tutar; kota sinyali (`429` / `usage limit`) geldiğinde sağlayıcıyı soğumaya (`OPEN`) alır ve otomatik yedek sürücüye geçer.
+* **Eşzamanlılık ve Devre Kesici:** `ProviderPool`, sağlayıcı başına `asyncio.Semaphore` tutar; kota sinyali (`429` / `usage limit`) geldiğinde sağlayıcıyı soğumaya (`OPEN`) alır ve otomatik yedek sürücüye geçer. Faz 6C'de devre durumu runs.db'ye kalıcılaşır, yarı açık durum ve iki kota türü eklenir ([ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) D5–D7).
 * **Süreç ve Ortam Güvenliği:** Alt süreçler `start_new_session=True` ile kendi PGID'sinde açılır (sıfır zombi süreç); Daemon başlarken `$SHELL -lc 'env'` ile kullanıcının gerçek `PATH` değerini yakalar (GUI `PATH` körlüğünü çözer).
 * **Faz 2 Notları:**
   * `VerifierVerdict.criteria_met` artık `list[CriterionCheck]`'tir (strict JSON Schema serbest anahtarlı objeye izin vermez).
@@ -379,6 +379,7 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 * **Bağımlılık atlanırsa** (`skip_task`) bağımlı görevler de zincirleme `SKIPPED` olur; bağımlılığı `ESCALATED` olan görev insan kararına dek `BLOCKED_UPSTREAM` durumunda (`blocked_by` ile) bekler (ADR-005 D8; Faz 6B öncesi koşularda `PENDING`); ata yeniden denenirken de engel sürer, tüm engelleyen atalar `APPROVED` olunca `PENDING`'e döner. Koşu sonundaki staging kapısı kırmızıysa suçlanacak görev yoktur: koşu `ESCALATED` (`integration_gate_failed` ya da `infra`) olur ve yalnız `abort` kabul edilir (ADR-005 D6). Bir görev coroutine'i çökerse çalışan diğer görevler iptal edilip `INTERRUPTED` olur, koşu `infra` ile `ESCALATED` olur.
 * **Kararlar tek seferliktir:** işlenmemiş bir karar varken ya da koşu karar beklemiyorken gelen `resolve` `ValueError` ile reddedilir; koşu durumu değişmez.
 * `core/state_machine.py`, `core/router.py` ve `core/dag.py` (Faz 6B, ADR-005 D7; asyncio da yok) de `control_loop.py` gibi saf kalır (I/O, LLM, saat, rastgelelik yok).
+* `drivers/circuit.py` (Faz 6C, ADR-006 D5) devre kesici durum geçişleri için saf kalır: I/O, LLM, saat okuma, rastgelelik, asyncio yok; yalnız `contracts/`. Duvar saati yalnız `ProviderPool`'a enjekte edilen `now` ile okunur.
 
 ---
 
@@ -551,6 +552,12 @@ Bilinen sınırlamalar (kabul edildi):
 hata yayılımı. Kararlar: [ADR-005](adr/005-dag-staging.md). DoD (elmas `W1 → [W2, W3] → W4`, W1
 hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
 
+**Faz 6C durumu — sürüyor (v0.2, `docs/plan-v0.2.md` §6.3).** Google (Gemini CLI) sürücüsü
+(yalnız okuma kipleri), runs.db'de kalıcı devre kesici (`provider_health`; hız sınırı / pencere
+kotası ayrımı, yarı açık tek deneme, UI geri sayımı) ve `architect_wide_context` profili.
+Kararlar: [ADR-006](adr/006-google-surucu-kalici-devre-kesici.md). §8 devre kesici, §8b ve §9
+şablon içerikleri ADR-006'nın G adımında güncellenir; o zamana dek ADR-006 önceliklidir.
+
 ---
 
 ## 12. `CLAUDE.md` İçin Hazır Mimari Kurallar
@@ -558,6 +565,7 @@ hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
 Implementasyona başlarken reponun kökündeki `CLAUDE.md` dosyasına şu kuralları doğrudan ekleyebilirsin:
 * `contracts/` altındaki dosyalar hiçbir iç modülü import edemez.
 * `core/` asla `api/` veya somut sürücü (`claude_cli.py` vb.) import edemez; yalnızca `ProviderAdapter` ve `ProviderPool` ile konuşur.
+* `drivers/circuit.py` (devre kesici durum geçişleri) saf kalır: I/O, LLM, saat okuma (`now` parametre alır), rastgelelik ve asyncio yok; yalnız `contracts/` ([ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) D5).
 * `desktop/` (Rust/Tauri) içine hiçbir orkestrasyon, Git veya ajan mantığı yazılmaz.
 * Tüm `git worktree` dizinleri mutlaka hedef reponun dışına (`~/.aios/worktrees/`) açılır.
 * Alt süreçlerde `stdout` ve `stderr` asla birleştirilmez; her alt süreç `start_new_session=True` ile açılır.

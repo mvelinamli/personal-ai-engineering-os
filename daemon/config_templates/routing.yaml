@@ -12,6 +12,14 @@ profiles:
   planner_default:
     primary: { provider: "claude_cli", model: "fable" }
     fallback: [{ provider: "claude_cli", model: "opus" }]
+  # Karmaşık işlerde (triage "complex" ya da tahmini dosya > architect_min_files) planlayıcının
+  # yerine geniş bağlamla çağrılır (ADR-006 D10). google_cli açıksa önerilen zincir:
+  #   primary: { provider: "google_cli", model: "pro" }
+  #   fallback: [{ provider: "claude_cli", model: "opus" }]
+  architect_wide_context:
+    primary: { provider: "claude_cli", model: "opus" }
+    fallback: []
+    context_budget_chars: 400000
   coder_light:  # docs/chore: yerel model yok, Sonnet
     primary: { provider: "claude_cli", model: "sonnet" }
     fallback: []
@@ -30,6 +38,7 @@ profiles:
 
 routing_rules:
   fast_path_max_files: 1
+  architect_min_files: 8
   by_category:
     feature: "coder_standard"
     bugfix: "coder_reasoning"

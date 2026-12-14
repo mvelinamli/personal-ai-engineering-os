@@ -1,13 +1,150 @@
 """Üç katmanlı yapılandırma şemaları: config.yaml, routing_policy.yaml, project.yaml."""
 
-from typing import Literal
+import re
+from string import Formatter
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from aios_daemon.contracts.blackboard import TaskCategory
 from aios_daemon.contracts.control import VerificationPolicy
 
-DriverName = Literal["claude_code_cli", "openai_codex_cli", "openai_compatible_http", "mock"]
+DriverName = Literal[
+    "claude_code_cli", "openai_codex_cli", "openai_compatible_http", "google_gemini_cli", "mock"
+]
+
+# Google sürücüsünün stdout biçimi (ADR-006 D2); {output_format} sırasıyla
+# stream-json / json / text olur.
+ParserMode = Literal["stream_json", "json", "text"]
+# command_template yer tutucuları kapalı kümedir (ADR-006 D1). İstem asla argv'ye girmez
+# (ps/günlükte görünürlük, ARG_MAX): her zaman stdin'den gider. Onay kipi yer tutucu değildir:
+# güvenlik bayraklarını sürücü kendisi ekler (GOOGLE_ENFORCED_ARGS).
+COMMAND_TEMPLATE_PLACEHOLDERS: frozenset[str] = frozenset({"binary", "model", "output_format"})
+# Yalnız bu sürücüler command_template / parser_mode okur.
+TEMPLATED_DRIVERS: frozenset[str] = frozenset({"google_gemini_cli"})
+
+# Sürücünün şablondan bağımsız olarak HER çağrıda argv[1:]'e (ikiliden hemen sonra, şablonun geri
+# kalanından önce) eklediği sabit güvenlik argümanları (ADR-006 D1, K1 yalnız okuma + K9
+# eklenti/MCP kapalı). Bayrak adları/değerleri DOĞRULANMADI (G'de canlı smoke ile sabitlenir).
+GOOGLE_ENFORCED_ARGS: tuple[str, ...] = (
+    "--approval-mode",
+    "plan",
+    "--skip-trust",
+    "-e",
+    "none",
+    "--allowed-mcp-server-names",
+    "__aios_none__",
+)
+# command_template None iken sürücünün kullandığı şablon (GOOGLE_ENFORCED_ARGS ayrıca eklenir).
+GOOGLE_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
+    "{binary}",
+    "--model={model}",
+    "--output-format={output_format}",
+    "-p",
+    "Follow the instructions above.",
+)
+# Sabit şablon dilbilgisi (ADR-006 D1 kural 5): öğe 0 tam olarak '{binary}'; ardından yalnız şu
+# yuvalar, her biri EN FAZLA BİR KEZ, herhangi bir sırada. Konumsal öğe yoktur: gemini (yargs)
+# alt komutu ilk konumsal öğeden seçer ('mcp add …', 'extensions install …'); bu yüzden şablonda
+# ayrı konumsal öğe, alt komut ya da tek başına yer tutucu yasaktır. Bayrak adları tam eşleşir
+# (büyük/küçük harf, '_'/'-' normalizasyonu yok); eş adlar aynı yuvadır. Güvenlik bayraklarını
+# (GOOGLE_ENFORCED_ARGS) şablon içeremez: tek kaynak sürücüdür.
+TEMPLATE_SLOT_FLAGS: dict[str, str] = {
+    "-m": "model",
+    "--model": "model",
+    "-o": "output_format",
+    "--output-format": "output_format",
+    "-p": "prompt",
+    "--prompt": "prompt",
+}
+# Değeri yer tutucu olan yuvalar: değer TAM OLARAK bu yer tutucudur (sabit metin değil).
+_PLACEHOLDER_SLOTS: frozenset[str] = frozenset({"model", "output_format"})
+# Zorunlu yuva: model her çağrıda yönlendiriciden gelir; şablon onu atlarsa CLI kendi varsayılan
+# modelini sessizce çalıştırır (ADR-006 D1). output_format yalnız parser_mode != text iken zorunlu.
+_REQUIRED_SLOTS: frozenset[str] = frozenset({"model"})
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+# google_gemini_cli model kimlikleri: '-' ile başlayamaz (argv'de bayrak sanılmasın).
+GOOGLE_MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
+
+ARCHITECT_PROFILE = "architect_wide_context"  # ADR-006 D10
+DEFAULT_CONTEXT_BUDGET_CHARS = 400_000  # ≈100 k token (ADR-006 D10, K7)
+
+
+def _slot_value_error(slot: str, value: str, separate: bool) -> str | None:
+    """Yuva değerinin kuralını denetler (saf); None → geçerli."""
+    if slot in _PLACEHOLDER_SLOTS:
+        if value != f"{{{slot}}}":
+            return f"{slot} değeri yalnız '{{{slot}}}' yer tutucusu olabilir, '{value}' değil"
+        return None
+    if not value:
+        return "istem değeri boş olamaz"
+    if separate and value.startswith("-"):
+        return "istem değeri ayrı öğe olarak '-' ile başlayamaz (bayrak sanılır)"
+    try:
+        fields = [f for _, f, _, _ in Formatter().parse(value) if f is not None]
+    except ValueError as exc:
+        return f"istem değerinde geçersiz süslü parantez: {exc}"
+    if fields:
+        return "istem değeri yer tutucu içeremez (istem stdin'den gider; düz parantez '{{' '}}')"
+    return None
+
+
+def command_template_errors(template: list[str], parser_mode: ParserMode) -> list[str]:
+    """Şablonu sabit dilbilgisine göre tek geçişte denetler (saf); boş → geçerli. ADR-006 D1."""
+    if not template:
+        return ["command_template boş olamaz"]
+    errors = [
+        f"command_template[{i}]: kontrol karakteri (\\t, \\n, NUL …) içeremez"
+        for i, part in enumerate(template)
+        if _CONTROL_CHARS.search(part)
+    ]
+    if template[0] != "{binary}":
+        errors.append("command_template ilk öğesi tam olarak '{binary}' olmalı")
+    seen: set[str] = set()
+    i = 1
+    while i < len(template):
+        part = template[i]
+        at = f"command_template[{i}]"
+        if not part.startswith("-"):
+            errors.append(
+                f"{at}: konumsal öğe '{part}' yasak (alt komut/serbest metin/tek başına yer "
+                "tutucu); yalnız -m/--model, -o/--output-format, -p/--prompt yuvaları"
+            )
+            i += 1
+            continue
+        name, eq, inline = part.partition("=")
+        slot = TEMPLATE_SLOT_FLAGS.get(name)
+        if slot is None:
+            errors.append(
+                f"{at}: '{name}' yasak: şablonda yalnız -m/--model, -o/--output-format, "
+                "-p/--prompt (tam eşleşme); güvenlik bayraklarını sürücü ekler"
+            )
+            i += 1
+            continue
+        if eq:
+            value, separate, i = inline, False, i + 1
+            if slot in _PLACEHOLDER_SLOTS and not name.startswith("--"):
+                errors.append(f"{at}: '{name}=' biçimi yasak; '--…={{{slot}}}' ya da ayrı öğe")
+                continue
+        elif i + 1 < len(template):
+            value, separate, i = template[i + 1], True, i + 2
+        else:
+            errors.append(f"{at}: '{name}' değer bekliyor")
+            break
+        if slot in seen:
+            errors.append(f"{at}: '{name}' yinelenen yuva ({slot}); her yuva en fazla bir kez")
+        seen.add(slot)
+        reason = _slot_value_error(slot, value, separate)
+        if reason is not None:
+            errors.append(f"{at}: {reason}")
+    errors += [
+        f"command_template '{{{slot}}}' yuvası zorunlu" for slot in sorted(_REQUIRED_SLOTS - seen)
+    ]
+    if parser_mode != "text" and "output_format" not in seen:
+        errors.append(
+            f"parser_mode '{parser_mode}' iken command_template '{{output_format}}' içermeli"
+        )
+    return errors
 
 
 # --- ~/.aios/config.yaml ------------------------------------------------------------------------
@@ -39,7 +176,39 @@ class ProviderConfig(BaseModel):
     json_mode: Literal["json_schema", "json_object", "none"] = "json_schema"
     max_concurrency: int = Field(default=1, ge=1)
     cooldown_on_quota_sec: int = 900
+    # Kısa vadeli hız sınırı (quota_scope="rate") geri çekilmesi: base · 2^(n−1), tavan max
+    # (ADR-006 D6, K4: 60 → 120, tavan 120 s).
+    rate_backoff_base_sec: int = Field(default=60, ge=1)
+    rate_backoff_max_sec: int = Field(default=120, ge=1)
+    # Yalnız google_gemini_cli: argüman listesi (kabuk yok); None → GOOGLE_DEFAULT_COMMAND_TEMPLATE.
+    # Şablon sabit dilbilgisine uyar (TEMPLATE_SLOT_FLAGS); sürücü GOOGLE_ENFORCED_ARGS'ı ekler.
+    command_template: list[str] | None = None
+    parser_mode: ParserMode = "stream_json"
     models: dict[str, str]  # takma ad → somut model kimliği
+
+    @model_validator(mode="after")
+    def _check_driver_options(self) -> Self:
+        errors: list[str] = []
+        if self.driver not in TEMPLATED_DRIVERS:
+            errors += [
+                f"{name} yalnız {', '.join(sorted(TEMPLATED_DRIVERS))} sürücüsünde kullanılır"
+                for name in ("command_template", "parser_mode")
+                if name in self.model_fields_set
+            ]
+        else:
+            if self.command_template is not None:
+                errors += command_template_errors(self.command_template, self.parser_mode)
+            errors += [
+                f"models.{alias}: model kimliği '{model_id}' geçersiz "
+                f"(desen {GOOGLE_MODEL_ID_RE.pattern}; '-' ile başlayamaz)"
+                for alias, model_id in self.models.items()
+                if not GOOGLE_MODEL_ID_RE.fullmatch(model_id)
+            ]
+        if self.rate_backoff_max_sec < self.rate_backoff_base_sec:
+            errors.append("rate_backoff_max_sec, rate_backoff_base_sec'ten küçük olamaz")
+        if errors:
+            raise ValueError("; ".join(errors))
+        return self
 
 
 class AppConfig(BaseModel):
@@ -60,6 +229,9 @@ class Profile(BaseModel):
     primary: ModelRef | None = None
     fallback: list[ModelRef] = Field(default_factory=list[ModelRef])
     candidates: list[ModelRef] = Field(default_factory=list[ModelRef])
+    # Geniş bağlam bütçesi (karakter). Yalnız architect_wide_context çağrısı okur: 6A
+    # dilimleyicisinin max_context_chars'ı (ADR-006 D10, K7). Diğer profillerde etkisizdir.
+    context_budget_chars: int = Field(default=DEFAULT_CONTEXT_BUDGET_CHARS, ge=1000)
 
     def chain(self) -> list[ModelRef]:
         """Denenecek sıra: primary + fallback, ya da candidates."""
@@ -69,6 +241,9 @@ class Profile(BaseModel):
 
 class RoutingRules(BaseModel):
     fast_path_max_files: int = 1
+    # triage.complexity == "complex" ya da estimated_files > bu değer → planlayıcı yerine
+    # architect_wide_context (tanımlıysa; ADR-006 D10, K6).
+    architect_min_files: int = Field(default=8, ge=0)
     by_category: dict[TaskCategory, str]
 
 

@@ -12,6 +12,9 @@ InvokeMode = Literal["read_only", "workspace_write", "text_only"]
 ErrorKind = Literal[
     "none", "quota_limit", "auth_error", "unavailable", "timeout", "schema_error", "crash"
 ]
+# quota_limit'in türü (ADR-006 D3): rate = kısa vadeli hız sınırı (RPM/TPM) → üstel geri çekilme;
+# window = abonelik/günlük/5 saatlik pencere → cooldown_until. None = tür anlaşılamadı (K5).
+QuotaScope = Literal["rate", "window"]
 
 
 class AdapterCapabilities(BaseModel):
@@ -51,6 +54,7 @@ class InvokeResult(BaseModel):
     error_kind: ErrorKind = "none"
     error_detail: str = ""
     quota_resets_at: datetime | None = None
+    quota_scope: QuotaScope | None = None  # yalnız error_kind == "quota_limit" iken anlamlı
 
     @property
     def ok(self) -> bool:

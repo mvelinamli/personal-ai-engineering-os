@@ -6,7 +6,13 @@ from typing import Any, cast
 import yaml
 from pydantic import BaseModel, ValidationError
 
-from aios_daemon.contracts.config import AppConfig, ModelRef, ProjectConfig, RoutingPolicy
+from aios_daemon.contracts.config import (
+    AppConfig,
+    DriverName,
+    ModelRef,
+    ProjectConfig,
+    RoutingPolicy,
+)
 
 
 class ConfigError(Exception):
@@ -52,11 +58,13 @@ def load_project_config(path: Path | str) -> ProjectConfig:
     return _load(path, ProjectConfig)
 
 
-# Registry'yi import etmemek için sürücü → dosya düzenleyebilir mi (codex/local düzenleyemez).
-_DRIVER_CAN_EDIT: dict[str, bool] = {
+# Registry'yi import etmemek için sürücü → dosya düzenleyebilir mi (codex/local düzenleyemez;
+# google_gemini_cli yalnız okuma kiplerinde çalışır, ADR-006 D1/K1).
+_DRIVER_CAN_EDIT: dict[DriverName, bool] = {
     "claude_code_cli": True,
     "openai_codex_cli": False,
     "openai_compatible_http": False,
+    "google_gemini_cli": False,
     "mock": True,
 }
 
