@@ -1,11 +1,16 @@
 """Sahte ``gemini`` ikilisi (ADR-006 "Test stratejisi"); ağa çıkmaz, gerçek CLI'yi çağırmaz.
 
+DOĞRULANMADI: ``tests/fixtures/gemini_*`` dosyalarındaki olay/alan şekilleri, hata metinleri ve
+çıkış kodları gerçek gemini (0.73.0) çıktısından alınmadı; ADR-006 D2/D4 varsayımlarıdır ve G
+adımındaki ``AIOS_LIVE=1`` canlı smoke testiyle sabitlenir.
+
 Testte ``tmp_path``'e ``#!<sys.executable>`` satırıyla yürütülebilir bir sarmalayıcı yazılır ve
 bu dosya ``runpy`` ile çalıştırılır. Ortam değişkenleri:
 
 - ``FAKE_GEMINI_SCENARIO``: aşağıdaki ``SCENARIOS`` adlarından biri (varsayılan stream_success).
-- ``FAKE_GEMINI_RECORD``: verilirse argv (``sys.argv[1:]``), stdin ve seçili ortam değişkenleri
-  bu dosyaya JSON olarak yazılır.
+- ``FAKE_GEMINI_RECORD``: verilirse argv (``sys.argv[1:]``), stdin, cwd ve ortamın ``GEMINI_``
+  ile başlayan değişkenleri + ``NO_COLOR``/``SANDBOX``/``SEATBELT_PROFILE``/``FAKE_GEMINI_*`` bu
+  dosyaya JSON olarak yazılır (sürücünün ortam yalıtımını doğrulamak için).
 - ``FAKE_GEMINI_PIDFILE``: ``sleep`` senaryosunda açılan torun sürecin PID'i bu dosyaya yazılır
   (zaman aşımında süreç grubunun öldürüldüğünü doğrulamak için).
 """
@@ -45,12 +50,16 @@ def _record(stdin: str) -> None:
     path = os.environ.get("FAKE_GEMINI_RECORD")
     if not path:
         return
-    keep = ("NO_COLOR", "FAKE_GEMINI_SCENARIO")
+    extra = ("NO_COLOR", "SANDBOX", "SEATBELT_PROFILE")
     data = {
         "argv": sys.argv[1:],
         "stdin": stdin,
         "cwd": os.getcwd(),
-        "env": {k: os.environ[k] for k in keep if k in os.environ},
+        "env": {
+            k: v
+            for k, v in os.environ.items()
+            if k.startswith(("GEMINI_", "FAKE_GEMINI_")) or k in extra
+        },
     }
     Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 

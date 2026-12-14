@@ -156,6 +156,11 @@ def binary_errors(binary: str) -> list[str]:
         return ["binary boş olamaz"]
     if _CONTROL_CHARS.search(binary):
         return ["binary kontrol karakteri içeremez"]
+    if binary.startswith("~") and "/" in binary:
+        return [
+            f"binary '{binary}': '~' genişletilmez; mutlak yol yazın (kabuk yok; ör. "
+            "/Users/ad/bin/gemini) ya da '/' içermeyen yalın ad (PATH)"
+        ]
     if "/" in binary and not binary.startswith("/"):
         return [
             f"binary '{binary}' göreli yol olamaz (cwd worktree'dir): '/' içermeyen yalın ad "

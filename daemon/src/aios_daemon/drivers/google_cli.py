@@ -7,6 +7,16 @@ text).
 DOĞRULANMADI: gemini (0.73.0) olay/alan şekilleri, hata metinleri, çıkış kodları (41/42/53) ve
 sessiz model düşürme canlı doğrulanmadı (ADR-006 "Riskler"; G'deki ``AIOS_LIVE=1`` smoke testinde
 sabitlenir). Ayrıştırıcılar bilinmeyen olay türlerini/alanları ve JSON olmayan satırları atlar.
+
+Yalıtım (ADR-006 D1 "Çalışma alanı yalıtımı", K9; gemini 0.73.0 paket kodundan doğrulandı):
+``--skip-trust`` çalışma alanını güvenilir yapar; güvenilir alanda gemini ``<cwd>/.gemini/
+settings.json``'ı (``tools.discoveryCommand``, ``hooks``, ``mcpServers``, ``general.plan``) ve
+cwd'den köke ``.env`` dosyalarını yükler. ``GEMINI_CLI_SYSTEM_SETTINGS_PATH`` ile daemon'a ait bir
+system ayar dosyası kullanılamaz: gemini dosyanın ve tüm üst dizinlerinin root'a ait olmasını
+ister, değilse dosyayı atlar. Bu yüzden sürücü (1) bu dosyalardan biri çalışma dizininde ya da
+ev dizinine kadar üst dizinlerinde varsa gemini'yi HİÇ başlatmaz (``workspace_hazards``), (2)
+gemini'nin davranışını değiştiren ortam değişkenlerini kaldırır ve güvenlik değişkenlerini en
+son kendisi koyar (``self.env`` ezemez).
 """
 
 import json
@@ -50,11 +60,55 @@ OUTPUT_FORMATS: dict[ParserMode, str] = {
 # DOĞRULANMADI: dosya yazan gemini araç adları → NormalizedEvent(file_change).
 _FILE_TOOLS = frozenset({"write_file", "replace", "edit", "smart_edit", "write_todos_file"})
 
+# --- yalıtım (ADR-006 D1, K9) --------------------------------------------------------------------
+# Güvenilir çalışma alanında gemini'nin cwd'den (ve .env için üst dizinlerden) yüklediği adlar
+# (0.73.0: Storage.getGeminiDir → <cwd>/.gemini; findEnvFile cwd'den köke .env ve .gemini/.env
+# arar). Herhangi biri varsa çağrı reddedilir; ``.gemini`` tümüyle (settings.json, .env,
+# policies/, agents/, commands/, skills/, extensions/) sayılır: alt kümeyi seçmek yeni sürümlerde
+# eksik kalır.
+WORKSPACE_HAZARD_NAMES: tuple[str, ...] = (".gemini", ".env")
+# Kullanıcı/login ortamından KALDIRILAN gemini değişkenleri (0.73.0 paket kodunda okunur):
+# ayar/güven çözümlemesini değiştirenler, komut başlatanlar, okuma kapsamını genişletenler ve
+# istem/yanıtı dosyaya yazanlar. Kimlik doğrulama değişkenleri (GEMINI_API_KEY, GOOGLE_*,
+# GEMINI_CLI_HOME) korunur: kullanıcının kendi gemini kimliğidir.
+GEMINI_STRIPPED_ENV: frozenset[str] = frozenset(
+    {
+        "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+        "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+        "GEMINI_CLI_TRUSTED_FOLDERS_PATH",
+        "GEMINI_RESTRICTED_MODE",
+        "GEMINI_CLI_INTEGRATION_TEST",
+        "GEMINI_SYSTEM_MD",
+        "GEMINI_WRITE_SYSTEM_MD",
+        "GEMINI_CLI_IDE_WORKSPACE_PATH",
+        "GEMINI_CLI_IDE_SERVER_PORT",
+        "GEMINI_CLI_IDE_PID",
+        "GEMINI_CLI_IDE_AUTH_TOKEN",
+        "GEMINI_CLI_IDE_SERVER_STDIO_COMMAND",
+        "GEMINI_CLI_IDE_SERVER_STDIO_ARGS",
+        "GEMINI_SANDBOX",
+        "GEMINI_SANDBOX_IMAGE",
+        "GEMINI_SANDBOX_PROXY_COMMAND",
+        "SANDBOX",
+        "SEATBELT_PROFILE",
+        "GEMINI_CLI_EXTENSION_REGISTRY_URI",
+        "GEMINI_CLI_AUTH_OVERRIDE",
+        "GEMINI_CLI_WORKTREE_HANDLED",
+        "GEMINI_DEBUG_LOG_FILE",
+        "GEMINI_CONTEXT_TRACE_DIR",
+        "GEMINI_CLI_ACTIVITY_LOG_TARGET",
+    }
+)
+# Sürücünün EN SON koyduğu değişkenler (os.environ ve self.env bunları ezemez).
+# GEMINI_CLI_TRUST_WORKSPACE=true, --skip-trust ile aynıdır; "false" (self.env'den) başsız
+# modda çıkış 55 verirdi.
+GEMINI_FORCED_ENV: dict[str, str] = {"NO_COLOR": "1", "GEMINI_CLI_TRUST_WORKSPACE": "true"}
+
 # --- D4 hata sınıflandırma tablosu (DOĞRULANMADI; sıra önemlidir) ------------------------------
-# Kota sinyali (tür ne olursa olsun).
+# Kota sinyali (tür ne olursa olsun). Çıplak "limit reached" yok: gemini'nin "Execution limit
+# reached" ve OTel "eventCountLimit reached" metinleri kota değildir.
 _QUOTA_RE = re.compile(
-    r"\b429\b|RESOURCE_EXHAUSTED|quota|rate[\s_-]?limit|too many requests|usage limit"
-    r"|limit reached",
+    r"\b429\b|RESOURCE_EXHAUSTED|quota|rate[\s_-]?limit|too many requests|usage limit",
     re.IGNORECASE,
 )
 # Kısa vadeli hız sınırı (RPM/TPM) → rate.
@@ -64,17 +118,25 @@ _RATE_RE = re.compile(
 )
 # Günlük / abonelik penceresi → window.
 _WINDOW_RE = re.compile(r"per[\s_-]?day|daily|usage limit|\bRPD\b", re.IGNORECASE)
+# Dar ifadeler: çıplak "login"/"authentication" (ör. "login.py", "authentication middleware")
+# kimlik hatası sayılmaz.
 _AUTH_RE = re.compile(
-    r"GEMINI_API_KEY|set an auth method|\blogin\b|\blog in\b|not logged in|\b401\b"
-    r"|UNAUTHENTICATED|unauthori[sz]ed|invalid api key|authentication",
+    r"FatalAuthenticationError|GEMINI_API_KEY|set an auth method|not logged in"
+    r"|please (?:re-?)?(?:log ?in|authenticate)|log ?in again|login required"
+    r"|failed to authenticate|authentication (?:failed|required|consent|timed out)"
+    r"|\b401\b|UNAUTHENTICATED|unauthori[sz]ed|invalid api key|api key not valid"
+    r"|OAuth (?:error|state mismatch|callback not received)",
     re.IGNORECASE,
 )
 _FORBIDDEN_RE = re.compile(r"\b403\b|PERMISSION_DENIED", re.IGNORECASE)
-# "retryDelay": "23s" / retryDelay: 23.5s / "Please retry in 23.4s" / "retry in 500ms".
+# "retryDelay": "23s" / retryDelay: 23.5s / kaçışlı \"retryDelay\":\"23s\" / "Please retry in
+# 23.4s" / "retry in 500ms".
 _RETRY_RE = re.compile(
-    r"retry[_ ]?delay\W{0,4}(\d+(?:\.\d+)?)\s*(ms|s)?\b|retry in\s+(\d+(?:\.\d+)?)\s*(ms|s)?\b",
+    r"retry[_ ]?delay\W{0,8}(\d+(?:\.\d+)?)\s*(ms|s)?\b|retry in\s+(\d+(?:\.\d+)?)\s*(ms|s)?\b",
     re.IGNORECASE,
 )
+# Aşırı büyük retryDelay (timedelta OverflowError → kota sinyali kaybı) bu tavana kırpılır.
+RETRY_DELAY_MAX_SEC = 7 * 86400
 # DOĞRULANMADI: gemini FatalAuthenticationError çıkış kodu. Metin sinyali yoksa yedek olarak.
 _AUTH_EXIT_CODES = frozenset({41})
 _DETAIL_MAX = 2000
@@ -136,10 +198,12 @@ def classify_error(text: str, exit_code: int | None = None) -> tuple[ErrorKind, 
     Sinyal yoksa ``("crash", None)``. Saf fonksiyon.
     """
     if _QUOTA_RE.search(text):
-        if _RATE_RE.search(text):
-            return "quota_limit", "rate"
+        # Günlük/pencere sinyali öncelikli: hem PerDay hem PerMinute geçiyorsa uzun bekleme
+        # güvenli taraftır (kısa geri çekilme günlük kotada boşa deneme fırtınası yapar).
         if _WINDOW_RE.search(text):
             return "quota_limit", "window"
+        if _RATE_RE.search(text):
+            return "quota_limit", "rate"
         return "quota_limit", None
     if _AUTH_RE.search(text) or _FORBIDDEN_RE.search(text):
         return "auth_error", None
@@ -149,7 +213,9 @@ def classify_error(text: str, exit_code: int | None = None) -> tuple[ErrorKind, 
 
 
 def retry_delay_seconds(text: str) -> float | None:
-    """``retryDelay``/"retry in N s" ifadesinden saniye (saf); yoksa None."""
+    """``retryDelay``/"retry in N s" ifadesinden saniye (saf); yoksa None.
+
+    Sonuç ``RETRY_DELAY_MAX_SEC`` (7 gün) ile sınırlanır."""
     m = _RETRY_RE.search(text)
     if m is None:
         return None
@@ -159,7 +225,28 @@ def retry_delay_seconds(text: str) -> float | None:
         seconds = float(number)
     except ValueError:
         return None
-    return seconds / 1000.0 if unit == "ms" else seconds
+    seconds = seconds / 1000.0 if unit == "ms" else seconds
+    return min(seconds, float(RETRY_DELAY_MAX_SEC))
+
+
+def workspace_hazards(workdir: Path, home: Path | None = None) -> list[Path]:
+    """Gemini'nin güvenilir alanda yükleyeceği ``WORKSPACE_HAZARD_NAMES`` girdileri (I/O: lstat).
+
+    ``workdir``'den başlayıp üst dizinlere çıkar; ev dizinine (kullanıcının kendi ``~/.gemini``
+    ve ``~/.env``'i) varınca durur, ev dizini dışındaysa köke kadar bakar. Kırık sembolik bağ da
+    sayılır (``os.path.lexists``).
+    """
+    stop = (home or Path.home()).resolve()
+    found: list[Path] = []
+    current = workdir.resolve()
+    while current != stop:
+        found.extend(
+            current / name for name in WORKSPACE_HAZARD_NAMES if os.path.lexists(current / name)
+        )
+        if current.parent == current:
+            break
+        current = current.parent
+    return found
 
 
 def _error_text(err: Any) -> str:
@@ -401,6 +488,7 @@ class GoogleCliAdapter(ProviderAdapter):
         command_template: Sequence[str] | None = None,
         parser_mode: ParserMode = "stream_json",
         now: Callable[[], datetime] | None = None,
+        home: Path | None = None,
     ) -> None:
         if command_template is not None:
             errors = command_template_errors(list(command_template), parser_mode)
@@ -413,6 +501,7 @@ class GoogleCliAdapter(ProviderAdapter):
         self.command_template = list(command_template) if command_template is not None else None
         self.parser_mode: ParserMode = parser_mode
         self._now = now or (lambda: datetime.now(UTC))
+        self._home = home  # workspace_hazards durma noktası (None → Path.home(); testler için)
         self.capabilities = AdapterCapabilities(
             # K1 (a): plan kipi; kabuk aracının kapatılması canlı doğrulanmadı.
             can_edit_files=False,
@@ -423,7 +512,13 @@ class GoogleCliAdapter(ProviderAdapter):
         )
 
     def _environ(self) -> dict[str, str]:
-        return {**os.environ, **(self.env or {}), "NO_COLOR": "1"}
+        """login ortamı + ``self.env``; ardından ``GEMINI_STRIPPED_ENV`` kaldırılır ve
+        ``GEMINI_FORCED_ENV`` en son konur (ADR-006 D1 yalıtım)."""
+        env = {**os.environ, **(self.env or {})}
+        for key in GEMINI_STRIPPED_ENV:
+            env.pop(key, None)
+        env.update(GEMINI_FORCED_ENV)
+        return env
 
     def _model_id(self, req: InvokeRequest) -> str:
         return self.models.get(req.model, req.model)
@@ -485,6 +580,19 @@ class GoogleCliAdapter(ProviderAdapter):
         if not req.workdir.is_dir():
             # Eksik cwd de FileNotFoundError verir; ikili yok (unavailable) sanılıp devre açılmasın.
             return self._result(model, "crash", f"çalışma dizini yok: {req.workdir}")
+        try:
+            hazards = workspace_hazards(req.workdir, self._home)
+        except OSError as exc:
+            return self._result(model, "crash", f"çalışma alanı denetlenemedi: {exc}")
+        if hazards:
+            # crash: devre açmaz, havuz yedeğe geçer; gemini hiç başlatılmaz (ADR-006 D1).
+            listed = ", ".join(str(p) for p in hazards[:5])
+            return self._result(
+                model,
+                "crash",
+                "Gemini reddedildi: çalışma alanında gemini'nin güvenilir alan olarak yükleyeceği "
+                f"dosya var ({listed}); --skip-trust altında ayarlar/hook/.env çalışırdı",
+            )
         try:
             return await self._invoke(req, model, on_event)
         except Exception as exc:  # sözleşme: invoke asla raise etmez
@@ -678,7 +786,11 @@ class GoogleCliAdapter(ProviderAdapter):
 
 
 __all__ = [
+    "GEMINI_FORCED_ENV",
+    "GEMINI_STRIPPED_ENV",
     "OUTPUT_FORMATS",
+    "RETRY_DELAY_MAX_SEC",
+    "WORKSPACE_HAZARD_NAMES",
     "GoogleCliAdapter",
     "StreamState",
     "Usage",
@@ -689,4 +801,5 @@ __all__ = [
     "parse_text",
     "retry_delay_seconds",
     "usage_from_stats",
+    "workspace_hazards",
 ]
