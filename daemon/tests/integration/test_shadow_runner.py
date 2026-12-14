@@ -657,6 +657,28 @@ async def _guard(tmp_path: Path) -> None:
         env.close()
 
 
+def test_unexpected_cleanup_error_still_notifies(tmp_path: Path) -> None:
+    run(lambda: _cleanup_unexpected(tmp_path))
+
+
+async def _cleanup_unexpected(tmp_path: Path) -> None:
+    env = Env(tmp_path, claude=[worker()])
+
+    async def boom(info: Any) -> None:
+        raise RuntimeError("beklenmeyen")
+
+    env.wt.remove_lab = boom  # type: ignore[method-assign]
+    try:
+        await env.runner.offer(env.offer())
+        rec = await asyncio.wait_for(env.runner.run_next(), 30)
+        assert rec is not None and rec.status == "completed"  # kayıt temizlikten önce yazıldı
+        [stored] = env.stored()
+        assert stored.status == "completed"
+        assert [n["kind"] for n in env.notes] == ["shadow_started", "shadow_finished"]
+    finally:
+        env.close()
+
+
 def test_preempt_during_cleanup_keeps_completed_result(tmp_path: Path) -> None:
     run(lambda: _preempt_cleanup(tmp_path))
 
@@ -743,6 +765,8 @@ async def _preempt_kills_group(tmp_path: Path) -> None:
                 break
             await asyncio.sleep(0.02)
         assert pid > 0 and _alive(pid)
+        pgid = os.getpgid(pid)  # önalımdan ÖNCE alınır (sonra süreç yok → getpgid hata verir)
+        assert pgid != os.getpgrp()  # kendi oturum/süreç grubu (start_new_session)
         env.busy = True
         env.runner.preempt()
         rec = await asyncio.wait_for(job, 30)
@@ -753,7 +777,7 @@ async def _preempt_kills_group(tmp_path: Path) -> None:
             await asyncio.sleep(0.02)
         assert not _alive(pid)
         with pytest.raises(ProcessLookupError):
-            os.killpg(pid, 0)  # süreç grubu da yok
+            os.killpg(pgid, 0)  # süreç grubu da yok
     finally:
         if pid and _alive(pid):
             os.kill(pid, signal.SIGKILL)

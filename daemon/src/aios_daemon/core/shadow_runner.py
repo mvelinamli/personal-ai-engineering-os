@@ -631,11 +631,11 @@ class ShadowRunner:
             try:
                 await asyncio.shield(job)
             except asyncio.CancelledError:
-                if job.done() and not job.cancelled():
-                    break
                 cancelled = True
                 if (cur := asyncio.current_task()) is not None:
                     cur.uncancel()
+                if job.done() and not job.cancelled():
+                    break
         if cancelled and not self._preempt_requested:
             raise asyncio.CancelledError  # daemon kapanışı: temizlik bitti, iptal sürer
 
@@ -646,6 +646,9 @@ class ShadowRunner:
         except (GitError, OSError, ValueError) as exc:
             # Kalan ağacı açılış GC'si (reconciler) alır.
             logger.warning("gölge ağacı kaldırılamadı (%s): %s", info.path, exc)
+        except Exception:
+            # Kayıt zaten yazılı; olay yine yayınlanır (çağıran), kalanı GC alır.
+            logger.exception("gölge temizliği beklenmeyen hata verdi (%s)", info.path)
         await self._unpin(entry)
 
     async def _evaluate(

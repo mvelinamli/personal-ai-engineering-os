@@ -9,6 +9,7 @@
 | BaseBranchNotFound                          | 422  | base_branch_not_found |
 | RunNotResumable                             | 409  | run_not_resumable  |
 | DecisionRejected, InvalidTransition         | 409  | conflict           |
+| PolicyManagerError (lab politikası)         | 409/422/404 | conflict/config_invalid/not_found |
 | RequestValidationError                      | 422  | validation_error   |
 | HTTPException (404 yol, 405, 401, 503)      | ...  | _HTTP_CODES        |
 | diğer her şey (çıplak KeyError/ValueError…) | 500  | internal_error     |
@@ -35,6 +36,7 @@ from aios_daemon.contracts.errors import (
 )
 from aios_daemon.core.dag import PlanError
 from aios_daemon.core.state_machine import InvalidTransition
+from aios_daemon.lab.policy_manager import PolicyManagerError
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +105,12 @@ def install_error_handlers(app: FastAPI) -> None:
         logger.exception("beklenmeyen hata: %s %s", request.method, request.url.path, exc_info=exc)
         return error_response(500, "internal_error", "beklenmeyen sunucu hatası")
 
+    async def policy_exc(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, PolicyManagerError)
+        return error_response(exc.status, exc.code, "; ".join(exc.errors) or _message(exc))
+
     app.add_exception_handler(ApiException, api_exc)
+    app.add_exception_handler(PolicyManagerError, policy_exc)
     app.add_exception_handler(HTTPException, http_exc)
     app.add_exception_handler(RequestValidationError, validation)
     app.add_exception_handler(NotFoundError, simple(404, "not_found"))

@@ -243,6 +243,8 @@ ADR-001'in "token minimizasyonu" ilkesiyle ancak sıkı tavanla bağdaşır.
   (D3.5). Böylece `shadow_usage` (deney, çağrı, bilinen token toplamı, tokenı bilinmeyen deney)
   ile gerçek harcama tutarlı kalır. İşçi ya da denetçi çağrısı kota hatası alırsa o gün başka
   gölge iş başlatılmaz (D3.5). Lab ekranı "bugün: deney / gölge çağrısı / token" sayacını gösterir.
+  Sıfır çağrılı önalım tavana sayılmaz ama **bedelsiz değildir**: worktree açma ve baseline
+  maliyeti (0 token) vardır; bu yük kuyruk boyu (≤ 20) ve birincil görev sayısıyla sınırlıdır.
 
 ### D5 — Örnekleme (saf, deterministik)
 `lab/shadow_policy.should_sample(policy, task, primary, today_count, salt, provider_families)
@@ -950,3 +952,32 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   iptal edilirse sabitleme ref'i silinir; `llm_calls=0` önalım günlük tavana sayılmaz (D4);
   önalımda gerçek alt süreç grubunun öldüğünü doğrulayan entegrasyon testi; ruamel
   `ScalarBoolean` (çapalı bool) `to_plain`'de bool kalır (sahte tür farkı yok).
+- **D (API ve bağlama) uygulandı:** `api/routes_lab.py` (D11 uçları; bloklayıcı iş
+  `asyncio.to_thread`), `api/app.py`, `api/hub.py` (`set_policy`), `api/deps.py`
+  (`DaemonState.policy_manager`; `policy` artık `hub.policy` özelliği), `api/errors.py`
+  (`PolicyManagerError` → 404/409/422), `contracts/lab.py` (`AdvisorAnalyzeRequest`,
+  `PolicyRollbackRequest`, `PolicyApplyResponse`), testler `tests/api/test_lab_policy.py` ve
+  `test_lab_wiring.py`. Uçlar (hepsi token korumalı, hata `ApiError`):
+  `GET /api/lab/stats?project=&days=30&revision=` → `LabStatsSnapshot`;
+  `GET /api/lab/shadow?project=&days=&revision=&limit=&offset=` → `ShadowExperimentPage`;
+  `GET /api/lab/shadow/status` → `ShadowStatusResponse` (canlı politika + `shadow_usage` +
+  `ShadowRunner.queue_len/running/last_skip_reason`); `POST /api/lab/shadow/toggle`;
+  `POST /api/lab/advisor/analyze` (`{project?, days=30, revision?}` → `AdvisorReport`,
+  idempotent, `advisor_reports`'a yazılır); `GET /api/lab/advisor/reports/{report_id}`;
+  `GET /api/lab/policy` (`PolicyDocument`); `GET /api/lab/policy/revisions`;
+  `POST /api/lab/policy/apply`; `POST /api/lab/policy/rollback/{revision}` (gövde
+  `{base_revision, base_sha256}` zorunlu). Yazma uçları `PolicyApplyResponse{revision, document}`
+  döner; 404 `not_found` (rapor/yedek/dosya), 409 `conflict` (iyimser kilit, `old_value`),
+  422 `config_invalid`/`validation_error`. `/models` ve `/executions`'a `lane` süzgeci
+  (varsayılan `primary`) eklendi. `stats` ve `analyze` politikayı **diskten** okur (elle
+  düzenleme sonrası da doğru `policy_revision`); `group_by` parametresi eklenmedi (snapshot
+  kırılımları sabit, D8). Bağlama (`create_app`): `PolicyManager(on_applied → hub.set_policy)`
+  (yeni koşular yeni politikayı alır, süren koşu `_Run.policy` görüntüsüyle biter; çalışan
+  orkestratörlerin `policy`si de güncellenir); `CircuitEventRecorder`, `pool.subscribe` ile
+  bağlanır (runs.db `provider_health` ile tohumlu; açılışta 180 günden eski olaylar budanır;
+  kapanışta abonelik bırakılır); `ShadowRunner(pool, lab_store, policy=lambda: hub.policy,
+  salt=<aios_home>/lab_salt)` — tuz yoksa `secrets` ile üretilip `O_EXCL` + 0600 yazılır —
+  `reconcile_all` sonrası `start()`, kapanışta `aclose()` **hub.shutdown'dan önce**; yedekler
+  `<aios_home>/policy_history/`. S düzeltmeleri: `_cleanup_finish` tam bitişte gelen iptali
+  `uncancel()` eder, `_cleanup` beklenmeyen istisnada olayı yine yayınlar, önalım testi gerçek
+  süreç grubunu (`getpgid` önalımdan önce) doğrular.
