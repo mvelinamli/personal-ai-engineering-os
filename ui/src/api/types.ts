@@ -31,6 +31,24 @@ export type TaskDiffResponse = S["TaskDiffResponse"];
 export type LabModelRow = S["LabModelRow"];
 export type LabModelsResponse = S["LabModelsResponse"];
 export type LabExecutionsResponse = S["LabExecutionsResponse"];
+/** Faz 7 (ADR-007): istatistik, gölge, danışman, politika. */
+export type LabStatsSnapshot = S["LabStatsSnapshot"];
+export type StatsSlice = S["StatsSlice"];
+export type Rate = S["Rate"];
+export type ShadowStatusResponse = S["ShadowStatusResponse"];
+export type ShadowToggleRequest = S["ShadowToggleRequest"];
+export type ShadowExperimentPage = S["ShadowExperimentPage"];
+export type ShadowExperimentRecord = S["ShadowExperimentRecord"];
+export type ShadowLeaderboardRow = S["ShadowLeaderboardRow"];
+export type AdvisorAnalyzeRequest = S["AdvisorAnalyzeRequest"];
+export type AdvisorReport = S["AdvisorReport"];
+export type PolicyMutation = S["PolicyMutation"];
+export type PolicyDocument = S["PolicyDocument"];
+export type PolicyRevision = S["PolicyRevision"];
+export type PolicyRevisionList = S["PolicyRevisionList"];
+export type PolicyApplyRequest = S["PolicyApplyRequest"];
+export type PolicyApplyResponse = S["PolicyApplyResponse"];
+export type PolicyRollbackRequest = S["PolicyRollbackRequest"];
 /** Sağlayıcı devre durumu (ADR-006 D9; contracts/health.py). */
 export type ProviderHealthList = S["ProviderHealthList"];
 export type ProviderHealthView = S["ProviderHealthView"];

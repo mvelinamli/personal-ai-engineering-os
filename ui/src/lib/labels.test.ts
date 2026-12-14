@@ -118,3 +118,11 @@ describe("sağlayıcı sağlığı etiketleri", () => {
     expect(describeEvent(progress({ type: "pool.yeni", provider: "g" }))).toBe("pool.yeni · g");
   });
 });
+
+describe("pool.shadow_no_fallback", () => {
+  it("olay etiketi gösterilir", () => {
+    expect(describeEvent(progress({ type: "pool.shadow_no_fallback", provider: "p", reason: "timeout" }, "T1"))).toBe(
+      "Görev T1: Gölge çağrısı yedek sağlayıcıya geçirilmedi · p · zaman aşımı",
+    );
+  });
+});

@@ -1,0 +1,256 @@
+// Gölge sekmesi: durum, aç/kapa (onaylı), liderlik tablosu ve sayfalı deney listesi (ADR-007 D3/D8/D11).
+import { useState } from "react";
+import type { LabFilter } from "../../api/client";
+import type { ShadowLeaderboardRow } from "../../api/types";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Button, Empty, ErrorNote, Panel } from "../../components/ui";
+import { useApi, useLoader } from "../../hooks";
+import {
+  CATEGORY_LABEL,
+  fmtTime,
+  SHADOW_STATUS_LABEL,
+  SHADOW_WINNER_LABEL,
+  shadowReasonLabel,
+  TIER_LABEL,
+} from "../../lib/labels";
+import { Insufficient, RateCell, td, th, writeErrText } from "./shared";
+
+export const SHADOW_PAGE_SIZE = 25;
+const MIN_DISPLAY = 10;
+
+const fmtP = (p: number | null | undefined) => (p == null ? "—" : p < 0.001 ? "< 0,001" : p.toFixed(3).replace(".", ","));
+const fmtRatio = (r: number | null | undefined) => (r == null ? "—" : `${r.toFixed(2).replace(".", ",")}×`);
+
+export function ShadowTab({ filter }: { filter: LabFilter }) {
+  const api = useApi();
+  const status = useLoader(() => api.labShadowStatus(), [api]);
+  const policy = useLoader(() => api.labPolicy(), [api]);
+  const [offset, setOffset] = useState(0);
+  const page = useLoader(
+    () => api.labShadow({ ...filter, limit: SHADOW_PAGE_SIZE, offset }),
+    [api, filter, offset],
+  );
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [toggleErr, setToggleErr] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const st = status.data;
+  const items = page.data?.items ?? [];
+  const total = page.data?.total;
+  const hasNext = total !== undefined && offset + SHADOW_PAGE_SIZE < total;
+
+  async function toggle() {
+    if (!st || !policy.data) return;
+    setBusy(true);
+    setToggleErr(null);
+    try {
+      await api.labShadowToggle({
+        enabled: !st.enabled,
+        base_revision: policy.data.revision,
+        base_sha256: policy.data.sha256,
+      });
+      setConfirming(false);
+      setDone(st.enabled ? "Gölge deneyleri kapatıldı." : "Gölge deneyleri açıldı.");
+      status.reload();
+      policy.reload();
+    } catch (e) {
+      setToggleErr(writeErrText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <Panel
+        title="Gölge durumu"
+        actions={
+          st && (
+            <Button
+              tone={st.enabled ? "danger" : "success"}
+              disabled={!policy.data || busy}
+              onClick={() => {
+                setToggleErr(null);
+                setDone(null);
+                setConfirming(true);
+              }}
+            >
+              {st.enabled ? "Gölgeyi kapat" : "Gölgeyi aç"}
+            </Button>
+          )
+        }
+      >
+        <ErrorNote text={status.error ?? policy.error} />
+        {done && <p className="mb-2 text-sm text-emerald-400">{done}</p>}
+        {!st && !status.error && <Empty>Yükleniyor…</Empty>}
+        {st && (
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
+            <dt className="text-zinc-500">Durum</dt>
+            <dd className={st.enabled ? "text-emerald-400" : "text-zinc-400"}>{st.enabled ? "açık" : "kapalı"}</dd>
+            <dd className="hidden sm:block" />
+            <dt className="text-zinc-500">Bugünkü deney</dt>
+            <dd>
+              {st.today_count} / {st.max_per_day} (günlük sınır)
+            </dd>
+            <dd className="hidden sm:block" />
+            <dt className="text-zinc-500">Bugünkü model çağrısı</dt>
+            <dd>{st.today_llm_calls}</dd>
+            <dd className="hidden sm:block" />
+            <dt className="text-zinc-500">Sırada bekleyen</dt>
+            <dd>{st.queue_len}</dd>
+            <dd className="hidden sm:block" />
+            <dt className="text-zinc-500">Şu an çalışan</dt>
+            <dd>{st.running ?? "yok"}</dd>
+            <dd className="hidden sm:block" />
+            <dt className="text-zinc-500">Son atlama nedeni</dt>
+            <dd>{shadowReasonLabel(st.last_skip_reason)}</dd>
+          </dl>
+        )}
+      </Panel>
+
+      <Panel title="Liderlik tablosu (aday ve birincil model)">
+        <ErrorNote text={page.error} />
+        {(page.data?.leaderboard ?? []).length === 0 ? (
+          <Empty>Henüz karşılaştırma yok.</Empty>
+        ) : (
+          <Leaderboard rows={page.data?.leaderboard ?? []} />
+        )}
+      </Panel>
+
+      <Panel
+        title="Gölge deneyleri"
+        actions={
+          <div className="flex items-center gap-2 text-xs text-zinc-400">
+            <span>
+              {items.length > 0 ? `${offset + 1}–${offset + items.length}` : "0"}
+              {total !== undefined && ` / ${total}`}
+            </span>
+            <Button disabled={offset === 0 || page.loading} onClick={() => setOffset(Math.max(0, offset - SHADOW_PAGE_SIZE))}>
+              Önceki
+            </Button>
+            <Button disabled={!hasNext || page.loading} onClick={() => setOffset(offset + SHADOW_PAGE_SIZE)}>
+              Sonraki
+            </Button>
+          </div>
+        }
+      >
+        {!page.loading && items.length === 0 && <Empty>Kayıt yok.</Empty>}
+        {items.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr>
+                  <th className={th}>Zaman</th>
+                  <th className={th}>Proje / görev</th>
+                  <th className={th}>Tür</th>
+                  <th className={th}>Aday</th>
+                  <th className={th}>Birincil</th>
+                  <th className={th}>Durum</th>
+                  <th className={th}>Kazanan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((e) => (
+                  <tr key={e.experiment_id} className="border-t border-zinc-800">
+                    <td className={td}>{fmtTime(e.created_at)}</td>
+                    <td className={td}>
+                      {e.project_name} <code className="text-zinc-500">{e.task_id}</code>
+                    </td>
+                    <td className={td}>{CATEGORY_LABEL[e.task_category] ?? e.task_category}</td>
+                    <td className={td}>
+                      {e.candidate_provider}/{e.candidate_model}
+                    </td>
+                    <td className={td}>
+                      {e.primary_provider}/{e.primary_model}
+                    </td>
+                    <td className={td}>
+                      {SHADOW_STATUS_LABEL[e.status] ?? e.status}
+                      {e.status_reason && (
+                        <span className="text-zinc-500"> · {shadowReasonLabel(e.status_reason)}</span>
+                      )}
+                      {e.candidate_tier_would_be && e.verify_tier && e.candidate_tier_would_be !== e.verify_tier && (
+                        <span className="text-amber-400" title="Aday kendi değişikliğiyle başka bir denetim kademesi seçerdi">
+                          {" "}
+                          · kademe farkı ({TIER_LABEL[e.verify_tier]} → {TIER_LABEL[e.candidate_tier_would_be]})
+                        </span>
+                      )}
+                    </td>
+                    <td className={td}>{SHADOW_WINNER_LABEL[e.winner] ?? e.winner}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      {confirming && st && (
+        <ConfirmDialog
+          title={st.enabled ? "Gölge deneyleri kapatılsın mı?" : "Gölge deneyleri açılsın mı?"}
+          confirmLabel={st.enabled ? "Kapat" : "Aç"}
+          tone={st.enabled ? "danger" : "success"}
+          busy={busy}
+          error={toggleErr}
+          onConfirm={() => void toggle()}
+          onCancel={() => setConfirming(false)}
+        >
+          <p>
+            {st.enabled
+              ? "Yeni koşular için gölge deneyleri durdurulur. Sürmekte olan deney bitirilir."
+              : `Boştaki kapasitede, günde en fazla ${st.max_per_day} deney çalıştırılır. Bu deneyler kota ve token harcar; asıl işi hiçbir zaman engellemez.`}
+          </p>
+          <p className="text-xs text-zinc-500">
+            Politika dosyasında yeni bir revizyon oluşur; Danışman sekmesinden geri alınabilir.
+          </p>
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}
+
+function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead>
+          <tr>
+            <th className={th}>Aday</th>
+            <th className={th}>Birincil</th>
+            <th className={th}>Tür</th>
+            <th className={`${th} text-right`}>Çift</th>
+            <th className={th}>Aday ilk geçiş</th>
+            <th className={th}>Birincil ilk geçiş</th>
+            <th className={`${th} text-right`}>McNemar p</th>
+            <th className={`${th} text-right`}>Kademe uyuşmazlığı</th>
+            <th className={`${th} text-right`}>Token oranı</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const low = r.insufficient_data || r.n < MIN_DISPLAY;
+            return (
+              <tr key={i} className={`border-t border-zinc-800 ${low ? "opacity-60" : ""}`} data-testid="leader-row">
+                <td className={td}>
+                  {r.candidate_provider}/{r.candidate_model}
+                </td>
+                <td className={td}>
+                  {r.primary_provider}/{r.primary_model}
+                </td>
+                <td className={td}>{r.task_category ? (CATEGORY_LABEL[r.task_category] ?? r.task_category) : "tümü"}</td>
+                <td className={`${td} text-right`}>{r.n}</td>
+                <td className={td}>{low ? <Insufficient n={r.n} /> : <RateCell rate={r.candidate_fpy} min={0} />}</td>
+                <td className={td}>{low ? <Insufficient /> : <RateCell rate={r.primary_fpy} min={0} />}</td>
+                <td className={`${td} text-right`}>{low ? "—" : fmtP(r.mcnemar_p)}</td>
+                <td className={`${td} text-right`}>{r.tier_mismatch}</td>
+                <td className={`${td} text-right`} title={`${r.token_ratio_n} çiftte ölçüldü`}>
+                  {low ? "—" : fmtRatio(r.median_token_ratio)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

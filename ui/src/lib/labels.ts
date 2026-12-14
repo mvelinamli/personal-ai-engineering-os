@@ -140,6 +140,7 @@ export const POOL_EVENT_LABEL: Record<string, string> = {
   "pool.health_persist_failed": "Sağlayıcı sağlık kaydı yazılamadı",
   "pool.fallback": "Yedek sağlayıcıya geçildi",
   "pool.skipped": "Sağlayıcı atlandı",
+  "pool.shadow_no_fallback": "Gölge çağrısı yedek sağlayıcıya geçirilmedi",
 };
 
 /** Devreyi açan (ya da son açan) hata türü; ErrorKind değerleri. */
@@ -256,4 +257,106 @@ export function describeEvent(ev: OSEvent): string {
     default:
       return ev.event_type;
   }
+}
+
+// --- Lab: istatistik, gölge, danışman (ADR-007) ------------------------------------------------
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  feature: "yeni özellik",
+  bugfix: "hata düzeltme",
+  refactor: "yeniden düzenleme",
+  test: "test",
+  docs: "belge",
+  chore: "bakım",
+};
+
+export const TIER_LABEL: Record<string, string> = {
+  skip: "denetimsiz",
+  light: "hafif denetim",
+  full: "tam denetim",
+};
+
+export const ROLE_LABEL: Record<string, string> = {
+  triage: "sınıflandırıcı",
+  planner: "planlayıcı",
+  worker: "işçi",
+  compressor: "özetleyici",
+  verifier: "denetçi",
+};
+
+export const FAILURE_TAG_LABEL: Record<string, string> = {
+  none: "sorunsuz",
+  quota_limit: "kota doldu",
+  timeout: "zaman aşımı",
+  schema_error: "yanıt biçimi hatalı",
+  scope_violation: "izinli alan dışına çıkıldı",
+  gate_fail: "kalite kapısı kırmızı",
+  verifier_reject: "denetçi reddetti",
+  no_progress: "ilerleme yok",
+  infra_error: "altyapı hatası",
+  worker_blocked: "işçi engellendi",
+};
+
+export const SHADOW_STATUS_LABEL: Record<string, string> = {
+  completed: "tamamlandı",
+  preempted: "asıl işe yol verdi",
+  dropped: "kuyruktan düşürüldü",
+  skipped_quota: "kota nedeniyle atlandı",
+  error: "hata",
+};
+
+export const SHADOW_WINNER_LABEL: Record<string, string> = {
+  candidate: "aday",
+  primary: "birincil",
+  tie: "berabere",
+  none: "—",
+};
+
+/** Gölge deneyinin durum nedeni ve örnekleme kararı (SampleReason) nedenleri. */
+export const SHADOW_REASON_LABEL: Record<string, string> = {
+  primary_work: "asıl iş başladığı için durduruldu",
+  queue_full: "kuyruk dolu",
+  daily_cap: "günlük sınıra ulaşıldı",
+  no_shadow_slot: "gölge için boş yuva yok",
+  provider_unknown: "sağlayıcı tanınmıyor",
+  pin_failed: "sabit sürüm hazırlanamadı",
+  disabled: "gölge kapalı",
+  circuit_pressure: "sağlayıcı devresi baskı altında",
+  recent_quota: "yakın zamanda kota doldu",
+  quota_today: "bugün kota doldu",
+  verifier_circuit_open: "denetçi sağlayıcısı devre dışı",
+  interrupted: "yarıda kesildi",
+  invalid_job: "iş geçersiz",
+  baseline: "referans sonucu alınamadı",
+  gate_infra: "kalite kapısı altyapı hatası",
+  // SampleReason
+  sampled: "örneklendi",
+  no_candidate: "uygun aday yok",
+  cross_family: "aday, denetçiyle aynı model ailesinde",
+  category: "görev türü kapsam dışı",
+  too_large: "değişiklik çok büyük",
+  precheck_failed: "ön kontrolden geçmedi",
+  rate: "örnekleme oranı dışında kaldı",
+};
+
+/** `worker_*`, `verifier_*`, `exception:<Tür>` gibi değişken nedenleri de düz Türkçeye çevirir. */
+export function shadowReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return "—";
+  const known = SHADOW_REASON_LABEL[reason];
+  if (known) return known;
+  if (reason.startsWith("worker_")) return `aday işçi hatası (${reason.slice(7)})`;
+  if (reason.startsWith("verifier_")) return `denetçi hatası (${reason.slice(9)})`;
+  if (reason.startsWith("exception:")) return `beklenmeyen hata (${reason.slice(10)})`;
+  return reason;
+}
+
+export const POLICY_SOURCE_LABEL: Record<string, string> = {
+  advisor: "danışman önerisi",
+  rollback: "geri alma",
+  manual_toggle: "elle açma/kapama",
+};
+
+/** 0..1 oranını "%73" olarak yazar. */
+export function fmtPct(v: number): string {
+  return `%${(v * 100).toFixed(0)}`;
 }
