@@ -264,3 +264,54 @@ def test_on_load_rules() -> None:
     assert on_load(half, NOW) is half
     closed = new_health("p", NOW)
     assert on_load(closed, NOW) is closed
+
+
+# --- half_open'da deneme olmayan eski çağrı (düzeltme turu) ---------------------------------
+
+
+def _half_open() -> ProviderHealth:
+    opened = on_failure(new_health("p", NOW), _res("quota_limit", quota_scope="window"), CFG, NOW)
+    half = tick(opened, NOW + timedelta(seconds=900))
+    assert half.state == "half_open" and half.consecutive_failures == 1
+    return half
+
+
+@pytest.mark.parametrize("kind", ["timeout", "crash", "schema_error", "unavailable"])
+def test_half_open_stale_non_probe_result_changes_nothing(kind: ErrorKind) -> None:
+    half = _half_open()
+    t = NOW + timedelta(seconds=901)
+    assert on_failure(half, _res(kind), CFG, t, probe=False) is half
+    assert on_failure(half, _res("quota_limit"), CFG, t, probe=False) is half  # sıfırlama anı yok
+    assert on_success(half, t, probe=False) is half
+
+
+def test_half_open_stale_auth_escalates_and_late_quota_reopens_without_counter() -> None:
+    half = _half_open()
+    t = NOW + timedelta(seconds=901)
+    auth = on_failure(half, _res("auth_error"), CFG, t, probe=False)
+    assert auth.permanent and auth.consecutive_failures == 1
+    past = t - timedelta(seconds=1)
+    assert on_failure(half, _res("quota_limit", quota_resets_at=past), CFG, t, probe=False) is half
+    later = t + timedelta(seconds=300)
+    ext = on_failure(half, _res("quota_limit", quota_resets_at=later), CFG, t, probe=False)
+    assert ext.state == "open" and ext.cooldown_until == later
+    assert ext.consecutive_failures == 1 and ext.opened_at == half.opened_at
+
+
+def test_half_open_probe_result_still_decides() -> None:
+    half = _half_open()
+    t = NOW + timedelta(seconds=901)
+    assert on_success(half, t, probe=True).state == "closed"
+    assert on_failure(half, _res("timeout"), CFG, t, probe=True).state == "closed"
+    again = on_failure(half, _res("unavailable"), CFG, t, probe=True)
+    assert again.state == "open" and again.consecutive_failures == 2
+
+
+def test_non_utc_aware_now_is_handled() -> None:
+    plus3 = timezone(timedelta(hours=3))
+    opened = on_failure(new_health("p", NOW), _res("unavailable"), CFG, NOW.astimezone(plus3))
+    assert opened.cooldown_until == NOW + timedelta(seconds=60)
+    assert opened.cooldown_until is not None and opened.cooldown_until.utcoffset() == timedelta(0)
+    assert tick(opened, (NOW + timedelta(seconds=59)).astimezone(plus3)) is opened
+    half = tick(opened, (NOW + timedelta(seconds=60)).astimezone(plus3))
+    assert half.state == "half_open" and half.updated_at.utcoffset() == timedelta(0)

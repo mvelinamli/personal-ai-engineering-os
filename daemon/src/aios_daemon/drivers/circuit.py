@@ -13,6 +13,9 @@ Durum makinesi::
                                           └───(deneme yine quota/auth/unavailable)┘
     open(auth, cooldown_until=None) ──(elle sıfırlama)──► closed
 
+Deneme olmayan (devre açılmadan önce başlamış) eski çağrının sonucu ``open`` ve ``half_open``'da
+aynı kuralla işlenir (``_stale_result``): devreyi kapatamaz, sayacı artıramaz.
+
 Bir fonksiyon durumu değiştirmiyorsa girdiyi **aynı nesne** olarak döner (havuz ``is`` ile
 değişikliği anlar, gereksiz kalıcılaştırma ve olay olmaz).
 """
@@ -124,36 +127,60 @@ def _open_fields(result: InvokeResult, until: datetime | None, now: datetime) ->
     }
 
 
+def _stale_result(
+    h: ProviderHealth, result: InvokeResult, now: datetime, max_cooldown: timedelta
+) -> ProviderHealth:
+    """Deneme OLMAYAN eski çağrının sonucu, devre ``open`` ya da ``half_open`` iken.
+
+    Bu çağrı devre açılmadan önce başlamıştır; sonucu devrenin bildiğinden eskidir. Başarı ve
+    yedek dışı türler (timeout/crash/schema_error) değişiklik yapmaz (``half_open``'ı yalnız
+    deneme kapatır); sayaç hiç artmaz. ``auth_error`` süresiz ``open``'a yükseltir (bilgi
+    kaybolmaz); kota hatası yalnız ``quota_resets_at`` hem şimdiden hem mevcut bitişten sonraysa
+    devreyi o ana dek açık tutar/uzatır; diğer her şey (``unavailable``, sıfırlama anı olmayan
+    kota) yok sayılır.
+    """
+    if result.error_kind not in CIRCUIT_OPENING_KINDS or h.permanent:
+        return h
+    if result.error_kind == "auth_error":
+        return h.evolve(**_open_fields(result, None, now))
+    if result.error_kind != "quota_limit" or result.quota_resets_at is None:
+        return h
+    until = _clip(_as_utc(result.quota_resets_at), now, max_cooldown)
+    if until <= now or (h.cooldown_until is not None and until <= h.cooldown_until):
+        return h
+    return h.evolve(**_open_fields(result, until, now))
+
+
+def _is_stale(h: ProviderHealth, probe: bool) -> bool:
+    return h.state == "open" or (h.state == "half_open" and not probe)
+
+
 def on_failure(
     h: ProviderHealth,
     result: InvokeResult,
     cfg: ProviderConfig,
     now: datetime,
     *,
+    probe: bool = True,
     max_cooldown: timedelta = MAX_COOLDOWN,
 ) -> ProviderHealth:
     """Başarısız çağrının sonucu.
 
-    - Yedek türleri (quota/auth/unavailable), ``closed``/``half_open`` → ``open`` (n+1).
-    - Yedek türleri, zaten ``open`` (başka çağrı açmışken süren eski çağrı): sayaç artmaz;
-      ``auth_error`` süresiz açığa yükseltir; kota hatası yalnız ``quota_resets_at`` mevcut
-      bitişten sonraysa süreyi o ana uzatır (alt sınır korunur); aksi halde değişiklik yok.
-    - Yedek dışı türler (timeout/crash/schema_error/none): ``half_open`` → ``closed`` (sağlayıcı
-      yanıt verdi, sorun kotada değil); ``closed``/``open`` değişmez.
+    ``probe``: çağrı ``half_open``'da başlamış tek deneme mi (havuz her zaman açıkça geçer;
+    varsayılan ``True`` saf testlerdeki tek-çağrı modelidir). ``closed``/``open``'da anlamsızdır.
+
+    - Yedek türleri (quota/auth/unavailable), ``closed`` ya da ``half_open`` + deneme →
+      ``open`` (n+1).
+    - Devre ``open`` ya da ``half_open`` + deneme DEĞİL (açılmadan önce başlamış eski çağrı):
+      ``_stale_result`` kuralı — sayaç artmaz; ``auth_error`` süresiz açığa yükseltir; kota
+      hatası yalnız daha geç ``quota_resets_at`` ile uzatır; diğer her şey değişiklik yapmaz.
+    - Yedek dışı türler (timeout/crash/schema_error/none): ``half_open`` + deneme → ``closed``
+      (sağlayıcı yanıt verdi, sorun kotada değil); ``closed`` değişmez.
     """
+    if _is_stale(h, probe):
+        return _stale_result(h, result, now, max_cooldown)
     if result.error_kind not in CIRCUIT_OPENING_KINDS:
         return _close(h, now) if h.state == "half_open" else h
-    if h.state == "open":
-        if h.permanent:
-            return h
-        if result.error_kind == "auth_error":
-            return h.evolve(**_open_fields(result, None, now))
-        if result.error_kind != "quota_limit" or result.quota_resets_at is None:
-            return h
-        until = _clip(_as_utc(result.quota_resets_at), now, max_cooldown)
-        if h.cooldown_until is not None and until <= h.cooldown_until:
-            return h
-        return h.evolve(**_open_fields(result, until, now))
     cd = cooldown_for(h, result, cfg, now)
     until = _clip(now + cd, now, max_cooldown) if cd is not None else None
     return h.evolve(
@@ -163,10 +190,11 @@ def on_failure(
     )
 
 
-def on_success(h: ProviderHealth, now: datetime) -> ProviderHealth:
-    """Başarılı çağrı: ``half_open`` → ``closed`` (sayaç 0). ``closed`` değişmez; ``open``
-    (açılmadan önce başlamış eski çağrının başarısı) da değişmez — kota bilgisi daha yenidir."""
-    return _close(h, now) if h.state == "half_open" else h
+def on_success(h: ProviderHealth, now: datetime, *, probe: bool = True) -> ProviderHealth:
+    """Başarılı çağrı: ``half_open`` + deneme → ``closed`` (sayaç 0). ``closed`` değişmez;
+    ``open`` ve deneme olmayan ``half_open`` (açılmadan önce başlamış eski çağrının başarısı) da
+    değişmez — kota bilgisi daha yenidir, devreyi yalnız deneme kapatır."""
+    return _close(h, now) if h.state == "half_open" and probe else h
 
 
 def reset(h: ProviderHealth, now: datetime) -> ProviderHealth:

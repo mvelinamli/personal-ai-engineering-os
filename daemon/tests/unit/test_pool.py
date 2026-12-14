@@ -1,8 +1,9 @@
 import asyncio
 import contextlib
+import threading
 import time
-from collections.abc import Awaitable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -479,3 +480,191 @@ def test_legacy_monotonic_clock_still_accepted() -> None:
     assert pool.is_open("a")
     t[0] += 61
     assert not pool.is_open("a")
+
+
+# --- düzeltme turu: half_open'da eski çağrı, flush iptali, reason, tz ------------------------
+
+
+class Ctl(MockAdapter):
+    """Her çağrıyı testin elle tamamladığı bir Future'a bağlar."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.q: asyncio.Queue[asyncio.Future[InvokeResult]] = asyncio.Queue()
+
+    async def invoke(
+        self, req: InvokeRequest, on_event: Callable[[NormalizedEvent], None] | None = None
+    ) -> InvokeResult:
+        fut: asyncio.Future[InvokeResult] = asyncio.get_running_loop().create_future()
+        await self.q.put(fut)
+        return await fut
+
+
+def _ok(provider: str = "a") -> InvokeResult:
+    return mock_result("ok").model_copy(update={"provider": provider})
+
+
+def _ctl_pool(clock: Clock) -> tuple[ProviderPool, Ctl]:
+    a = Ctl("a")
+    pool = _pool({"a": a, "b": MockAdapter("b")}, clock, conc=3)  # type: ignore[dict-item]
+    return pool, a
+
+
+def test_stale_call_in_half_open_does_not_close_circuit() -> None:
+    clock = Clock()
+    pool, a = _ctl_pool(clock)
+    prof = _profile("a", "b")
+
+    async def go() -> None:
+        long_call = asyncio.create_task(pool.invoke(prof, _req()))  # closed'da başlar
+        f_long = await a.q.get()
+        quick = asyncio.create_task(pool.invoke(prof, _req()))
+        (await a.q.get()).set_result(_err("quota_limit", quota_scope="window"))
+        await quick
+        assert pool.status()["a"].state == "open"
+        clock.t += 901
+        assert pool.status()["a"].state == "half_open"
+        f_long.set_result(_err("timeout"))  # eski çağrı, deneme değil
+        await long_call
+
+    _run(go())
+    h = _opened(pool, "a")
+    assert h.state == "half_open" and h.consecutive_failures == 1
+
+
+def test_stale_fallback_error_does_not_shadow_probe_success() -> None:
+    clock = Clock()
+    pool, a = _ctl_pool(clock)
+    prof = _profile("a", "b")
+
+    async def go() -> None:
+        stale = asyncio.create_task(pool.invoke(prof, _req()))
+        f_stale = await a.q.get()
+        opener = asyncio.create_task(pool.invoke(prof, _req()))
+        (await a.q.get()).set_result(_err("unavailable"))
+        await opener
+        clock.t += 60
+        probe = asyncio.create_task(pool.invoke(prof, _req()))
+        f_probe = await a.q.get()
+        assert pool.probe_in_flight("a")
+        f_stale.set_result(_err("unavailable"))  # eski çağrının yedek türü hatası
+        assert (await stale).provider == "b"
+        h = _opened(pool, "a")
+        assert h.state == "half_open" and h.consecutive_failures == 1
+        f_probe.set_result(_ok())
+        assert (await probe).ok
+
+    _run(go())
+    h = _opened(pool, "a")
+    assert h.state == "closed" and h.consecutive_failures == 0
+
+
+def test_stale_success_in_half_open_keeps_half_open_then_probe_closes() -> None:
+    clock = Clock()
+    pool, a = _ctl_pool(clock)
+    prof = _profile("a", "b")
+
+    async def go() -> None:
+        stale = asyncio.create_task(pool.invoke(prof, _req()))
+        f_stale = await a.q.get()
+        opener = asyncio.create_task(pool.invoke(prof, _req()))
+        (await a.q.get()).set_result(_err("unavailable"))
+        await opener
+        clock.t += 60
+        f_stale.set_result(_ok())
+        await stale
+        assert _opened(pool, "a").state == "half_open"
+        probe = asyncio.create_task(pool.invoke(prof, _req()))
+        (await a.q.get()).set_result(_ok())
+        await probe
+
+    _run(go())
+    assert _opened(pool, "a").state == "closed"
+
+
+class GateStore(FakeStore):
+    """Yazmayı bir threading.Event'e bağlar: iptal yazma sürerken gelir."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def save_provider_health(self, h: ProviderHealth) -> None:
+        self.started.set()
+        self.release.wait(5)
+        self.saved.append(h)
+
+
+def test_flush_cancel_keeps_dirty_and_preserves_write_order() -> None:
+    store = GateStore()
+    pool = _pool({"a": MockAdapter("a"), "b": MockAdapter("b")}, Clock(), store=store)
+    a_open = _err("auth_error")
+    pool._record("a", a_open, None, probe=False)  # pyright: ignore[reportPrivateUsage]
+    pool._record("b", a_open, None, probe=False)  # pyright: ignore[reportPrivateUsage]
+
+    async def go() -> None:
+        task = asyncio.create_task(pool.flush())
+        await asyncio.to_thread(store.started.wait, 5)  # "a" yazılıyor
+        task.cancel()
+        await asyncio.sleep(0.01)
+        pool.reset("a")  # yeni durum; eski yazma hâlâ iş parçacığında
+        second = asyncio.create_task(pool.flush())
+        await asyncio.sleep(0.01)
+        assert not second.done()  # kilit, iptal edilen yazma bitene dek tutulur
+        store.release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+        await second
+
+    _run(go())
+    a_states = [h.state for h in store.saved if h.provider == "a"]
+    assert a_states == ["open", "closed"]  # son yazılan son durum
+    assert [h for h in store.saved if h.provider == "b"]  # iptalde düşmedi
+    assert [h for h in store.saved if h.provider == "a"][-1] == pool.health("a")
+    assert not pool._dirty  # pyright: ignore[reportPrivateUsage]
+
+
+def test_failed_write_stays_dirty_and_retries_next_flush() -> None:
+    events: list[dict[str, Any]] = []
+    store = FakeStore(fail=True)
+    pool = _pool({"a": MockAdapter("a"), "b": MockAdapter("b")}, Clock(), events, store=store)
+    pool.reset("a")
+    pool._record("a", _err("unavailable"), None, probe=False)  # pyright: ignore[reportPrivateUsage]
+    _run(pool.flush())
+    assert pool._dirty == {"a"}  # pyright: ignore[reportPrivateUsage]
+    assert len([e for e in events if e["type"] == "pool.health_persist_failed"]) == 1
+    store.fail = False
+    _run(pool.flush())
+    assert store.saved == [pool.health("a")] and not pool._dirty  # pyright: ignore[reportPrivateUsage]
+
+
+def test_status_reason_kept_in_half_open() -> None:
+    clock = Clock()
+    a = MockAdapter("a", script=[_err("unavailable")])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, clock)
+    _run(pool.invoke(_profile("a", "b"), _req()))
+    assert pool.status()["a"].reason == "unavailable"
+    clock.t += 60
+    st = pool.status()["a"]
+    assert st.state == "half_open" and st.reason == "unavailable" and not st.open
+    assert pool.status()["b"].reason == ""
+
+
+def test_non_utc_aware_now_is_normalized() -> None:
+    plus3 = timezone(timedelta(hours=3))
+    clock = Clock()
+    a = MockAdapter("a", script=[_err("unavailable")])
+    pool = ProviderPool(
+        {"a": a, "b": MockAdapter("b")},
+        {"a": _cfg(), "b": _cfg()},
+        now=lambda: clock().astimezone(plus3),
+    )
+    _run(pool.invoke(_profile("a", "b"), _req()))
+    h = _opened(pool, "a")
+    assert h.cooldown_until == T0 + timedelta(seconds=60)
+    assert h.updated_at.utcoffset() == timedelta(0)
+    assert pool.status()["a"].cooldown_remaining_sec == 60
+    clock.t += 60
+    assert pool.status()["a"].state == "half_open"

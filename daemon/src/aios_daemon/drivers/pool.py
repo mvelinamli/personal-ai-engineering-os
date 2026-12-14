@@ -7,6 +7,7 @@ deposuna yazar (D7). ``half_open``'da yalnız **tek** deneme çağrısına izin 
 """
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -208,33 +209,64 @@ class ProviderPool:
         """Kirli sağlayıcıların **o anki** bellek durumunu depoya yazar (D7).
 
         Tek ``asyncio.Lock`` altında sırayla yazılır ve değer yazma anında okunur: yarış olsa
-        bile son yazılan, son durumdur. Hata koşuyu düşürmez: günlüğe yazılır ve
-        ``pool.health_persist_failed`` olayı yayınlanır (en iyi çaba; yeniden denenmez).
+        bile son yazılan, son durumdur. Bunun için kilit, iptal gelse bile süren iş parçacığı
+        yazması bitene dek tutulur (eski yazma yeninin üstüne düşemez). İptal ya da yazma
+        hatasında yazılamayan sağlayıcılar kirli kalır; bir sonraki ``flush`` yeniden dener (bu
+        çağrı içinde yeniden deneme yok). Hata koşuyu düşürmez: günlüğe yazılır ve
+        ``pool.health_persist_failed`` olayı yayınlanır.
         """
         if not self._dirty:
             return
         async with self._persist_lock:
-            pending = sorted(self._dirty)
-            self._dirty.clear()
             store = self._persistence
             if store is None:
+                self._dirty.clear()
                 return
-            for provider in pending:
-                h = self._health.get(provider)
-                if h is None:
-                    continue
-                try:
-                    await asyncio.to_thread(store.save_provider_health, h)
-                except Exception as exc:  # en iyi çaba: koşuyu düşürmez
-                    log.warning("sağlayıcı sağlığı yazılamadı (%s): %s", provider, exc)
-                    self._emit(
-                        {
-                            "type": "pool.health_persist_failed",
-                            "provider": provider,
-                            "detail": f"{type(exc).__name__}: {exc}",
-                        },
-                        extra,
-                    )
+            pending = sorted(self._dirty)
+            self._dirty.difference_update(pending)
+            unwritten = list(pending)  # yazıldığı kesinleşmeyenler (iptalde kirliye döner)
+            try:
+                for provider in pending:
+                    h = self._health.get(provider)
+                    if h is not None:
+                        await self._save_one(store, provider, h, extra)
+                    unwritten.remove(provider)
+            finally:
+                self._dirty.update(unwritten)
+
+    async def _save_one(
+        self,
+        store: HealthPersistence,
+        provider: str,
+        h: ProviderHealth,
+        extra: PoolEventCallback | None,
+    ) -> None:
+        """Tek yazma. İptal yazmayı yarıda bırakmaz: iş parçacığı bitene dek beklenir (kilit
+        tutulur), sonra iptal yeniden yükseltilir. Hata ⇒ sağlayıcı kirli kalır, olay yayınlanır."""
+        write = asyncio.ensure_future(asyncio.to_thread(store.save_provider_health, h))
+        try:
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                while not write.done():
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.wait({write})  # yazmanın hatasını yükseltmez
+                if not write.cancelled():
+                    write.exception()  # alındı say (sağlayıcı zaten kirliye döner)
+                raise
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # en iyi çaba: koşuyu düşürmez
+            self._dirty.add(provider)
+            log.warning("sağlayıcı sağlığı yazılamadı (%s): %s", provider, exc)
+            self._emit(
+                {
+                    "type": "pool.health_persist_failed",
+                    "provider": provider,
+                    "detail": f"{type(exc).__name__}: {exc}",
+                },
+                extra,
+            )
 
     # --- durum özeti --------------------------------------------------------------------------
 
@@ -253,7 +285,8 @@ class ProviderPool:
                 permanent=h.permanent,
                 cooldown_remaining_sec=remaining,
                 active=self._active.get(name, 0),
-                reason=h.reason if is_open else "",
+                # half_open'da da devreyi açan neden korunur (UI rozeti); closed'da boş.
+                reason=h.reason if h.state != "closed" else "",
                 state=h.state,
                 probe_in_flight=name in self._probing,
             )
@@ -290,13 +323,22 @@ class ProviderPool:
             return f"aile dışlandı ({adapter.capabilities.model_family})"
         return None
 
-    def _record(self, provider: str, result: InvokeResult, extra: PoolEventCallback | None) -> None:
+    def _record(
+        self,
+        provider: str,
+        result: InvokeResult,
+        extra: PoolEventCallback | None,
+        *,
+        probe: bool,
+    ) -> None:
+        """Çağrı sonucunu devreye işler. ``probe``: çağrı ``half_open``'da tek deneme olarak mı
+        başladı; değilse ``half_open``'daki sonucu ``open``'daki eski çağrı kuralıyla işlenir."""
         now = self._now()
         old = self._get(provider, now)
         if result.ok:
-            new = circuit.on_success(old, now)
+            new = circuit.on_success(old, now, probe=probe)
         else:
-            new = circuit.on_failure(old, result, self._configs[provider], now)
+            new = circuit.on_failure(old, result, self._configs[provider], now, probe=probe)
         self._set(provider, old, new, extra)
 
     async def invoke(
@@ -357,7 +399,7 @@ class ProviderPool:
                     if probe:
                         # İptalde de bırakılır; durum half_open kalır (sonraki çağrı dener).
                         self._probing.discard(ref.provider)
-            self._record(ref.provider, result, on_event)
+            self._record(ref.provider, result, on_event, probe=probe)
             await self.flush(on_event)
             if result.error_kind not in _FALLBACK_KINDS:
                 return result
