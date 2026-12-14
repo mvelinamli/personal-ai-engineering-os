@@ -15,6 +15,7 @@ from aios_daemon.contracts.control import VerificationPolicy
 from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
 from aios_daemon.contracts.run import TriageResult
 from aios_daemon.core.agents import AgentRunner
+from aios_daemon.core.prompts import REPO_MAP_CLIP_MARKER, clip_repo_map
 from aios_daemon.drivers.mock import MockAdapter, MockStep, mock_result
 from aios_daemon.drivers.pool import ProviderPool
 
@@ -129,6 +130,30 @@ def test_plan_ok() -> None:
     call = _run(_runner({"a": ad}, {"planner": ["a"]}).plan("req", TRIAGE, "repo"))
     assert call.parsed is not None and call.parsed.tasks[0].task_id == "W1"
     assert ad.calls[0].mode == "read_only"
+    assert "Repo summary:\nrepo" in ad.calls[0].prompt and "Repo map" not in ad.calls[0].prompt
+
+
+def test_plan_with_repo_map_replaces_summary() -> None:
+    """Mimar çağrısı (ADR-006 D10): dilimlenmiş harita dosya listesinin yerine geçer."""
+    ad = _one({"summary": "s", "tasks": [TASK.model_dump()]})
+    runner = _runner({"a": ad}, {"architect_wide_context": ["a"]})
+    call = _run(
+        runner.plan(
+            "req", TRIAGE, "LIST", profile="architect_wide_context", repo_map="--- src/a.py ---"
+        )
+    )
+    assert call.parsed is not None and call.telemetry.role == "planner"
+    prompt = ad.calls[0].prompt
+    assert "Repo map" in prompt and "--- src/a.py ---" in prompt
+    assert "Repo summary" not in prompt and "LIST" not in prompt
+    assert ad.calls[0].mode == "read_only"
+
+
+def test_clip_repo_map() -> None:
+    assert clip_repo_map("abc", 10) == "abc"
+    out = clip_repo_map("x" * 5000, 1000)
+    assert len(out) == 1000 and out.endswith(REPO_MAP_CLIP_MARKER)
+    assert clip_repo_map("x" * 50, 5) == "xxxxx"
 
 
 def test_work_require_edit_skips_noneditor() -> None:

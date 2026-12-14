@@ -277,12 +277,15 @@ class AgentRunner:
         *,
         profile: str = "planner",
         workdir: Path = Path("."),
+        repo_map: str | None = None,
     ) -> AgentCall[PlanProposal]:
+        """`repo_map`: mimar çağrısının dilimlenmiş repo haritası (ADR-006 D10); verilirse
+        `repo_summary` yerine istemde yer alır. Telemetri rolü yine `planner`'dır."""
         return await self._call(
             role="planner",
             model=PlanProposal,
             profile_name=profile,
-            prompt=planner_prompt(request, triage, repo_summary),
+            prompt=planner_prompt(request, triage, repo_summary, repo_map=repo_map),
             system=PLANNER_SYSTEM,
             workdir=workdir,
             mode="read_only",
