@@ -189,9 +189,13 @@ bayrakları içeremediğinden (dilbilgisi, kural 5) sonradan ezilemez.
     19690`); liste tek öğe `none` ise tüm eklentiler kapalı, boş değilse yalnız listedekiler açık
     (`isEnabled`, `:19708-19716`; kullanıcının `extension-enablement.json` kuralları o zaman yok
     sayılır). Bilinmeyen ad yalnız "Extension not found" geri bildirimi verir (`:19693-19697`).
+    **Sonuç (cila turu notu):** kullanıcının `gemini extensions disable <ad>` ile kapattığı bir
+    eklenti `gemini_extensions`'a yazılırsa yine açılır; `app.yaml` yorumunda belirtilir.
   - MCP seçimi: argv listesi verildiğinde `allowedMcpServers = argv` ve `blockedMcpServers =
     undefined` (`gemini-RCN4S65C.js:9226-9227`; kullanıcının `mcp.excluded`'ı bu durumda
-    uygulanmaz — kullanıcı yalnız istediği adları yazar). `isBlockedBySettings` tam eşleşmeyle
+    uygulanmaz — kullanıcı yalnız istediği adları yazar; `mcp.excluded`'daki bir ad
+    `gemini_mcp_servers`'a yazılırsa sunucu süreci yine başlar, araçları yalnız politikayla
+    reddedilir — `app.yaml` yorumunda belirtilir). `isBlockedBySettings` tam eşleşmeyle
     listede olmayanı başlatmaz (`chunk-ZNXJHYID.js:392403-392410`); **eklentilerin MCP sunucuları da
     aynı denetimden geçer** (`startExtension` → `maybeDiscoverMcpServer` → `:392517`). Bu yüzden
     seçilen bir eklentinin MCP sunucusu `gemini_mcp_servers`'a da adıyla yazılmalıdır; listede
@@ -273,8 +277,9 @@ incelenen dal bu dosyaları yazarsa "salt okunur" Gemini denetçisi host'ta komu
   | `SANDBOX_ENV`, `SANDBOX_FLAGS`, `SANDBOX_MOUNTS`, `SANDBOX_PORTS`, `SANDBOX_SET_UID_GID` | kaldırılır | sandbox sürecine ortam/bayrak/yazılabilir bağlama ekler (kullanıcının ayarında sandbox açıksa) |
   | `GEMINI_CLI_AUTH_OVERRIDE`, `GEMINI_CLI_WORKTREE_HANDLED`, `GEMINI_CLI_NO_RELAUNCH` | kaldırılır | iç yeniden başlatma durumu (üst gemini sürecinin çocuğa bıraktığı); dışarıdan gelirse başlatma akışını atlatır |
   | `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD` | koşullu | mutlak yol, `~/…` ya da `0`/`false` korunur; göreli yol ve `1`/`true` (varsayılan `<cwd>/.gemini/system.md`, `chunk-ZNXJHYID.js:355925`, `path.resolve`) worktree dosyasını sistem istemi olarak okur ya da worktree'ye yazar → kaldırılır |
-  | `GEMINI_DEBUG_LOG_FILE`, `GEMINI_CONTEXT_TRACE_DIR`, `GEMINI_CLI_ACTIVITY_LOG_TARGET` | koşullu | kişisel günlük tercihi: yalnız mutlak yol korunur (`~` genişletilmez); göreli yol worktree'ye yazar (K1) → kaldırılır |
-  | `GEMINI_API_KEY`, `GOOGLE_*`, `GEMINI_CLI_HOME`, `GEMINI_DEFAULT_AUTH_TYPE`, `GEMINI_CLI_CUSTOM_HEADERS`, `GEMINI_CLI_USE_COMPUTE_ADC` | korunur | kullanıcının kendi gemini kimliği; `GEMINI_CLI_HOME`'u kaldırmak onu kullananın girişini bozar |
+  | `GEMINI_DEBUG_LOG_FILE`, `GEMINI_CONTEXT_TRACE_DIR`, `GEMINI_CLI_ACTIVITY_LOG_TARGET` | koşullu | kişisel günlük tercihi: yalnız mutlak yol korunur (`~` genişletilmez); göreli yol worktree'ye yazar (K1) → kaldırılır. Denetim **ham** değer üzerindedir: `" /x"` (baştaki boşluk) gemini'de göreli yol olur → kaldırılır (cila turu) |
+  | `GEMINI_CLI_HOME` | koşullu (cila turu) | kullanıcının kendi gemini ev dizini: yalnız **mutlak** ham değer korunur. Göreli/boş değer cwd'ye (worktree) göre çözülür → `<worktree>/<değer>/.gemini/settings.json` kullanıcı ayarı sayılır (repo dosyası ayar/hook/izin olur: K1 ve repo yalıtımı delinir) → kaldırılır (`~/.gemini` kullanılır). Daemon tarafındaki Delik 1 denetimi (`_gemini_dir`) aynı kuralı uygular |
+  | `GEMINI_API_KEY`, `GOOGLE_*`, `GEMINI_DEFAULT_AUTH_TYPE`, `GEMINI_CLI_CUSTOM_HEADERS`, `GEMINI_CLI_USE_COMPUTE_ADC` | korunur | kullanıcının kendi gemini kimliği |
   | `GEMINI_STRICT_TELEMETRY_LIMITS`, `OTEL_*`, `GEMINI_MODEL`, `GEMINI_EXP`, `GEMINI_CLI_EXTENSION_REGISTRY_URI` vb. | korunur | kişisel tercih (telemetri, deney; `GEMINI_MODEL`'i `--model` zaten ezer; kayıt URI'si yalnız eklenti kurma komutlarında okunur) |
   | `NODE_OPTIONS`, `NODE_PATH` | korunur | login ortamından gelir; kullanıcının etkileşimli `gemini`'siyle aynı güven düzeyi (incelenen repo değiştiremez) |
 
@@ -438,8 +443,9 @@ class ProviderHealth(BaseModel):  # model_config = ConfigDict(frozen=True, extra
     def evolve(self, **changes) -> ProviderHealth  # doğrulayarak yeni örnek (tek geçiş yolu)
 
 # drivers/circuit.py (saf)
-def on_failure(h, result, cfg, now) -> ProviderHealth      # yedek türleri → open
-def on_success(h, now) -> ProviderHealth                    # → closed, sayaç 0
+def on_failure(h, result, cfg, now, *, probe, probe_in_flight=False) -> ProviderHealth
+                                                            # yedek türleri → open (D6)
+def on_success(h, now, *, probe) -> ProviderHealth          # deneme → closed, sayaç 0
 def tick(h, now) -> ProviderHealth                          # open, now ≥ cooldown → half_open
 def on_load(h, now, *, max_cooldown) -> ProviderHealth      # açılışta (D7, K3)
 def cooldown_for(h, result, cfg, now) -> timedelta | None   # D6
@@ -506,6 +512,28 @@ open(auth, cooldown_until=None) ──(POST reset)──► closed
   türündeyse (`quota_limit`/`auth_error`/`unavailable`) devre yeniden `open` (n+1); değilse
   (`none`, `timeout`, `crash`, `schema_error` — sağlayıcı yanıt verdi ya da sorun kotada değil)
   `closed`. Deneme iptal edilirse (`finally`) bayrak bırakılır, durum `half_open` kalır.
+- **Deneme olmayan eski çağrılar (C denetimi notları, cila turunda yazıldı):**
+  - (a) Devre açılmadan **önce** başlamış bir çağrı `open` ya da `half_open`'da biterse deneme
+    sayılmaz (`circuit._stale_result`): devreyi kapatamaz, sayacı artıramaz; başarı ve yedek dışı
+    türler değişiklik yapmaz (`half_open`'ı yalnız deneme kapatır). `auth_error` süresiz `open`'a
+    yükseltir. **İstisna (cila turu):** `half_open`'da deneme sürerken (`probe_in_flight`, havuzun
+    `_probing` kümesi) gelen eski `auth_error` yükseltme yapmaz, yalnız `last_error`'a yazılır;
+    kararı deneme verir (deneme de `auth_error` dönerse devre zaten süresiz açılır). Aksi halde
+    ardından gelen başarılı deneme açık devrede yok sayılır ve devre elle sıfırlanana dek
+    gereksiz yere kilitli kalırdı. Devre `open` iken (deneme yokken) eski auth yükseltmesi aynen
+    kalır. `on_failure`/`on_success`'ta `probe` zorunlu, varsayılansız keyword parametredir.
+  - (b) `open`/`half_open`'da eski kota sonucu yalnız `quota_resets_at` hem şimdiden hem mevcut
+    `cooldown_until`'dan sonraysa devreyi o ana dek açık tutar/uzatır (sayaç ve `opened_at`
+    değişmez); `quota_resets_at` olmayan ya da geçmişte kalan eski kota sonucu ve eski
+    `unavailable` yok sayılır.
+  - (c) `health()`/`status()` tembel `tick` uygular ve geçişi kirli işaretler; REST yolu bu kirli
+    durumu `flush` eder (D ajanı uyguluyor).
+  - (d) Yedeği olmayan profillerde deneme sürerken gelen paralel görevler `unavailable` ("devre
+    yarı açık (deneme sürüyor)") alır ve kendi deneme haklarını yakar (görev düzeyinde
+    `max_attempts`); kabul edildi — deneme kısa sürer, alternatif (bekletme kuyruğu) havuzu
+    karmaşıklaştırır.
+  - `ProviderStatus.reason` `half_open`'da da devreyi açan nedeni taşır (UI rozeti); yalnız
+    `closed`'da boştur.
 - **Sayaç sıfırlama (m5):** `closed`'a her geçişte — başarı (`none`), yarı açık denemede yedek
   dışı sonuç (`timeout`, `crash`, `schema_error`) ve elle sıfırlama — `consecutive_failures = 0`,
   `cooldown_until = None`, `quota_scope = None`, `opened_at = None` olur (`reason` ve
@@ -578,6 +606,9 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   `pool.circuit_half_open`, `pool.circuit_closed`, `pool.health_persist_failed` köprüde
   `task.progress` olur. Mevcut `pool.fallback` olayı yalıtım reddinde de yayınlanır
   (`reason: "workspace_refusal"`, ek `detail` alanı; D4).
+- `pool.health_persist_failed` (ve günlük uyarısı) sağlayıcı başına yalnız ilk hatada ya da hata
+  metni değişince yayınlanır; başarılı yazma bu kaydı sıfırlar (cila turu: kalıcı yazma hatası
+  her `invoke`'ta olay üretmesin). Sağlayıcı yine kirli kalır, her `flush` yeniden dener.
 - **`OSEvent.event_type` listesi değişmez** (K8 a) → `ui/src/api/events.gen.ts` değişmez.
   Sağlayıcı sağlığı koşudan bağımsız (küresel) bir durumdur ve olay günlüğü `run_id` ister;
   küresel durum REST ile sunulur (D9).
@@ -639,6 +670,29 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   bağlam penceresinin ~%10'u, Claude Opus için de sığar). `planner_default` alanı taşısa da
   dilimleyicisiz kalır. Mimar çağrısı `read_only` (`plan` kipi) olduğundan model
   gerekirse dosyaları kendi araçlarıyla da okuyabilir.
+- **Gizli dosyalar (cila turu, güvenlik):** 0. halka tam içerik taşıdığından izlenen gizli
+  dosyalar (`.env` vb.) isteme girerdi. `git ls-files` listesi dilimleyiciye verilmeden proje
+  `protected_paths` (varsayılan `.env*`, `.aios/project.yaml`) **ve** varsayılan dışlama listesi
+  `REPO_MAP_SECRET_GLOBS` (`**/.env*`, `**/*.pem`, `**/*.key`, `**/id_rsa*`, `**/.npmrc`,
+  `**/.pypirc`, `**/credentials*`) ile süzülür (`workspace/globs.matches_any`, büyük/küçük harf
+  duyarsız). Liste bilerek dar tutuldu (yanlış pozitif tam içeriği düşürür, model dosyayı yine
+  kendi araçlarıyla okuyabilir); dilimin dışı dosya listesi (`_repo_summary`) yalnız adları içerir.
+- **Harita kaynağı:** liste ana repo index'inden (`git ls-files`), içerik ise ana **çalışma
+  ağacından** okunur; ana ağaç kirliyse commit edilmemiş içerik haritaya sızabilir (bilinen
+  sınır; Faz 7'de `git show :path`/`HEAD` okumaya geçilebilir).
+- **Süre sınırı ve geri düşüşler (cila turu):** dilimleyici `asyncio.wait_for(…, 120 s)` ile
+  sınırlanır (`ARCHITECT_SLICE_TIMEOUT_SEC`; iş parçacığı sızıntısı ADR-004 "Açık işler");
+  aşım, `git ls-files`/dilimleyici hatası → `task.progress` uyarısı + dosya listesi; boş
+  `rendered` → uyarısız dosya listesi. `REVISE_PLAN` turunda harita yeniden üretilmez, aynı
+  metin kullanılır.
+- **Zaman aşımı (izlenecek):** mimar çağrısı planlayıcının 300 s zaman aşımını kullanır; 400 000
+  karakterlik bağlamla bu sınır dar kalabilir — G'nin canlı ölçümüyle gözden geçirilecek.
+- **Telemetri (cila turu):** `ExecutionTelemetry.profile_name: str | None = None` (geriye uyumlu)
+  eklendi; `core/agents.py` doldurur → mimar (`architect_wide_context`) ve planlayıcı
+  (`planner_default`) aynı `role="planner"` altında ayırt edilir. lab.db `telemetry` tablosunda
+  henüz sütunu yoktur (`lab/store.UNPERSISTED_FIELDS`, yazılmaz); kalıcılık yeni bir
+  `_MIGRATIONS` adımı ister (ayrı iş). `/api/lab` yanıt şeması değiştiğinden `schema.gen.ts`
+  yeniden üretilmelidir (E).
 
 ## Plandan sapmalar (`docs/plan-v0.2.md` §6.3)
 1. **Tablo yeri:** `lab.db` yerine `runs.db` (D7 gerekçesi, K2). DoD'deki `lab/store.py` →
@@ -699,12 +753,17 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
     `write_file` plan kipinde onaysız çalışabilir. **Karar:** kullanıcının kendi yapılandırması
     olduğu için engellenmez; sürücü her çağrıda (yalnız `on_event` verilmişse) bunların
     **varlığını** denetler (`drivers/google_cli.user_permissive_config`: `settings.json`'da boş
-    olmayan `tools.allowed` / `policyPaths` anahtarı — JSONC yorumları atılarak çözümlenir — ve
-    `policies/` altında `.toml` dosyası; dizin `$GEMINI_CLI_HOME/.gemini` ya da `~/.gemini`) ve
+    olmayan `tools.allowed` / `policyPaths` anahtarı — JSONC yorumları atılarak çözümlenir, olmazsa
+    sondaki virgüller temizlenip bir kez daha denenir — ve `policies/` altında `.toml` düzenli
+    dosyası; dizin mutlak `$GEMINI_CLI_HOME/.gemini` ya da `~/.gemini`) ve
     varsa `NormalizedEvent(kind="warning")` yayar; köprü bunu mevcut `task.progress` olayı olarak
     koşu akışına taşır (yeni `OSEvent` türü yok — K8). Uyarı yalnız sabit etiketleri taşır
     (`settings.json tools.allowed`, `settings.json policyPaths`, `policies/*.toml`); dosya içeriği
-    döndürülmez/loglanmaz; okunamayan/bozuk dosya sessizce atlanır. Neden çağrıda, `health_check`'te
+    döndürülmez/loglanmaz; okunamayan/bozuk dosya sessizce atlanır. Cila turu: okuma 1 MiB
+    tavanlıdır (`USER_SETTINGS_MAX_BYTES`), açmadan önce `stat` ile düzenli dosya denetlenir
+    (FIFO/aygıt/dizin ve hedefi düzenli dosya olmayan sembolik bağ atlanır — FIFO `open`'da
+    bloklanmaz), beklenmeyen her hata yutulur ve çağrıdaki uyarı adımı da korunur: uyarı mantığı
+    `invoke`'u asla düşürmez. Neden çağrıda, `health_check`'te
     değil: `health_check` yalnız `bool` döner, olay yolu yoktur; çağrı başına maliyet bir küçük
     dosya okuma + bir dizin listesidir (`asyncio.to_thread`). Kalan risk: kullanıcı ayarı
     çağrılar arasında değişebilir; uyarı bilgi amaçlıdır, engellemez.
@@ -937,7 +996,7 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
   gözlemi A adımında yeniden düzeltildi (bundle `.strict()` çağırır: bilinmeyen bayrak çıkış 1,
   konumsal öğe/alt komut engellenmez).
   minor — D5 sözde kodunda `extra="forbid"`; `load_provider_health` açık sütun listesi notu.
-- **A (2026-12-14, bu dal `worktree-agent-a99f51b2b4ef1c2bd`, main'e henüz birleşmedi):**
+- **A (2026-12-14, main'e birleşti, febaa4e):**
   `drivers/google_cli.py` `GoogleCliAdapter` (D1, D2, D4), sahte ikili + fikstürler, `claude_cli`
   `quota_scope="window"`, `binary` yol kuralı, canlı smoke (`AIOS_LIVE=1`, varsayılan atlanır).
   - **Düzeltme turu:** çalışma alanı yalıtımı (`workspace_hazards`: `.gemini`, `.env`; gemini
@@ -959,4 +1018,11 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
   güvenliği).
 - **F (main'e birleşti, 128ba04):** `architect_wide_context` profili, `select_planner_profile`,
   6A dilimleyicinin mimar çağrısına bağlanması.
-- D, E, G: başlanmadı.
+- **Cila turu (2026-12-14, önceki denetimlerin minor/nit notları):** devre — deneme sürerken eski
+  `auth_error` yalnız `last_error`'a yazılır (D6 a), `probe` zorunlu parametre,
+  `pool.health_persist_failed` tekilleştirme (D8); Google sürücüsü — `GEMINI_CLI_HOME` yalnız
+  mutlak (D1 tablo), ham değer denetimi, `user_permissive_config` sertleştirme (Delik 1),
+  eklenti/MCP seçimi notu (D1, `app.yaml`); mimar — gizli dosya süzgeci, dilimleyici süre sınırı,
+  boş harita geri düşüşü, `ExecutionTelemetry.profile_name` (D10). `ProviderPool(clock=…)` geçiş
+  parametresi D birleşene dek bilerek bırakıldı.
+- D: sürüyor (paralel ajan). E, G: başlanmadı.

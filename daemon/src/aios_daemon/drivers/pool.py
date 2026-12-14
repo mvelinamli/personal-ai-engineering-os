@@ -90,6 +90,9 @@ class ProviderPool:
         self._probing: set[str] = set()  # half_open'da deneme çağrısı süren sağlayıcılar
         self._dirty: set[str] = set()  # depoya yazılmayı bekleyen geçişler
         self._persist_lock = asyncio.Lock()
+        # Sağlayıcı başına son bildirilen yazma hatası metni: aynı hata her invoke'ta yeniden
+        # olay/uyarı üretmesin; başarılı yazma kaydı siler (bir sonraki hata yine bildirilir).
+        self._persist_errors: dict[str, str] = {}
 
     # --- saat ve olaylar ----------------------------------------------------------------------
 
@@ -213,7 +216,8 @@ class ProviderPool:
         yazması bitene dek tutulur (eski yazma yeninin üstüne düşemez). İptal ya da yazma
         hatasında yazılamayan sağlayıcılar kirli kalır; bir sonraki ``flush`` yeniden dener (bu
         çağrı içinde yeniden deneme yok). Hata koşuyu düşürmez: günlüğe yazılır ve
-        ``pool.health_persist_failed`` olayı yayınlanır.
+        ``pool.health_persist_failed`` olayı yayınlanır — sağlayıcı başına yalnız ilk hatada ya da
+        hata metni değişince; başarılı yazma bu kaydı sıfırlar.
         """
         if not self._dirty:
             return
@@ -258,15 +262,17 @@ class ProviderPool:
             raise
         except Exception as exc:  # en iyi çaba: koşuyu düşürmez
             self._dirty.add(provider)
+            detail = f"{type(exc).__name__}: {exc}"
+            if self._persist_errors.get(provider) == detail:
+                return  # aynı hata zaten bildirildi (her invoke'ta tekrar olay/uyarı yok)
+            self._persist_errors[provider] = detail
             log.warning("sağlayıcı sağlığı yazılamadı (%s): %s", provider, exc)
             self._emit(
-                {
-                    "type": "pool.health_persist_failed",
-                    "provider": provider,
-                    "detail": f"{type(exc).__name__}: {exc}",
-                },
+                {"type": "pool.health_persist_failed", "provider": provider, "detail": detail},
                 extra,
             )
+        else:
+            self._persist_errors.pop(provider, None)
 
     # --- durum özeti --------------------------------------------------------------------------
 
@@ -338,7 +344,15 @@ class ProviderPool:
         if result.ok:
             new = circuit.on_success(old, now, probe=probe)
         else:
-            new = circuit.on_failure(old, result, self._configs[provider], now, probe=probe)
+            new = circuit.on_failure(
+                old,
+                result,
+                self._configs[provider],
+                now,
+                probe=probe,
+                # Bu çağrının kendi denemesi ``_record``'dan önce bırakılır; dolu ise başka çağrı.
+                probe_in_flight=provider in self._probing,
+            )
         self._set(provider, old, new, extra)
 
     async def invoke(

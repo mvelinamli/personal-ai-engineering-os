@@ -22,9 +22,11 @@ güvenlik değişkenlerini en son kendisi koyar (``self.env`` ezemez).
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import re
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -78,7 +80,8 @@ WORKSPACE_HAZARD_NAMES: tuple[str, ...] = (".gemini", ".agents", ".env", ".gemin
 HEALTH_CHECK_CWD = Path("/")
 # Kullanıcı/login ortamından (ve self.env'den) HER ZAMAN kaldırılan değişkenler (ADR-006 D1 ortam
 # tablosu, K9 revize): yalnız K1'i (Gemini yalnız okur) ya da repo yalıtımını delenler. Kişisel
-# tercihler (telemetri, kimlik, GEMINI_CLI_HOME, GEMINI_MODEL, NODE_OPTIONS …) korunur.
+# tercihler (telemetri, kimlik, GEMINI_MODEL, NODE_OPTIONS …) korunur; GEMINI_CLI_HOME yalnız mutlak
+# yolsa korunur (``GEMINI_PATH_ENV``).
 GEMINI_STRIPPED_ENV: frozenset[str] = frozenset(
     {
         # ayar/güven çözümlemesi
@@ -116,8 +119,12 @@ GEMINI_STRIPPED_ENV: frozenset[str] = frozenset(
 # repo yalıtımı) → yalnız mutlak yol korunur, göreli değer kaldırılır. ``GEMINI_SYSTEM_MD`` /
 # ``GEMINI_WRITE_SYSTEM_MD``: '~/' gemini'de genişletilir; '0'/'false' (kapalı) korunur, '1'/'true'
 # anahtarı varsayılan ``<cwd>/.gemini/system.md`` yolunu kullandığından kaldırılır.
+# ``GEMINI_CLI_HOME``: göreli değer cwd'ye göre çözülür →
+# ``<worktree>/<değer>/.gemini/settings.json`` kullanıcı ayarı sayılırdı (repo dosyası
+# ayar/hook/izin olur: K1 ve repo yalıtımı delinir).
 GEMINI_PATH_ENV: frozenset[str] = frozenset(
     {
+        "GEMINI_CLI_HOME",
         "GEMINI_SYSTEM_MD",
         "GEMINI_WRITE_SYSTEM_MD",
         "GEMINI_DEBUG_LOG_FILE",
@@ -129,17 +136,21 @@ _SYSTEM_MD_ENV = frozenset({"GEMINI_SYSTEM_MD", "GEMINI_WRITE_SYSTEM_MD"})
 
 
 def keep_path_env(key: str, value: str) -> bool:
-    """``GEMINI_PATH_ENV`` değeri korunur mu (saf)? Yalnız cwd'den bağımsız değerler."""
+    """``GEMINI_PATH_ENV`` değeri korunur mu (saf)? Yalnız cwd'den bağımsız değerler.
+
+    ``GEMINI_SYSTEM_MD``/``GEMINI_WRITE_SYSTEM_MD`` dışındaki değişkenlerde gemini'ye giden HAM
+    değer ``/`` ile başlamalıdır (``" /x"`` gibi boşluklu değer göreli yol olarak çözülürdü).
+    """
+    if key not in _SYSTEM_MD_ENV:
+        return value.startswith("/")
     v = value.strip()
     if not v:
         return False
-    if key in _SYSTEM_MD_ENV:
-        if v.lower() in ("0", "false"):
-            return True
-        if v.lower() in ("1", "true"):
-            return False
-        return v == "~" or v.startswith("~/") or v.startswith("/")
-    return v.startswith("/")
+    if v.lower() in ("0", "false"):
+        return True
+    if v.lower() in ("1", "true"):
+        return False
+    return v == "~" or v.startswith("~/") or v.startswith("/")
 
 
 # Sürücünün EN SON koyduğu değişkenler (os.environ ve self.env bunları ezemez).
@@ -185,28 +196,78 @@ def _strip_jsonc(text: str) -> str:
     return "".join(out)
 
 
+# Kullanıcı ayar dosyası okuma tavanı (Delik 1 uyarısı yalnız bilgi amaçlıdır).
+USER_SETTINGS_MAX_BYTES = 1024 * 1024
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
+
+
+def _read_regular_file(path: Path, limit: int) -> str | None:
+    """Düzenli dosyayı (sembolik bağ hedefi dahil) en çok ``limit`` bayt okur; FIFO/aygıt/dizin,
+    tavanı aşan ya da okunamayan dosya ⇒ ``None`` (FIFO'da ``open`` bloklanmasın diye önce
+    ``stat``)."""
+    try:
+        st = path.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        with path.open("rb") as fh:
+            data = fh.read(limit + 1)
+        if len(data) > limit:
+            return None
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _parse_settings(text: str) -> Any:
+    """JSONC: yorumlar atılır; çözümlenemezse sondaki virgüller (``,}`` / ``,]``) temizlenip bir
+    kez daha denenir (ucuz tolerans; dize içindeki ``,}`` nadirdir, yalnız ikinci denemede)."""
+    stripped = _strip_jsonc(text)
+    try:
+        return json.loads(stripped)
+    except ValueError:
+        return json.loads(_TRAILING_COMMA_RE.sub(r"\1", stripped))
+
+
+def _has_policy_toml(policies: Path) -> bool:
+    try:
+        if not stat.S_ISDIR(policies.stat().st_mode):
+            return False
+        for p in policies.iterdir():
+            if p.suffix != ".toml":
+                continue
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG(p.stat().st_mode):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def user_permissive_config(gemini_dir: Path) -> list[str]:
     """Kullanıcının plan reddini ezebilecek ayarlarının VARLIĞI (I/O: okuma; ADR-006 Delik 1).
 
     ``settings.json``'da boş olmayan ``tools.allowed`` / ``policyPaths`` anahtarı ve
-    ``policies/*.toml`` dosyası. Yalnız sabit etiketler döner; dosya içeriği döndürülmez/loglanmaz.
-    Okunamayan/çözümlenemeyen dosya sessizce atlanır (uyarı yalnız bilgi amaçlıdır).
+    ``policies/*.toml`` düzenli dosyası. Yalnız sabit etiketler döner; dosya içeriği
+    döndürülmez/loglanmaz. Düzenli olmayan (FIFO/aygıt, hedefi düzenli olmayan sembolik bağ),
+    ``USER_SETTINGS_MAX_BYTES``'ı aşan, okunamayan ya da çözümlenemeyen dosya sessizce atlanır;
+    beklenmeyen hiçbir hata dışarı sızmaz (uyarı yalnız bilgi amaçlıdır, çağrıyı düşürmez).
     """
     found: list[str] = []
     try:
-        raw: Any = json.loads(_strip_jsonc((gemini_dir / "settings.json").read_text("utf-8")))
-    except (OSError, UnicodeDecodeError, ValueError):
-        raw = None
-    settings = _as_dict(raw)
-    if _as_dict(settings.get("tools")).get("allowed"):
-        found.append("settings.json tools.allowed")
-    if settings.get("policyPaths"):
-        found.append("settings.json policyPaths")
-    try:
-        if any(p.suffix == ".toml" for p in (gemini_dir / "policies").iterdir()):
+        raw: Any = None
+        text = _read_regular_file(gemini_dir / "settings.json", USER_SETTINGS_MAX_BYTES)
+        if text is not None:
+            with contextlib.suppress(ValueError, RecursionError):
+                raw = _parse_settings(text)
+        settings = _as_dict(raw)
+        if _as_dict(settings.get("tools")).get("allowed"):
+            found.append("settings.json tools.allowed")
+        if settings.get("policyPaths"):
+            found.append("settings.json policyPaths")
+        if _has_policy_toml(gemini_dir / "policies"):
             found.append("policies/*.toml")
-    except OSError:
-        pass
+    except Exception:  # uyarı mantığı invoke'u asla düşürmez
+        return found
     return found
 
 
@@ -645,9 +706,14 @@ class GoogleCliAdapter(ProviderAdapter):
 
     def _gemini_dir(self, env: Mapping[str, str]) -> Path:
         """Gemini'nin kullanıcı dizini: ``$GEMINI_CLI_HOME/.gemini`` ya da ``~/.gemini``
-        (testlerde ``home``)."""
-        home = self._home or env.get("GEMINI_CLI_HOME") or Path.home()
-        return Path(home) / ".gemini"
+        (testlerde ``home``). ``GEMINI_CLI_HOME`` yalnız mutlak yolsa sayılır (``keep_path_env``;
+        ``_environ`` göreli/boş değeri zaten kaldırır — gemini ile aynı kural)."""
+        if self._home is not None:
+            return self._home / ".gemini"
+        cli_home = env.get("GEMINI_CLI_HOME")
+        if cli_home is not None and keep_path_env("GEMINI_CLI_HOME", cli_home):
+            return Path(cli_home) / ".gemini"
+        return Path.home() / ".gemini"
 
     def permissive_config_warning(self) -> NormalizedEvent | None:
         """Delik 1 uyarısı (ADR-006 Riskler): kullanıcı izinleri plan reddini ezebiliyorsa."""
@@ -760,7 +826,9 @@ class GoogleCliAdapter(ProviderAdapter):
             mcp_servers=self.gemini_mcp_servers,
         )
         if on_event is not None:
-            warning = await asyncio.to_thread(self.permissive_config_warning)
+            warning: NormalizedEvent | None = None
+            with contextlib.suppress(Exception):  # bilgi amaçlı uyarı çağrıyı düşürmez
+                warning = await asyncio.to_thread(self.permissive_config_warning)
             if warning is not None:
                 on_event(warning)
         prompt = f"{req.system_prompt}\n\n{req.prompt}" if req.system_prompt else req.prompt
@@ -953,6 +1021,7 @@ __all__ = [
     "HEALTH_CHECK_CWD",
     "OUTPUT_FORMATS",
     "RETRY_DELAY_MAX_SEC",
+    "USER_SETTINGS_MAX_BYTES",
     "WORKSPACE_HAZARD_NAMES",
     "GoogleCliAdapter",
     "StreamState",

@@ -24,12 +24,14 @@ from aios_daemon.contracts.config import (
     google_enforced_args,
 )
 from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, NormalizedEvent
+from aios_daemon.drivers import google_cli
 from aios_daemon.drivers.google_cli import (
     GEMINI_FORCED_ENV,
     GEMINI_PATH_ENV,
     GEMINI_STRIPPED_ENV,
     HEALTH_CHECK_CWD,
     RETRY_DELAY_MAX_SEC,
+    USER_SETTINGS_MAX_BYTES,
     GoogleCliAdapter,
     build_command,
     classify_error,
@@ -813,6 +815,13 @@ def test_adapter_rejects_invalid_names(field: str, names: list[str]) -> None:
         ("GEMINI_CONTEXT_TRACE_DIR", "trace", False),
         ("GEMINI_CLI_ACTIVITY_LOG_TARGET", "/tmp/a.jsonl", True),
         ("GEMINI_CLI_ACTIVITY_LOG_TARGET", "", False),
+        ("GEMINI_DEBUG_LOG_FILE", " /x", False),  # ham değer '/' ile başlamıyor → cwd altı
+        ("GEMINI_CLI_HOME", "/Users/x", True),
+        ("GEMINI_CLI_HOME", "sub", False),  # <worktree>/sub/.gemini/settings.json olurdu
+        ("GEMINI_CLI_HOME", "~/x", False),
+        ("GEMINI_CLI_HOME", " /Users/x", False),
+        ("GEMINI_CLI_HOME", "", False),
+        ("GEMINI_SYSTEM_MD", " /Users/x/sys.md", True),  # sistem istemi değeri kırpılır
     ],
 )
 def test_keep_path_env(key: str, value: str, kept: bool) -> None:
@@ -843,8 +852,23 @@ def test_env_keeps_personal_preferences(tmp_path: Path, monkeypatch: pytest.Monk
 def test_env_table_disjoint_and_no_auth_stripped() -> None:
     assert not GEMINI_STRIPPED_ENV & GEMINI_PATH_ENV
     assert not GEMINI_STRIPPED_ENV & GEMINI_FORCED_ENV.keys()
-    for key in ("GEMINI_API_KEY", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT", "NODE_OPTIONS"):
+    for key in ("GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT", "NODE_OPTIONS"):
         assert key not in GEMINI_STRIPPED_ENV | GEMINI_PATH_ENV
+    assert "GEMINI_CLI_HOME" in GEMINI_PATH_ENV  # yalnız mutlak değer korunur
+
+
+def test_relative_gemini_cli_home_removed_and_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_CLI_HOME", "sub")
+    a = GoogleCliAdapter("g")
+    env = a._environ()  # pyright: ignore[reportPrivateUsage]
+    assert "GEMINI_CLI_HOME" not in env
+    gdir = a._gemini_dir({"GEMINI_CLI_HOME": "sub"})  # pyright: ignore[reportPrivateUsage]
+    assert gdir == Path.home() / ".gemini"
+    absolute = tmp_path / "h"
+    gdir = a._gemini_dir({"GEMINI_CLI_HOME": str(absolute)})  # pyright: ignore[reportPrivateUsage]
+    assert gdir == absolute / ".gemini"
 
 
 def _gemini_home(tmp: Path) -> Path:
@@ -875,6 +899,52 @@ def test_user_permissive_config_ignores_empty_and_broken(tmp_path: Path) -> None
     assert user_permissive_config(g) == []
     (g / "settings.json").write_text("{bozuk")
     assert user_permissive_config(g) == []
+
+
+def test_user_permissive_config_trailing_comma_and_limits(tmp_path: Path) -> None:
+    g = _gemini_home(tmp_path)
+    (g / "settings.json").write_text('{"tools": {"allowed": ["x",],},\n}')
+    assert user_permissive_config(g) == ["settings.json tools.allowed"]
+    # 1 MiB tavanı aşan dosya okunmaz
+    big = '{"tools": {"allowed": ["x"]}, "pad": "' + "a" * USER_SETTINGS_MAX_BYTES + '"}'
+    (g / "settings.json").write_text(big)
+    assert user_permissive_config(g) == []
+
+
+def test_user_permissive_config_skips_non_regular(tmp_path: Path) -> None:
+    g = _gemini_home(tmp_path)
+    os.mkfifo(g / "settings.json")  # open() bloklanmamalı
+    (g / "policies").mkdir()
+    (g / "policies" / "dir.toml").mkdir()
+    (g / "policies" / "dangling.toml").symlink_to(tmp_path / "yok")
+    assert user_permissive_config(g) == []
+    target = tmp_path / "real.toml"
+    target.write_text("x")
+    (g / "policies" / "link.toml").symlink_to(target)  # hedefi düzenli dosya → sayılır
+    assert user_permissive_config(g) == ["policies/*.toml"]
+
+
+def test_user_permissive_config_never_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    g = _gemini_home(tmp_path)
+    (g / "settings.json").write_text('{"tools": {"allowed": ["x"]}}')
+
+    def boom(_: str) -> Any:
+        raise RuntimeError("beklenmeyen")
+
+    monkeypatch.setattr(google_cli, "_parse_settings", boom)
+    assert user_permissive_config(g) == []
+
+
+def test_invoke_survives_warning_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(self: GoogleCliAdapter) -> NormalizedEvent | None:
+        raise RuntimeError("beklenmeyen")
+
+    monkeypatch.setattr(GoogleCliAdapter, "permissive_config_warning", boom)
+    seen: list[NormalizedEvent] = []
+    res = run(_adapter(tmp_path, "stream_success").invoke(_req(_work(tmp_path)), seen.append))
+    assert res.ok, res.error_detail
 
 
 def test_invoke_emits_permissive_config_warning(tmp_path: Path) -> None:

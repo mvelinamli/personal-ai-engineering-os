@@ -130,3 +130,10 @@ kalan proje tek satırlık harita olarak verilir.
   yalnız açılışta uygulanmış olur. 6B'de orkestratöre bağlanırken `IndexCache` örneği **koşu
   başına** açılmalı (ya da budama koşu başlangıcında yeniden tetiklenmeli); böylece her koşu
   en az bir budama denetimi görür.
+- **Süre sınırı ve iş parçacığı sızıntısı (Faz 6C cila turu):** mimar çağrısı dilimleyiciyi
+  `asyncio.wait_for(asyncio.to_thread(slice_repo, …), timeout=120 s)` ile çalıştırır
+  (`core/orchestrator.ARCHITECT_SLICE_TIMEOUT_SEC`); aşımda planlama dosya listesine düşer ve
+  `task.progress` uyarısı yayımlanır. `to_thread` iptal edilemediğinden süren iş parçacığı arka
+  planda bitene dek yaşar (CPU + `IndexCache` yazmaları sürer; varsayılan yürütücünün bir işçisini
+  tutar). Gerekirse dilimleyiciye işbirlikçi iptal (`threading.Event`, dosya başına denetim)
+  eklenmeli.

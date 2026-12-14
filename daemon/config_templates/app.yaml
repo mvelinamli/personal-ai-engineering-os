@@ -31,7 +31,11 @@ providers:
   # (planlayıcı/denetçi/mimar/triage); işçi olamaz. Kişisel ~/.gemini ayarları/notları yüklenir;
   # eklentiler ve MCP sunucuları varsayılan kapalıdır, yalnız aşağıda adı yazılanlar açılır (bunlar
   # plan kipinde de kendi süreçlerini/hook'larını çalıştırabilir — ADR-006 K9). Bir eklentinin MCP
-  # sunucusu da gemini_mcp_servers'a adıyla yazılmalıdır.
+  # sunucusu da gemini_mcp_servers'a adıyla yazılmalıdır. Not: -e <ad> verildiğinden gemini'nin
+  # extension-enablement.json kuralları (ör. `gemini extensions disable`) yok sayılır — listedeki ad
+  # orada kapalı olsa da açılır; MCP listesi argv'den verildiğinden settings.json'daki mcp.excluded
+  # listedeki sunucunun başlatılmasını engellemez (yalnız araçları politikayla reddedilir).
+  # GEMINI_CLI_HOME yalnız mutlak yolsa korunur (göreli değer worktree'ye göre çözülürdü).
   # command_template verilmezse sürücünün varsayılanı kullanılır. Sabit dilbilgisi: "{binary}" +
   # yalnız -m/--model {model} (zorunlu), -o/--output-format {output_format}, -p/--prompt <metin>;
   # her biri en fazla bir kez, alt komut/konumsal öğe yok. İstem her zaman stdin'den gider. Güvenlik bayraklarını

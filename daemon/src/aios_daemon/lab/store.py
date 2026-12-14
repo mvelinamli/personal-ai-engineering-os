@@ -46,7 +46,12 @@ _MIGRATIONS: list[str] = [
     """,
 ]
 
-COLUMNS: tuple[str, ...] = tuple(ExecutionTelemetry.model_fields)
+# Sözleşmede olup tabloda (henüz) sütunu olmayan alanlar: yazılmaz, okumada varsayılanına düşer.
+# Sütun eklemek yeni bir ``_MIGRATIONS`` adımı ister (``profile_name``: Faz 6C cila turu).
+UNPERSISTED_FIELDS: frozenset[str] = frozenset({"profile_name"})
+COLUMNS: tuple[str, ...] = tuple(
+    f for f in ExecutionTelemetry.model_fields if f not in UNPERSISTED_FIELDS
+)
 
 
 class LabStore:
