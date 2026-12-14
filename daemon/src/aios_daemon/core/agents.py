@@ -200,7 +200,15 @@ class AgentRunner:
             result=result,
             parsed=parsed,
             telemetry=self._telemetry(
-                role, task, attempt, req, result, parsed is not None, started, verify_tier
+                role,
+                task,
+                attempt,
+                req,
+                result,
+                parsed is not None,
+                started,
+                verify_tier,
+                profile_name=profile_name,
             ),
         )
 
@@ -214,6 +222,8 @@ class AgentRunner:
         schema_valid: bool,
         started: datetime,
         verify_tier: VerifyTier | None,
+        *,
+        profile_name: str | None = None,
     ) -> ExecutionTelemetry:
         tag: Literal["none", "quota_limit", "timeout", "schema_error", "infra_error"]
         match result.error_kind:
@@ -234,6 +244,7 @@ class AgentRunner:
             project_name=self._project_name,
             project_lang=self._project_lang,
             role=role,
+            profile_name=profile_name,
             task_category=task.task_category if task else "",
             attempt=attempt,
             provider=result.provider,

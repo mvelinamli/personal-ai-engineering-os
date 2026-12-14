@@ -79,6 +79,7 @@ from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
 from aios_daemon.workspace.git import GitError, git_out
+from aios_daemon.workspace.globs import matches_any
 from aios_daemon.workspace.integrator import (
     StagingError,
     apply_to_staging,
@@ -99,6 +100,19 @@ logger = logging.getLogger(__name__)
 
 FAST_PATH_TASK_ID = "T1"
 _REPO_SUMMARY_FILES = 200
+# Mimar dilimleyicisinin süre sınırı (ADR-004 "Açık işler": aşımda iş parçacığı arka planda biter).
+ARCHITECT_SLICE_TIMEOUT_SEC = 120.0
+# Repo haritasına (0. halka tam içerik dahil) HİÇ girmeyen yaygın gizli dosya adları; proje
+# `protected_paths`'ine ek olarak, büyük/küçük harf duyarsız, her dizin derinliğinde (ADR-006 D10).
+REPO_MAP_SECRET_GLOBS: tuple[str, ...] = (
+    "**/.env*",
+    "**/*.pem",
+    "**/*.key",
+    "**/id_rsa*",
+    "**/.npmrc",
+    "**/.pypirc",
+    "**/credentials*",
+)
 # Kapanışta yürüyen birleştirmenin bitmesi için en çok bu kadar beklenir (index.lock kalmasın).
 MERGE_GRACE_S = 30.0
 _TASK_ACTIONS = frozenset(
@@ -157,6 +171,7 @@ class Orchestrator:
         self.lab_store = lab_store
         self.on_event = on_event
         self.context_cache_dir = context_cache_dir
+        self.architect_slice_timeout_sec = ARCHITECT_SLICE_TIMEOUT_SEC
         self.baselines = BaselineCache()
         self._runs: dict[str, _Run] = {}
 
@@ -429,29 +444,41 @@ class Orchestrator:
         listesiyle `slice_repo(allowed_paths=["**"])`, bütçe = profilin `context_budget_chars`.
 
         `IndexCache` koşu başına açılır (ADR-004 "Açık işler": her koşu bir budama denetimi
-        görür). Dilimleyici ya da `git ls-files` hatası koşuyu düşürmez: `task.progress` uyarısı
-        yayımlanır ve None döner (çağıran bugünkü dosya listesiyle planlar).
+        görür). Dilimleyici ya da `git ls-files` hatası ve `architect_slice_timeout_sec` aşımı
+        koşuyu düşürmez: `task.progress` uyarısı yayımlanır ve None döner (çağıran bugünkü dosya
+        listesiyle planlar). Boş harita da None'dır.
+
+        Gizli dosyalar (proje `protected_paths` + `REPO_MAP_SECRET_GLOBS`, büyük/küçük harf
+        duyarsız) dilimleyiciye hiç verilmez: 0. halka tam içerik taşır (ADR-006 D10).
         """
         profile = self.policy.profiles.get(profile_name)
         if profile is None:
             return None
         budget = profile.context_budget_chars
+        secret_globs = (*self.project.protected_paths, *REPO_MAP_SECRET_GLOBS)
         try:
             out = await git_out(ctx.repo, "ls-files", "-z")
-            files = [f for f in out.split("\0") if f]
+            files = [
+                f
+                for f in out.split("\0")
+                if f and not matches_any(f, secret_globs, case_insensitive=True)
+            ]
             cache = (
                 IndexCache(self.context_cache_dir) if self.context_cache_dir is not None else None
             )
-            sliced = await asyncio.to_thread(
-                slice_repo,
-                ctx.repo,
-                allowed_paths=["**"],
-                context_files=[],
-                indexer=AstIndexer(cache),
-                max_context_chars=budget,
-                files=files,
+            sliced = await asyncio.wait_for(
+                asyncio.to_thread(
+                    slice_repo,
+                    ctx.repo,
+                    allowed_paths=["**"],
+                    context_files=[],
+                    indexer=AstIndexer(cache),
+                    max_context_chars=budget,
+                    files=files,
+                ),
+                timeout=self.architect_slice_timeout_sec,
             )
-        except Exception as exc:  # dilim en iyi çabadır; planlama dilimsiz sürer
+        except Exception as exc:  # en iyi çaba (TimeoutError dahil); planlama dilimsiz sürer
             logger.warning("koşu %s: mimar dilimi üretilemedi", ctx.snap.run_id, exc_info=exc)
             self._emit(
                 ctx,
@@ -466,6 +493,8 @@ class Orchestrator:
                 },
             )
             return None
+        if not sliced.rendered.strip():
+            return None  # boş harita: dosya listesine düş
         return clip_repo_map(sliced.rendered, budget)
 
     def _validate_plan(self, plan: PlanProposal) -> tuple[list[TaskContract], list[DependencyEdge]]:

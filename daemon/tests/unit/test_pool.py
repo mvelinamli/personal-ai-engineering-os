@@ -559,6 +559,32 @@ def test_stale_fallback_error_does_not_shadow_probe_success() -> None:
     assert h.state == "closed" and h.consecutive_failures == 0
 
 
+def test_stale_auth_during_probe_does_not_lock_circuit() -> None:
+    clock = Clock()
+    pool, a = _ctl_pool(clock)
+    prof = _profile("a", "b")
+
+    async def go() -> None:
+        stale = asyncio.create_task(pool.invoke(prof, _req()))  # açılıştan önce başlar
+        f_stale = await a.q.get()
+        opener = asyncio.create_task(pool.invoke(prof, _req()))
+        (await a.q.get()).set_result(_err("unavailable"))
+        await opener
+        clock.t += 60
+        probe = asyncio.create_task(pool.invoke(prof, _req()))
+        f_probe = await a.q.get()
+        assert pool.probe_in_flight("a")
+        f_stale.set_result(_err("auth_error", error_detail="eski oturum"))
+        await stale
+        h = _opened(pool, "a")
+        assert h.state == "half_open" and not h.permanent and h.last_error == "eski oturum"
+        f_probe.set_result(_ok())
+        assert (await probe).ok
+
+    _run(go())
+    assert _opened(pool, "a").state == "closed"
+
+
 def test_stale_success_in_half_open_keeps_half_open_then_probe_closes() -> None:
     clock = Clock()
     pool, a = _ctl_pool(clock)
@@ -638,6 +664,35 @@ def test_failed_write_stays_dirty_and_retries_next_flush() -> None:
     store.fail = False
     _run(pool.flush())
     assert store.saved == [pool.health("a")] and not pool._dirty  # pyright: ignore[reportPrivateUsage]
+
+
+def test_persist_failure_reported_once_per_error_text() -> None:
+    events: list[dict[str, Any]] = []
+    store = FakeStore(fail=True)
+    pool = _pool({"a": MockAdapter("a"), "b": MockAdapter("b")}, Clock(), events, store=store)
+
+    def failed() -> int:
+        return len([e for e in events if e["type"] == "pool.health_persist_failed"])
+
+    pool._record("a", _err("unavailable"), None, probe=False)  # pyright: ignore[reportPrivateUsage]
+    for _ in range(3):
+        _run(pool.flush())
+    assert failed() == 1  # aynı hata tekrar bildirilmez
+
+    def other_error(h: ProviderHealth) -> None:
+        raise PermissionError("salt okunur")
+
+    store.save_provider_health = other_error  # type: ignore[method-assign]
+    _run(pool.flush())
+    assert failed() == 2  # hata metni değişti
+    del store.save_provider_health  # sınıf yöntemine dön (fail=True → "disk dolu")
+    store.fail = False
+    _run(pool.flush())
+    assert not pool._dirty  # pyright: ignore[reportPrivateUsage]
+    store.fail = True
+    pool.reset("a")
+    _run(pool.flush())
+    assert failed() == 3  # başarılı yazma bayrağı sıfırladı: ilk hata yine bildirilir
 
 
 def test_status_reason_kept_in_half_open() -> None:

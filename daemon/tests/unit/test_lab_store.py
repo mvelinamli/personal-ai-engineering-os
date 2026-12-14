@@ -96,3 +96,13 @@ def test_concurrent_write_and_read_is_consistent(tmp_path: Path) -> None:
                 t.join(timeout=10)
         assert not errors, errors
         assert store.query_executions(limit=1000)[1] == 200
+
+
+def test_unpersisted_profile_name_is_dropped_not_failing(tmp_path: Path) -> None:
+    # profile_name sözleşmede var, tabloda (henüz) sütunu yok: yazma düşmez, okumada None.
+    t = tel("e-prof", "opus").model_copy(update={"profile_name": "architect_wide_context"})
+    with LabStore(tmp_path / "lab.db") as store:
+        assert "profile_name" not in COLUMNS
+        store.record(t)
+        (back,) = store.fetch("r1")
+        assert back.event_id == "e-prof" and back.profile_name is None

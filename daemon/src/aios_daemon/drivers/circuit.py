@@ -14,7 +14,9 @@ Durum makinesi::
     open(auth, cooldown_until=None) ──(elle sıfırlama)──► closed
 
 Deneme olmayan (devre açılmadan önce başlamış) eski çağrının sonucu ``open`` ve ``half_open``'da
-aynı kuralla işlenir (``_stale_result``): devreyi kapatamaz, sayacı artıramaz.
+aynı kuralla işlenir (``_stale_result``): devreyi kapatamaz, sayacı artıramaz. Tek istisna: deneme
+sürerken (``half_open`` + ``probe_in_flight``) eski ``auth_error`` yükseltme yapmaz, yalnız
+``last_error``'a yazılır — karar denemenindir (ADR-006 D5).
 
 Bir fonksiyon durumu değiştirmiyorsa girdiyi **aynı nesne** olarak döner (havuz ``is`` ile
 değişikliği anlar, gereksiz kalıcılaştırma ve olay olmaz).
@@ -128,7 +130,12 @@ def _open_fields(result: InvokeResult, until: datetime | None, now: datetime) ->
 
 
 def _stale_result(
-    h: ProviderHealth, result: InvokeResult, now: datetime, max_cooldown: timedelta
+    h: ProviderHealth,
+    result: InvokeResult,
+    now: datetime,
+    max_cooldown: timedelta,
+    *,
+    probe_in_flight: bool,
 ) -> ProviderHealth:
     """Deneme OLMAYAN eski çağrının sonucu, devre ``open`` ya da ``half_open`` iken.
 
@@ -138,10 +145,19 @@ def _stale_result(
     kaybolmaz); kota hatası yalnız ``quota_resets_at`` hem şimdiden hem mevcut bitişten sonraysa
     devreyi o ana dek açık tutar/uzatır; diğer her şey (``unavailable``, sıfırlama anı olmayan
     kota) yok sayılır.
+
+    İstisna (``probe_in_flight``): ``half_open``'da deneme sürerken eski ``auth_error`` devreyi
+    süresiz açmaz — açsaydı ardından gelen BAŞARILI deneme yok sayılır, devre elle sıfırlanana dek
+    kilitli kalırdı. Yalnız ``last_error`` güncellenir; kararı deneme verir (deneme de auth_error
+    dönerse devre zaten süresiz açılır).
     """
     if result.error_kind not in CIRCUIT_OPENING_KINDS or h.permanent:
         return h
     if result.error_kind == "auth_error":
+        if h.state == "half_open" and probe_in_flight:
+            if h.last_error == result.error_detail:
+                return h
+            return h.evolve(last_error=result.error_detail, updated_at=now)
         return h.evolve(**_open_fields(result, None, now))
     if result.error_kind != "quota_limit" or result.quota_resets_at is None:
         return h
@@ -161,13 +177,16 @@ def on_failure(
     cfg: ProviderConfig,
     now: datetime,
     *,
-    probe: bool = True,
+    probe: bool,
+    probe_in_flight: bool = False,
     max_cooldown: timedelta = MAX_COOLDOWN,
 ) -> ProviderHealth:
     """Başarısız çağrının sonucu.
 
-    ``probe``: çağrı ``half_open``'da başlamış tek deneme mi (havuz her zaman açıkça geçer;
-    varsayılan ``True`` saf testlerdeki tek-çağrı modelidir). ``closed``/``open``'da anlamsızdır.
+    ``probe``: çağrı ``half_open``'da başlamış tek deneme mi (zorunlu, varsayılansız: yanlışlıkla
+    eski çağrının deneme sayılması devreyi kapatabilirdi). ``closed``/``open``'da anlamsızdır.
+    ``probe_in_flight``: bu (deneme olmayan) sonuç işlenirken başka bir deneme sürüyor mu
+    (havuzun ``_probing`` kümesi); yalnız ``half_open``'daki eski ``auth_error`` için anlamlıdır.
 
     - Yedek türleri (quota/auth/unavailable), ``closed`` ya da ``half_open`` + deneme →
       ``open`` (n+1).
@@ -178,7 +197,7 @@ def on_failure(
       (sağlayıcı yanıt verdi, sorun kotada değil); ``closed`` değişmez.
     """
     if _is_stale(h, probe):
-        return _stale_result(h, result, now, max_cooldown)
+        return _stale_result(h, result, now, max_cooldown, probe_in_flight=probe_in_flight)
     if result.error_kind not in CIRCUIT_OPENING_KINDS:
         return _close(h, now) if h.state == "half_open" else h
     cd = cooldown_for(h, result, cfg, now)
@@ -190,7 +209,7 @@ def on_failure(
     )
 
 
-def on_success(h: ProviderHealth, now: datetime, *, probe: bool = True) -> ProviderHealth:
+def on_success(h: ProviderHealth, now: datetime, *, probe: bool) -> ProviderHealth:
     """Başarılı çağrı: ``half_open`` + deneme → ``closed`` (sayaç 0). ``closed`` değişmez;
     ``open`` ve deneme olmayan ``half_open`` (açılmadan önce başlamış eski çağrının başarısı) da
     değişmez — kota bilgisi daha yenidir, devreyi yalnız deneme kapatır."""
