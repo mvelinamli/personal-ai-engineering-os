@@ -1,8 +1,13 @@
-// Lab: model istatistik tablosu + çalıştırma listesi (sayfalı). Salt görüntüleme.
+// Lab: Genel (model tablosu + çalıştırmalar, salt görüntüleme), İstatistik, Gölge, Danışman (Faz 7).
 import { useState } from "react";
+import type { LabFilter } from "../api/client";
 import { Button, Empty, ErrorNote, Panel } from "../components/ui";
 import { useApi, useLoader } from "../hooks";
 import { fmtMs, fmtTime } from "../lib/labels";
+import { AdvisorTab } from "./lab/AdvisorTab";
+import { ShadowTab } from "./lab/ShadowTab";
+import { StatsTab } from "./lab/StatsTab";
+import { DEFAULT_FILTER, FilterBar } from "./lab/shared";
 
 export const PAGE_SIZE = 50;
 
@@ -13,7 +18,43 @@ function yesNo(v: boolean | null | undefined): string {
   return v == null ? "—" : v ? "evet" : "hayır";
 }
 
+type LabTab = "general" | "stats" | "shadow" | "advisor";
+const LAB_TABS: { id: LabTab; label: string }[] = [
+  { id: "general", label: "Genel" },
+  { id: "stats", label: "İstatistik" },
+  { id: "shadow", label: "Gölge" },
+  { id: "advisor", label: "Danışman" },
+];
+
 export function Lab() {
+  const [tab, setTab] = useState<LabTab>("general");
+  const [filter, setFilter] = useState<LabFilter>(DEFAULT_FILTER);
+  return (
+    <div className="space-y-4">
+      <div role="tablist" aria-label="Lab bölümleri" className="flex gap-1 border-b border-zinc-800">
+        {LAB_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={`px-3 py-1.5 text-sm ${tab === t.id ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab !== "general" && <FilterBar value={filter} onApply={setFilter} />}
+      {tab === "general" && <LabGeneral />}
+      {tab === "stats" && <StatsTab filter={filter} />}
+      {tab === "shadow" && <ShadowTab filter={filter} />}
+      {tab === "advisor" && <AdvisorTab filter={filter} />}
+    </div>
+  );
+}
+
+function LabGeneral() {
   const api = useApi();
   const models = useLoader(() => api.labModels(), [api]);
   const [offset, setOffset] = useState(0);

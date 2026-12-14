@@ -4,6 +4,17 @@ import type {
   LabExecutionsResponse,
   LabModelRow,
   LabModelsResponse,
+  AdvisorAnalyzeRequest,
+  AdvisorReport,
+  LabStatsSnapshot,
+  PolicyApplyRequest,
+  PolicyApplyResponse,
+  PolicyDocument,
+  PolicyRevisionList,
+  PolicyRollbackRequest,
+  ShadowExperimentPage,
+  ShadowStatusResponse,
+  ShadowToggleRequest,
   PlanApproveBody,
   PlanReviseBody,
   ProjectCreate,
@@ -108,6 +119,13 @@ export async function toApiError(res: Response): Promise<ApiRequestError> {
   const msg = text && text.length < 300 ? text : res.statusText || `HTTP ${res.status}`;
   return new ApiRequestError(res.status, `http_${res.status}`, msg);
 }
+
+/** Lab süzgeçleri: proje adı, gün penceresi, politika revizyonu. */
+export type LabFilter = {
+  project?: string;
+  days?: number;
+  revision?: string;
+};
 
 export type FetchFn = typeof fetch;
 
@@ -394,6 +412,22 @@ export class ApiClient {
   /** Yanıt `{items, total, limit, offset}`. */
   labExecutions = (q: { limit: number; offset: number }) =>
     this.request<LabExecutionsResponse>("GET", `/api/lab/executions${qs(q)}`);
+
+  // --- lab: istatistik / gölge / danışman / politika (ADR-007 D8-D11) ---
+  labStats = (q: LabFilter) => this.request<LabStatsSnapshot>("GET", `/api/lab/stats${qs(q)}`);
+  labShadowStatus = () => this.request<ShadowStatusResponse>("GET", "/api/lab/shadow/status");
+  labShadow = (q: LabFilter & { limit?: number; offset?: number }) =>
+    this.request<ShadowExperimentPage>("GET", `/api/lab/shadow${qs(q)}`);
+  labShadowToggle = (body: ShadowToggleRequest) =>
+    this.request<PolicyApplyResponse>("POST", "/api/lab/shadow/toggle", body);
+  labAdvisorAnalyze = (body: AdvisorAnalyzeRequest) =>
+    this.request<AdvisorReport>("POST", "/api/lab/advisor/analyze", body);
+  labPolicy = () => this.request<PolicyDocument>("GET", "/api/lab/policy");
+  labPolicyRevisions = () => this.request<PolicyRevisionList>("GET", "/api/lab/policy/revisions");
+  labPolicyApply = (body: PolicyApplyRequest) =>
+    this.request<PolicyApplyResponse>("POST", "/api/lab/policy/apply", body);
+  labPolicyRollback = (revision: string, body: PolicyRollbackRequest) =>
+    this.request<PolicyApplyResponse>("POST", `/api/lab/policy/rollback/${enc(revision)}`, body);
 
   // --- sağlayıcı sağlığı (ADR-006 D9) ---
   providersHealth = () => this.request<ProviderHealthList>("GET", "/api/providers/health");

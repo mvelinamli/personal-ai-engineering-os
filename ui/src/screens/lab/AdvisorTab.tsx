@@ -1,0 +1,288 @@
+// Danışman sekmesi (ADR-007 D9/D10): analiz, öneriler, tek tek / grup halinde onaylı uygulama,
+// politika geçmişi ve geri alma. "Hepsini uygula" bilerek YOKTUR (kullanıcı kararı K5).
+import { useState } from "react";
+import type { LabFilter } from "../../api/client";
+import type { AdvisorReport, PolicyDocument, PolicyMutation, PolicyRevision } from "../../api/types";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Button, Empty, ErrorNote, Panel } from "../../components/ui";
+import { errText, useApi, useLoader } from "../../hooks";
+import { fmtTime, POLICY_SOURCE_LABEL } from "../../lib/labels";
+import { DiffLine, revisionDiffs, writeErrText } from "./shared";
+
+type Pending =
+  | { kind: "apply"; mutations: PolicyMutation[]; groupId: string | null; base: PolicyDocument }
+  | { kind: "rollback"; revision: PolicyRevision; base: PolicyDocument };
+
+export function AdvisorTab({ filter }: { filter: LabFilter }) {
+  const api = useApi();
+  const revisions = useLoader(() => api.labPolicyRevisions(), [api]);
+  const live = useLoader(() => api.labPolicy(), [api]);
+  const [report, setReport] = useState<AdvisorReport | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeErr, setAnalyzeErr] = useState<string | null>(null);
+  const [applied, setApplied] = useState<Set<string>>(new Set());
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dialogErr, setDialogErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [prepErr, setPrepErr] = useState<string | null>(null);
+
+  async function analyze() {
+    setAnalyzing(true);
+    setAnalyzeErr(null);
+    setNotice(null);
+    try {
+      setReport(await api.labAdvisorAnalyze({ project: filter.project, days: filter.days ?? 30, revision: filter.revision }));
+      setApplied(new Set());
+    } catch (e) {
+      setAnalyzeErr(errText(e));
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
+  // Onay kutusundan hemen önce diskteki politika taze okunur: iyimser kilidin taban değeri budur.
+  async function prepare(make: (base: PolicyDocument) => Pending) {
+    setPrepErr(null);
+    setDialogErr(null);
+    setNotice(null);
+    try {
+      setPending(make(await api.labPolicy()));
+    } catch (e) {
+      setPrepErr(errText(e));
+    }
+  }
+
+  async function confirm() {
+    if (!pending) return;
+    setBusy(true);
+    setDialogErr(null);
+    try {
+      if (pending.kind === "apply" && report) {
+        const res = await api.labPolicyApply({
+          report_id: report.report_id,
+          mutation_ids: pending.mutations.map((m) => m.mutation_id),
+          group_id: pending.groupId,
+          base_revision: pending.base.revision,
+          base_sha256: pending.base.sha256,
+        });
+        setApplied((prev) => new Set([...prev, ...pending.mutations.map((m) => m.mutation_id)]));
+        setNotice(`Değişiklik uygulandı (yeni revizyon: ${res.revision.revision}). Kalan öneriler eski revizyona dayanıyor; gerekirse analizi yenileyin.`);
+      } else if (pending.kind === "rollback") {
+        const res = await api.labPolicyRollback(pending.revision.revision, {
+          base_revision: pending.base.revision,
+          base_sha256: pending.base.sha256,
+        });
+        setNotice(`${pending.revision.revision} revizyonu geri yüklendi (yeni revizyon: ${res.revision.revision}).`);
+      }
+      setPending(null);
+      revisions.reload();
+      live.reload();
+    } catch (e) {
+      setDialogErr(writeErrText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const mutations = report?.mutations ?? [];
+  const groups = new Map<string, PolicyMutation[]>();
+  const singles: PolicyMutation[] = [];
+  for (const m of mutations) {
+    if (m.group_id) groups.set(m.group_id, [...(groups.get(m.group_id) ?? []), m]);
+    else singles.push(m);
+  }
+  const currentRevision = live.data?.revision;
+
+  return (
+    <div className="space-y-4">
+      <Panel
+        title="Danışman"
+        actions={
+          <Button tone="primary" disabled={analyzing} onClick={() => void analyze()}>
+            {analyzing ? "Analiz ediliyor…" : "Analiz et"}
+          </Button>
+        }
+      >
+        <p className="text-xs text-zinc-500">
+          Danışman yalnızca ölçümlere bakıp öneri üretir; hiçbir şeyi kendiliğinden değiştirmez. Her öneriyi (ya da bir
+          grubu) siz tek tek onaylarsınız.
+        </p>
+        <ErrorNote text={analyzeErr ?? prepErr} />
+        {notice && <p className="mt-2 text-sm text-emerald-400">{notice}</p>}
+        {!report && !analyzing && !analyzeErr && <Empty>Henüz analiz yapılmadı.</Empty>}
+        {report && (
+          <div className="mt-3 space-y-3">
+            <p className="text-sm text-zinc-200">{report.executive_summary}</p>
+            {report.insufficient_data_slices > 0 && (
+              <p className="text-xs text-zinc-500">
+                {report.insufficient_data_slices} dilimde veri yetersiz olduğu için öneri üretilmedi.
+              </p>
+            )}
+            {(report.warnings ?? []).map((w, i) => (
+              <p key={i} className="rounded border border-amber-800 bg-amber-950/40 px-2 py-1 text-xs text-amber-300">
+                {w.message} <span className="text-amber-500">({w.metric})</span>
+              </p>
+            ))}
+            {mutations.length === 0 && <Empty>Değişiklik önerisi yok.</Empty>}
+
+            {[...groups.entries()].map(([gid, ms]) => {
+              const done = ms.every((m) => applied.has(m.mutation_id));
+              return (
+                <div key={gid} className="space-y-2 rounded border border-sky-900 p-2" data-testid="mutation-group">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-sky-300">
+                      Birlikte uygulanması gereken öneri grubu ({ms.length} değişiklik)
+                    </span>
+                    <Button
+                      tone="primary"
+                      disabled={done}
+                      onClick={() => void prepare((base) => ({ kind: "apply", mutations: ms, groupId: gid, base }))}
+                    >
+                      {done ? "Uygulandı" : "Grubu uygula"}
+                    </Button>
+                  </div>
+                  {ms.map((m) => (
+                    <MutationCard key={m.mutation_id} m={m} />
+                  ))}
+                </div>
+              );
+            })}
+
+            {singles.map((m) => {
+              const done = applied.has(m.mutation_id);
+              return (
+                <div key={m.mutation_id} className="space-y-2 rounded border border-zinc-800 p-2" data-testid="mutation-single">
+                  <MutationCard m={m} />
+                  <div className="flex justify-end">
+                    <Button
+                      tone="primary"
+                      disabled={done}
+                      onClick={() => void prepare((base) => ({ kind: "apply", mutations: [m], groupId: null, base }))}
+                    >
+                      {done ? "Uygulandı" : "Uygula"}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {(report.context_suggestions ?? []).length > 0 && (
+              <div>
+                <h3 className="mb-1 text-xs font-semibold text-zinc-400">Bağlam önerileri (yalnızca bilgi)</h3>
+                <ul className="list-disc space-y-1 pl-5 text-xs text-zinc-300">
+                  {(report.context_suggestions ?? []).map((c, i) => (
+                    <li key={i}>
+                      <b>{c.target_project}</b>: {c.reason}
+                      {(c.paths ?? []).length > 0 && <span className="text-zinc-500"> ({(c.paths ?? []).join(", ")})</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Politika geçmişi">
+        <ErrorNote text={revisions.error} />
+        {(revisions.data?.items ?? []).length === 0 && !revisions.error && <Empty>Henüz revizyon yok.</Empty>}
+        <ul className="space-y-2">
+          {(revisions.data?.items ?? []).map((r) => (
+            <li key={r.revision} className="rounded border border-zinc-800 p-2 text-sm" data-testid="revision-row">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <code>{r.revision}</code>{" "}
+                  <span className="text-zinc-500">
+                    · {fmtTime(r.applied_at)} · {POLICY_SOURCE_LABEL[r.source] ?? r.source}
+                  </span>
+                  {r.revision === currentRevision && <span className="ml-2 text-xs text-emerald-400">(güncel)</span>}
+                  {r.summary && <div className="text-xs text-zinc-400">{r.summary}</div>}
+                </div>
+                <Button
+                  disabled={r.revision === currentRevision}
+                  aria-label={`Geri al: ${r.revision}`}
+                  onClick={() => void prepare((base) => ({ kind: "rollback", revision: r, base }))}
+                >
+                  Geri al
+                </Button>
+              </div>
+              {(r.diff ?? []).length > 0 && <ul className="mt-2 space-y-1">{revisionDiffs(r.diff)}</ul>}
+            </li>
+          ))}
+        </ul>
+      </Panel>
+
+      {pending?.kind === "apply" && (
+        <ConfirmDialog
+          title={pending.groupId ? "Öneri grubu uygulansın mı?" : "Öneri uygulansın mı?"}
+          confirmLabel="Onayla ve uygula"
+          busy={busy}
+          error={dialogErr}
+          onConfirm={() => void confirm()}
+          onCancel={() => setPending(null)}
+        >
+          <p>Politika dosyasında şu değişiklikler yapılacak:</p>
+          <ul className="space-y-1">
+            {pending.mutations.map((m) => (
+              <DiffLine key={m.mutation_id} path={m.yaml_path} oldValue={m.old_value} newValue={m.new_value} />
+            ))}
+          </ul>
+          <RevisionNote pending={pending} report={report} />
+        </ConfirmDialog>
+      )}
+      {pending?.kind === "rollback" && (
+        <ConfirmDialog
+          title="Politika geri alınsın mı?"
+          confirmLabel="Onayla ve geri al"
+          tone="danger"
+          busy={busy}
+          error={dialogErr}
+          onConfirm={() => void confirm()}
+          onCancel={() => setPending(null)}
+        >
+          <p>
+            <code>{pending.revision.revision}</code> revizyonunun içeriği yeni bir revizyon olarak geri yazılacak. Geçmiş
+            silinmez.
+          </p>
+          {pending.revision.summary && <p className="text-xs text-zinc-400">{pending.revision.summary}</p>}
+          <p className="text-xs text-zinc-500">
+            Şu anki politika: <code>{pending.base.revision}</code>
+          </p>
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}
+
+function RevisionNote({ pending, report }: { pending: Extract<Pending, { kind: "apply" }>; report: AdvisorReport | null }) {
+  const stale = report && report.based_on_policy_revision !== pending.base.revision;
+  return (
+    <p className={`text-xs ${stale ? "text-amber-400" : "text-zinc-500"}`}>
+      Şu anki politika: <code>{pending.base.revision}</code>
+      {stale && " — bu öneri başka bir revizyona dayanıyor; politika değişmişse uygulama reddedilebilir."}
+    </p>
+  );
+}
+
+function MutationCard({ m }: { m: PolicyMutation }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <ul>
+        <DiffLine path={m.yaml_path} oldValue={m.old_value} newValue={m.new_value} />
+      </ul>
+      <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
+        <dt className="text-zinc-500">Gerekçe</dt>
+        <dd>
+          {m.supporting_metric} <span className="text-zinc-500">({m.window})</span>
+        </dd>
+        <dt className="text-zinc-500">Beklenen etki</dt>
+        <dd>{m.expected_impact}</dd>
+        <dt className="text-zinc-500">Risk</dt>
+        <dd>{m.risk}</dd>
+        <dt className="text-zinc-500">Nasıl geri alınır</dt>
+        <dd>{m.rollback_hint}</dd>
+      </dl>
+    </div>
+  );
+}

@@ -1,0 +1,334 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiClient } from "../../api/client";
+import { ApiContext } from "../../hooks";
+import { shadowReasonLabel } from "../../lib/labels";
+import { Lab } from "../Lab";
+
+type Call = { method: string; url: string; body: unknown };
+type Handler = (call: Call) => { status?: number; body: unknown } | undefined;
+
+function setup(handlers: Record<string, Handler | { status?: number; body: unknown }>) {
+  const calls: Call[] = [];
+  const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url).replace("http://x", "");
+    const method = init?.method ?? "GET";
+    const call: Call = { method, url: u, body: init?.body ? JSON.parse(String(init.body)) : undefined };
+    calls.push(call);
+    const key = Object.keys(handlers).find((k) => `${method} ${u}`.startsWith(k));
+    const h = key ? handlers[key] : undefined;
+    const r = typeof h === "function" ? h(call) : h;
+    const res = r ?? { status: 200, body: {} };
+    return new Response(JSON.stringify(res.body), {
+      status: res.status ?? 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+  const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+  render(
+    <ApiContext.Provider value={client}>
+      <Lab />
+    </ApiContext.Provider>,
+  );
+  return calls;
+}
+
+const rate = (k: number, n: number, insufficient = false) => ({
+  k,
+  n,
+  value: n ? k / n : null,
+  ci_low: n ? 0.58 : null,
+  ci_high: n ? 0.84 : null,
+  insufficient_data: insufficient,
+});
+
+const openTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
+const policyDoc = { revision: "rev2", sha256: "abc", text: "x: 1" };
+const err = (status: number, code: string, message: string) => ({ status, body: { code, message } });
+
+describe("İstatistik sekmesi", () => {
+  const snapshot = {
+    project: null,
+    window_days: 30,
+    policy_revision: "rev2",
+    params: { min_samples_display: 10 },
+    slices: [
+      { task_category: "bugfix", role: "worker", provider: "claude", model_name: "opus", calls: 40, fpy: rate(30, 40), success: rate(38, 40) },
+      { task_category: "docs", role: "worker", provider: "codex", model_name: "x1", calls: 3, fpy: rate(2, 3), success: rate(3, 3) },
+    ],
+    tier_miss: { skip: rate(1, 20) },
+    tier_miss_by_category: [],
+    escalation_reasons: { max_attempts: 4 },
+    escalation_by_category: [],
+    provider_calls: [{ provider: "claude", calls: 50, failure_tags: { none: 45, timeout: 5 } }],
+    circuit: [{ provider: "claude", opened: 2, by_reason: { quota_limit: 2 }, open_seconds: 600, open_since: null }],
+    full_verify: [{ task_category: "bugfix", full_verifications: 12, recent_window: 20, recent_n: 12, recent_blocking: 0, zero_streak: 12 }],
+    architect_timeout: rate(1, 30),
+    skipped_rows: 0,
+    snapshot_hash: "h",
+  };
+
+  it("oranı Wilson aralığıyla gösterir, az örnekli dilimde sayı göstermez", async () => {
+    const calls = setup({ "GET /api/lab/stats": { body: snapshot } });
+    openTab("İstatistik");
+    const rows = await screen.findAllByTestId("slice-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("%75");
+    expect(rows[0]).toHaveTextContent("%58–%84");
+    expect(rows[1]).toHaveTextContent("yetersiz veri");
+    expect(rows[1]).not.toHaveTextContent("%67");
+    expect(screen.getByText(/^zaman aşımı:/)).toBeInTheDocument();
+    expect(screen.getByText(/^Deneme hakkı bitti:/)).toBeInTheDocument();
+    expect(calls.some((c) => c.url === "/api/lab/stats?days=30")).toBe(true);
+  });
+
+  it("süzgeç değişince istek parametreleri güncellenir", async () => {
+    const calls = setup({ "GET /api/lab/stats": { body: snapshot } });
+    openTab("İstatistik");
+    await screen.findAllByTestId("slice-row");
+    fireEvent.change(screen.getByLabelText("Proje adı"), { target: { value: "demo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Süz" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("project=demo"))).toBe(true));
+  });
+
+  it("boş veri ve hata durumunu gösterir", async () => {
+    setup({ "GET /api/lab/stats": { body: { skipped_rows: 0, snapshot_hash: "" } } });
+    openTab("İstatistik");
+    expect(await screen.findByText("Bu dönem için henüz istatistik yok.")).toBeInTheDocument();
+  });
+
+  it("istek hatasını gösterir", async () => {
+    setup({ "GET /api/lab/stats": err(500, "internal", "patladı") });
+    openTab("İstatistik");
+    expect(await screen.findByRole("alert")).toHaveTextContent("patladı");
+  });
+});
+
+describe("Gölge sekmesi", () => {
+  const status = (enabled: boolean) => ({
+    enabled,
+    today_count: 1,
+    max_per_day: 3,
+    today_llm_calls: 2,
+    queue_len: 1,
+    running: null,
+    last_skip_reason: "daily_cap",
+  });
+  const board = {
+    items: [
+      {
+        experiment_id: "e1", run_id: "r", task_id: "T1", project_name: "demo", project_lang: "py",
+        task_category: "bugfix", status: "dropped", status_reason: "queue_full", verify_tier: "light",
+        candidate_tier_would_be: "full", primary_provider: "claude", primary_model: "opus",
+        candidate_provider: "codex", candidate_model: "x1", winner: "none", created_at: "2026-12-13T10:00:00Z",
+      },
+    ],
+    total: 1,
+    skipped_rows: 0,
+    leaderboard: [
+      { candidate_provider: "codex", candidate_model: "x1", primary_provider: "claude", primary_model: "opus", task_category: "bugfix", n: 25, parity: rate(20, 25), candidate_fpy: rate(18, 25), primary_fpy: rate(20, 25), mcnemar_p: 0.0321, median_token_ratio: 1.25, token_ratio_n: 20, tier_mismatch: 2, insufficient_data: false },
+      { candidate_provider: "codex", candidate_model: "x1", primary_provider: "claude", primary_model: "opus", task_category: "docs", n: 3, parity: rate(2, 3), candidate_fpy: rate(2, 3), primary_fpy: rate(2, 3), mcnemar_p: 0.5, median_token_ratio: 1, token_ratio_n: 3, tier_mismatch: 0, insufficient_data: true },
+    ],
+  };
+
+  it("durum, liderlik tablosu ve deney listesini gösterir", async () => {
+    setup({
+      "GET /api/lab/shadow/status": { body: status(true) },
+      "GET /api/lab/shadow?": { body: board },
+      "GET /api/lab/policy": { body: policyDoc },
+    });
+    openTab("Gölge");
+    expect(await screen.findByText("1 / 3 (günlük sınır)")).toBeInTheDocument();
+    expect(screen.getByText("günlük sınıra ulaşıldı")).toBeInTheDocument();
+    const rows = await screen.findAllByTestId("leader-row");
+    expect(rows[0]).toHaveTextContent("0,032");
+    expect(rows[0]).toHaveTextContent("1,25×");
+    expect(rows[1]).toHaveTextContent("yetersiz veri");
+    expect(screen.getByText(/kuyruk dolu/)).toBeInTheDocument();
+    expect(screen.getByText(/kademe farkı/)).toBeInTheDocument();
+  });
+
+  it("boş listeyi gösterir", async () => {
+    setup({
+      "GET /api/lab/shadow/status": { body: status(false) },
+      "GET /api/lab/shadow?": { body: { items: [], total: 0, skipped_rows: 0, leaderboard: [] } },
+      "GET /api/lab/policy": { body: policyDoc },
+    });
+    openTab("Gölge");
+    expect(await screen.findByText("Henüz karşılaştırma yok.")).toBeInTheDocument();
+    expect(screen.getByText("Kayıt yok.")).toBeInTheDocument();
+  });
+
+  it("aç/kapa onay kutusundan sonra tek istek atar", async () => {
+    const calls = setup({
+      "GET /api/lab/shadow/status": { body: status(false) },
+      "GET /api/lab/shadow?": { body: board },
+      "GET /api/lab/policy": { body: policyDoc },
+      "POST /api/lab/shadow/toggle": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+    });
+    openTab("Gölge");
+    const btn = await screen.findByRole("button", { name: "Gölgeyi aç" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    const dlg = screen.getByRole("dialog");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    fireEvent.click(within(dlg).getByRole("button", { name: "Aç" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.body).toEqual({ enabled: true, base_revision: "rev2", base_sha256: "abc" });
+    expect(await screen.findByText("Gölge deneyleri açıldı.")).toBeInTheDocument();
+  });
+
+  it("409 → yenileme mesajı, kutu açık kalır", async () => {
+    setup({
+      "GET /api/lab/shadow/status": { body: status(true) },
+      "GET /api/lab/shadow?": { body: board },
+      "GET /api/lab/policy": { body: policyDoc },
+      "POST /api/lab/shadow/toggle": err(409, "conflict", "sha"),
+    });
+    openTab("Gölge");
+    const btn = await screen.findByRole("button", { name: "Gölgeyi kapat" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Kapat" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("başka yerde değişti");
+  });
+});
+
+describe("Danışman sekmesi", () => {
+  const mut = (id: string, group: string | null, path: string, old: string | null, nw: string) => ({
+    mutation_id: id, group_id: group, rule_id: "R1", yaml_path: path, old_value: old, new_value: nw,
+    supporting_metric: "ilk geçiş %90", window: "30 gün", based_on_policy_revision: "rev2",
+    expected_impact: "daha az token", risk: "düşük", rollback_hint: "geri al",
+  });
+  const report = {
+    report_id: "rp1",
+    based_on_policy_revision: "rev2",
+    snapshot_hash: "h",
+    executive_summary: "Hafif denetim yeterli görünüyor.",
+    mutations: [
+      mut("m1", null, "verification.skip_max_lines", "5", "10"),
+      mut("m2", "g1", "verification.a", "1", "2"),
+      mut("m3", "g1", "verification.b", null, "3"),
+    ],
+    context_suggestions: [],
+    warnings: [],
+    insufficient_data_slices: 2,
+  };
+  const revs = {
+    items: [
+      { revision: "rev2", applied_at: "2026-12-13T10:00:00Z", source: "advisor", file_sha256: "a", summary: "son", diff: [{ yaml_path: "p.q", old_value: "1", new_value: "2" }] },
+      { revision: "rev1", applied_at: "2026-12-12T10:00:00Z", source: "manual_toggle", file_sha256: "b", summary: "ilk", diff: [] },
+    ],
+  };
+  const base = {
+    "POST /api/lab/advisor/analyze": { body: report },
+    "GET /api/lab/policy/revisions": { body: revs },
+    "GET /api/lab/policy": { body: policyDoc },
+  };
+
+  async function analyze() {
+    openTab("Danışman");
+    fireEvent.click(await screen.findByRole("button", { name: "Analiz et" }));
+    await screen.findByText("Hafif denetim yeterli görünüyor.");
+  }
+
+  it("öneriler listelenir; 'hepsini uygula' düğmesi yoktur", async () => {
+    setup(base);
+    await analyze();
+    expect(screen.getAllByTestId("mutation-single")).toHaveLength(1);
+    expect(screen.getAllByTestId("mutation-group")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /hepsini/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Uygula" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Grubu uygula" })).toBeInTheDocument();
+    expect(screen.getByText(/2 dilimde veri yetersiz/)).toBeInTheDocument();
+  });
+
+  it("tek öneri: fark gösterilir, onayda tek istek gider", async () => {
+    const calls = setup({
+      ...base,
+      "POST /api/lab/policy/apply": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+    });
+    await analyze();
+    fireEvent.click(screen.getByRole("button", { name: "Uygula" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(dlg).toHaveTextContent("verification.skip_max_lines");
+    expect(dlg).toHaveTextContent("5");
+    expect(dlg).toHaveTextContent("10");
+    expect(calls.filter((c) => c.method === "POST" && c.url.includes("apply"))).toHaveLength(0);
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    await screen.findByText(/Değişiklik uygulandı/);
+    const applies = calls.filter((c) => c.url === "/api/lab/policy/apply");
+    expect(applies).toHaveLength(1);
+    expect(applies[0]?.body).toEqual({
+      report_id: "rp1", mutation_ids: ["m1"], group_id: null, base_revision: "rev2", base_sha256: "abc",
+    });
+  });
+
+  it("grup tek istekle uygulanır", async () => {
+    const calls = setup({
+      ...base,
+      "POST /api/lab/policy/apply": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+    });
+    await analyze();
+    fireEvent.click(screen.getByRole("button", { name: "Grubu uygula" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(dlg).toHaveTextContent("verification.a");
+    expect(dlg).toHaveTextContent("verification.b");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    await screen.findByText(/Değişiklik uygulandı/);
+    const applies = calls.filter((c) => c.url === "/api/lab/policy/apply");
+    expect(applies).toHaveLength(1);
+    expect(applies[0]?.body).toMatchObject({ mutation_ids: ["m2", "m3"], group_id: "g1" });
+  });
+
+  it("409 → yenile mesajı, 422 → hata metni", async () => {
+    let n = 0;
+    setup({
+      ...base,
+      "POST /api/lab/policy/apply": () => (n++ === 0 ? err(409, "conflict", "eski") : err(422, "config_invalid", "değer geçersiz")),
+    });
+    await analyze();
+    fireEvent.click(screen.getByRole("button", { name: "Uygula" }));
+    let dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("başka yerde değişti");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    await waitFor(() => expect(within(dlg).getByRole("alert")).toHaveTextContent("değer geçersiz"));
+    dlg = screen.getByRole("dialog");
+    expect(dlg).toBeInTheDocument();
+  });
+
+  it("analiz hatasını gösterir", async () => {
+    setup({ ...base, "POST /api/lab/advisor/analyze": err(500, "internal", "çöktü") });
+    openTab("Danışman");
+    fireEvent.click(await screen.findByRole("button", { name: "Analiz et" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("çöktü");
+  });
+
+  it("revizyon geçmişi: geri al onayla; güncel revizyon geri alınamaz", async () => {
+    const calls = setup({
+      ...base,
+      "POST /api/lab/policy/rollback/rev1": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+    });
+    openTab("Danışman");
+    expect(await screen.findAllByTestId("revision-row")).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Geri al: rev2" })).toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Geri al: rev1" }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve geri al" }));
+    await screen.findByText(/geri yüklendi/);
+    const rb = calls.filter((c) => c.url === "/api/lab/policy/rollback/rev1");
+    expect(rb).toHaveLength(1);
+    expect(rb[0]?.body).toEqual({ base_revision: "rev2", base_sha256: "abc" });
+  });
+});
+
+describe("gölge neden etiketleri", () => {
+  it("bilinen ve değişken nedenleri Türkçeleştirir", () => {
+    expect(shadowReasonLabel("primary_work")).toContain("asıl iş");
+    expect(shadowReasonLabel("worker_timeout")).toContain("timeout");
+    expect(shadowReasonLabel("exception:ValueError")).toContain("ValueError");
+    expect(shadowReasonLabel(null)).toBe("—");
+  });
+});
