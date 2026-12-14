@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from aios_daemon.api import routes_runs
-from aios_daemon.api.app import create_app
+from aios_daemon.api.app import PoolWiring, create_app
 from aios_daemon.contracts.config import AppConfig
 from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
 from aios_daemon.drivers.base import ProviderAdapter
@@ -30,7 +30,7 @@ NEW_FILE = "hello\n"
 
 def make_pool_factory(
     *, fast: bool = True, worker_delay: float = 0.0, plan: dict[str, Any] | None = None
-) -> Callable[[AppConfig, Mapping[str, str]], ProviderPool]:
+) -> Callable[[AppConfig, Mapping[str, str], PoolWiring], ProviderPool]:
     worker = worker_step({"T1": [{"hello.txt": NEW_FILE}]})
     plans = [plan] if plan else []
 
@@ -39,7 +39,7 @@ def make_pool_factory(
             return plans[0]
         return worker(req)  # type: ignore[return-value]
 
-    def factory(app_cfg: AppConfig, env: Mapping[str, str]) -> ProviderPool:
+    def factory(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:
         del env
         adapters: dict[str, ProviderAdapter] = {
             "local": MockAdapter(
@@ -48,14 +48,16 @@ def make_pool_factory(
             "claude": MockAdapter("claude", "anthropic", script=[claude_step], delay=worker_delay),
             "codex": MockAdapter("codex", "openai", script=[verifier_step()], can_edit=False),
         }
-        return ProviderPool(adapters, app_cfg.providers)
+        return ProviderPool(
+            adapters, app_cfg.providers, now=wiring.now, persistence=wiring.persistence
+        )
 
     return factory
 
 
 @contextmanager
 def make_daemon(
-    tmp_path: Path, factory: Callable[[AppConfig, Mapping[str, str]], ProviderPool]
+    tmp_path: Path, factory: Callable[[AppConfig, Mapping[str, str], PoolWiring], ProviderPool]
 ) -> Generator[Daemon]:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)

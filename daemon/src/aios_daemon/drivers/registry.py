@@ -1,16 +1,26 @@
 """Sürücü kayıt defteri: ProviderConfig → somut ProviderAdapter, AppConfig → ProviderPool."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 
 from aios_daemon.contracts.config import AppConfig, DriverName, ProviderConfig
 from aios_daemon.drivers.base import ProviderAdapter
+from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.claude_cli import ClaudeCliAdapter
 from aios_daemon.drivers.codex_cli import CodexCliAdapter
+from aios_daemon.drivers.google_cli import GoogleCliAdapter
 from aios_daemon.drivers.local_http import OpenAICompatibleHttpAdapter
 from aios_daemon.drivers.mock import MockAdapter
 from aios_daemon.drivers.pool import PoolEventCallback, ProviderPool
 
 _Builder = Callable[[str, ProviderConfig, dict[str, str] | None], ProviderAdapter]
+HealthCheck = Callable[[], Awaitable[bool]]
+
+# Yerel CLI ikilisi çalıştıran sürücüler: `health_check()` = `{binary} --version` (ağ/istem yok).
+# Diğerlerinde (HTTP, mock) `binary_found` anlamsızdır → REST'te None (ADR-006 D9).
+CLI_DRIVERS: frozenset[DriverName] = frozenset(
+    {"claude_code_cli", "openai_codex_cli", "google_gemini_cli"}
+)
 
 
 class UnknownDriverError(ValueError):
@@ -23,6 +33,20 @@ def _claude(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> Provi
 
 def _codex(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
     return CodexCliAdapter(name, binary=cfg.binary or "codex", models=cfg.models, env=env)
+
+
+def _google(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
+    # `home` verilmez: yalnız testler içindir (None → Path.home(); ADR-006 D1).
+    return GoogleCliAdapter(
+        name,
+        binary=cfg.binary or "gemini",
+        models=cfg.models,
+        env=env,
+        command_template=cfg.command_template,
+        parser_mode=cfg.parser_mode,
+        gemini_extensions=cfg.gemini_extensions,
+        gemini_mcp_servers=cfg.gemini_mcp_servers,
+    )
 
 
 def _http(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
@@ -45,6 +69,7 @@ def _mock(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> Provide
 BUILDERS: dict[DriverName, _Builder] = {
     "claude_code_cli": _claude,
     "openai_codex_cli": _codex,
+    "google_gemini_cli": _google,
     "openai_compatible_http": _http,
     "mock": _mock,
 }
@@ -59,14 +84,41 @@ def build_adapter(
     return builder(name, cfg, dict(env) if env is not None else None)
 
 
+def _wall_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def build_pool(
     app: AppConfig,
     *,
     env: Mapping[str, str] | None = None,
-    clock: Callable[[], float] | None = None,
+    now: Callable[[], datetime] | None = None,
+    persistence: HealthPersistence | None = None,
     on_event: PoolEventCallback | None = None,
 ) -> ProviderPool:
+    """Havuz. ``now``: UTC duvar saati (varsayılan ``datetime.now(UTC)``; testlerde sahte saat);
+    ``persistence``: devre durumunun yazıldığı depo (``RunStore``; ADR-006 D7)."""
     adapters = {name: build_adapter(name, cfg, env=env) for name, cfg in app.providers.items()}
-    if clock is None:
-        return ProviderPool(adapters, app.providers, on_event=on_event)
-    return ProviderPool(adapters, app.providers, clock=clock, on_event=on_event)
+    return ProviderPool(
+        adapters,
+        app.providers,
+        now=now or _wall_now,
+        on_event=on_event,
+        persistence=persistence,
+    )
+
+
+def build_health_checks(
+    app: AppConfig, *, env: Mapping[str, str] | None = None
+) -> dict[str, HealthCheck]:
+    """CLI sürücülü sağlayıcılar için ``health_check`` çağrılabilirleri (``binary_found``).
+
+    Havuzdaki örneklerle aynı yapılandırma ve ortamla kurulan ayrı bağdaştırıcılardır
+    (``health_check`` durumsuzdur; havuzun iç bağdaştırıcılarına erişilmez). Kurmak hiçbir
+    süreç başlatmaz; yalnız çağrı ``{binary} --version`` çalıştırır.
+    """
+    return {
+        name: build_adapter(name, cfg, env=env).health_check
+        for name, cfg in app.providers.items()
+        if cfg.driver in CLI_DRIVERS
+    }

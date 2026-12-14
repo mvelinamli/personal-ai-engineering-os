@@ -52,12 +52,16 @@ class OrchestratorHub:
         run_store: RunStore,
         lab_store: LabStore | None,
         worktree_root: Path,
+        context_cache_dir: Path | None = None,
     ) -> None:
+        """`context_cache_dir`: mimar çağrısındaki AST dilimleyicinin disk önbelleği
+        (`context.ast_indexer.default_cache_dir(aios_home)`, 0700; ADR-004); None → önbelleksiz."""
         self.pool = pool
         self.policy = policy
         self.run_store = run_store
         self.lab_store = lab_store
         self.worktree_root = worktree_root.expanduser()
+        self.context_cache_dir = context_cache_dir
         self._orchestrators: dict[str, Orchestrator] = {}
         self._listeners: list[EventListener] = []
         self._project_locks: dict[str, asyncio.Lock] = {}
@@ -108,6 +112,7 @@ class OrchestratorHub:
             run_store=self.run_store,
             lab_store=self.lab_store,
             on_event=self._dispatch,
+            context_cache_dir=self.context_cache_dir,
         )
         self._orchestrators[project_id] = orch
         return orch

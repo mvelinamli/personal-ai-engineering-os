@@ -48,7 +48,12 @@ from typing import Any
 
 from aios_daemon.api import __main__ as api_main
 from aios_daemon.api import app as api_app
-from aios_daemon.api.app import DaemonAlreadyRunning, acquire_instance_lock, release_instance_lock
+from aios_daemon.api.app import (
+    DaemonAlreadyRunning,
+    PoolWiring,
+    acquire_instance_lock,
+    release_instance_lock,
+)
 from aios_daemon.contracts.api import ProjectInfo
 from aios_daemon.contracts.config import AppConfig, ModelRef, Profile, RoutingPolicy, RoutingRules
 from aios_daemon.contracts.drivers import InvokeRequest, ModelFamily
@@ -162,8 +167,8 @@ def _claude_step(req: InvokeRequest) -> dict[str, Any]:
 
 def make_pool_factory(
     scenario: str, delay: float
-) -> Callable[[AppConfig, Mapping[str, str]], ProviderPool]:
-    def factory(app_cfg: AppConfig, env: Mapping[str, str]) -> ProviderPool:
+) -> Callable[[AppConfig, Mapping[str, str], PoolWiring], ProviderPool]:
+    def factory(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:
         del env
         adapters: dict[str, ProviderAdapter] = {
             "local": MockAdapter(
@@ -176,7 +181,9 @@ def make_pool_factory(
                 "codex", _FAMILIES["codex"], script=[_verifier], can_edit=False, delay=delay
             ),
         }
-        return ProviderPool(adapters, app_cfg.providers)
+        return ProviderPool(
+            adapters, app_cfg.providers, now=wiring.now, persistence=wiring.persistence
+        )
 
     return factory
 
@@ -185,7 +192,9 @@ class MockPoolError(RuntimeError):
     """Sahte havuz kurulamadı; gerçek havuza düşmek yerine açılış reddedilir (LLM maliyeti)."""
 
 
-def install_mock_pool(factory: Callable[[AppConfig, Mapping[str, str]], ProviderPool]) -> None:
+def install_mock_pool(
+    factory: Callable[[AppConfig, Mapping[str, str], PoolWiring], ProviderPool],
+) -> None:
     """`api.app._default_pool`'u sahte fabrikayla değiştirir ve sonucu doğrular.
 
     Kanca yoksa/çağrılamazsa ya da değiştirme tutmazsa `MockPoolError`: betik gerçek havuza
@@ -199,11 +208,11 @@ def install_mock_pool(factory: Callable[[AppConfig, Mapping[str, str]], Provider
             "(gerçek sağlayıcılara düşülmez)"
         )
 
-    def guarded(app_cfg: AppConfig, env: Mapping[str, str]) -> ProviderPool:
+    def guarded(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:
         real = sorted(n for n, c in app_cfg.providers.items() if c.driver != "mock")
         if real:
             raise MockPoolError(f"demo yapılandırmasında mock olmayan sağlayıcı var: {real}")
-        pool = factory(app_cfg, env)
+        pool = factory(app_cfg, env, wiring)
         print("demo_daemon: sağlayıcı havuzu mock (doğrulandı)", file=sys.stderr, flush=True)
         return pool
 

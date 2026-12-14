@@ -744,3 +744,174 @@ def test_keep_commit_stores_ref_under_checkpoint_namespace(
         assert sh_git(repo, "for-each-ref", "refs/aios/") == ""
 
     asyncio.run(scenario())
+
+
+# --- Faz 6C D: ADR-006 "Ek / devralınanlar" 1–2 ------------------------------------------------
+
+
+async def _conflicting_staging(mgr: WorktreeManager) -> tuple[WorktreeInfo, str, str, str]:
+    """Staging c1'de; c2 aynı dosyayı değiştirir → cherry-pick çakışır. (st, base, c1, c2)."""
+    base = await mgr.resolve_commit("main")
+    st = await open_staging(mgr, "r1", base)
+    _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "A = 10\n"})
+    _, c2 = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "A = 99\n"})
+    r1 = await apply_to_staging(st, base, base, c1)
+    assert r1.head == c1
+    return st, base, c1, c2
+
+
+def _assert_staging_clean_at(st: WorktreeInfo, head: str) -> None:
+    assert _head(st.path) == head
+    assert not _has_cherry_pick_head(st.path)
+    assert _status(st.path) == ""
+    assert (Path(st.path) / "src" / "a.py").read_text() == "A = 10\n"
+
+
+@pytest.mark.parametrize("target", ["_conflict_files", "_empty_pick_in_progress"])
+def test_apply_rolls_back_when_classification_fails(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Ek 1: sınıflandırma OSError atsa da `--abort` + `reset_staging` çalışır."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    async def boom(cwd: Path) -> object:
+        raise OSError(f"{target} patladı")
+
+    async def no_conflicts(cwd: Path) -> list[str]:
+        return []
+
+    async def scenario() -> None:
+        st, base, c1, c2 = await _conflicting_staging(mgr)
+        if target == "_empty_pick_in_progress":
+            # Çakışma listesi boş dönsün ki ikinci sınıflandırma adımına gelinsin.
+            monkeypatch.setattr(integrator_mod, "_conflict_files", no_conflicts)
+        monkeypatch.setattr(integrator_mod, target, boom)
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(st, c1, base, c2)
+        assert isinstance(ei.value.__cause__, OSError)
+        assert "patladı" in str(ei.value.__cause__)
+        _assert_staging_clean_at(st, c1)
+
+    asyncio.run(scenario())
+
+
+def test_apply_cleanup_failure_does_not_mask_primary(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ek 2: asıl hata varken geri alma da başarısızsa asıl hata yükselir, temizlik notu eklenir."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    real_reset = integrator_mod.reset_staging
+
+    async def boom(cwd: Path) -> list[str]:
+        raise RuntimeError("asıl hata")
+
+    async def scenario() -> None:
+        st, base, c1, c2 = await _conflicting_staging(mgr)
+        calls = 0
+
+        async def flaky_reset(staging: WorktreeInfo, head: str) -> None:
+            nonlocal calls
+            calls += 1
+            if calls > 1:  # ön temizlik gerçek, geri alma başarısız
+                raise OSError("geri alma patladı")
+            await real_reset(staging, head)
+
+        monkeypatch.setattr(integrator_mod, "_conflict_files", boom)
+        monkeypatch.setattr(integrator_mod, "reset_staging", flaky_reset)
+        with pytest.raises(RuntimeError, match="asıl hata") as ei:
+            await apply_to_staging(st, c1, base, c2)
+        assert calls == 2
+        notes = getattr(ei.value, "__notes__", [])
+        assert any("geri alma patladı" in n for n in notes)
+        monkeypatch.setattr(integrator_mod, "reset_staging", real_reset)
+        await real_reset(st, c1)
+        _assert_staging_clean_at(st, c1)
+
+    asyncio.run(scenario())
+
+
+def test_apply_cleanup_failure_without_primary_raises(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asıl hata yokken (gerçek çakışma) geri alma hatası olduğu gibi yükselir (StagingError)."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    real_reset = integrator_mod.reset_staging
+
+    async def scenario() -> None:
+        st, base, c1, c2 = await _conflicting_staging(mgr)
+        calls = 0
+
+        async def flaky_reset(staging: WorktreeInfo, head: str) -> None:
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise OSError("geri alma patladı")
+            await real_reset(staging, head)
+
+        monkeypatch.setattr(integrator_mod, "reset_staging", flaky_reset)
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(st, c1, base, c2)
+        assert isinstance(ei.value.__cause__, OSError)
+        assert "geri alma patladı" in str(ei.value.__cause__)
+
+    asyncio.run(scenario())
+
+
+def test_carry_over_cleanup_failure_does_not_mask_primary(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ek 2 (carry_over): `reset --hard` de başarısızsa asıl hata yükselir, not eklenir."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    real_git = integrator_mod.git
+
+    async def boom(cwd: Path) -> list[str]:
+        raise RuntimeError("çakışma listesi alınamadı")
+
+    async def failing_reset_git(cwd: Path, *args: str, check: bool = True) -> object:
+        if args[:1] == ("reset",):
+            raise OSError("reset patladı")
+        return await real_git(cwd, *args, check=check)
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "a = 9\n"})
+        _, other = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "a = 7\n"})
+        wt = await mgr.create("r1", "W1b", other)
+        monkeypatch.setattr(integrator_mod, "_conflict_files", boom)
+        monkeypatch.setattr(integrator_mod, "git", failing_reset_git)
+        with pytest.raises(RuntimeError, match="çakışma listesi") as ei:
+            await carry_over(wt, c1)
+        notes = getattr(ei.value, "__notes__", [])
+        assert any("reset patladı" in n for n in notes)
+        # --abort yine çalıştı (ilk adım): yarım cherry-pick kalmadı.
+        assert not _has_cherry_pick_head(wt.path)
+
+    asyncio.run(scenario())
+
+
+def test_carry_over_cleanup_failure_without_primary_raises(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asıl hata yokken (gerçek çakışma) temizlik hatası olduğu gibi yükselir."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    real_git = integrator_mod.git
+
+    async def failing_reset_git(cwd: Path, *args: str, check: bool = True) -> object:
+        if args[:1] == ("reset",):
+            raise OSError("reset patladı")
+        return await real_git(cwd, *args, check=check)
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "a = 9\n"})
+        _, other = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "a = 7\n"})
+        wt = await mgr.create("r1", "W1b", other)
+        monkeypatch.setattr(integrator_mod, "git", failing_reset_git)
+        with pytest.raises(OSError, match="reset patladı"):
+            await carry_over(wt, c1)
+
+    asyncio.run(scenario())

@@ -8,6 +8,7 @@ Thread-safety: tek bir sqlite bağlantısı `check_same_thread=False` ile açıl
 """
 
 import json
+import logging
 import sqlite3
 import threading
 from collections.abc import Collection
@@ -18,6 +19,7 @@ from typing import Any, Self
 
 from aios_daemon.contracts.api import ProjectInfo
 from aios_daemon.contracts.events import OSEvent
+from aios_daemon.contracts.health import ProviderHealth
 from aios_daemon.contracts.run import RunSnapshot, RunState, TaskRecord
 from aios_daemon.osutil.fsperm import prepare_private_db, restrict_sqlite_files
 
@@ -62,7 +64,37 @@ _MIGRATIONS: list[str] = [
     );
     CREATE INDEX ix_run_projects_project ON run_projects(project_id);
     """,
+    # 3: sağlayıcı devre durumu (ADR-006 D7, K2). Satırlar silinmez; closed satır da tutulur.
+    """
+    CREATE TABLE provider_health (
+        provider             TEXT PRIMARY KEY,
+        state                TEXT NOT NULL CHECK (state IN ('closed','open','half_open')),
+        reason               TEXT NOT NULL DEFAULT 'none',
+        quota_scope          TEXT CHECK (quota_scope IN ('rate','window')),
+        cooldown_until       TEXT,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        last_error           TEXT NOT NULL DEFAULT '',
+        opened_at            TEXT,
+        updated_at           TEXT NOT NULL
+    );
+    """,
 ]
+
+# `load_provider_health` AÇIK sütun listesi (SELECT * değil): ProviderHealth extra="forbid"'dır;
+# tabloya ileride eklenen bir sütun eski kodda yüklemeyi kırmaz, yalnız okunmaz (ADR-006 D5/D7).
+_HEALTH_COLUMNS: tuple[str, ...] = (
+    "provider",
+    "state",
+    "reason",
+    "quota_scope",
+    "cooldown_until",
+    "consecutive_failures",
+    "last_error",
+    "opened_at",
+    "updated_at",
+)
+
+log = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -276,6 +308,49 @@ class RunStore:
                 (project_id,),
             ).fetchall()
         return [str(r["run_id"]) for r in rows]
+
+    # --- sağlayıcı sağlığı (ADR-006 D7; drivers.circuit.HealthPersistence) --------------------
+
+    def save_provider_health(self, h: ProviderHealth) -> None:
+        """Upsert (``ON CONFLICT(provider) DO UPDATE``): son yazan kazanır. Anlar tz bilgisiyle
+        ISO-8601 saklanır (``ProviderHealth`` zaten UTC'ye çevirir → ``+00:00``)."""
+        values = (
+            h.provider,
+            h.state,
+            h.reason,
+            h.quota_scope,
+            h.cooldown_until.isoformat() if h.cooldown_until is not None else None,
+            h.consecutive_failures,
+            h.last_error,
+            h.opened_at.isoformat() if h.opened_at is not None else None,
+            h.updated_at.isoformat(),
+        )
+        cols = ", ".join(_HEALTH_COLUMNS)
+        updates = ", ".join(f"{c} = excluded.{c}" for c in _HEALTH_COLUMNS[1:])
+        with self._lock:
+            self._db.execute(
+                f"INSERT INTO provider_health ({cols}) VALUES ({', '.join('?' * len(values))}) "
+                f"ON CONFLICT(provider) DO UPDATE SET {updates}",
+                values,
+            )
+
+    def load_provider_health(self) -> list[ProviderHealth]:
+        """Tüm satırlar (sağlayıcı adına göre sıralı).
+
+        Doğrulanamayan (bozuk / elle düzenlenmiş) satır açılışı engellemez: günlüğe uyarı yazılır
+        ve atlanır; o sağlayıcı temiz ``closed`` başlar, ilk geçişte satırın üzerine yazılır.
+        """
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {', '.join(_HEALTH_COLUMNS)} FROM provider_health ORDER BY provider"
+            ).fetchall()
+        out: list[ProviderHealth] = []
+        for r in rows:
+            try:
+                out.append(ProviderHealth.model_validate({c: r[c] for c in _HEALTH_COLUMNS}))
+            except ValueError as exc:  # pydantic ValidationError ValueError'dır
+                log.warning("provider_health satırı yok sayıldı (%s): %s", r["provider"], exc)
+        return out
 
     # --- yaşam döngüsü ------------------------------------------------------------------------
 

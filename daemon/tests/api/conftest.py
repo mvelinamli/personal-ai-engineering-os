@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from aios_daemon.api.app import create_app
+from aios_daemon.api.app import PoolWiring, create_app
 from aios_daemon.api.deps import DaemonState
 from aios_daemon.contracts.config import AppConfig, DaemonSettings
 from aios_daemon.drivers.base import ProviderAdapter
@@ -71,13 +71,13 @@ def make_settings(tmp_path: Path, **overrides: object) -> DaemonSettings:
     return DaemonSettings.model_validate(base)
 
 
-def slow_mock_pool(app_cfg: AppConfig, env: Mapping[str, str]) -> ProviderPool:
+def slow_mock_pool(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:
     """Her çağrı uzun sürer: başlatılan koşu kapanışa dek TRIAGING'de bekler."""
     del env
     adapters: dict[str, ProviderAdapter] = {
         name: MockAdapter(name, delay=30) for name in app_cfg.providers
     }
-    return ProviderPool(adapters, app_cfg.providers)
+    return ProviderPool(adapters, app_cfg.providers, now=wiring.now, persistence=wiring.persistence)
 
 
 async def empty_env() -> dict[str, str]:
