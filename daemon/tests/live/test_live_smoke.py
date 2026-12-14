@@ -63,7 +63,7 @@ def test_codex_live() -> None:
 
 
 def test_google_live() -> None:
-    # ADR-006 G: varsayılan şablonun (-p + stdin, stream-json, GOOGLE_ENFORCED_ARGS) canlı
+    # ADR-006 G: varsayılan şablonun (-p + stdin, stream-json, google_enforced_args()) canlı
     # doğrulaması. Abonelik kotası harcar; yalnız AIOS_LIVE=1 ile.
     if shutil.which("gemini") is None:
         pytest.skip("gemini PATH'te yok")

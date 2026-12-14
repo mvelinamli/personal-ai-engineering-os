@@ -20,23 +20,26 @@ import pytest
 
 from aios_daemon.contracts.config import (
     GOOGLE_DEFAULT_COMMAND_TEMPLATE,
-    GOOGLE_ENFORCED_ARGS,
     ParserMode,
+    google_enforced_args,
 )
 from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, NormalizedEvent
 from aios_daemon.drivers.google_cli import (
     GEMINI_FORCED_ENV,
+    GEMINI_PATH_ENV,
     GEMINI_STRIPPED_ENV,
     HEALTH_CHECK_CWD,
     RETRY_DELAY_MAX_SEC,
     GoogleCliAdapter,
     build_command,
     classify_error,
+    keep_path_env,
     parse_json,
     parse_stream,
     parse_text,
     retry_delay_seconds,
     usage_from_stats,
+    user_permissive_config,
     workspace_hazards,
 )
 from aios_daemon.osutil import proc
@@ -45,6 +48,8 @@ FIX = Path(__file__).parent.parent / "fixtures"
 FAKE = FIX / "bin" / "fake_gemini.py"
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 PRO = "gemini-2.5-pro"
+# Varsayılan (eklenti/MCP adı yazılmamış) güvenlik argümanları.
+GOOGLE_ENFORCED_ARGS = google_enforced_args()
 
 
 def run[T](coro: Coroutine[Any, Any, T]) -> T:
@@ -627,9 +632,10 @@ def test_env_strips_gemini_overrides_and_forces_security_vars(
 def test_env_isolation_also_applies_to_health_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GEMINI_SYSTEM_MD", "/kotu.md")
+    monkeypatch.setenv("GEMINI_SYSTEM_MD", "kotu.md")  # göreli: worktree dosyası olurdu
+    monkeypatch.setenv("GEMINI_CLI_IDE_WORKSPACE_PATH", "/")
     env = _adapter(tmp_path, "stream_success")._environ()  # pyright: ignore[reportPrivateUsage]
-    assert "GEMINI_SYSTEM_MD" not in env
+    assert "GEMINI_SYSTEM_MD" not in env and "GEMINI_CLI_IDE_WORKSPACE_PATH" not in env
     assert env["GEMINI_CLI_TRUST_WORKSPACE"] == "true"
 
 
@@ -701,3 +707,183 @@ def test_benign_workspace_files_do_not_change_argv_or_env(tmp_path: Path) -> Non
     assert {k: v for k, v in first["env"].items() if k not in drop} == {
         k: v for k, v in second["env"].items() if k not in drop
     }
+
+
+# --- K9 revize: eklenti/MCP seçimi, ortam tablosu, Delik 1 uyarısı (ADR-006 D1) -----------------
+
+
+def test_enforced_args_default_disables_extensions_and_mcp() -> None:
+    assert GOOGLE_ENFORCED_ARGS == (
+        "--approval-mode",
+        "plan",
+        "--skip-trust",
+        "-e",
+        "none",
+        "--allowed-mcp-server-names",
+        "__aios_none__",
+    )
+
+
+def test_build_command_selected_extensions_and_mcp_servers() -> None:
+    cmd = build_command(
+        "gemini", PRO, "json", extensions=["conductor", "gh.tools"], mcp_servers=["github", "fs"]
+    )
+    # gemini 0.73.0: -e / --allowed-mcp-server-names yargs 'array, nargs: 1'; yinelenen bayrak
+    # birikir (duplicate-arguments-array). Her ad ayrı bayrak + değer çifti.
+    assert cmd[: 1 + 3 + 4 + 4] == [
+        "gemini",
+        "--approval-mode",
+        "plan",
+        "--skip-trust",
+        "-e",
+        "conductor",
+        "-e",
+        "gh.tools",
+        "--allowed-mcp-server-names",
+        "github",
+        "--allowed-mcp-server-names",
+        "fs",
+    ]
+    assert "none" not in cmd and "__aios_none__" not in cmd
+    # Yalnız biri seçiliyse diğeri yine kapalı.
+    only_mcp = build_command("gemini", PRO, "json", mcp_servers=["github"])
+    assert only_mcp[4:6] == ["-e", "none"]
+    assert only_mcp[6:8] == ["--allowed-mcp-server-names", "github"]
+
+
+def test_invoke_passes_selected_extensions_and_mcp(tmp_path: Path) -> None:
+    adapter = GoogleCliAdapter(
+        "google",
+        binary=_fake_bin(tmp_path),
+        models={"pro": PRO},
+        env={"FAKE_GEMINI_SCENARIO": "stream_success", "FAKE_GEMINI_RECORD": str(tmp_path / "r")},
+        gemini_extensions=["conductor"],
+        gemini_mcp_servers=["github"],
+        home=tmp_path,
+    )
+    res = run(adapter.invoke(_req(_work(tmp_path))))
+    assert res.ok, res.error_detail
+    argv: list[str] = json.loads((tmp_path / "r").read_text())["argv"]
+    assert argv[:7] == [
+        "--approval-mode",
+        "plan",
+        "--skip-trust",
+        "-e",
+        "conductor",
+        "--allowed-mcp-server-names",
+        "github",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "names"),
+    [
+        ("gemini_extensions", ["-y"]),
+        ("gemini_extensions", ["None"]),
+        ("gemini_extensions", ["a,b"]),
+        ("gemini_extensions", ["A", "a"]),
+        ("gemini_mcp_servers", ["__aios_none__"]),
+        ("gemini_mcp_servers", ["x y"]),
+        ("gemini_mcp_servers", ["gh", "gh"]),
+    ],
+)
+def test_adapter_rejects_invalid_names(field: str, names: list[str]) -> None:
+    with pytest.raises(ValueError, match=field):
+        if field == "gemini_extensions":
+            GoogleCliAdapter("g", gemini_extensions=names)
+        else:
+            GoogleCliAdapter("g", gemini_mcp_servers=names)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "kept"),
+    [
+        ("GEMINI_SYSTEM_MD", "/Users/x/sys.md", True),
+        ("GEMINI_SYSTEM_MD", "~/sys.md", True),
+        ("GEMINI_SYSTEM_MD", "false", True),
+        ("GEMINI_SYSTEM_MD", "0", True),
+        ("GEMINI_SYSTEM_MD", "true", False),  # <cwd>/.gemini/system.md
+        ("GEMINI_SYSTEM_MD", "1", False),
+        ("GEMINI_SYSTEM_MD", "prompts/sys.md", False),
+        ("GEMINI_WRITE_SYSTEM_MD", "true", False),  # worktree'ye yazardı
+        ("GEMINI_WRITE_SYSTEM_MD", "/tmp/out.md", True),
+        ("GEMINI_DEBUG_LOG_FILE", "/var/log/g.log", True),
+        ("GEMINI_DEBUG_LOG_FILE", "~/g.log", False),  # '~' genişletilmez → cwd altı
+        ("GEMINI_DEBUG_LOG_FILE", "g.log", False),
+        ("GEMINI_CONTEXT_TRACE_DIR", "trace", False),
+        ("GEMINI_CLI_ACTIVITY_LOG_TARGET", "/tmp/a.jsonl", True),
+        ("GEMINI_CLI_ACTIVITY_LOG_TARGET", "", False),
+    ],
+)
+def test_keep_path_env(key: str, value: str, kept: bool) -> None:
+    assert key in GEMINI_PATH_ENV
+    assert keep_path_env(key, value) is kept
+
+
+def test_env_keeps_personal_preferences(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept = {
+        "GEMINI_SYSTEM_MD": "/Users/x/sys.md",
+        "GEMINI_DEBUG_LOG_FILE": "/tmp/g.log",
+        "GEMINI_CLI_ACTIVITY_LOG_TARGET": "/tmp/a.jsonl",
+        "GEMINI_STRICT_TELEMETRY_LIMITS": "true",
+        "GEMINI_CLI_EXTENSION_REGISTRY_URI": "https://ornek.example/r.json",
+        "GEMINI_CLI_HOME": "/Users/x",
+        "GEMINI_MODEL": "gemini-2.5-flash",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4317",
+    }
+    for key, value in kept.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("GEMINI_CONTEXT_TRACE_DIR", "trace")  # göreli → kaldırılır
+    env = _adapter(tmp_path, "stream_success")._environ()  # pyright: ignore[reportPrivateUsage]
+    for key, value in kept.items():
+        assert env[key] == value, key
+    assert "GEMINI_CONTEXT_TRACE_DIR" not in env
+
+
+def test_env_table_disjoint_and_no_auth_stripped() -> None:
+    assert not GEMINI_STRIPPED_ENV & GEMINI_PATH_ENV
+    assert not GEMINI_STRIPPED_ENV & GEMINI_FORCED_ENV.keys()
+    for key in ("GEMINI_API_KEY", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT", "NODE_OPTIONS"):
+        assert key not in GEMINI_STRIPPED_ENV | GEMINI_PATH_ENV
+
+
+def _gemini_home(tmp: Path) -> Path:
+    d = tmp / ".gemini"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def test_user_permissive_config_detects_presence_only(tmp_path: Path) -> None:
+    g = _gemini_home(tmp_path)
+    assert user_permissive_config(g) == []
+    (g / "settings.json").write_text(
+        '{\n  // yorum "tools": x\n  "tools": {"allowed": ["run_shell_command(GİZLİ)"]},\n'
+        '  /* blok */ "policyPaths": ["/p"], "url": "http://a//b"\n}\n'
+    )
+    (g / "policies").mkdir()
+    (g / "policies" / "benim.toml").write_text('[[rule]]\ntoolName = "GİZLİ"\n')
+    found = user_permissive_config(g)
+    assert found == ["settings.json tools.allowed", "settings.json policyPaths", "policies/*.toml"]
+    assert not any("GİZLİ" in f for f in found)  # içerik döndürülmez
+
+
+def test_user_permissive_config_ignores_empty_and_broken(tmp_path: Path) -> None:
+    g = _gemini_home(tmp_path)
+    (g / "settings.json").write_text('{"tools": {"allowed": []}, "mcp": {"allowed": ["gh"]}}')
+    (g / "policies").mkdir()
+    (g / "policies" / "README.md").write_text("x")
+    assert user_permissive_config(g) == []
+    (g / "settings.json").write_text("{bozuk")
+    assert user_permissive_config(g) == []
+
+
+def test_invoke_emits_permissive_config_warning(tmp_path: Path) -> None:
+    g = _gemini_home(tmp_path)
+    (g / "settings.json").write_text('{"tools": {"allowed": ["write_file"]}}')
+    seen: list[NormalizedEvent] = []
+    res = run(_adapter(tmp_path, "stream_success").invoke(_req(_work(tmp_path)), seen.append))
+    assert res.ok, res.error_detail
+    warnings = [e for e in seen if e.kind == "warning"]
+    assert len(warnings) == 1 and "tools.allowed" in warnings[0].summary
+    assert "write_file" not in warnings[0].summary
+    assert warnings[0].raw_meta == {"user_permissive_config": ["settings.json tools.allowed"]}

@@ -1,6 +1,7 @@
 """Üç katmanlı yapılandırma şemaları: config.yaml, routing_policy.yaml, project.yaml."""
 
 import re
+from collections.abc import Sequence
 from string import Formatter
 from typing import Literal, Self
 
@@ -18,24 +19,76 @@ DriverName = Literal[
 ParserMode = Literal["stream_json", "json", "text"]
 # command_template yer tutucuları kapalı kümedir (ADR-006 D1). İstem asla argv'ye girmez
 # (ps/günlükte görünürlük, ARG_MAX): her zaman stdin'den gider. Onay kipi yer tutucu değildir:
-# güvenlik bayraklarını sürücü kendisi ekler (GOOGLE_ENFORCED_ARGS).
+# güvenlik bayraklarını sürücü kendisi ekler (google_enforced_args).
 COMMAND_TEMPLATE_PLACEHOLDERS: frozenset[str] = frozenset({"binary", "model", "output_format"})
-# Yalnız bu sürücüler command_template / parser_mode okur.
+# Yalnız bu sürücüler command_template / parser_mode / gemini_* alanlarını okur.
 TEMPLATED_DRIVERS: frozenset[str] = frozenset({"google_gemini_cli"})
+_TEMPLATED_FIELDS: tuple[str, ...] = (
+    "command_template",
+    "parser_mode",
+    "gemini_extensions",
+    "gemini_mcp_servers",
+)
 
 # Sürücünün şablondan bağımsız olarak HER çağrıda argv[1:]'e (ikiliden hemen sonra, şablonun geri
-# kalanından önce) eklediği sabit güvenlik argümanları (ADR-006 D1, K1 yalnız okuma + K9
-# eklenti/MCP kapalı). Bayrak adları/değerleri DOĞRULANMADI (G'de canlı smoke ile sabitlenir).
-GOOGLE_ENFORCED_ARGS: tuple[str, ...] = (
-    "--approval-mode",
-    "plan",
-    "--skip-trust",
-    "-e",
-    "none",
-    "--allowed-mcp-server-names",
-    "__aios_none__",
-)
-# command_template None iken sürücünün kullandığı şablon (GOOGLE_ENFORCED_ARGS ayrıca eklenir).
+# kalanından önce) eklediği sabit güvenlik argümanları (ADR-006 D1, K1 yalnız okuma). Eklenti ve
+# MCP argümanları ``google_enforced_args`` ile bunlara eklenir (K9 revize).
+GOOGLE_BASE_ENFORCED_ARGS: tuple[str, ...] = ("--approval-mode", "plan", "--skip-trust")
+# K9 (revize, kullanıcı onayı 2026-12-14): eklentiler ve MCP sunucuları varsayılan kapalı; yalnız
+# yapılandırmada adı yazılanlar açılır. gemini 0.73.0: ``-e none`` tek öğe iken tüm eklentileri
+# kapatır (ExtensionEnablementManager.isEnabled); ``--allowed-mcp-server-names`` verildiğinde
+# yalnız listedeki adlar başlar (isBlockedBySettings), var olmayan tek ad → hiçbiri.
+GEMINI_EXTENSIONS_NONE = "none"
+GEMINI_MCP_NONE = "__aios_none__"
+# Eklenti/MCP adı: '-' ile başlamaz (argv'de bayrak sanılmasın), virgül yok (gemini virgülle böler),
+# boşluk/kontrol karakteri yok. 'none' ve '__aios_none__' ayrılmıştır (büyük/küçük harf duyarsız).
+GEMINI_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_GEMINI_RESERVED_NAMES: frozenset[str] = frozenset({GEMINI_EXTENSIONS_NONE, GEMINI_MCP_NONE})
+
+
+def google_enforced_args(
+    extensions: Sequence[str] = (), mcp_servers: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """Sürücünün her çağrıda ikiliden hemen sonra eklediği argümanlar (saf; ADR-006 D1, K9).
+
+    Adların ``gemini_name_errors`` ile geçerli olduğu varsayılır. Her ad ayrı bir bayrak + değer
+    çiftidir (yargs ``type: array, nargs: 1``: yinelenen bayrak birikir).
+    """
+    ext = list(extensions) or [GEMINI_EXTENSIONS_NONE]
+    mcp = list(mcp_servers) or [GEMINI_MCP_NONE]
+    return (
+        *GOOGLE_BASE_ENFORCED_ARGS,
+        *(arg for name in ext for arg in ("-e", name)),
+        *(arg for name in mcp for arg in ("--allowed-mcp-server-names", name)),
+    )
+
+
+def gemini_name_errors(field: str, names: Sequence[str], *, case_insensitive: bool) -> list[str]:
+    """``gemini_extensions`` / ``gemini_mcp_servers`` ad listesi kuralı (saf; ADR-006 D1, K9).
+
+    ``case_insensitive``: yineleme denetimi (gemini eklenti adlarını küçük harfe çevirir; MCP
+    adlarını tam eşleştirir)."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    for i, name in enumerate(names):
+        at = f"{field}[{i}]"
+        if not GEMINI_NAME_RE.fullmatch(name):
+            errors.append(
+                f"{at}: ad geçersiz (desen {GEMINI_NAME_RE.pattern}; '-' ile başlayamaz, virgül/"
+                "boşluk/kontrol karakteri yok)"
+            )
+            continue
+        if name.lower() in _GEMINI_RESERVED_NAMES:
+            errors.append(f"{at}: '{name}' ayrılmış ad")
+            continue
+        key = name.lower() if case_insensitive else name
+        if key in seen:
+            errors.append(f"{at}: '{name}' yineleniyor")
+        seen.add(key)
+    return errors
+
+
+# command_template None iken sürücünün kullandığı şablon (google_enforced_args ayrıca eklenir).
 GOOGLE_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
     "{binary}",
     "--model={model}",
@@ -48,7 +101,8 @@ GOOGLE_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
 # alt komutu ilk konumsal öğeden seçer ('mcp add …', 'extensions install …'); bu yüzden şablonda
 # ayrı konumsal öğe, alt komut ya da tek başına yer tutucu yasaktır. Bayrak adları tam eşleşir
 # (büyük/küçük harf, '_'/'-' normalizasyonu yok); eş adlar aynı yuvadır. Güvenlik bayraklarını
-# (GOOGLE_ENFORCED_ARGS) şablon içeremez: tek kaynak sürücüdür.
+# (google_enforced_args: -e, --allowed-mcp-server-names dahil) şablon içeremez: tek kaynak
+# sürücüdür.
 TEMPLATE_SLOT_FLAGS: dict[str, str] = {
     "-m": "model",
     "--model": "model",
@@ -203,9 +257,15 @@ class ProviderConfig(BaseModel):
     rate_backoff_base_sec: int = Field(default=60, ge=1)
     rate_backoff_max_sec: int = Field(default=120, ge=1)
     # Yalnız google_gemini_cli: argüman listesi (kabuk yok); None → GOOGLE_DEFAULT_COMMAND_TEMPLATE.
-    # Şablon sabit dilbilgisine uyar (TEMPLATE_SLOT_FLAGS); sürücü GOOGLE_ENFORCED_ARGS'ı ekler.
+    # Şablon sabit dilbilgisine uyar (TEMPLATE_SLOT_FLAGS); sürücü google_enforced_args'ı ekler.
     command_template: list[str] | None = None
     parser_mode: ParserMode = "stream_json"
+    # Yalnız google_gemini_cli (ADR-006 K9 revize): açılacak gemini eklentileri ve MCP sunucuları.
+    # Boş → hepsi kapalı (-e none / --allowed-mcp-server-names __aios_none__). Adı yazılanlar plan
+    # kipinde de kendi süreçlerini/hook'larını çalıştırabilir (K1 istisnası; kullanıcı kabul etti).
+    # Bir eklentinin MCP sunucusu da gemini_mcp_servers'ta adıyla yazılmalıdır.
+    gemini_extensions: list[str] = Field(default_factory=list[str])
+    gemini_mcp_servers: list[str] = Field(default_factory=list[str])
     models: dict[str, str]  # takma ad → somut model kimliği
 
     @model_validator(mode="after")
@@ -216,12 +276,18 @@ class ProviderConfig(BaseModel):
         if self.driver not in TEMPLATED_DRIVERS:
             errors += [
                 f"{name} yalnız {', '.join(sorted(TEMPLATED_DRIVERS))} sürücüsünde kullanılır"
-                for name in ("command_template", "parser_mode")
+                for name in _TEMPLATED_FIELDS
                 if name in self.model_fields_set
             ]
         else:
             if self.command_template is not None:
                 errors += command_template_errors(self.command_template, self.parser_mode)
+            errors += gemini_name_errors(
+                "gemini_extensions", self.gemini_extensions, case_insensitive=True
+            )
+            errors += gemini_name_errors(
+                "gemini_mcp_servers", self.gemini_mcp_servers, case_insensitive=False
+            )
             errors += [
                 f"models.{alias}: model kimliği '{model_id}' geçersiz "
                 f"(desen {GOOGLE_MODEL_ID_RE.pattern}; '-' ile başlayamaz)"

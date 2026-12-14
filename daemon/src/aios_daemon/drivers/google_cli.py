@@ -1,24 +1,27 @@
 """Google Gemini CLI sürücüsü (ADR-006 D1, D2, D4).
 
-argv = [biçimlenmiş şablon[0] (ikili), *GOOGLE_ENFORCED_ARGS, *biçimlenmiş şablon[1:]]; istem ve
-sistem istemi yalnız stdin'den gider. Çıktı biçimi ``parser_mode`` ile seçilir (stream_json | json |
-text).
+argv = [biçimlenmiş şablon[0] (ikili), *google_enforced_args(eklentiler, mcp),
+*biçimlenmiş şablon[1:]]; istem ve sistem istemi yalnız stdin'den gider. Çıktı biçimi
+``parser_mode`` ile seçilir (stream_json | json | text).
 
 DOĞRULANMADI: gemini (0.73.0) olay/alan şekilleri, hata metinleri, çıkış kodları (41/42/53) ve
 sessiz model düşürme canlı doğrulanmadı (ADR-006 "Riskler"; G'deki ``AIOS_LIVE=1`` smoke testinde
 sabitlenir). Ayrıştırıcılar bilinmeyen olay türlerini/alanları ve JSON olmayan satırları atlar.
 
-Yalıtım (ADR-006 D1 "Çalışma alanı yalıtımı", K9; gemini 0.73.0 paket kodundan doğrulandı):
+Yalıtım (ADR-006 D1 "Çalışma alanı yalıtımı", K9 revize; gemini 0.73.0 paket kodundan doğrulandı).
+Kullanıcının kendi ``~/.gemini`` ayarları/notları yüklenir; eklentiler ve MCP sunucuları yalnız
+yapılandırmada adı yazılanlarla açılır (``-e`` / ``--allowed-mcp-server-names``). Repo içi yalıtım:
 ``--skip-trust`` çalışma alanını güvenilir yapar; güvenilir alanda gemini ``<cwd>/.gemini/
 settings.json``'ı (``tools.discoveryCommand``, ``hooks``, ``mcpServers``, ``general.plan``) ve
 cwd'den köke ``.env`` dosyalarını yükler. ``GEMINI_CLI_SYSTEM_SETTINGS_PATH`` ile daemon'a ait bir
 system ayar dosyası kullanılamaz: gemini dosyanın ve tüm üst dizinlerinin root'a ait olmasını
 ister, değilse dosyayı atlar. Bu yüzden sürücü (1) bu dosyalardan biri çalışma dizininde ya da
 ev dizinine kadar üst dizinlerinde varsa gemini'yi HİÇ başlatmaz (``workspace_hazards``), (2)
-gemini'nin davranışını değiştiren ortam değişkenlerini kaldırır ve güvenlik değişkenlerini en
-son kendisi koyar (``self.env`` ezemez).
+K1'i ya da repo yalıtımını delen ortam değişkenlerini kaldırır (kişisel tercihler korunur) ve
+güvenlik değişkenlerini en son kendisi koyar (``self.env`` ezemez).
 """
 
+import asyncio
 import json
 import os
 import re
@@ -30,10 +33,11 @@ from typing import Any, cast
 
 from aios_daemon.contracts.config import (
     GOOGLE_DEFAULT_COMMAND_TEMPLATE,
-    GOOGLE_ENFORCED_ARGS,
     GOOGLE_MODEL_ID_RE,
     ParserMode,
     command_template_errors,
+    gemini_name_errors,
+    google_enforced_args,
 )
 from aios_daemon.contracts.drivers import (
     AdapterCapabilities,
@@ -72,42 +76,139 @@ WORKSPACE_HAZARD_NAMES: tuple[str, ...] = (".gemini", ".agents", ".env", ".gemin
 # health_check (``gemini --version``) çalışma dizini: gemini sürüm çıktısından önce cwd'den
 # .env/ayar okur; daemon cwd'si ya da ev dizini yerine sabit, root'a ait dizin (ADR-006 D1).
 HEALTH_CHECK_CWD = Path("/")
-# Kullanıcı/login ortamından KALDIRILAN gemini değişkenleri (0.73.0 paket kodunda okunur):
-# ayar/güven çözümlemesini değiştirenler, komut başlatanlar, okuma kapsamını genişletenler ve
-# istem/yanıtı dosyaya yazanlar. Kimlik doğrulama değişkenleri (GEMINI_API_KEY, GOOGLE_*,
-# GEMINI_CLI_HOME) korunur: kullanıcının kendi gemini kimliğidir.
+# Kullanıcı/login ortamından (ve self.env'den) HER ZAMAN kaldırılan değişkenler (ADR-006 D1 ortam
+# tablosu, K9 revize): yalnız K1'i (Gemini yalnız okur) ya da repo yalıtımını delenler. Kişisel
+# tercihler (telemetri, kimlik, GEMINI_CLI_HOME, GEMINI_MODEL, NODE_OPTIONS …) korunur.
 GEMINI_STRIPPED_ENV: frozenset[str] = frozenset(
     {
-        "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
-        "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
-        "GEMINI_CLI_TRUSTED_FOLDERS_PATH",
-        "GEMINI_RESTRICTED_MODE",
-        "GEMINI_CLI_INTEGRATION_TEST",
-        "GEMINI_SYSTEM_MD",
-        "GEMINI_WRITE_SYSTEM_MD",
+        # ayar/güven çözümlemesi
+        "GEMINI_CLI_SYSTEM_SETTINGS_PATH",  # en yüksek öncelikli kapsam: plan/hook ayarını ezer
+        "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",  # ayar katmanı ekler
+        "GEMINI_CLI_TRUSTED_FOLDERS_PATH",  # güven kararını başka dosyadan okur
+        "GEMINI_RESTRICTED_MODE",  # alanı güvenilmez yapar → başsızda çıkış 55
+        "GEMINI_CLI_INTEGRATION_TEST",  # klasör güvenini ve güvenlik denetimlerini kapatır
+        # IDE köprüsü: başka bir çalışma alanını okuma kapsamına ekler / komut başlatır
         "GEMINI_CLI_IDE_WORKSPACE_PATH",
         "GEMINI_CLI_IDE_SERVER_PORT",
         "GEMINI_CLI_IDE_PID",
         "GEMINI_CLI_IDE_AUTH_TOKEN",
         "GEMINI_CLI_IDE_SERVER_STDIO_COMMAND",
         "GEMINI_CLI_IDE_SERVER_STDIO_ARGS",
+        # sandbox: gemini'yi konteyner/seatbelt içinde yeniden başlatır (bağlama/bayrak/komut)
         "GEMINI_SANDBOX",
         "GEMINI_SANDBOX_IMAGE",
         "GEMINI_SANDBOX_PROXY_COMMAND",
         "SANDBOX",
+        "SANDBOX_ENV",
+        "SANDBOX_FLAGS",
+        "SANDBOX_MOUNTS",
+        "SANDBOX_PORTS",
+        "SANDBOX_SET_UID_GID",
         "SEATBELT_PROFILE",
-        "GEMINI_CLI_EXTENSION_REGISTRY_URI",
+        # iç yeniden başlatma durumu (üst gemini sürecinin çocuğa bıraktığı değişkenler)
         "GEMINI_CLI_AUTH_OVERRIDE",
         "GEMINI_CLI_WORKTREE_HANDLED",
+        "GEMINI_CLI_NO_RELAUNCH",
+    }
+)
+# Kişisel tercih olarak KORUNAN yol değişkenleri; ancak gemini göreli yolu cwd'ye (worktree) göre
+# çözdüğünden göreli değer repo dosyasını sistem istemi olarak okur ya da worktree'ye yazar (K1,
+# repo yalıtımı) → yalnız mutlak yol korunur, göreli değer kaldırılır. ``GEMINI_SYSTEM_MD`` /
+# ``GEMINI_WRITE_SYSTEM_MD``: '~/' gemini'de genişletilir; '0'/'false' (kapalı) korunur, '1'/'true'
+# anahtarı varsayılan ``<cwd>/.gemini/system.md`` yolunu kullandığından kaldırılır.
+GEMINI_PATH_ENV: frozenset[str] = frozenset(
+    {
+        "GEMINI_SYSTEM_MD",
+        "GEMINI_WRITE_SYSTEM_MD",
         "GEMINI_DEBUG_LOG_FILE",
         "GEMINI_CONTEXT_TRACE_DIR",
         "GEMINI_CLI_ACTIVITY_LOG_TARGET",
     }
 )
+_SYSTEM_MD_ENV = frozenset({"GEMINI_SYSTEM_MD", "GEMINI_WRITE_SYSTEM_MD"})
+
+
+def keep_path_env(key: str, value: str) -> bool:
+    """``GEMINI_PATH_ENV`` değeri korunur mu (saf)? Yalnız cwd'den bağımsız değerler."""
+    v = value.strip()
+    if not v:
+        return False
+    if key in _SYSTEM_MD_ENV:
+        if v.lower() in ("0", "false"):
+            return True
+        if v.lower() in ("1", "true"):
+            return False
+        return v == "~" or v.startswith("~/") or v.startswith("/")
+    return v.startswith("/")
+
+
 # Sürücünün EN SON koyduğu değişkenler (os.environ ve self.env bunları ezemez).
 # GEMINI_CLI_TRUST_WORKSPACE=true, --skip-trust ile aynıdır; "false" (self.env'den) başsız
 # modda çıkış 55 verirdi.
 GEMINI_FORCED_ENV: dict[str, str] = {"NO_COLOR": "1", "GEMINI_CLI_TRUST_WORKSPACE": "true"}
+
+# Delik 1 (ADR-006 "Riskler"): kip belirtmeyen kullanıcı izinleri plan kipindeki reddi ezer.
+_USER_PERMISSIVE_WARNING = (
+    "Gemini: kullanıcı yapılandırmasında plan kipini ezebilecek izinler var ({found}); yazma/kabuk "
+    "araçları onaysız çalışabilir (ADR-006 Riskler, Delik 1)"
+)
+
+
+def _strip_jsonc(text: str) -> str:
+    """``//`` ve ``/* */`` yorumlarını dize dışında atar (gemini settings.json JSONC'dir)."""
+    out: list[str] = []
+    i, n, in_str = 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            out.append(c)
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            out.append(" ")
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def user_permissive_config(gemini_dir: Path) -> list[str]:
+    """Kullanıcının plan reddini ezebilecek ayarlarının VARLIĞI (I/O: okuma; ADR-006 Delik 1).
+
+    ``settings.json``'da boş olmayan ``tools.allowed`` / ``policyPaths`` anahtarı ve
+    ``policies/*.toml`` dosyası. Yalnız sabit etiketler döner; dosya içeriği döndürülmez/loglanmaz.
+    Okunamayan/çözümlenemeyen dosya sessizce atlanır (uyarı yalnız bilgi amaçlıdır).
+    """
+    found: list[str] = []
+    try:
+        raw: Any = json.loads(_strip_jsonc((gemini_dir / "settings.json").read_text("utf-8")))
+    except (OSError, UnicodeDecodeError, ValueError):
+        raw = None
+    settings = _as_dict(raw)
+    if _as_dict(settings.get("tools")).get("allowed"):
+        found.append("settings.json tools.allowed")
+    if settings.get("policyPaths"):
+        found.append("settings.json policyPaths")
+    try:
+        if any(p.suffix == ".toml" for p in (gemini_dir / "policies").iterdir()):
+            found.append("policies/*.toml")
+    except OSError:
+        pass
+    return found
+
 
 # --- D4 hata sınıflandırma tablosu (DOĞRULANMADI; sıra önemlidir) ------------------------------
 # Kota sinyali (tür ne olursa olsun). Çıplak "limit reached" yok: gemini'nin "Execution limit
@@ -182,16 +283,20 @@ def build_command(
     model: str,
     parser_mode: ParserMode,
     template: Sequence[str] | None = None,
+    *,
+    extensions: Sequence[str] = (),
+    mcp_servers: Sequence[str] = (),
 ) -> list[str]:
     """Şablonu biçimler ve güvenlik argümanlarını ikiliden hemen sonra ekler (saf).
 
-    Şablonun ``command_template_errors`` ile geçerli olduğu varsayılır (yalnız ``{binary}``,
-    ``{model}``, ``{output_format}`` yuva değerleri; istem metninde ``{{``/``}}`` düz parantez).
+    Şablonun ``command_template_errors`` ile, adların ``gemini_name_errors`` ile geçerli olduğu
+    varsayılır (yalnız ``{binary}``, ``{model}``, ``{output_format}`` yuva değerleri; istem
+    metninde ``{{``/``}}`` düz parantez).
     """
     tpl = list(template) if template is not None else list(GOOGLE_DEFAULT_COMMAND_TEMPLATE)
     values = {"binary": binary, "model": model, "output_format": OUTPUT_FORMATS[parser_mode]}
     formatted = [part.format(**values) for part in tpl]
-    return [formatted[0], *GOOGLE_ENFORCED_ARGS, *formatted[1:]]
+    return [formatted[0], *google_enforced_args(extensions, mcp_servers), *formatted[1:]]
 
 
 # --- D4 sınıflandırma ----------------------------------------------------------------------------
@@ -492,19 +597,28 @@ class GoogleCliAdapter(ProviderAdapter):
         env: Mapping[str, str] | None = None,
         command_template: Sequence[str] | None = None,
         parser_mode: ParserMode = "stream_json",
+        gemini_extensions: Sequence[str] = (),
+        gemini_mcp_servers: Sequence[str] = (),
         now: Callable[[], datetime] | None = None,
         home: Path | None = None,
     ) -> None:
+        errors: list[str] = []
         if command_template is not None:
-            errors = command_template_errors(list(command_template), parser_mode)
-            if errors:
-                raise ValueError(f"sağlayıcı '{name}': " + "; ".join(errors))
+            errors += command_template_errors(list(command_template), parser_mode)
+        errors += gemini_name_errors("gemini_extensions", gemini_extensions, case_insensitive=True)
+        errors += gemini_name_errors(
+            "gemini_mcp_servers", gemini_mcp_servers, case_insensitive=False
+        )
+        if errors:
+            raise ValueError(f"sağlayıcı '{name}': " + "; ".join(errors))
         self.name = name
         self.binary = binary
         self.models = dict(models or {})
         self.env = dict(env) if env is not None else None
         self.command_template = list(command_template) if command_template is not None else None
         self.parser_mode: ParserMode = parser_mode
+        self.gemini_extensions = list(gemini_extensions)
+        self.gemini_mcp_servers = list(gemini_mcp_servers)
         self._now = now or (lambda: datetime.now(UTC))
         self._home = home  # workspace_hazards durma noktası (None → Path.home(); testler için)
         self.capabilities = AdapterCapabilities(
@@ -517,13 +631,34 @@ class GoogleCliAdapter(ProviderAdapter):
         )
 
     def _environ(self) -> dict[str, str]:
-        """login ortamı + ``self.env``; ardından ``GEMINI_STRIPPED_ENV`` kaldırılır ve
-        ``GEMINI_FORCED_ENV`` en son konur (ADR-006 D1 yalıtım)."""
+        """login ortamı + ``self.env``; ardından ``GEMINI_STRIPPED_ENV`` ve göreli
+        ``GEMINI_PATH_ENV`` değerleri kaldırılır, ``GEMINI_FORCED_ENV`` en son konur (ADR-006
+        D1)."""
         env = {**os.environ, **(self.env or {})}
         for key in GEMINI_STRIPPED_ENV:
             env.pop(key, None)
+        for key in GEMINI_PATH_ENV:
+            if key in env and not keep_path_env(key, env[key]):
+                del env[key]
         env.update(GEMINI_FORCED_ENV)
         return env
+
+    def _gemini_dir(self, env: Mapping[str, str]) -> Path:
+        """Gemini'nin kullanıcı dizini: ``$GEMINI_CLI_HOME/.gemini`` ya da ``~/.gemini``
+        (testlerde ``home``)."""
+        home = self._home or env.get("GEMINI_CLI_HOME") or Path.home()
+        return Path(home) / ".gemini"
+
+    def permissive_config_warning(self) -> NormalizedEvent | None:
+        """Delik 1 uyarısı (ADR-006 Riskler): kullanıcı izinleri plan reddini ezebiliyorsa."""
+        found = user_permissive_config(self._gemini_dir(self._environ()))
+        if not found:
+            return None
+        return NormalizedEvent(
+            kind="warning",
+            summary=_USER_PERMISSIVE_WARNING.format(found=", ".join(found)),
+            raw_meta={"user_permissive_config": found},
+        )
 
     def workspace_refusal(self, workdir: Path) -> str | None:
         """Yalıtım reddi (ADR-006 D1, D4): ``workspace_hazards`` boş değilse neden metni.
@@ -616,7 +751,18 @@ class GoogleCliAdapter(ProviderAdapter):
     async def _invoke(
         self, req: InvokeRequest, model: str, on_event: EventCallback | None
     ) -> InvokeResult:
-        cmd = build_command(self.binary, model, self.parser_mode, self.command_template)
+        cmd = build_command(
+            self.binary,
+            model,
+            self.parser_mode,
+            self.command_template,
+            extensions=self.gemini_extensions,
+            mcp_servers=self.gemini_mcp_servers,
+        )
+        if on_event is not None:
+            warning = await asyncio.to_thread(self.permissive_config_warning)
+            if warning is not None:
+                on_event(warning)
         prompt = f"{req.system_prompt}\n\n{req.prompt}" if req.system_prompt else req.prompt
         state = StreamState(requested_model=model)
         streaming = self.parser_mode == "stream_json"
@@ -802,6 +948,7 @@ class GoogleCliAdapter(ProviderAdapter):
 
 __all__ = [
     "GEMINI_FORCED_ENV",
+    "GEMINI_PATH_ENV",
     "GEMINI_STRIPPED_ENV",
     "HEALTH_CHECK_CWD",
     "OUTPUT_FORMATS",
@@ -812,10 +959,12 @@ __all__ = [
     "Usage",
     "build_command",
     "classify_error",
+    "keep_path_env",
     "parse_json",
     "parse_stream",
     "parse_text",
     "retry_delay_seconds",
     "usage_from_stats",
+    "user_permissive_config",
     "workspace_hazards",
 ]
