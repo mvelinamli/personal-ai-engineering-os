@@ -14,16 +14,23 @@ bağlama yapılır. Her durum değişimi `state_machine.transition_task` ile do�
 yazılır ve olay olarak yayınlanır. Somut sürücü import edilmez; havuz dışarıdan gelir.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
+
+from pydantic import ValidationError
 
 from aios_daemon.contracts.blackboard import ReviewFinding, TaskContract, VerifierVerdict
-from aios_daemon.contracts.config import Profile, ProjectConfig, RoutingPolicy
-from aios_daemon.contracts.control import FailureDigest, FixPacket, VerificationPlan
+from aios_daemon.contracts.config import ModelRef, Profile, ProjectConfig, RoutingPolicy
+from aios_daemon.contracts.control import FailureDigest, FixPacket, VerificationPlan, VerifyTier
+from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
+from aios_daemon.contracts.lab import TERMINAL_TASK_STATES, PrimaryFirstAttempt, is_first_pass
+from aios_daemon.contracts.lab import TaskOutcome as LabTaskOutcome
 from aios_daemon.contracts.run import EscalationReason, TaskRecord, TaskState
-from aios_daemon.contracts.telemetry import ExecutionTelemetry
+from aios_daemon.contracts.telemetry import ExecutionTelemetry, FailureTag
 from aios_daemon.contracts.workspace import WorktreeInfo
 from aios_daemon.core.agents import AgentRunner
 from aios_daemon.core.compressor import compress_failure
@@ -81,18 +88,7 @@ StageFn = Callable[[TaskRecord, str | None], Awaitable[StageResult]]
 # Doğrulanmış güncel staging HEAD'i (`RunSnapshot.staging_head`, staging kilidi altında okunur).
 StagingBaseFn = Callable[[], Awaitable[str]]
 
-FailureTag = Literal[
-    "none",
-    "quota_limit",
-    "timeout",
-    "schema_error",
-    "scope_violation",
-    "gate_fail",
-    "verifier_reject",
-    "no_progress",
-    "infra_error",
-    "worker_blocked",
-]
+logger = logging.getLogger(__name__)
 
 _SOURCE_TAG: dict[str, FailureTag] = {
     "blocked": "worker_blocked",
@@ -133,6 +129,54 @@ class TaskOutcome:
     commit: str | None = None  # onaylanan işin görev dalındaki commit'i
     minor_findings: list[ReviewFinding] = field(default_factory=list[ReviewFinding])
     last_failure: FailureDigest | None = None
+    # Birincil 1. denemenin özeti (ADR-007 D3.1/D6: ShadowJob.primary). 1. deneme hiç koşmadıysa
+    # ya da işçi/denetçi ModelRef'i çözülemediyse None.
+    first_attempt: PrimaryFirstAttempt | None = None
+    # 1. denemenin `contracts.lab.is_first_pass` sonucu; 1. deneme koşmadıysa None.
+    first_pass: bool | None = None
+
+
+@dataclass
+class _AttemptTrace:
+    """Bir denemenin "ilk denemede geçti" ölçütüne ve gölge karşılaştırmasına giren ham verisi
+    (ADR-007 D6). Yalnız 1. deneme saklanır (`TaskRunner._first`)."""
+
+    attempt: int
+    worker_chain: list[ModelRef]
+    worker_provider: str = ""
+    worker_model: str = ""
+    precheck_passed: bool = False
+    gate_passed: bool | None = None
+    verify_tier: VerifyTier | None = None
+    verifier_profile: str | None = None
+    verifier_provider: str = ""
+    verifier_model: str = ""
+    blocking_findings: int | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    prompt_chars: int = 0
+    duration_ms: int = 0
+    lines_changed: int = 0
+
+    @property
+    def first_pass(self) -> bool:
+        return is_first_pass(
+            precheck_passed=self.precheck_passed,
+            gate_passed=self.gate_passed,
+            verify_tier=self.verify_tier,
+            blocking_findings=self.blocking_findings,
+        )
+
+
+def resolve_ref(
+    pool: ProviderPool, chain: list[ModelRef], provider: str, model: str
+) -> ModelRef | None:
+    """Çağrıyı yanıtlayan (sağlayıcı, somut model) → zincirdeki `ModelRef` (takma ad). Somut model
+    eşleşmesi önceliklidir; yoksa aynı sağlayıcının ilk adayı; hiçbiri yoksa None."""
+    same = [ref for ref in chain if ref.provider == provider]
+    exact = [ref for ref in same if pool.model_id(ref) == model]
+    hits = exact or same
+    return hits[0] if hits else None
 
 
 def escalation_reason_for(
@@ -186,6 +230,12 @@ class TaskRunner:
         # `carry_over` başarıyla bitince temizlenir; baseline ya da taşıma düşerse sonraki
         # RETRY taşımayı yeniden dener (eski iş yalnız checkpoint ref'inde kalıp kaybolmaz).
         self._pending_carry: tuple[str, FailureDigest | None] | None = None
+        # ADR-007 C: süren denemenin ham verisi, 1. denemenin dondurulmuş hâli ve görev en az bir
+        # kez staging KAPISINDA düştü mü (yeniden açılışta sıfırlanmaz; task_outcomes).
+        self._trace: _AttemptTrace | None = None
+        self._first: _AttemptTrace | None = None
+        self._first_attempt: PrimaryFirstAttempt | None = None
+        self._ever_staging_failed = False
 
     # --- yardımcılar --------------------------------------------------------------------------
 
@@ -207,23 +257,115 @@ class TaskRunner:
         source = self.record.state
         self.record.state = transition_task(source, target)
         self._persist()
+        if target in TERMINAL_TASK_STATES:
+            self._record_outcome()
         self._emit(
             "task.state_changed",
             {"from": source.value, "to": target.value, "attempt": self.record.attempt, **extra},
         )
+
+    # --- AI Lab görev sonucu / 1. deneme (ADR-007 D6, D7) --------------------------------------
+
+    @property
+    def first_attempt(self) -> PrimaryFirstAttempt | None:
+        """Birincil 1. deneme özeti (gölge `ShadowJob.primary`; S adımı tüketir)."""
+        return self._first_attempt
+
+    @property
+    def first_pass(self) -> bool | None:
+        return self._first.first_pass if self._first is not None else None
+
+    def _close_trace(self) -> None:
+        """Süren denemeyi kapatır; 1. denemeyse dondurur. Terminal geçişten ÖNCE çağrılır
+        (görev sonucu `first_pass`'i okur)."""
+        trace, self._trace = self._trace, None
+        if trace is None or trace.attempt != 1 or self._first is not None:
+            return
+        self._first = trace
+        self._first_attempt = self._build_first_attempt(trace)
+
+    def _build_first_attempt(self, t: _AttemptTrace) -> PrimaryFirstAttempt | None:
+        pool = self.deps.pool
+        worker = resolve_ref(pool, t.worker_chain, t.worker_provider, t.worker_model)
+        if worker is None:
+            return None  # işçi çağrısı hiç sağlayıcıya ulaşmadı: karşılaştırılacak model yok
+        verifier: ModelRef | None = None
+        profile: str | None = None
+        if t.verify_tier in ("light", "full"):
+            spec = self.deps.policy.profiles.get(t.verifier_profile or "")
+            chain = spec.chain() if spec is not None else []
+            verifier = resolve_ref(pool, chain, t.verifier_provider, t.verifier_model)
+            if verifier is None:
+                return None  # denetçi çağrısı sağlayıcıya ulaşmadı: "aynı denetçi" kurulamaz
+            profile = t.verifier_profile
+        try:
+            return PrimaryFirstAttempt(
+                worker=worker,
+                model_family=pool.family_of(t.worker_provider) or "",
+                model_name=t.worker_model,
+                precheck_passed=t.precheck_passed,
+                gate_passed=t.gate_passed,
+                verify_tier=t.verify_tier,
+                verifier=verifier,
+                verifier_profile=profile,
+                blocking_findings=t.blocking_findings,
+                tokens_in=t.tokens_in,
+                tokens_out=t.tokens_out,
+                prompt_chars=t.prompt_chars,
+                duration_ms=t.duration_ms,
+                lines_changed=t.lines_changed,
+            )
+        except ValidationError as exc:  # savunma: ölçüm görevi asla düşürmez
+            logger.warning("görev %s: 1. deneme özeti kurulamadı: %s", self.contract.task_id, exc)
+            return None
+
+    def lab_outcome(self) -> LabTaskOutcome | None:
+        """lab.db `task_outcomes` satırı; görev terminal değilse None (ADR-007 D7)."""
+        state = self.record.state
+        if state not in TERMINAL_TASK_STATES:
+            return None
+        project = self.deps.project
+        return LabTaskOutcome(
+            run_id=self.run_id,
+            task_id=self.contract.task_id,
+            project_name=project.project_name,
+            project_lang=project.primary_language,
+            task_category=self.contract.task_category,
+            assigned_profile=self._profile,
+            policy_revision=self.deps.policy.policy_revision,
+            final_state=state,
+            attempts=self.record.attempt,
+            escalation_reason=self.record.escalation_reason,
+            first_verify_tier=self._first.verify_tier if self._first is not None else None,
+            staging_failed=self._ever_staging_failed,
+            first_pass=self.first_pass,
+            finished_at=datetime.now(UTC),
+        )
+
+    def _record_outcome(self) -> None:
+        """Terminal geçişte (ve terminal kalırken sonucu değişince) upsert; yazma hatası görevi
+        etkilemez (analitik veri, günlüğe yazılır)."""
+        store = self.deps.lab_store
+        if store is None:
+            return
+        try:
+            outcome = self.lab_outcome()
+            if outcome is not None:
+                store.record_task_outcome(outcome)
+        except Exception as exc:
+            logger.warning("görev %s: task_outcomes yazılamadı: %s", self.contract.task_id, exc)
 
     def _telemetry(self, tel: ExecutionTelemetry) -> None:
         self.record.telemetry_event_ids.append(tel.event_id)
         if self.deps.lab_store is not None:
             self.deps.lab_store.record(tel)
 
-    def _compressor_profile(self) -> Profile | None:
+    def _compressor_profile(self) -> tuple[str, Profile] | None:
         try:
-            return self.deps.policy.profiles[
-                select_profile(self.deps.policy, self.contract.task_category, "err_compressor")
-            ]
+            name = select_profile(self.deps.policy, self.contract.task_category, "err_compressor")
         except UnknownProfile:
             return None
+        return name, self.deps.policy.profiles[name]
 
     def mark(self, target: TaskState) -> bool:
         """Dışarıdan (abort / skip) durum değişimi; tabloda yoksa False."""
@@ -239,6 +381,8 @@ class TaskRunner:
             commit=commit,
             minor_findings=list(self._minor),
             last_failure=self._last_failure,
+            first_attempt=self._first_attempt,
+            first_pass=self.first_pass,
         )
 
     def block(self, roots: list[str]) -> None:
@@ -386,6 +530,7 @@ class TaskRunner:
         except (GitError, OSError) as exc:
             self.record.escalation_reason = EscalationReason.INFRA
             self._persist()
+            self._record_outcome()  # durum ESCALATED kalır, neden değişti
             self._emit(
                 "task.progress",
                 {
@@ -466,6 +611,9 @@ class TaskRunner:
             attempt = self.record.attempt
             ckpt = await deps.wt.checkpoint(info, attempt)  # Invariant 2: her turdan önce
             self._last_ckpt = ckpt
+            spec = self._profile_spec or deps.policy.profiles.get(self._profile)
+            trace = _AttemptTrace(attempt, spec.chain() if spec is not None else [])
+            self._trace = trace
             self._to(
                 TaskState.WORKING,
                 profile=self._profile,
@@ -481,6 +629,9 @@ class TaskRunner:
                 profile_spec=self._profile_spec,
             )
             tel = call.telemetry
+            trace.worker_provider, trace.worker_model = call.result.provider, call.result.model
+            trace.tokens_in, trace.tokens_out = tel.tokens_in, tel.tokens_out
+            trace.prompt_chars, trace.duration_ms = tel.prompt_chars, tel.duration_ms
             failure: FailureDigest | None = None
             verdict: VerifierVerdict | None = None
             restore = False
@@ -506,6 +657,8 @@ class TaskRunner:
                     }
                 )
                 restore = failure is not None and failure.source == "scope"
+                trace.lines_changed = tel.lines_added + tel.lines_deleted
+                trace.precheck_passed = failure is None
                 if failure is None:
                     self._to(TaskState.AUTOFIX)
                     await run_autofix(workdir, deps.project)
@@ -516,13 +669,15 @@ class TaskRunner:
                         # Görüntü olmadan kapı sonucu kullanılamaz (ADR-005 D4/M2): infra.
                         failure = _infra_failure("kapı anlık görüntüsü", exc)
                         self._telemetry(tel.model_copy(update={"failure_tag": "infra_error"}))
+                        self._close_trace()
                         self.record.fingerprints.append(failure.fingerprint)
                         self._last_failure = failure
                         return self._escalate(failure, EscalationReason.INFRA)
                     tel = tel.model_copy(update={"gate_passed": gate.passed})
+                    trace.gate_passed = gate.passed
                     if not gate.passed:
                         self._to(TaskState.COMPRESSING_ERR)
-                        failure = await self._compress(gate)
+                        failure = await self._compress(gate, attempt)
                         tel = tel.model_copy(update={"compressor": failure.compressor})
                     else:
                         failure, verdict, approved = await self._verify(
@@ -530,11 +685,13 @@ class TaskRunner:
                         )
                         if approved:
                             self._telemetry(tel)
-                            return await self._approve()
+                            self._close_trace()
+                            return await self._approve(tel)
 
             if failure is not None and failure.source in _SOURCE_TAG:
                 tel = tel.model_copy(update={"failure_tag": _SOURCE_TAG[failure.source]})
             self._telemetry(tel)
+            self._close_trace()
             assert failure is not None
 
             # K5/K6
@@ -607,11 +764,26 @@ class TaskRunner:
             },
         )
 
-    async def _compress(self, gate: GateOutcome) -> FailureDigest:
-        profile = self._compressor_profile()
-        if profile is None:
-            return await compress_failure(gate, pool=None, profile=Profile())
-        return await compress_failure(gate, pool=self.deps.pool, profile=profile)
+    async def _compress(self, gate: GateOutcome, attempt: int) -> FailureDigest:
+        resolved = self._compressor_profile()
+        if resolved is None:
+            return (await compress_failure(gate, pool=None, profile=Profile())).digest
+        name, profile = resolved
+        agents = self.deps.agents
+
+        def telemetry(
+            req: InvokeRequest, res: InvokeResult, started: datetime
+        ) -> ExecutionTelemetry:
+            return agents.call_telemetry(
+                "compressor", self.contract, attempt, req, res, started, profile_name=name
+            )
+
+        out = await compress_failure(
+            gate, pool=self.deps.pool, profile=profile, telemetry_factory=telemetry
+        )
+        if out.telemetry is not None:
+            self._telemetry(out.telemetry)
+        return out.digest
 
     async def _verify(
         self, worker_provider: str, ckpt: str, attempt: int
@@ -629,6 +801,9 @@ class TaskRunner:
             prior_plan=self._prior_plan,
             has_prior_findings=self._prior_verdict is not None,
         )
+        trace = self._trace
+        if trace is not None:
+            trace.verify_tier = plan.tier
         if plan.tier == "skip":
             self._emit("verifier.completed", {"attempt": attempt, "tier": "skip", "approved": True})
             return None, None, True
@@ -646,6 +821,13 @@ class TaskRunner:
             attempt=attempt,
         )
         verdict = vcall.parsed
+        if trace is not None:
+            trace.verifier_profile = vcall.telemetry.profile_name
+            trace.verifier_provider, trace.verifier_model = (
+                vcall.result.provider,
+                vcall.result.model,
+            )
+            trace.blocking_findings = vcall.telemetry.blocking_findings
         if verdict is None:
             self._telemetry(vcall.telemetry)
             self._emit(
@@ -692,7 +874,7 @@ class TaskRunner:
         self._prior_verdict = verdict
         return decision.failure, verdict, False
 
-    async def _approve(self) -> TaskOutcome:
+    async def _approve(self, worker_tel: ExecutionTelemetry | None = None) -> TaskOutcome:
         """Onay → tek commit → `STAGING` → `deps.stage` → `APPROVED` ya da `ESCALATED` (ADR-005 D3).
 
         Yarış koruması: kapı süreç grubunun kapıdan sonra da yazmış olabileceği (arka plana atılmış
@@ -722,6 +904,21 @@ class TaskRunner:
             return self.outcome(commit)
         self._staging_failed = True
         reason = res.reason or EscalationReason.INFRA
+        if reason is EscalationReason.INTEGRATION_GATE_FAILED:
+            # ADR-007 eksik 4: onaylı iş staging KAPISINDA (birleşik hâl) düştü. Görev sonucu
+            # `staging_failed` taşır; onaylanan işçi satırı aynı event_id ile `gate_fail` olarak
+            # yeniden yazılır (gate_passed görev kapısıdır ve True kalır). Çakışma/altyapı
+            # bir "kademe kaçırması" değildir, işaretlenmez.
+            self._ever_staging_failed = True
+            if worker_tel is not None and self.deps.lab_store is not None:
+                try:
+                    self.deps.lab_store.record(
+                        worker_tel.model_copy(update={"failure_tag": "gate_fail"})
+                    )
+                except Exception as exc:  # analitik veri görevi düşürmez
+                    logger.warning(
+                        "görev %s: işçi satırı güncellenemedi: %s", self.contract.task_id, exc
+                    )
         failure = res.failure or FailureDigest(
             source="infra",
             fingerprint=fingerprint("infra", ["staging", reason.value]),

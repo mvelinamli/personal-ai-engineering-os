@@ -17,10 +17,10 @@ from aios_daemon.contracts.blackboard import (
     WorkerReport,
 )
 from aios_daemon.contracts.config import Profile, RoutingPolicy
-from aios_daemon.contracts.control import FixPacket, VerifyTier
+from aios_daemon.contracts.control import FixPacket, VerificationPolicy, VerifyTier
 from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, InvokeResult, ModelFamily
 from aios_daemon.contracts.run import PlanProposal, TriageResult
-from aios_daemon.contracts.telemetry import ExecutionTelemetry
+from aios_daemon.contracts.telemetry import ExecutionTelemetry, FailureTag, Lane
 from aios_daemon.core.control_loop import clip_diff
 from aios_daemon.core.prompts import (
     PLANNER_SYSTEM,
@@ -35,6 +35,8 @@ from aios_daemon.core.prompts import (
 from aios_daemon.drivers.pool import PoolEventCallback, ProviderPool
 
 Role = Literal["triage", "planner", "worker", "verifier"]
+# Telemetri satırının rolü: ajan rolleri + K3 sıkıştırıcı LLM çağrısı (ADR-007 eksik 5).
+TelemetryRole = Literal["triage", "planner", "worker", "compressor", "verifier"]
 # (event_type, payload) — event_type contracts/events.py OSEvent.event_type değeridir.
 AgentEventSink = Callable[[str, dict[str, Any]], None]
 
@@ -45,6 +47,21 @@ class AgentCall[T: BaseModel](BaseModel):
     result: InvokeResult
     parsed: T | None
     telemetry: ExecutionTelemetry
+
+
+def failure_tag_of(result: InvokeResult) -> FailureTag:
+    """Sürücü düzeyi hata türü → telemetri etiketi (kontrol döngüsü etiketleri TaskRunner'da)."""
+    match result.error_kind:
+        case "none":
+            return "none"
+        case "quota_limit":
+            return "quota_limit"
+        case "timeout":
+            return "timeout"
+        case "schema_error":
+            return "schema_error"
+        case _:
+            return "infra_error"
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:
@@ -82,6 +99,11 @@ class AgentRunner:
         self._project_lang = project_lang
 
     # --- yardımcılar --------------------------------------------------------------------------
+
+    @property
+    def policy(self) -> RoutingPolicy:
+        """Bu koşunun politika anlık görüntüsü (ADR-007 D10.7; telemetri revizyonu buradan)."""
+        return self._policy
 
     def _profile(self, name: str) -> Profile | None:
         return self._policy.profiles.get(name)
@@ -137,7 +159,13 @@ class AgentRunner:
         timeout_sec: int = 300,
         verify_tier: VerifyTier | None = None,
         profile_spec: Profile | None = None,
+        lane: Lane = "primary",
+        experiment_id: str | None = None,
+        subject_family: str | None = None,
+        verification: VerificationPolicy | None = None,
     ) -> AgentCall[T]:
+        """`verification` yalnız denetçi çağrısında: bulgu sayıları (blocker/major ↔ geri kalan)
+        bu politikanın `block_on_severities` kümesiyle ayrılır (ADR-007 D7)."""
         started = datetime.now(UTC)
         profile = profile_spec if profile_spec is not None else self._profile(profile_name)
         req = InvokeRequest(
@@ -196,6 +224,13 @@ class AgentRunner:
                         "error_detail": "çıktıdan geçerli JSON ayrıştırılamadı",
                     }
                 )
+        blocking: int | None = None
+        minor: int | None = None
+        if verification is not None and isinstance(parsed, VerifierVerdict):
+            # Tam sayım (blocking_findings max_findings ile kırpar; istatistik kırpılmamış ister).
+            severities = verification.block_on_severities
+            blocking = sum(1 for f in parsed.findings if f.severity in severities)
+            minor = len(parsed.findings) - blocking
         return AgentCall[T](
             result=result,
             parsed=parsed,
@@ -209,12 +244,48 @@ class AgentRunner:
                 started,
                 verify_tier,
                 profile_name=profile_name,
+                lane=lane,
+                experiment_id=experiment_id,
+                subject_family=subject_family,
+                blocking_findings=blocking,
+                minor_findings=minor,
             ),
+        )
+
+    def call_telemetry(
+        self,
+        role: TelemetryRole,
+        task: TaskContract | None,
+        attempt: int,
+        req: InvokeRequest,
+        result: InvokeResult,
+        started: datetime,
+        *,
+        profile_name: str | None = None,
+        schema_valid: bool | None = None,
+        lane: Lane = "primary",
+        experiment_id: str | None = None,
+    ) -> ExecutionTelemetry:
+        """AgentRunner dışından yapılan LLM çağrısının (ör. K3 sıkıştırıcı) telemetri satırı —
+        koşu/proje/politika revizyonu bu ajan koşturucusundan. `schema_valid` verilmezse
+        `result.ok`. Satır kurucu ile üretilir (gölgede `lane`/`experiment_id` doğrulanır)."""
+        return self._telemetry(
+            role,
+            task,
+            attempt,
+            req,
+            result,
+            result.ok if schema_valid is None else schema_valid,
+            started,
+            None,
+            profile_name=profile_name,
+            lane=lane,
+            experiment_id=experiment_id,
         )
 
     def _telemetry(
         self,
-        role: Role,
+        role: TelemetryRole,
         task: TaskContract | None,
         attempt: int,
         req: InvokeRequest,
@@ -224,19 +295,13 @@ class AgentRunner:
         verify_tier: VerifyTier | None,
         *,
         profile_name: str | None = None,
+        lane: Lane = "primary",
+        experiment_id: str | None = None,
+        subject_family: str | None = None,
+        blocking_findings: int | None = None,
+        minor_findings: int | None = None,
     ) -> ExecutionTelemetry:
-        tag: Literal["none", "quota_limit", "timeout", "schema_error", "infra_error"]
-        match result.error_kind:
-            case "none":
-                tag = "none"
-            case "quota_limit":
-                tag = "quota_limit"
-            case "timeout":
-                tag = "timeout"
-            case "schema_error":
-                tag = "schema_error"
-            case _:
-                tag = "infra_error"
+        # Kurucu ile (model_copy değil): lane ↔ experiment_id doğrulayıcısı çalışır (ADR-007 C).
         return ExecutionTelemetry(
             event_id=uuid4().hex,
             run_id=self._run_id,
@@ -258,7 +323,13 @@ class AgentRunner:
             process_exit_code=result.exit_code if result.exit_code is not None else -1,
             schema_valid=schema_valid,
             verify_tier=verify_tier,
-            failure_tag=tag,
+            failure_tag=failure_tag_of(result),
+            policy_revision=self._policy.policy_revision,
+            lane=lane,
+            experiment_id=experiment_id,
+            blocking_findings=blocking_findings,
+            minor_findings=minor_findings,
+            subject_family=subject_family,
         )
 
     def _family(self, provider: str) -> str:
@@ -312,8 +383,11 @@ class AgentRunner:
         profile: str | None = None,
         attempt: int | None = None,
         profile_spec: Profile | None = None,
+        lane: Lane = "primary",
+        experiment_id: str | None = None,
     ) -> AgentCall[WorkerReport]:
-        """`profile_spec` verilirse adlandırılmış profil yerine bu zincir kullanılır (yedek)."""
+        """`profile_spec` verilirse adlandırılmış profil yerine bu zincir kullanılır (yedek ya da
+        gölge adayı). `lane="shadow"` + `experiment_id`: gölge deney çağrısı (ADR-007 D2.5)."""
         return await self._call(
             role="worker",
             model=WorkerReport,
@@ -327,6 +401,8 @@ class AgentRunner:
             attempt=attempt if attempt is not None else (fix.attempt if fix else 1),
             require_edit=True,
             timeout_sec=task.timeout_sec,
+            lane=lane,
+            experiment_id=experiment_id,
         )
 
     async def verify(
@@ -341,8 +417,17 @@ class AgentRunner:
         delta_of: VerifierVerdict | None = None,
         profile: str | None = None,
         attempt: int = 1,
+        profile_spec: Profile | None = None,
+        verification: VerificationPolicy | None = None,
+        lane: Lane = "primary",
+        experiment_id: str | None = None,
     ) -> AgentCall[VerifierVerdict]:
-        vp = self._policy.verification
+        """Telemetri satırı `subject_family` (= `worker_family`) ve bulgu sayılarını taşır.
+
+        Gölge için (ADR-007 D6): `profile_spec` dondurulmuş denetçi modelini, `verification`
+        dondurulmuş politika görüntüsünü (diff bütçesi, çapraz aile, `block_on_severities`)
+        verir; verilmezse bu koşunun politikası kullanılır."""
+        vp = verification if verification is not None else self._policy.verification
         clipped = clip_diff(diff_text, vp.diff_char_budget)
         name = profile or ("verifier_light" if tier == "light" else "verifier_full")
         exclude: frozenset[ModelFamily] = (
@@ -363,4 +448,9 @@ class AgentRunner:
             exclude=exclude,
             timeout_sec=task.timeout_sec,
             verify_tier=tier,
+            profile_spec=profile_spec,
+            lane=lane,
+            experiment_id=experiment_id,
+            subject_family=worker_family,
+            verification=vp,
         )
