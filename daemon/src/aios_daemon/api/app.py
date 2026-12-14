@@ -141,8 +141,13 @@ def load_or_create_salt(path: Path) -> str:
     tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     tmp = Path(tmp_name)
     try:
-        os.fchmod(tmp_fd, 0o600)
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+        try:
+            os.fchmod(tmp_fd, 0o600)
+            f = os.fdopen(tmp_fd, "w", encoding="utf-8")  # fd'nin sahipliği f'ye geçer
+        except BaseException:
+            os.close(tmp_fd)  # fdopen öncesi hata: tanıtıcı sızmasın
+            raise
+        with f:
             f.write(salt + "\n")
             f.flush()
             os.fsync(f.fileno())
@@ -350,11 +355,25 @@ def create_app(
                 now=now_fn,
             )
         except BaseException:
-            unsubscribe_circuit()
+            # Her temizlik adımı bağımsızdır: biri patlasa da diğerleri koşar, depolar kapanır
+            # ve sonda ORİJİNAL başlangıç hatası yeniden fırlatılır (maskelenmez).
+            try:
+                unsubscribe_circuit()
+            except Exception:
+                log.exception("açılış temizliği: devre aboneliği kaldırılamadı")
             if circuit_writer is not None:
-                await circuit_writer.aclose()
-            run_store.close()
-            lab_store.close()
+                try:
+                    await circuit_writer.aclose()
+                except Exception:
+                    log.exception("açılış temizliği: devre yazıcısı kapatılamadı")
+            try:
+                run_store.close()
+            except Exception:
+                log.exception("açılış temizliği: run_store kapatılamadı")
+            try:
+                lab_store.close()
+            except Exception:
+                log.exception("açılış temizliği: lab_store kapatılamadı")
             raise
         try:
             binaries.start()

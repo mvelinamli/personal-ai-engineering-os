@@ -391,6 +391,17 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 * `core/state_machine.py`, `core/router.py` ve `core/dag.py` (Faz 6B, ADR-005 D7; asyncio da yok) de `control_loop.py` gibi saf kalır (I/O, LLM, saat, rastgelelik yok).
 * `drivers/circuit.py` (Faz 6C, ADR-006 D5) devre kesici durum geçişleri için saf kalır: I/O, LLM, saat okuma, rastgelelik, asyncio yok; yalnız `contracts/`. Duvar saati yalnız `ProviderPool`'a enjekte edilen `now` ile okunur.
 
+* **Lab (Faz 7, [ADR-007](adr/007-golge-ab-istatistik-lab-danismani.md)):**
+  * `lab/stats.py` (saf, 0 token): `lab.db`'den `StatsInput` → `LabStatsSnapshot` (ilk geçiş başarısı/FPY, Parity, Wilson aralığı, McNemar, kademe kaçırma, devre özeti); `n < min_samples_display` dilim "az veri". Aynı girdi aynı `snapshot_hash`.
+  * `lab/advisor.py` (saf, 0 token): kurallar R1–R4 → `AdvisorReport` (`report_id` girdi + parametre özetinden türetilir, idempotent). `max_attempts`, `require_cross_family`, `block_on_severities` ve `lab_experiments` asla önerilmez; `n < min_samples_advise` dilimden öneri yok. Birlikte uygulanması gereken öneriler `group_id` taşır.
+  * `lab/policy_patch.py` (saf) + `lab/policy_manager.py` (G/Ç): `ruamel.yaml` ile yorum koruyan yama, atomik yazma, `<aios_home>/policy_history/` yedekleri (`0600`/`0700`), iyimser kilit (`base_revision` + `base_sha256`; uyuşmazlık 409), her yazım `runs.db policy_revisions`'a yeni revizyon (`lab-vN`; geri alma da yeni revizyon). Onaylanan politika `hub.set_policy` ile **yeni** koşulara geçer; süren koşu `_Run.policy` anlık görüntüsüyle biter.
+  * `drivers/priority.py` + `ProviderPool.invoke(lane=…)`: gölge kanal yalnız `max_concurrency-1` yuvaya girebilir, bekleyen birincil varken yuva alamaz.
+  * `lab/shadow_policy.py` (saf) örnekleme kararı (deterministik, tuz dosyası `<aios_home>/lab_salt`); `core/shadow_runner.py` gölge çalıştırıcı: yalnız sistem boştayken, yeni birincil iş gelince önalım; `_lab/` ağacı + `refs/aios/lab/*` ile staging/base'e hiç yazmadan aday işçi + aynı denetçi (≤ 2 çağrı), telemetri `lane="shadow"`; günlük tavan `shadow_max_per_day`, kota hatasında o gün durur.
+  * `api/routes_lab.py` (token korumalı): `GET /api/lab/{models,executions,stats,shadow,shadow/status,policy,policy/revisions,advisor/reports/{id}}`, `POST /api/lab/{shadow/toggle,advisor/analyze,policy/apply,policy/rollback/{rev}}`. Bloklayıcı dosya/SQLite işi `asyncio.to_thread`; devre olayları `api/circuit_writer.py` kuyruğuyla yazılır; hata gövdelerinde dosya yolları maskelenir (`api/errors.mask_paths`).
+  * UI: Lab ekranı sekmeleri Genel / İstatistik / Gölge / Danışman (`ui/src/screens/Lab.tsx`, `screens/lab/*`); yazan işlemler `ConfirmDialog` ile açık onay ister, iyimser kilidin tabanı onaydan hemen önce taze `GET /api/lab/policy` ile okunur; "hepsini uygula" yoktur.
+  * `lab.db` göç 3 (`lane`, `task_outcomes`, `shadow_experiments`, `circuit_events`, `advisor_reports`), `runs.db` göç 4 (`policy_revisions`).
+  * Uçtan uca doğrulama: `daemon/tests/e2e/test_e2e_shadow.py`, `test_e2e_lab_advisor.py`.
+
 ---
 
 ## 9. Üç Katmanlı Yapılandırma Şablonları
@@ -496,10 +507,15 @@ verification:
   max_findings: 5
   diff_char_budget: 24000
 
-lab_experiments:
-  shadow_enabled: false
+lab_experiments:               # Faz 7 (ADR-007): danışman bu bölümü asla değiştirmez
+  shadow_enabled: false        # yalnız Lab > Gölge anahtarıyla (onaylı, yedekli) açılır
   shadow_sample_rate: 0.0
-  candidates: []
+  shadow_max_per_day: 3        # UTC günü başına en çok deney (deney başına ≤ 2 LLM çağrısı)
+  shadow_categories: [test, refactor, docs, chore]
+  shadow_max_changed_lines: 200
+  min_samples_display: 10      # altında dilim "az veri"
+  min_samples_advise: 20       # altındaki dilimden öneri üretilmez
+  candidates: []               # dosya düzenleyebilen sağlayıcı/model adayları
 ```
 
 ### C. `<proje>/.aios/project.yaml` (Repo Kontratı)
@@ -535,7 +551,7 @@ personal-ai-os/
 │       ├── core/                    # state_machine, orchestrator, router, gate_runner
 │       ├── workspace/               # worktree, scope_guard, integrator
 │       ├── drivers/                 # base, pool, claude_cli, codex_cli, local_http
-│       ├── lab/                     # store (SQLite WAL), stats, advisor (v0.2)
+│       ├── lab/                     # store/run_store (SQLite WAL), stats, advisor, policy_patch, shadow_policy (saf), policy_manager (G/Ç)
 │       ├── context/                 # tree-sitter AST bağlam dilimleyici (v0.2, ADR-004; 0 token)
 │       └── api/                     # FastAPI server, routes, WebSocket event_bus
 ├── ui/                              # Vite + React + TypeScript + Tailwind (3 ekran)
@@ -597,11 +613,11 @@ yeşil.
 * **Sağlık REST'i ve UI çubuğu:** `GET /api/providers/health`, `POST /api/providers/{p}/reset`,
   üst çubukta `ProviderHealthBar` (geri sayım `server_time`'a göre, auth için "Sıfırla").
 
-**Faz 7 durumu — sürüyor (v0.2, `docs/plan-v0.2.md` Faz 7).** Kararlar:
+**Faz 7 durumu — tamamlandı (v0.2, `docs/plan-v0.2.md` Faz 7).** Kararlar:
 [ADR-007](adr/007-golge-ab-istatistik-lab-danismani.md) (gölge A/B yalnız boşta ve önalımlı,
 işçi + aynı denetçiyle değerlendirme, 0 token istatistik/danışman, insan onaylı politika yazımı).
-B0 (sözleşmeler, lab.db göç 3, runs.db göç 4) yapıldı; §4/§6/§8b/§9.B/§10 içerikleri G adımında
-güncellenir.
+B0, A, P, C, V, S, D, E ve G adımları uygulandı; bileşen özeti §8b "Lab" maddesinde, adım adım
+durum ve DoD eşlemesi ADR-007 "Uygulama durumu"nda.
 
 ---
 

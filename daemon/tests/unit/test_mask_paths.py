@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+
 from aios_daemon.api.errors import mask_paths
 
 
@@ -5,3 +9,49 @@ def test_mask_paths() -> None:
     assert mask_paths("/Users/x/.aios/routing_policy.yaml: boş") == "…/routing_policy.yaml: boş"
     assert mask_paths("a (/tmp/a/b.yaml) ve /var/c/d") == "a (…/b.yaml) ve …/d"
     assert mask_paths("oran 1/2 ve lab_experiments/x") == "oran 1/2 ve lab_experiments/x"
+
+
+def test_api_routes_are_not_masked() -> None:
+    assert (
+        mask_paths("POST /api/lab/policy/apply başarısız") == "POST /api/lab/policy/apply başarısız"
+    )
+    assert mask_paths("/api/lab/stats ve /tmp/a/b.yaml") == "/api/lab/stats ve …/b.yaml"
+    assert mask_paths("/apix/a/b") == "…/b"  # yalnız tam `/api/` kökü rota sayılır
+
+
+def test_home_with_spaces_does_not_leak_user_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: Path("/Users/Ayşe Yılmaz"))
+    out = mask_paths("okunamadı: /Users/Ayşe Yılmaz/.aios/routing_policy.yaml (geçersiz)")
+    assert "Ayşe" not in out and "Yılmaz" not in out
+    assert out == "okunamadı: …/routing_policy.yaml (geçersiz)"
+    assert "Yılmaz" not in mask_paths("file:///Users/Ayşe Yılmaz/x.yaml")
+
+
+def test_file_urls_are_masked() -> None:
+    assert mask_paths("bkz file:///Users/x/.aios/p.yaml.") == "bkz …/p.yaml."
+    assert mask_paths("file://localhost/tmp/a/b.txt ve 1/2") == "…/b.txt ve 1/2"
+
+
+def test_home_replacement_respects_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: Path("/home/u"))
+    out = mask_paths("a /home/user2/a/b ve /home/u/.aios/p.yaml ve /home/u")
+    assert "user2" not in out  # bozulmaz ve sızmaz: genel yol kuralı maskeler
+    assert out == "a …/b ve …/p.yaml ve ~"
+
+
+def test_single_level_home_path_is_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: Path("/home/u"))
+    assert mask_paths("okunamadı: /home/u/p.yaml.") == "okunamadı: …/p.yaml."
+    assert mask_paths("~/p.yaml: boş") == "…/p.yaml: boş"
+    assert mask_paths("oran ~ ve 1/2") == "oran ~ ve 1/2"
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("no home"), KeyError("HOME")])
+def test_home_lookup_failure_skips_home_mask(
+    monkeypatch: pytest.MonkeyPatch, exc: Exception
+) -> None:
+    def boom() -> Path:
+        raise exc
+
+    monkeypatch.setattr(Path, "home", boom)
+    assert mask_paths("/Users/x/.aios/p.yaml: boş") == "…/p.yaml: boş"

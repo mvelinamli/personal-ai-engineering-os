@@ -682,7 +682,7 @@ Dolayısıyla `events.gen.ts` değişmez; `schema.gen.ts` yeni uçlar ve
 1. **Eşzamanlı → boşta + önalım (D3, K1):** düz öncelikli semafor dolu yuvayı geri alamaz; "asla
    yavaşlatmaz" ancak boşta çalıştırma + iptal ile tutulur. `PrioritySemaphore` ikinci savunma
    hattı olarak kalır. DoD "birincil işçiyle eşzamanlı" yerine "üretim geldiğinde gölge iptal
-   edilir, birincil bekleme süresi 0" olarak ölçülür.
+   edilir, birincil bekleme süresi 0" hedeflenir (garanti birim testlerinde kanıtlanır).
 2. **Kör hakem yok, yerine aynı denetçi (D6, K4 b):** tek aileli varsayılan yapılandırmada 3. aile
    yok; token ve gizlilik maliyeti. Plan "yalnız kapı + opsiyonel hakem" der; bunun yerine gölge
    adayı birincilin 1. denemesini denetleyen **aynı denetçiyle aynı kademede** denetlenir (deney
@@ -774,22 +774,22 @@ Gerçek CLI'ye bağlı zorunlu test yoktur; tüm ajan çağrıları `MockAdapter
 - **E2E (DoD):** aşağıda.
 
 ### DoD
-1. [ ] **7A yan etkisizlik + öncelik:** MockAdapter ile tam koşu; gölge açık (`sample_rate=1`) →
+1. [x] **7A yan etkisizlik + öncelik:** MockAdapter ile tam koşu; gölge açık (`sample_rate=1`) →
    koşu onay beklerken gölge çalışır, `_lab` ağacı açılıp silinir, `shadow_experiments`'ta
    `completed` satır, staging/base değişmez; `light`/`full` kademede gölge işçi + birincilinkiyle
    aynı denetçi (profil/model/kademe) çağrılır, ikisi de `lane="shadow"` telemetri satırı
    üretir, `llm_calls=2`, kazanan D6 tanımıyla; `skip` kademede denetçi çağrılmaz
-   (`llm_calls=1`); denetçi çağrısı sonrası da staging HEAD/dal/olay akışı değişmez; ikinci koşu gölge sürerken başlatılır → gölge
-   `preempted`, ikinci koşunun ilk işçi çağrısı sağlayıcı yuvası için **beklemez** (ölçülen
-   bekleme 0, sahte saatle).
-2. [ ] **7B istatistik:** sentetik 50 koşuluk lab.db (fikstürden yazılmış gerçek SQLite) →
+   (`llm_calls=1`); denetçi çağrısı sonrası da staging HEAD/dal/olay akışı değişmez (olay akışı: test_e2e_shadow_hook.py); ikinci koşu gölge sürerken başlatılır → gölge
+   `preempted`, ikinci koşu normal ilerler; "yuva için beklemez" garantisi
+   `test_priority`/`test_pool` birim testlerinde kanıtlanır, e2e önalım ve temizliği doğrular.
+2. [x] **7B istatistik:** sentetik 50 koşuluk lab.db (fikstürden yazılmış gerçek SQLite) →
    `GET /api/lab/stats` beklenen FPY/Parity/GA'yı döner; `n<10` dilim `insufficient_data`.
-3. [ ] **7B danışman + politika:** aynı veriyle `POST /advisor/analyze` en az bir geçerli
+3. [x] **7B danışman + politika:** aynı veriyle `POST /advisor/analyze` en az bir geçerli
    `PolicyMutation` (R1) üretir, `n<20` dilimden üretmez; `apply` → dosya yeni revizyon, yedek
    var, yeni koşu telemetrisinde yeni `policy_revision`; `rollback` → önceki içerik yeni
    revizyon olarak geri gelir.
-4. [ ] CLAUDE.md kalite kapılarının tümü yeşil (daemon, ui + `gen:types:check`, desktop).
-5. [ ] `test_import_rules`'ta ADR-007 kaynaklı `pytest.skip` kalmadı (saf lab modülleri ve
+4. [x] CLAUDE.md kalite kapılarının tümü yeşil (daemon, ui + `gen:types:check`, desktop). — daemon + ui yeşil (G); desktop: ana oturum Rust kapısını koştu (`cargo fmt --check` temiz, `clippy -D warnings` temiz, `cargo test` 35 test (16+19) geçti, ardından `cargo clean`).
+5. [x] `test_import_rules`'ta ADR-007 kaynaklı `pytest.skip` kalmadı (saf lab modülleri ve
    `core/shadow_runner.py` mevcut; `lab/` kapalı dünya testi yeşil).
 
 ## Kararlar (kullanıcı onayı 2026-12-14)
@@ -898,7 +898,7 @@ S'yi bekler) → **E** → **G**. `core/orchestrator.py` C ve S'de **sıralı** 
 birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapılır (CLAUDE.md).
 
 ## Uygulama durumu
-- **B0 (2026-12-14, ana ağaç; ana oturum commit edecek):** `contracts/lab.py` (yeni),
+- **B0 (e362c3a; cila 2a141aa):** `contracts/lab.py` (yeni),
   `contracts/telemetry.py` (`FailureTag`, `Lane`, D7 alanları + `lane ↔ experiment_id`
   doğrulayıcısı), `contracts/config.py` (`LabExperiments` D4/K8 alanları, gölge sabitleri),
   `config/loader.py` (aday: düzenleyebilen sürücü + yineleme denetimi), `lab/store.py` (göç 3,
@@ -941,7 +941,7 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   sabiti; `PrimaryFirstAttempt`: `verifier` verildiyse `verifier_profile` zorunlu (ShadowJob aynı
   profil denetimi artık birebir eşitlik). D11'e `today_count` tanım notu. Testler: yer tutucu →
   1 → 2 çağrı (primary/candidate kaynaklı) → completed akışı.
-- **A, P, C, V (2026-12-14, ana ağaçta birleşti):** A — saf `lab/stats.py` + sentetik fikstür;
+- **A, P, C, V (P 48566cb, merge fe94f04; A cfd2367, merge aca9c2e; C 642b145, merge 72c15bb; V c94b345, merge 695f90c; düzeltme turu F1+F2 21ca89b):** A — saf `lab/stats.py` + sentetik fikstür;
   P — `drivers/priority.py` + havuz `lane`; C — telemetri zenginleştirme, `task_outcomes`, 1.
   deneme özeti; V — `lab/advisor.py`, `lab/policy_patch.py`, `lab/policy_manager.py`.
   **A/V düzeltme turu (bağımsız denetim FixPacket):** `ShadowLeaderboardRow.tier_mismatch` +
@@ -957,13 +957,13 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   yalnız denenmiş görevler. Testler: naive/aware karışımı, aynı `started_at`'te `event_id`
   eşitlik bozma, yalnız `tokens_out=None`, tek örnekte p90. F2 (paralel): `policy_manager`
   symlink `resolve()`, havuz olaylarına `lane` (D10/D adımı notları bu ADR'de).
-- **S (gölge çalıştırıcı) uygulandı (b3d62de) ve düzeltildi:** `core/shadow_runner.py`,
+- **S (gölge çalıştırıcı) uygulandı (f9abe22, merge b3d62de; düzeltmeler F3 767fb67, F4 52eeabb):** `core/shadow_runner.py`,
   `workspace/worktree.py` (`_lab`, ref sabitleme), `core/reconciler.py`. Düzeltme turu: sonuç
   temizlikten önce kaydedilir ve temizlik önalımda da tamamlanır (D3.2); görev hiç çalışmadan
   iptal edilirse sabitleme ref'i silinir; `llm_calls=0` önalım günlük tavana sayılmaz (D4);
   önalımda gerçek alt süreç grubunun öldüğünü doğrulayan entegrasyon testi; ruamel
   `ScalarBoolean` (çapalı bool) `to_plain`'de bool kalır (sahte tür farkı yok).
-- **D (API ve bağlama) uygulandı:** `api/routes_lab.py` (D11 uçları; bloklayıcı iş
+- **D (API ve bağlama) uygulandı (6efc1dd, merge 932fcc5):** `api/routes_lab.py` (D11 uçları; bloklayıcı iş
   `asyncio.to_thread`), `api/app.py`, `api/hub.py` (`set_policy`), `api/deps.py`
   (`DaemonState.policy_manager`; `policy` artık `hub.policy` özelliği), `api/errors.py`
   (`PolicyManagerError` → 404/409/422), `contracts/lab.py` (`AdvisorAnalyzeRequest`,
@@ -992,3 +992,60 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   `<aios_home>/policy_history/`. S düzeltmeleri: `_cleanup_finish` tam bitişte gelen iptali
   `uncancel()` eder, `_cleanup` beklenmeyen istisnada olayı yine yayınlar, önalım testi gerçek
   süreç grubunu (`getpgid` önalımdan önce) doğrular.
+- **E (UI Lab sekmeleri) uygulandı (bb2c27f, merge 2daefa7):** `ui/src/screens/Lab.tsx` + `screens/lab/{StatsTab,
+  ShadowTab,AdvisorTab,shared}.tsx`, `components/ConfirmDialog.tsx`, `lib/labels.ts`,
+  `api/{schema.gen.ts,types.ts,client.ts}`. İstatistik/Gölge/Danışman sekmeleri; yazan işlemler
+  açık onay kutusuyla, iyimser kilit tabanı onaydan hemen önce taze `GET /api/lab/policy` ile.
+  F5+F6 (ee371b2): politika canlıya olay döngüsünde geçer, kuyruklu devre yazıcısı
+  (`api/circuit_writer.py`), atomik tuz dosyası, hata gövdelerinde yol maskeleme; Lab arayüzü
+  erişilebilirlik ve sayfalama.
+- **G (uçtan uca DoD + belgeler) uygulandı (bu commit):**
+  `daemon/tests/e2e/test_e2e_shadow.py` (5 test) ve `test_e2e_lab_advisor.py` (4 test);
+  `docs/ARCHITECTURE.md` (§8b Lab maddesi, §9.B `lab_experiments`, §10 ağaç, Faz 7 durumu).
+  `test_import_rules`'ta ADR-007 kaynaklı skip yok (saf lab modülleri ve `core/shadow_runner.py`
+  için `assert path.is_file()` kontrolleri). Küçük düzeltmeler: `mask_paths` (`/api/` rota yolları
+  maskelenmez, ev dizini `~` olarak önce maskelenir — boşluklu kullanıcı adı sızmaz, `file://`
+  URL'leri maskelenir); `app.py` açılış hata temizliği try/finally zinciri (yazıcı kapanışı
+  patlasa da `run_store`/`lab_store` kapanır); `load_or_create_salt` fdopen öncesi hatada
+  tanıtıcıyı kapatır; `QueuedCircuitRecorder.flush_blocking` kaldırıldı; `ConfirmDialog`:
+  çift gönderim kilidi `onConfirm`'in döndürdüğü promise'e bağlı, busy bitince odak Vazgeç'e
+  döner, Escape yukarı yayılmaz; AdvisorTab başarıda odak sonuç bildirimine (`tabIndex=-1`);
+  Lab sekmelerinde Home/End ve odaklanabilir tabpanel; kararsız vitest avı: 10 yük altı koşuda
+  yeniden üretilemedi, tek gerçek zamanlı (1 s geri çekilme + 3 s `waitFor`) test
+  (`notify.test.tsx` "açılmadan kapanışta refreshToken") sahte zamanlayıcıya alındı.
+
+### DoD eşlemesi (G adımı)
+- DoD 1 (7A) → `tests/e2e/test_e2e_shadow.py`: `test_shadow_runs_idle_side_effect_free_and_records`
+  (gölge onay beklerken çalışır; `_lab` ağacı/ref/dal gölge sürerken var, bitince yok; main HEAD,
+  `refs/aios/*` ve `aios/*` dalları değişmez; `completed` satır; kademe `full` → `llm_calls=2`, aynı
+  denetçi; telemetri `lane="shadow"` + `experiment_id`; birincil koşu sonra normal birleşir),
+  `test_new_primary_run_preempts_shadow_and_cleans_up` (önalım; ikinci koşunun işçi çağrısında
+  bekleyen birincil = 0 — gölge işçisi kapıda sürerken ilerler; `_lab` artığı yok),
+  `test_daily_cap_drops_fourth_experiment`, `test_cap_lowered_before_start_records_dropped_daily_cap`
+  (`dropped`/`daily_cap`, 0 çağrı), `test_rest_shadow_endpoints_show_completed_experiment`
+  (`/api/lab/shadow`, `/shadow/status`, `/executions?lane=`). `skip` kademede `llm_calls=1`:
+  `tests/integration/test_shadow_runner.py::test_skip_tier_single_call`; bekleme garantisi
+  `tests/unit/test_priority.py`/`test_pool.py` birim testlerinde kanıtlanır; e2e önalımı ve temizliği doğrular.
+  Sapmalar: "olay akışı değişmez" doğrudan karşılaştırılmadı (yalnız repo/ref/dal durumu; olay
+  bağlaması `test_e2e_shadow_hook.py`); "ikinci koşu yuva için beklemez" iddiası e2e'de
+  kanıtlanmaz (tek gölge işi ile PrioritySemaphore regresyonu da geçerdi; deneyle doğrulandı) —
+  yalnız birim testlerde.
+  Not: 4. deney ham günlük tavanda (sayı ≥ tavan) örnekleme anında `daily_cap` ile **örneklenmez**
+  (kayıt yok, `last_skip_reason="daily_cap"`); `dropped`/`daily_cap` kaydı, kuyruktaki iş
+  başlarken canlı politikada tavan dolmuşsa oluşur — ikisi de test edildi.
+- DoD 2 (7B istatistik) → `test_e2e_lab_advisor.py::test_stats_from_synthetic_db_expected_rates_and_insufficient`
+  (fikstürden yazılmış gerçek SQLite, REST; `feature` n=20 FPY 17/20 vs 10/20, parity 19/20;
+  `bugfix` n=6 `insufficient_data`; `snapshot_hash` deterministik; 0 adaptör çağrısı).
+- DoD 3 (7B danışman + politika) → `test_analyze_idempotent_zero_tokens_no_forbidden_and_min_samples`,
+  `test_apply_single_new_revision_backup_runs_db_and_live_snapshot` (apply → dosya `lab-v1`, yedek
+  `0600`, `runs.db policy_revisions`, süren koşu eski anlık görüntüde, yeni koşu `lab-v1`;
+  rollback → önceki içerik `lab-v2` olarak), `test_group_applies_in_one_request_and_optimistic_lock`
+  (`group_id` tek istek, eksik üye 422, eski kilit 409). Sapma: "yeni koşu telemetrisinde yeni
+  `policy_revision`" doğrudan telemetri satırıyla değil, koşunun politika anlık görüntüsüyle
+  (`_Run.policy.policy_revision`) doğrulanır (yavaş MockAdapter telemetri üretmez); telemetriye
+  yazım `tests/e2e/test_e2e_lab_telemetry.py` ve C adımı birim testlerindedir.
+- DoD 4 → daemon (ruff, format, pyright, pytest) ve ui (typecheck, test, build, `gen:types:check`)
+  G adımında yeşil; desktop (Rust) kapısını ana oturum koştu (fmt, clippy -D warnings temiz;
+  `cargo test` 35 test geçti; `cargo clean` yapıldı).
+- DoD 5 → `test_import_rules`'ta skip yok; `lab/` kapalı dünya, `shadow_runner` ↛ `integrator`
+  testleri koşuyor.

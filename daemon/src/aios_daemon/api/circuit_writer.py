@@ -50,20 +50,11 @@ class QueuedCircuitRecorder:
             item = self._queue.get()
             if item is _STOP:
                 return
-            if isinstance(item, threading.Event):  # flush bariyeri
-                item.set()
-                continue
             assert isinstance(item, CircuitEvent)
             try:
                 self._store.record_circuit_event(item)
             except Exception as exc:
                 logger.warning("circuit_events yazılamadı: %s", exc)
-
-    def flush_blocking(self, timeout: float = 5.0) -> bool:
-        """Kuyruktaki her şey yazılana dek bekler (testler/kapanış); iş parçacığından çağrılır."""
-        barrier = threading.Event()
-        self._queue.put(barrier)
-        return barrier.wait(timeout)
 
     async def aclose(self) -> None:
         """Yeni olayı reddeder, kuyruğu boşaltır, yazıcı iş parçacığını bekler."""

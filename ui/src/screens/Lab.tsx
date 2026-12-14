@@ -43,9 +43,15 @@ export function Lab() {
             tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
             onKeyDown={(e) => {
-              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
               e.preventDefault();
-              const next = LAB_TABS[(i + (e.key === "ArrowRight" ? 1 : LAB_TABS.length - 1)) % LAB_TABS.length];
+              const idx =
+                e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? LAB_TABS.length - 1
+                    : (i + (e.key === "ArrowRight" ? 1 : LAB_TABS.length - 1)) % LAB_TABS.length;
+              const next = LAB_TABS[idx];
               if (!next) return;
               setTab(next.id);
               document.getElementById(`lab-tab-${next.id}`)?.focus();
@@ -56,7 +62,7 @@ export function Lab() {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`lab-panel-${tab}`} aria-labelledby={`lab-tab-${tab}`} className="space-y-4">
+      <div role="tabpanel" id={`lab-panel-${tab}`} aria-labelledby={`lab-tab-${tab}`} tabIndex={0} className="space-y-4">
         {tab !== "general" && <FilterBar value={filter} onApply={setFilter} />}
         {tab === "general" && <LabGeneral />}
         {tab === "stats" && <StatsTab filter={filter} />}

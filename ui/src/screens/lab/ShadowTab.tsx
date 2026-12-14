@@ -207,7 +207,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
           tone={st.enabled ? "danger" : "success"}
           busy={busy}
           error={toggleErr}
-          onConfirm={() => void toggle()}
+          onConfirm={toggle}
           onCancel={() => setConfirming(false)}
         >
           <p>

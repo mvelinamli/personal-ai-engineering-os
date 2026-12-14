@@ -9,7 +9,8 @@ interface Props {
   tone?: "primary" | "danger" | "success";
   busy?: boolean;
   error?: string | null;
-  onConfirm: () => void;
+  /** Promise döndürürse çift gönderim kilidi o promise bitince (finally) açılır; yoksa `busy` düşünce. */
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -22,9 +23,17 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
   busyRef.current = !!busy;
   cancelRef.current = onCancel;
 
-  // Çift gönderim kilidi: işlem bitince (busy false) açılır.
+  // Promise döndürmeyen onConfirm için yedek: busy düşünce kilit açılır.
+  const lockedByPromise = useRef(false);
   useEffect(() => {
-    if (!busy) lockRef.current = false;
+    if (!busy && !lockedByPromise.current) lockRef.current = false;
+  }, [busy]);
+
+  // İşlem bitince (özellikle hatadan sonra) odak, devre dışı kalan düğmeden "Vazgeç"e döner.
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) boxRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    wasBusy.current = !!busy;
   }, [busy]);
 
   // Açılışta odak "Vazgeç"te; kapanınca tetikleyen öğeye döner; Escape ve Tab tuzağı.
@@ -34,6 +43,8 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
     function onKey(ev: KeyboardEvent) {
       if (ev.key === "Escape") {
         ev.preventDefault();
+        // Aynı düğümdeki (document) sonradan kayıtlı dinleyiciler ile üst düğümler (window) tetiklenmesin.
+        ev.stopImmediatePropagation();
         if (!busyRef.current) cancelRef.current();
         return;
       }
@@ -70,7 +81,21 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
   function handleConfirm() {
     if (busy || lockRef.current) return;
     lockRef.current = true;
-    onConfirm();
+    let result: void | Promise<void>;
+    try {
+      result = onConfirm();
+    } catch (e) {
+      lockRef.current = false;
+      throw e;
+    }
+    if (result && typeof result.then === "function") {
+      lockedByPromise.current = true;
+      const release = () => {
+        lockedByPromise.current = false;
+        lockRef.current = false;
+      };
+      result.then(release, release);
+    }
   }
 
   return (

@@ -569,12 +569,19 @@ describe("Notifier", () => {
     }
   });
   it("açılmadan kapanışta refreshToken prop'u çağrılır, yeni token'la bağlanır", async () => {
-    const refreshToken = vi.fn(async () => "taze");
-    render(<Notifier token="eski" refreshToken={refreshToken} />);
-    socks[0]!.drop(1006);
-    await vi.waitFor(() => expect(socks).toHaveLength(2), { timeout: 3000 });
-    expect(refreshToken).toHaveBeenCalledTimes(1);
-    expect(socks[1]!.url).toContain("token=taze");
+    // Gerçek zamanlı geri çekilmeye (1 s) ve sabit zaman aşımına bağlı değil: sahte zamanlayıcı.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const refreshToken = vi.fn(async () => "taze");
+      render(<Notifier token="eski" refreshToken={refreshToken} />);
+      socks[0]!.drop(1006);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(socks).toHaveLength(2);
+      expect(refreshToken).toHaveBeenCalledTimes(1);
+      expect(socks[1]!.url).toContain("token=taze");
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("token değişince yeniden bağlanır", () => {
     const { rerender } = render(<Notifier token="a" />);

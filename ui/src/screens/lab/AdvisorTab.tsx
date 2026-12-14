@@ -1,6 +1,6 @@
 // Danışman sekmesi (ADR-007 D9/D10): analiz, öneriler, tek tek / grup halinde onaylı uygulama,
 // politika geçmişi ve geri alma. "Hepsini uygula" bilerek YOKTUR (kullanıcı kararı K5).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LabFilter } from "../../api/client";
 import type { AdvisorReport, PolicyDocument, PolicyMutation, PolicyRevision } from "../../api/types";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -40,6 +40,15 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
       setAnalyzing(false);
     }
   }
+
+  // Başarıdan sonra tetikleyen düğme devre dışı kalmış olabilir ("Uygulandı"): odak gövdeye düşmesin,
+  // sonuç bildirimine (tabIndex=-1) taşınır. Tetikleyen hâlâ odaklanabiliyorsa dokunulmaz.
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) noticeRef.current?.focus();
+  }, [notice]);
 
   // Onay kutusundan hemen önce diskteki politika taze okunur: iyimser kilidin taban değeri budur.
   const preparing = useRef(false);
@@ -114,7 +123,11 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
           grubu) siz tek tek onaylarsınız.
         </p>
         <ErrorNote text={analyzeErr ?? prepErr} />
-        {notice && <p className="mt-2 text-sm text-emerald-400">{notice}</p>}
+        {notice && (
+          <p ref={noticeRef} tabIndex={-1} role="status" className="mt-2 text-sm text-emerald-400 outline-none">
+            {notice}
+          </p>
+        )}
         {!report && !analyzing && !analyzeErr && <Empty>Henüz analiz yapılmadı.</Empty>}
         {report && (
           <div className="mt-3 space-y-3">
@@ -224,7 +237,7 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
           confirmLabel="Onayla ve uygula"
           busy={busy}
           error={dialogErr}
-          onConfirm={() => void confirm()}
+          onConfirm={confirm}
           onCancel={() => setPending(null)}
         >
           <p>Politika dosyasında şu değişiklikler yapılacak:</p>
@@ -243,7 +256,7 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
           tone="danger"
           busy={busy}
           error={dialogErr}
-          onConfirm={() => void confirm()}
+          onConfirm={confirm}
           onCancel={() => setPending(null)}
         >
           <p>

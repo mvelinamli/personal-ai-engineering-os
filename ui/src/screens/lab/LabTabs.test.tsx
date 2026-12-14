@@ -205,6 +205,32 @@ describe("Gölge sekmesi", () => {
     expect(calls.filter((c) => c.url === "/api/lab/policy").length).toBe(before + 1);
   });
 
+  it("toggle'a giden base_revision taze GET'ten gelir (ilk yükleme değil)", async () => {
+    let gets = 0;
+    const calls = setup({
+      ...shadowHandlers,
+      "GET /api/lab/policy": () => ({ body: ++gets === 1 ? policyDoc : { revision: "rev9", sha256: "zzz", text: "x: 2" } }),
+    });
+    openTab("Gölge");
+    const btn = await screen.findByRole("button", { name: "Gölgeyi aç" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Aç" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ enabled: true, base_revision: "rev9", base_sha256: "zzz" });
+  });
+
+  it("onay düğmesine çift tıklamada tek POST gider", async () => {
+    const calls = setup(shadowHandlers);
+    const dlg = await openShadowDialog();
+    const ok = within(dlg).getByRole("button", { name: "Aç" });
+    fireEvent.click(ok);
+    fireEvent.click(ok);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
   it("Escape kutuyu kapatır, odak açılışta Vazgeç'tedir, istek gitmez", async () => {
     const calls = setup(shadowHandlers);
     const dlg = await openShadowDialog();
@@ -343,6 +369,35 @@ describe("Danışman sekmesi", () => {
     });
   });
 
+  it("hazırlık kilidi: Uygula'ya çift tıklamada tek taze politika okuması yapılır", async () => {
+    const calls = setup(base);
+    await analyze();
+    const before = calls.filter((c) => c.url === "/api/lab/policy").length;
+    const btn = screen.getByRole("button", { name: "Uygula" });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await screen.findByRole("dialog");
+    expect(calls.filter((c) => c.url === "/api/lab/policy").length).toBe(before + 1);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("uygulama başarısında tetikleyen düğme devre dışı kalsa da odak bildirime taşınır", async () => {
+    setup({
+      ...base,
+      "POST /api/lab/policy/apply": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+    });
+    await analyze();
+    const trigger = screen.getByRole("button", { name: "Uygula" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    const note = await screen.findByText(/Değişiklik uygulandı/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Uygulandı" })).toBeDisabled());
+    expect(note).toHaveAttribute("tabindex", "-1");
+    await waitFor(() => expect(note).toHaveFocus());
+  });
+
   it("grup tek istekle uygulanır", async () => {
     const calls = setup({
       ...base,
@@ -399,6 +454,28 @@ describe("Danışman sekmesi", () => {
     const rb = calls.filter((c) => c.url === "/api/lab/policy/rollback/rev1");
     expect(rb).toHaveLength(1);
     expect(rb[0]?.body).toEqual({ base_revision: "rev2", base_sha256: "abc" });
+  });
+});
+
+describe("Lab sekme klavyesi", () => {
+  it("Ok tuşları, Home ve End sekmeler arasında gezdirir; panel odaklanabilir", () => {
+    setup({});
+    const tab = (n: string) => screen.getByRole("tab", { name: n });
+    tab("Genel").focus();
+    fireEvent.keyDown(tab("Genel"), { key: "ArrowRight" });
+    expect(tab("İstatistik")).toHaveFocus();
+    expect(tab("İstatistik")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("İstatistik"), { key: "End" });
+    expect(tab("Danışman")).toHaveFocus();
+    fireEvent.keyDown(tab("Danışman"), { key: "ArrowRight" });
+    expect(tab("Genel")).toHaveFocus(); // başa sarar
+    fireEvent.keyDown(tab("Genel"), { key: "ArrowLeft" });
+    expect(tab("Danışman")).toHaveFocus(); // sona sarar
+    fireEvent.keyDown(tab("Danışman"), { key: "Home" });
+    expect(tab("Genel")).toHaveFocus();
+    expect(tab("Genel")).toHaveAttribute("tabindex", "0");
+    expect(tab("Danışman")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("tabindex", "0");
   });
 });
 

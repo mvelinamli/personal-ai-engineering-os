@@ -2,7 +2,9 @@
 
 import stat
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -164,12 +166,10 @@ def test_policy_apply_runs_on_event_loop_thread(caplog: pytest.LogCaptureFixture
         cb = _on_applied(hub, loop)  # type: ignore[arg-type]
         pol = type("P", (), {"policy_revision": "r"})()
         await asyncio.to_thread(cb, pol, None)  # type: ignore[arg-type]
-        await asyncio.sleep(0)
         assert hub.threads == [threading.get_ident()]  # olay döngüsü iş parçacığında
         hub.fail = True
         with caplog.at_level(logging.ERROR):
             await asyncio.to_thread(cb, pol, None)  # type: ignore[arg-type]
-            await asyncio.sleep(0)
         assert any("canlıya geçirilemedi" in r.message for r in caplog.records)
 
     asyncio.run(main(caplog))
@@ -192,3 +192,108 @@ def test_hub_construction_failure_cleans_up(
     monkeypatch.undo()
     with TestClient(build_app(tmp_path), base_url=BASE_URL):
         pass
+
+
+def _cleanup_harness(
+    monkeypatch: pytest.MonkeyPatch, *, writer_fails: bool, unsub_fails: bool
+) -> list[str]:
+    from aios_daemon.api.circuit_writer import QueuedCircuitRecorder
+    from aios_daemon.drivers.pool import ProviderPool
+    from aios_daemon.lab.run_store import RunStore
+    from aios_daemon.lab.store import LabStore
+
+    closed: list[str] = []
+    run_close, lab_close = RunStore.close, LabStore.close
+    aclose = QueuedCircuitRecorder.aclose
+    subscribe = ProviderPool.subscribe
+
+    def hub_boom(self: OrchestratorHub, **_: object) -> None:
+        raise RuntimeError("hub kurulamadı")
+
+    async def writer_boom(self: QueuedCircuitRecorder) -> None:
+        await aclose(self)  # iş parçacığı yine de durur
+        if writer_fails:
+            raise OSError("yazıcı kapanamadı")
+
+    def sub_wrap(self: ProviderPool, cb: Any) -> Callable[[], None]:
+        real_unsub = subscribe(self, cb)
+
+        def unsub() -> None:
+            real_unsub()
+            if unsub_fails:
+                raise ValueError("abonelik kaldırılamadı")
+
+        return unsub
+
+    def run_spy(self: RunStore) -> None:
+        closed.append("run_store")
+        run_close(self)
+
+    def lab_spy(self: LabStore) -> None:
+        closed.append("lab_store")
+        lab_close(self)
+
+    monkeypatch.setattr(OrchestratorHub, "__init__", hub_boom)
+    monkeypatch.setattr(QueuedCircuitRecorder, "aclose", writer_boom)
+    monkeypatch.setattr(ProviderPool, "subscribe", sub_wrap)
+    monkeypatch.setattr(RunStore, "close", run_spy)
+    monkeypatch.setattr(LabStore, "close", lab_spy)
+    return closed
+
+
+def test_startup_cleanup_closes_stores_even_if_circuit_writer_close_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    closed = _cleanup_harness(monkeypatch, writer_fails=True, unsub_fails=False)
+    app = build_app(tmp_path)
+    with (
+        caplog.at_level("ERROR"),
+        pytest.raises(RuntimeError, match="hub kurulamadı"),  # ORİJİNAL hata maskelenmez
+        TestClient(app, base_url=BASE_URL),
+    ):
+        pass
+    assert closed == ["run_store", "lab_store"]
+    assert any("yazıcı" in r.message and r.exc_info for r in caplog.records)
+
+
+def test_startup_cleanup_survives_unsubscribe_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    closed = _cleanup_harness(monkeypatch, writer_fails=False, unsub_fails=True)
+    app = build_app(tmp_path)
+    with (
+        caplog.at_level("ERROR"),
+        pytest.raises(RuntimeError, match="hub kurulamadı"),
+        TestClient(app, base_url=BASE_URL),
+    ):
+        pass
+    assert closed == ["run_store", "lab_store"]
+    assert any("aboneliği" in r.message and r.exc_info for r in caplog.records)
+
+
+def test_load_or_create_salt_closes_tmp_fd_when_fchmod_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import tempfile
+
+    fds: list[int] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def mkstemp_spy(*, prefix: str, dir: Path) -> tuple[int, str]:
+        fd, name = real_mkstemp(prefix=prefix, dir=dir)
+        fds.append(fd)
+        return fd, name
+
+    def fchmod_boom(fd: int, mode: int) -> None:
+        raise OSError("fchmod başarısız")
+
+    monkeypatch.setattr(tempfile, "mkstemp", mkstemp_spy)
+    monkeypatch.setattr(os, "fchmod", fchmod_boom)
+    p = tmp_path / "d" / "salt"
+    with pytest.raises(OSError, match="fchmod"):
+        load_or_create_salt(p)
+    (fd,) = fds
+    with pytest.raises(OSError):
+        os.fstat(fd)  # tanıtıcı kapatılmış (sızıntı yok)
+    assert list(p.parent.iterdir()) == []  # geçici dosya da silindi
