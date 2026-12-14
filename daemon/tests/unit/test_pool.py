@@ -668,3 +668,73 @@ def test_non_utc_aware_now_is_normalized() -> None:
     assert pool.status()["a"].cooldown_remaining_sec == 60
     clock.t += 60
     assert pool.status()["a"].state == "half_open"
+
+
+# --- ön-uç yalıtım reddi (ADR-006 D4: workspace_refusal) ----------------------------------------
+
+
+class Refusing(MockAdapter):
+    """``workspace_refusal`` sonucu test içinde değiştirilebilen sahte sürücü."""
+
+    refuse: str | None = None
+
+    def workspace_refusal(self, workdir: Path) -> str | None:
+        del workdir
+        return self.refuse
+
+
+def test_default_adapter_has_no_workspace_refusal() -> None:
+    assert MockAdapter("a").workspace_refusal(Path(".")) is None
+
+
+def test_google_refusal_skips_to_fallback_without_touching_circuit(tmp_path: Path) -> None:
+    from aios_daemon.drivers.google_cli import GoogleCliAdapter
+
+    work = tmp_path / "wt"
+    (work / ".gemini").mkdir(parents=True)
+    # İkili yok: çağrılsaydı ``unavailable`` dönüp devreyi açardı.
+    g = GoogleCliAdapter("g", binary=str(tmp_path / "yok"), models={"fast": "x"}, home=tmp_path)
+    b = MockAdapter("b", script=[{"ok": 1}])
+    events: list[dict[str, Any]] = []
+    pool = ProviderPool(
+        {"g": g, "b": b},
+        {"g": _cfg(), "b": _cfg()},
+        now=Clock(),
+        on_event=events.append,
+    )
+    req = InvokeRequest(prompt="p", workdir=work, mode="read_only", model="")
+    r = _run(pool.invoke(_profile("g", "b"), req))
+    assert r.ok and r.provider == "b"
+    fb = [e for e in events if e["type"] == "pool.fallback"]
+    assert len(fb) == 1 and fb[0]["provider"] == "g"
+    assert fb[0]["reason"] == "workspace_refusal" and ".gemini" in fb[0]["detail"]
+    assert pool.health("g") is None  # devre kaydı yok (closed, geçiş yok)
+    assert not any(e["type"].endswith("circuit_opened") for e in events)
+
+
+def test_refusal_does_not_consume_half_open_probe() -> None:
+    clock = Clock()
+    a = Refusing("a", script=[_err("unavailable"), {"ok": 1}])
+    b = MockAdapter("b")
+    pool = _pool({"a": a, "b": b}, clock)
+    prof = _profile("a", "b")
+    _run(pool.invoke(prof, _req()))
+    clock.t += 60
+    assert pool.status()["a"].state == "half_open"
+    a.refuse = "Gemini reddedildi: .gemini"
+    r = _run(pool.invoke(prof, _req()))
+    assert r.provider == "b" and len(a.calls) == 1
+    st = pool.status()["a"]
+    assert st.state == "half_open" and not st.probe_in_flight
+    a.refuse = None
+    r2 = _run(pool.invoke(prof, _req()))
+    assert r2.provider == "a" and len(a.calls) == 2  # deneme hakkı korunmuştu
+    assert pool.status()["a"].state == "closed"
+
+
+def test_refusal_single_candidate_is_unavailable() -> None:
+    a = Refusing("a")
+    a.refuse = "Gemini reddedildi: .gemini"
+    r = _run(_pool({"a": a}).invoke(_profile("a"), _req()))
+    assert r.error_kind == "unavailable" and "reddedildi" in r.error_detail
+    assert not a.calls

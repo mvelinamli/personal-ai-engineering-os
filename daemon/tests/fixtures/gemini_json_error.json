@@ -1,0 +1,8 @@
+{
+  "session_id": "s-0009",
+  "error": {
+    "type": "FatalApiError",
+    "message": "[API Error: Quota exceeded for metric: generate_requests_per_model_per_day] retryDelay: 120s",
+    "code": 429
+  }
+}

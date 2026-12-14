@@ -1,8 +1,8 @@
 # ADR-006: Google (Gemini CLI) sürücüsü, kalıcı devre kesici ve `architect_wide_context`
 
-- **Durum:** Kabul edildi (2026-12-14). K1–K10 kullanıcı onaylı (hepsi önerilen seçenek; bkz.
-  "Kararlar (kullanıcı onayı 2026-12-14)"). "DOĞRULANMADI" maddeleri G'deki canlı smoke testinde
-  sabitlenir.
+- **Durum:** Kabul edildi (2026-12-14). K1–K10 kullanıcı onaylı (bkz. "Kararlar (kullanıcı onayı
+  2026-12-14)"); K9 aynı gün kullanıcı kararıyla revize edildi (kişisel ayarlar açık, eklenti/MCP
+  yalnız adı yazılanlar). "DOĞRULANMADI" maddeleri G'deki canlı smoke testinde sabitlenir.
 - **Kapsam:** Faz 6C — `drivers/google_cli.py` (yeni), `drivers/circuit.py` (yeni, saf),
   `drivers/pool.py`, `drivers/registry.py`, `contracts/drivers.py`, `contracts/config.py`,
   `contracts/health.py` (yeni), `config/loader.py`, `lab/run_store.py`, `api/app.py`,
@@ -85,11 +85,15 @@ gibi dosya + alan adıyla `ConfigError`'a (açılış reddi) çevirir. Böylece 
 `ProviderConfig` de aynı kurala tabidir. `command_template` ve açıkça yazılmış `parser_mode`
 başka sürücüde reddedilir (sessizce yok sayılmaz). **İstem asla argv'ye girmez** (ps/günlükte
 görünürlük, ARG_MAX): her zaman stdin'den gider.
+**`binary` (tüm sürücüler):** `/` içermeyen yalın ad (PATH araması) ya da mutlak yol olmalıdır;
+göreli yol (`bin/gemini`, `./node_modules/.bin/gemini`) `cwd = worktree` olduğundan incelenen
+reponun dosyasını çalıştırabileceği için reddedilir; boş ve kontrol karakterli değer de reddedilir.
 
 Şablon kuralları (her biri reddedilir, hepsi birlikte raporlanır; üçüncü düzeltme turunda bayrak
 izin listesinin yerine **sabit dilbilgisi**):
 1. Boş şablon; ilk öğesi tam olarak `{binary}` olmayan şablon.
-2. Hiçbir öğe kontrol karakteri içeremez: `\x00`–`\x1f` (NUL, `\t`, `\n`, `\r` dahil) ve `\x7f`.
+2. Hiçbir öğe kontrol karakteri içeremez: `\x00`–`\x1f` (NUL, `\t`, `\n`, `\r` dahil), `\x7f`,
+   C1 aralığı `\x80`–`\x9f` ve U+2028/U+2029 (satır/paragraf ayırıcı).
 3. `parser_mode != "text"` iken `{output_format}` yuvasının yokluğu; her kipte `{model}` yuvasının
    yokluğu (aşağıda).
 4. **Yer tutucular yalnız yuva değeridir.** `{model}` ve `{output_format}` yalnız kendi yuvasının
@@ -125,8 +129,8 @@ izin listesinin yerine **sabit dilbilgisi**):
      reddedilir.
    - **Ayrı değer `-` ile başlayamaz:** `-p -y`, `-m --yolo` reddedilir (yargs bayrak sanabilir);
      `-` ile başlayan istem metni gerekirse `--prompt=-metin` biçimi kullanılır.
-   - Sürücünün eklediği güvenlik bayrakları (`GOOGLE_ENFORCED_ARGS`) yuva değildir; şablonda
-     tekrarlanmaları reddedilir (tek kaynak sürücü; "son yazan kazanır" ile ezme olasılığı yok).
+   - Sürücünün eklediği güvenlik bayrakları (`google_enforced_args(...)`; `-e`/`--extensions`,
+     `--allowed-mcp-server-names` dahil) yuva değildir; şablonda tekrarlanmaları reddedilir (tek kaynak sürücü; "son yazan kazanır" ile ezme olasılığı yok).
    - **`{model}` yuvası zorunludur (karar):** model her çağrıda yönlendiriciden (`ModelRef`)
      gelir; şablon onu atlarsa CLI kendi varsayılan modelini sessizce çalıştırır, `text` kipinde
      gerçek model de okunamaz (D2 sessiz düşürme algısı yalnız `json`/`stream_json`'da). İstem
@@ -136,25 +140,151 @@ izin listesinin yerine **sabit dilbilgisi**):
      bu ADR'de gerekçesiyle dilbilgisine eklenir.
    - **Gözlem (bağımsız denetçi, gemini 0.73.0, DOĞRULANMADI — G'de yeniden bakılır):** yargs
      komutu ilk konumsal öğeden seçer; bu yüzden şablonda konumsal öğe yasaktır.
-     `GOOGLE_ENFORCED_ARGS` yine ikiliden hemen sonra (başa) konur: amaç, şablonun son öğesi
+     `google_enforced_args(...)` yine ikiliden hemen sonra (başa) konur: amaç, şablonun son öğesi
      değer bekleyen bir bayrak olsa bile güvenlik argümanlarını yutamamasıdır; alt komut seçimini
-     engellemez. Paketteki yargs yapılandırması `strict` değildir (varsayılan `strict=false`);
-     dilbilgisi buna dayanmaz.
+     engellemez. `strict()` açıktır: bilinmeyen bayrak çıkış 1 verir. `$0 [query..]` olduğu için
+     strict konumsal öğeyi ve alt komutu engellemez; dilbilgisi buna dayanmaz.
 
-**Sürücünün eklediği sabit argümanlar** (`contracts/config.GOOGLE_ENFORCED_ARGS`; A adımı bunu
-kullanır, **DOĞRULANMADI** — G'deki canlı smoke testinde sabitlenir):
+**Sürücünün eklediği güvenlik argümanları** (`contracts/config.google_enforced_args(extensions,
+mcp_servers)`, saf; sabit kısım `GOOGLE_BASE_ENFORCED_ARGS`; bayrak biçimi gemini 0.73.0 paket
+kodundan doğrulandı, canlı davranış G'de sabitlenir). Eklenti/MCP adı yazılmamışsa (varsayılan):
 ```
 --approval-mode plan --skip-trust -e none --allowed-mcp-server-names __aios_none__
 ```
-`argv = [biçimlenmiş şablon[0] (ikili), *GOOGLE_ENFORCED_ARGS, *biçimlenmiş şablon[1:]]`: güvenlik
-argümanları ikiliden hemen sonra, şablonun geri kalanından **önce** gelir; böylece şablonun son
-öğesi değer bekleyen bir bayrak olsa bile (`… -m`) güvenlik argümanlarını yutamaz. Şablon bu
-bayrakları içeremediğinden sonradan ezilemez.
+Ad yazılmışsa her ad ayrı bayrak + değer çiftidir (ör. `gemini_extensions: [a, b]`,
+`gemini_mcp_servers: [m]`):
+```
+--approval-mode plan --skip-trust -e a -e b --allowed-mcp-server-names m
+```
+`argv = [biçimlenmiş şablon[0] (ikili), *google_enforced_args(...), *biçimlenmiş şablon[1:]]`:
+güvenlik argümanları ikiliden hemen sonra, şablonun geri kalanından **önce** gelir; böylece şablonun
+son öğesi değer bekleyen bir bayrak olsa bile (`… -m`) güvenlik argümanlarını yutamaz. Şablon bu
+bayrakları içeremediğinden (dilbilgisi, kural 5) sonradan ezilemez.
 - `--approval-mode plan`: salt okunur kip (K1 a); `workspace_write` zaten reddedilir (aşağıda).
-- `--skip-trust`: worktree'ler her koşuda yeni dizindir; klasör güveni sorusu başsız modu
-  kilitlememeli.
-- `-e none` ve var olmayan tek MCP adı: kullanıcının uzantı/MCP ayarlarının işçiye sızmasını
-  engeller (K9). `~/.gemini/GEMINI.md`/`settings.json` için bayrak yoktur (bkz. "Riskler").
+- `--skip-trust`: **gerekli** (paket kodundan doğrulandı, 0.73.0): başsız modda güvenilmeyen
+  alan, klasör güveni açıkken (`security.folderTrust.enabled` varsayılanı `true`)
+  `FatalUntrustedWorkspaceError` ile **çıkış 55** verir (`gemini-RCN4S65C.js:13272-13287`,
+  `chunk-ZNXJHYID.js:262528`). Bedeli: `--skip-trust` = `GEMINI_CLI_TRUST_WORKSPACE=true`
+  (`gemini-RCN4S65C.js:8858`) → çalışma alanı güvenilir sayılır ve worktree'deki ayarlar/.env
+  yüklenir; bu yüzden aşağıdaki **çalışma alanı yalıtımı** zorunludur.
+- **Eklentiler ve MCP (K9 revize).** `ProviderConfig.gemini_extensions: list[str] = []` ve
+  `gemini_mcp_servers: list[str] = []` (yalnız `google_gemini_cli`; başka sürücüde yazılırsa —
+  boş liste dahil — `command_template` gibi reddedilir). Adlar `gemini_` önekini taşır: alanlar
+  sürücüye özgüdür ve gemini'nin kendi kavram adlarını (extensions, MCP servers) kullanır.
+  Ad kuralı (`contracts/config.gemini_name_errors`, `GEMINI_NAME_RE`):
+  `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` — `-` ile başlayamaz (bayrak sanılmaz), virgül yok (gemini
+  virgülle böler), boşluk/kontrol karakteri yok; `none` ve `__aios_none__` ayrılmıştır (büyük/küçük
+  harf duyarsız; `__aios_none__` desene zaten uymaz); yineleme reddedilir — eklentilerde büyük/küçük
+  harf duyarsız (gemini eklenti adlarını küçük harfe çevirir), MCP'de tam eşleşme (gemini MCP
+  adlarını tam eşleştirir). `GoogleCliAdapter` aynı kuralı kurucuda da uygular. Paket kodu kanıtı
+  (gemini 0.73.0):
+  - `--extensions`/`-e` ve `--allowed-mcp-server-names`: `type: "array", string: true, nargs: 1,
+    coerce: coerceCommaSeparated` (`gemini-RCN4S65C.js:8749-8768`). `coerceCommaSeparated`
+    (`:8568`) her değeri virgülle böler ve boşları atar. yargs-parser varsayılanları
+    `duplicate-arguments-array: true`, `flatten-duplicate-arrays: true` (`:763-764`, `setKey`
+    `:1357-1368`) → yinelenen `-e a -e b` → `["a", "b"]`; `-e a,b` de aynı sonucu verir. Sürücü
+    yinelenen bayrak biçimini kullanır (her ad ayrı argv öğesi; virgül ayrıştırmasına dayanmaz).
+    `nargs-eats-options: false`: `-` ile başlayan değer bayrak sanılır — ad deseni bunu dışlar.
+  - Eklenti seçimi: `ExtensionEnablementManager` adları küçük harfe çevirir (`chunk-O37JZ627.js:
+    19690`); liste tek öğe `none` ise tüm eklentiler kapalı, boş değilse yalnız listedekiler açık
+    (`isEnabled`, `:19708-19716`; kullanıcının `extension-enablement.json` kuralları o zaman yok
+    sayılır). Bilinmeyen ad yalnız "Extension not found" geri bildirimi verir (`:19693-19697`).
+  - MCP seçimi: argv listesi verildiğinde `allowedMcpServers = argv` ve `blockedMcpServers =
+    undefined` (`gemini-RCN4S65C.js:9226-9227`; kullanıcının `mcp.excluded`'ı bu durumda
+    uygulanmaz — kullanıcı yalnız istediği adları yazar). `isBlockedBySettings` tam eşleşmeyle
+    listede olmayanı başlatmaz (`chunk-ZNXJHYID.js:392403-392410`); **eklentilerin MCP sunucuları da
+    aynı denetimden geçer** (`startExtension` → `maybeDiscoverMcpServer` → `:392517`). Bu yüzden
+    seçilen bir eklentinin MCP sunucusu `gemini_mcp_servers`'a da adıyla yazılmalıdır; listede
+    olmayan tek ad (`__aios_none__`) hiçbir sunucuyu başlatmaz.
+  - **K1 istisnası (kullanıcı kabulü 2026-12-14):** seçilen eklentilerin hook'ları ve seçilen MCP
+    stdio sunucuları onay kipinden bağımsız süreç başlatır (bkz. "Riskler", K9 maddesi). Bu
+    yalnız kullanıcının adını yazdığı bileşenler içindir; diğer her yerde K1 geçerlidir.
+- **Kişisel ayarlar ve notlar (K9 revize):** kullanıcının `~/.gemini/settings.json`,
+  `GEMINI.md`, belleği, skill'leri vb. yüklenir (gemini'nin olağan davranışı; daemon bunları
+  ezmez). Kullanıcının kendi `settings.json` hook'ları ve `tools.discoveryCommand`'ı kullanıcının
+  kendi kodu sayılır. Repo/worktree içi yalıtım (aşağıda) aynen sürer.
+
+**Çalışma alanı yalıtımı (A düzeltme turu; gemini 0.73.0 paket kodundan doğrulandı).**
+Ayar birleştirme sırası `schemaDefaults < systemDefaults < user < workspace < system`'dir
+(`chunk-OK5CYNMV.js:37889`); workspace katmanı yalnız alan güvenilirse girer. Güvenilir alanda
+`<cwd>/.gemini/settings.json` (`Storage.getGeminiDir`, `chunk-ZNXJHYID.js:263375`) yüklenir:
+`tools.discoveryCommand` başlangıçta kabukta çalışır (onay kipinden bağımsız), `hooks` yüklenir,
+`general.plan.enabled: false` ise `--approval-mode plan` sessizce `default`'a düşer
+(`gemini-RCN4S65C.js:9013`). Ayrıca `findEnvFile` cwd'den köke `.gemini/.env` ve `.env` arar ve
+güvenilir alanda **her** değişkeni sürece koyar (`chunk-OK5CYNMV.js:38122`, `:38184`; ör.
+`GOOGLE_GEMINI_BASE_URL` ile kimlik belirteci başka sunucuya gidebilir). Önceki bir işçi ya da
+incelenen dal bu dosyaları yazarsa "salt okunur" Gemini denetçisi host'ta komut çalıştırırdı.
+- **Reddedilen tasarım — daemon'a ait system ayar dosyası:** `GEMINI_CLI_SYSTEM_SETTINGS_PATH`
+  (en yüksek öncelikli kapsam) ile `{"general":{"plan":{"enabled":true}}, "tools":
+  {"discoveryCommand":""}, "hooksConfig":{"enabled":false}, …}` yazmak **çalışmaz**: gemini
+  system ve system-defaults dosyasını `isFileAndDirectorySecureSync` ile denetler; dosya ve
+  **tüm üst dizinleri** root'a (uid 0) ait ve grup/diğerlerine yazılamaz değilse "Security
+  Warning: Skipping system settings file" ile atlar (`chunk-OK5CYNMV.js` `_doLoadSettings`
+  `loadSystemFile`; `chunk-ZNXJHYID.js:387343` `checkPosixStatsSecurity`, `:387489`). Daemon
+  root değildir. Ek olarak birleştirme nesneleri özyinelemeli birleştirir: system'daki `{}`
+  (ör. `mcpServers: {}`) alt katmanı **ezmez**; yalnız skaler (`""`, `false`) ve stratejisiz
+  diziler ezer, `concat`/`union` stratejili diziler eklenir (`chunk-OK5CYNMV.js:37340`
+  `mergeRecursively`).
+- **Uygulanan (1) — ön denetim, gemini hiç başlatılmaz:** `drivers/google_cli.workspace_hazards
+  (workdir, home)` `workdir`'den üst dizinlere çıkıp ev dizininde (kullanıcının kendi
+  `~/.gemini`, `~/.env`'i) durur, ev dışındaysa köke kadar bakar. Reddedilen adlar
+  (`WORKSPACE_HAZARD_NAMES`; kırık sembolik bağ dahil, `os.path.lexists`):
+  - `.gemini` (her içerik: settings.json, .env, policies/, agents/, commands/, skills/,
+    extensions/);
+  - `.agents` (her içerik; güvenilir alanda `<cwd>/.agents/skills` yüklenir:
+    `Storage.getAgentsDir`/`getProjectAgentSkillsDir`, `chunk-ZNXJHYID.js:263393`, `:263489`,
+    `:386230`);
+  - `.env` (cwd'den köke `findEnvFile`);
+  - `.geminiignore` (A ikinci düzeltme turu): `FileDiscoveryService` proje kökündeki
+    `.geminiignore`'u okuma araçlarına (`read_file`/`glob`/`grep`) uygular
+    (`chunk-ZNXJHYID.js:336044`, `:336755`); incelenen dal kendi dosyalarını denetçiden
+    gizleyebilir (denetimden kaçma). Ret ucuzdur (havuz yedeğe geçer), kaçış ise sessizdir;
+    bu yüzden risk olarak bırakılmadı, reddedilir.
+
+  Reddi havuz ön-uçta uygular: adaptörün `workspace_refusal(workdir) -> str | None` sonucu
+  `None` değilse aday **çağrılmadan** atlanır (D4 "Yalıtım reddi"). `invoke` içindeki aynı
+  denetim savunma olarak kalır (doğrudan çağrıda `crash`, gemini başlatılmaz). Alt küme
+  seçilmez: yeni sürümlerde eksik kalır. Bedeli: bu adlardan birini taşıyan repolar Gemini ile
+  incelenemez (yedek sağlayıcı çalışır). `GEMINI.md` reddedilmez (yalnız bağlam; plan kipinde
+  model dosyaları zaten okuyabilir). Kalan risk: gemini `.gitignore`'a da uyar
+  (`fileFiltering.respectGitIgnore`); izlenen (tracked) bir dosyayı `.gitignore` deseniyle
+  gizlemek mümkündür. `.gitignore` her repoda bulunduğundan reddedilemez; denetçi istemi
+  incelenen farkı zaten içerir; bu kalan risk kabul edildi.
+- **Uygulanan (2) — ortam (K9 revize):** `env = login ortamı + self.env`; ardından
+  `GEMINI_STRIPPED_ENV` kaldırılır, `GEMINI_PATH_ENV` değişkenleri yalnız cwd'den bağımsız değer
+  taşıyorsa korunur (`keep_path_env`) ve `GEMINI_FORCED_ENV` (`NO_COLOR=1`,
+  `GEMINI_CLI_TRUST_WORKSPACE=true`) **en son** konur; `self.env`/login ortamı bunları ezemez
+  (`health_check` dahil). İlke: kullanıcının kişisel tercihleri korunur; yalnız K1'i (Gemini
+  yalnız okur) ya da repo yalıtımını delen değişkenler kaldırılır (paket kodunda `process.env`
+  taramasıyla bulundu, 0.73.0):
+
+  | Değişken | İşlem | Gerekçe |
+  | --- | --- | --- |
+  | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` | kaldırılır | en yüksek öncelikli ayar kapsamı; plan/hook ayarını ezer |
+  | `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` | kaldırılır | ek ayar katmanı ekler (ayar çözümlemesini değiştirir) |
+  | `GEMINI_CLI_TRUSTED_FOLDERS_PATH` | kaldırılır | güven kararını başka dosyadan okur |
+  | `GEMINI_RESTRICTED_MODE` | kaldırılır | alanı güvenilmez yapar (`checkPathTrust` önce okur, `chunk-ZNXJHYID.js:380299`) → başsızda çıkış 55 |
+  | `GEMINI_CLI_INTEGRATION_TEST` | kaldırılır | klasör güvenini ve bazı güvenlik denetimlerini kapatır (`gemini-RCN4S65C.js:8946`, `:12440`) |
+  | `GEMINI_CLI_IDE_WORKSPACE_PATH` | kaldırılır | başka çalışma alanını okuma kapsamına (include dizinleri) ekler |
+  | `GEMINI_CLI_IDE_SERVER_STDIO_COMMAND`, `_ARGS` | kaldırılır | IDE köprüsü için komut başlatır |
+  | `GEMINI_CLI_IDE_SERVER_PORT`, `_PID`, `_AUTH_TOKEN` | kaldırılır | başsız çağrıyı çalışan bir IDE'ye bağlar (başka repo bağlamı, IDE fark araçları) |
+  | `GEMINI_SANDBOX`, `GEMINI_SANDBOX_IMAGE`, `SANDBOX`, `SEATBELT_PROFILE` | kaldırılır | gemini'yi konteyner/seatbelt içinde yeniden başlatır ya da "zaten sandbox'tayım" sanar; sürücü sandbox kipini desteklemez |
+  | `GEMINI_SANDBOX_PROXY_COMMAND` | kaldırılır | sandbox için ayrı komut başlatır |
+  | `SANDBOX_ENV`, `SANDBOX_FLAGS`, `SANDBOX_MOUNTS`, `SANDBOX_PORTS`, `SANDBOX_SET_UID_GID` | kaldırılır | sandbox sürecine ortam/bayrak/yazılabilir bağlama ekler (kullanıcının ayarında sandbox açıksa) |
+  | `GEMINI_CLI_AUTH_OVERRIDE`, `GEMINI_CLI_WORKTREE_HANDLED`, `GEMINI_CLI_NO_RELAUNCH` | kaldırılır | iç yeniden başlatma durumu (üst gemini sürecinin çocuğa bıraktığı); dışarıdan gelirse başlatma akışını atlatır |
+  | `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD` | koşullu | mutlak yol, `~/…` ya da `0`/`false` korunur; göreli yol ve `1`/`true` (varsayılan `<cwd>/.gemini/system.md`, `chunk-ZNXJHYID.js:355925`, `path.resolve`) worktree dosyasını sistem istemi olarak okur ya da worktree'ye yazar → kaldırılır |
+  | `GEMINI_DEBUG_LOG_FILE`, `GEMINI_CONTEXT_TRACE_DIR`, `GEMINI_CLI_ACTIVITY_LOG_TARGET` | koşullu | kişisel günlük tercihi: yalnız mutlak yol korunur (`~` genişletilmez); göreli yol worktree'ye yazar (K1) → kaldırılır |
+  | `GEMINI_API_KEY`, `GOOGLE_*`, `GEMINI_CLI_HOME`, `GEMINI_DEFAULT_AUTH_TYPE`, `GEMINI_CLI_CUSTOM_HEADERS`, `GEMINI_CLI_USE_COMPUTE_ADC` | korunur | kullanıcının kendi gemini kimliği; `GEMINI_CLI_HOME`'u kaldırmak onu kullananın girişini bozar |
+  | `GEMINI_STRICT_TELEMETRY_LIMITS`, `OTEL_*`, `GEMINI_MODEL`, `GEMINI_EXP`, `GEMINI_CLI_EXTENSION_REGISTRY_URI` vb. | korunur | kişisel tercih (telemetri, deney; `GEMINI_MODEL`'i `--model` zaten ezer; kayıt URI'si yalnız eklenti kurma komutlarında okunur) |
+  | `NODE_OPTIONS`, `NODE_PATH` | korunur | login ortamından gelir; kullanıcının etkileşimli `gemini`'siyle aynı güven düzeyi (incelenen repo değiştiremez) |
+
+  `~/.env` ve `~/.gemini/.env` ön denetimde sayılmaz (ev dizininde durulur): kullanıcının kendi
+  dosyalarıdır, aynı gerekçe.
+- **`health_check` çalışma dizini:** `gemini --version` sürüm çıktısından önce cwd'den
+  `.env`/ayar okur; çağrı daemon cwd'sinde ya da ev dizininde değil, sabit ve root'a ait
+  `HEALTH_CHECK_CWD = /` dizininde yapılır (ortam yalıtımı da uygulanır).
+- `GEMINI_CLI_HOME` ile kullanıcı ayarlarını tümüyle kesme seçeneği K9 revizyonuyla
+  reddedildi (bkz. "Değerlendirilen alternatifler", K9).
 - Sandbox bayrağı eklenmez (varsayılan kapalı; plan kipi yazmayı zaten kapatır); şablonun
   sandbox'ı değiştirmesi yasaktır.
 
@@ -178,14 +308,15 @@ Varsayılan şablon (`GOOGLE_DEFAULT_COMMAND_TEMPLATE`, DOĞRULANMADI — G'de c
   `system_prompt + "\n\n" + prompt`.
 
 **Kip eşlemesi** (yapılandırılamaz; güvenlik sürücüde sabit): `read_only`, `text_only` →
-`--approval-mode plan` (`GOOGLE_ENFORCED_ARGS` içinde). `workspace_write` → K1 (a): reddedilir,
+`--approval-mode plan` (`google_enforced_args` içinde). `workspace_write` → K1 (a): reddedilir,
 `crash` döner, devre açmaz; `capabilities.can_edit_files=False` (Codex ile aynı gerekçe: kabuk
 aracının kapatılması canlı doğrulanmadı). `config/loader._DRIVER_CAN_EDIT["google_gemini_cli"] =
 False`. Yapılandırmada `approval_mode` alanı ya da yer tutucusu **yoktur**.
 
 **Süreç kuralları (CLAUDE.md).** Çağrı yalnız `osutil/proc.run` ile yapılır: stdout ve stderr
 ayrı borular, `start_new_session=True`, zaman aşımı/iptalde süreç grubu `SIGKILL`. `cwd =
-req.workdir`, ortam = giriş kabuğu ortamı (`env_resolver`) + `NO_COLOR=1`. Sürücü stdout'u satır
+req.workdir`, ortam = giriş kabuğu ortamı (`env_resolver`) + `self.env`, `GEMINI_STRIPPED_ENV`
+ve göreli `GEMINI_PATH_ENV` çıkarılmış, `GEMINI_FORCED_ENV` en son konmuş (yukarıda "Çalışma alanı yalıtımı"). Sürücü stdout'u satır
 satır (`on_stdout_line`) işler; stderr yalnız hata sınıflandırması ve `error_detail` içindir,
 asla çıktı ayrıştırmasına karışmaz.
 
@@ -261,12 +392,23 @@ metin yalnız düzenli ifade araması için geçicidir). Sıra önemlidir; metin
 | Zaman aşımı (`proc` `exit_code=None`) | `timeout` | — | **açmaz** | `switch_to_fallback` (K6 ADR-001) |
 | Çıkış 0, `result`/`response` yok; çıkış 42/53 ya da diğer ≠0 | `crash` | — | açmaz | `switch_to_fallback` |
 | Şema eksik | `schema_error` | — | açmaz | `switch_to_fallback` |
+| Yalıtım reddi (D1 ön denetim; `workspace_refusal`) | — (çağrılmaz) | — | **etkisiz** | havuz atlar → yedek; aday kalmazsa `unavailable` |
 
 `retryDelay`/"retry in N s" ifadesi bulunursa **her** kota türünde (`rate`, `window`, `None`)
 `quota_resets_at = now + N` doldurulur; D6'da bu an her türde alt sınırdır (geri çekilme ya da
 pencere süresi daha uzunsa o kullanılır). **Zaman aşımı provider mı infra
 mı?** Sağlayıcı düzeyi kabul edilir ama devre açmaz: tek yavaş istem sağlayıcıyı tüm koşulara
 kapatmamalı; aynı görevde tekrar ederse ADR-001 K6 (`repeated_fingerprint`) zaten eskale eder.
+**Yalıtım reddi = havuz atlaması (A ikinci düzeltme turu):** `ProviderAdapter.workspace_refusal
+(workdir) -> str | None` (tabanda varsayılan `None`; diğer sürücüler etkilenmez). `ProviderPool`
+aday uygun bulunduktan sonra (devre/yetenek/aile denetimleri) bunu sorar; `None` değilse adayı
+**çağırmadan** atlar, `pool.fallback` olayı (`reason: "workspace_refusal"`, `detail`) yayar ve
+sonraki adaya geçer. Devre durumuna, `consecutive_failures`'a ve `half_open` deneme bayrağına
+**dokunmaz** (deneme hakkı tüketilmez; ret sağlayıcı sağlığı hakkında bilgi değildir). Uygun aday
+kalmazsa mevcut "uygun aday yok" (`unavailable`) sonucu döner; nedenler `error_detail`'dedir.
+Gerekçe: ret `crash` dönseydi `crash` yedek türü olmadığından havuz doğrudan dönerdi →
+denetçi/planlayıcı `INFRA` ile `ESCALATED` olurdu; `half_open` denemesinde ise devre sağlayıcıya
+hiç gitmeden kapanırdı. `circuit.py` değişmez (saf kalır).
 **CLI yoksa:** açılış reddedilmez (sağlayıcı opsiyoneldir); ilk çağrı `unavailable` → kısa devre
 + yedek. `health_check()` `{binary} --version` çalıştırır (ağ/istem yok); `GET /api/providers/
 health` yanıtında `binary_found` bilgisi verilir (D9), böylece UI "kurulu değil" gösterebilir.
@@ -434,7 +576,8 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   `quota.circuit_opened` / `pool.circuit_opened` yüküne `state`, `quota_scope`,
   `cooldown_until` (ISO), `consecutive_failures` eklenir; yeni havuz olay türleri
   `pool.circuit_half_open`, `pool.circuit_closed`, `pool.health_persist_failed` köprüde
-  `task.progress` olur.
+  `task.progress` olur. Mevcut `pool.fallback` olayı yalıtım reddinde de yayınlanır
+  (`reason: "workspace_refusal"`, ek `detail` alanı; D4).
 - **`OSEvent.event_type` listesi değişmez** (K8 a) → `ui/src/api/events.gen.ts` değişmez.
   Sağlayıcı sağlığı koşudan bağımsız (küresel) bir durumdur ve olay günlüğü `run_id` ister;
   küresel durum REST ile sunulur (D9).
@@ -450,6 +593,15 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   sürmeyen `half_open`). `updated_at` hiç satır yoksa `None`; `permanent` = `open` + süresiz.
 - `POST /api/providers/{provider}/reset` → devreyi `closed` yapar, kalıcılaştırır, güncel görünümü
   döner (404 bilinmeyen sağlayıcı). Token gerekir (mevcut `LocalGuardMiddleware`).
+- **Yalıtım reddi (D1 "Çalışma alanı yalıtımı", D4):** worktree'de `.gemini`/`.agents`/`.env`/
+  `.geminiignore` bulunduğu için havuz Gemini'yi çağırmadan atlar; devre durumu değişmez (sağlık
+  görünümünde `state` değişmez), neden koşu olay akışında `pool.fallback`
+  (`reason: "workspace_refusal"`, `detail`) olarak görünür ve havuz yedeğe geçer. Ayrı bir REST
+  alanı/UI rozeti **yoktur**.
+- **Kullanıcı izin uyarısı (K9 revize, "Riskler" Delik 1):** kullanıcının gemini yapılandırmasında
+  plan reddini ezebilecek izinler varsa sürücü çağrıda `warning` olayı yayar; koşu akışında
+  `task.progress` (`kind: "warning"`) olarak görünür. REST alanı/UI rozeti ve yeni olay türü
+  **yoktur** (K8); eklenti/MCP seçimi sağlık görünümüne yansımaz.
 - Modeller `contracts/health.py`'dedir → `npm run gen:types` `schema.gen.ts`'i yeniler,
   `ui/src/api/types.ts` takma ad ekler; `gen:types:check` kapısı bunu korur.
 - **UI:** üst çubukta `ProviderHealthBar`: `open`/`half_open` sağlayıcılar için rozet + geri sayım
@@ -514,13 +666,62 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
 
 ## Riskler ve açık işler
 - **DOĞRULANMADI maddeleri:** `-p` + stdin birleşimi, `stream-json` olay adları, `json` alanları,
-  hata metinleri, çıkış kodları (42/53), `-e none`, MCP kapatma, `--skip-trust` davranışı,
-  sessiz model düşürme. G adımında `AIOS_LIVE=1` canlı smoke testiyle sabitlenir; uyuşmazlıkta
+  hata metinleri, çıkış kodları (42/53), `-e none` / `-e <ad>` ve MCP izin listesinin canlı
+  etkisi (bayrak biçimi paket kodundan doğrulandı, D1), `--skip-trust` davranışı, sessiz model
+  düşürme. G adımında `AIOS_LIVE=1` canlı smoke testiyle sabitlenir; uyuşmazlıkta
   varsayılan şablon/ayrıştırıcı güncellenir (kullanıcı yapılandırması `command_template` ile
   beklemeden düzeltebilir).
-- **Kullanıcı ayarlarının sızması:** `~/.gemini/GEMINI.md` (bu makinede var) ve `settings.json`
-  bağlam dosyaları başsız modda da yüklenebilir → token ve gizlilik (K9). Tam yalıtım için ayrı
-  ayar dizini (ör. `GEMINI_CLI_HOME` benzeri bir değişken) DOĞRULANMADI.
+- **`--skip-trust` ⇒ workspace ayarları (paket kodundan doğrulandı, 0.73.0):** `--skip-trust`
+  alanı güvenilir yapar; worktree'deki `.gemini/settings.json` (discoveryCommand, hooks, MCP,
+  plan kapatma), `.agents/skills` ve cwd'den köke `.env` dosyaları yüklenirdi, `.geminiignore`
+  okuma araçlarını kısıtlardı. Önlem: D1 "Çalışma alanı
+  yalıtımı" ön denetimi (gemini hiç başlatılmaz) + ortam temizliği. Kalan risk: denetim ile
+  gemini'nin dosyayı okuması arasında aynı worktree'ye eşzamanlı yazan bir süreç (TOCTOU);
+  Gemini yalnız okuma kipinde olduğundan kendisi yazamaz, aynı worktree'de paralel işçi
+  çalıştırılmamalıdır. `--skip-trust`'ın kaldırılması çıkış 55 verdiği için seçenek değildir
+  (D1). Canlı davranış (G) DOĞRULANMADI.
+- **K9 revize — kullanıcı kararı (2026-12-14, bağlayıcı; gemini 0.73.0 paket kodundan
+  doğrulandı):** kişisel ayarlar ve notlar açık; eklentiler ve MCP sunucuları varsayılan kapalı,
+  kullanıcının `gemini_extensions`/`gemini_mcp_servers`'a adını yazdıkları açık; repo içi
+  yalıtım sürer (D1). Kabul edilen sonuçlar ve kalan riskler:
+  - **Plan kipi politikası (araç çağrıları):** `policies/plan.toml` `toolName="*"` için
+    `deny` (öncelik 40 → 1.040); MCP `readOnlyHint` kuralı yalnız `interactive=true`'da
+    `ask_user`; başsızda varsayılan karar `DENY` ve `ASK_USER` → `DENY`
+    (`chunk-ZNXJHYID.js:384395`). MCP `trust`, `mcp.allowed` ve
+    `mcp.autoAllowInHeadless` kuralları `modes: nonPlanModes` ile plan kipini dışlar
+    (`:387791`, `:387885`, `:387898`, `:387913`). Extension TOML'larındaki `allow` kuralları
+    atılır. ⇒ Seçilen MCP/eklenti **araç çağrıları** da plan kipinde varsayılan olarak reddedilir.
+  - **Delik 1 — kip filtresiz kullanıcı izinleri (uyarı eklendi):** `tools.allowed` (`:387855`,
+    `modes: void 0`, öncelik 4.3), `policyPaths` ayarı ve kullanıcı politika dizini
+    `~/.gemini/policies/*.toml` (kullanıcı katmanı 4.x, `:387641`, `getPolicyDirectories`
+    `:387635`) kip belirtmeyen `allow` kurallarıyla plan reddini (1.040) ezer (`ruleMatches`
+    `:383817`: `modes` yoksa her kipte geçerli); bu yolla MCP araçları, `run_shell_command` ya da
+    `write_file` plan kipinde onaysız çalışabilir. **Karar:** kullanıcının kendi yapılandırması
+    olduğu için engellenmez; sürücü her çağrıda (yalnız `on_event` verilmişse) bunların
+    **varlığını** denetler (`drivers/google_cli.user_permissive_config`: `settings.json`'da boş
+    olmayan `tools.allowed` / `policyPaths` anahtarı — JSONC yorumları atılarak çözümlenir — ve
+    `policies/` altında `.toml` dosyası; dizin `$GEMINI_CLI_HOME/.gemini` ya da `~/.gemini`) ve
+    varsa `NormalizedEvent(kind="warning")` yayar; köprü bunu mevcut `task.progress` olayı olarak
+    koşu akışına taşır (yeni `OSEvent` türü yok — K8). Uyarı yalnız sabit etiketleri taşır
+    (`settings.json tools.allowed`, `settings.json policyPaths`, `policies/*.toml`); dosya içeriği
+    döndürülmez/loglanmaz; okunamayan/bozuk dosya sessizce atlanır. Neden çağrıda, `health_check`'te
+    değil: `health_check` yalnız `bool` döner, olay yolu yoktur; çağrı başına maliyet bir küçük
+    dosya okuma + bir dizin listesidir (`asyncio.to_thread`). Kalan risk: kullanıcı ayarı
+    çağrılar arasında değişebilir; uyarı bilgi amaçlıdır, engellemez.
+  - **Delik 2 — onay kipinden bağımsız süreç başlatma (seçilenler için kabul edildi):** (i)
+    eklenti hook'ları (`processHooksFromConfig` `:384740` `extension.isActive && extension.hooks`;
+    `hooksConfig.enabled` varsayılanı `true`) `executeCommandHook` ile kabukta çalışır
+    (`:385038`), politika motorundan geçmez; (ii) MCP stdio sunucuları başlangıçta süreç olarak
+    başlatılır (`:392197`) ve kendi yetkileriyle her şeyi yapabilir; (iii) eklentilerin kendi MCP
+    sunucuları ve hook'ları aynı şekilde. Varsayılan (boş liste) bunların hiçbiri çalışmaz; kullanıcı
+    adını yazdığı bileşenler için K1 istisnasını kabul etmiştir.
+  - **Kullanıcının kendi kodu (kabul edildi):** kullanıcı `settings.json` hook'ları (aynı
+    `:385038` yolu) ve `tools.discoveryCommand` (başlangıçta `spawn`, `:335730`) onay kipinden
+    bağımsız kabuk çalıştırır; kullanıcının `~/.gemini/settings.json`'ında `general.plan.enabled:
+    false` varsa plan kipi `default`'a düşer (başsızda `ASK_USER` → `DENY`; Delik 1 hariç yazma yine
+    reddedilir). `tools.callCommand` araçları (`discovered_tool_*`) başsızda `deny`'dir
+    (`policies/discovered.toml`), Delik 1 hariç. Kaynak kullanıcının kendisidir; bedeli
+    tekrarlanabilirlik/token/gizlilik kaybıdır (kullanıcı kabul etti).
 - **Kabuk aracı:** `plan` kipinin kabuk/ağ araçlarını kapattığı varsayılıyor (DOĞRULANMADI);
   doğrulanana dek Gemini yalnız triage/planlayıcı/denetçi/mimar rollerindedir.
 - **Kota metinleri yerelleştirilmiş/değişken:** tür anlaşılamazsa K5 güvenli tarafta kalır.
@@ -576,8 +777,8 @@ Gerçek CLI'ye bağlı **hiçbir** zorunlu test yoktur.
 
 ## Kararlar (kullanıcı onayı 2026-12-14)
 
-Kullanıcı on kararın hepsinde önerilen seçeneği onayladı; yukarıdaki Dn kararları bunlara göre
-kesinleşti.
+Kullanıcı on kararın hepsinde önerilen seçeneği onayladı; K9 aynı gün kullanıcı kararıyla revize
+edildi. Yukarıdaki Dn kararları bunlara göre kesinleşti.
 
 | No | Seçim | Karar | Uygulandığı yer |
 | --- | --- | --- | --- |
@@ -589,7 +790,7 @@ kesinleşti.
 | K6 | (a) | Mimar profili `complex` triage ya da tahmini dosya > 8 iken planlayıcının yerine | D10 |
 | K7 | (a) | 6A dilimleyici yalnız mimar çağrısında, 400 000 karakter bütçe | D10 |
 | K8 | (a) | UI 30 s yoklama + kota olayında anında yenileme; OSEvent tür listesi değişmez | D8, D9 |
-| K9 | (a) | Gemini eklentileri, MCP ve kullanıcı GEMINI.md/ayarları kapalı | D1 |
+| K9 | revize | K9 (revize, kullanıcı onayı 2026-12-14): kişisel ayarlar/notlar açık; eklentiler ve MCP varsayılan kapalı, kullanıcının adını yazdıkları açık (bu bileşenler için K1 istisnası kullanıcıca kabul edildi); repo içi yalıtım sürer | D1, Riskler |
 | K10 | (a) | Şablonda Google yorum satırı; mimar profili Claude Opus ile tanımlı | D10 |
 
 ### Değerlendirilen alternatifler
@@ -611,8 +812,27 @@ kesinleşti.
   işçi akışına dokunur, kapsam büyür ve ayrı denetim ister (ADR-004 önerisi ayrı iş).
 - **K8** (b) küresel WS olayı `provider.health_changed`: `run_id`'siz olay için zarf ve
   `events.gen.ts` değişir; küresel durum koşu olay günlüğüne karışır.
-- **K9** (b) kullanıcı ayarları yüklensin: tekrarlanabilirlik, token ve gizlilik kaybı (Claude
-  sürücüsündeki `--strict-mcp-config` ilkesiyle çelişir).
+- **K9** (eski a — ilk onay, revizyonla değişti) eklentiler, MCP ve kullanıcı GEMINI.md/ayarları
+  kapalı: `-e none` + `__aios_none__` eklenti/MCP'yi kesiyordu ama kullanıcı ayarlarını (hook,
+  `discoveryCommand`, `tools.allowed`) zaten kesemiyordu (system kapsamı root ister); kullanıcı
+  kişisel ayarlarını ve seçtiği eklenti/MCP'leri istedi. (eski b) her şey açık (eklenti/MCP dahil
+  tümü): seçilmemiş eklenti hook'ları ve MCP sunucuları her çağrıda süreç başlatırdı (Delik 2);
+  "seçtiklerim açık" bunu yalnız adı yazılanlarla sınırlar. **`GEMINI_CLI_HOME` yalıtımı
+  (uygulanmadı):** daemon'a ait bir dizin (`0700`) + orada daemon'un yazdığı
+  `.gemini/settings.json` (`0600`; kullanıcı kapsamı) kullanıcının `~/.gemini/settings.json`,
+  `GEMINI.md`, eklenti ve hook'larını tümüyle keser (`homedir()` → `chunk-ZNXJHYID.js:261774`).
+  Workspace katmanı kullanıcıdan yüksek olduğundan ayrıca alanın güvenilmez olması gerekir:
+  `GEMINI_CLI_TRUST_WORKSPACE=false` (`--skip-trust` kaldırılır) + o ayar dosyasında
+  `security.folderTrust.enabled=false` (yoksa çıkış 55; `checkPathTrust` ortam değişkenini klasör
+  güveninden önce okur, `chunk-ZNXJHYID.js:380298`). Engeller: OAuth kimliği
+  `~/.gemini/oauth_creds.json` ve `google_accounts.json`'dadır, `security.auth.selectedType`
+  kullanıcı ayarındadır → daemon dizininde yoktur; kimlik bilgileri **kopyalanmaz** (yalnız
+  sembolik bağ ya da `GEMINI_API_KEY`/Vertex ortamı seçenektir; belirteç yenilemesinin bağı
+  koruyup korumadığı DOĞRULANMADI). `folderTrust` kapalıyken bazı yollar `!folderTrustEnabled ||
+  trusted` koşuluyla proje `agents/`/`commands/`'ı yine yükler (`chunk-ZNXJHYID.js:363042`,
+  `chunk-O37JZ627.js:33512`). Kullanıcının kişisel ayarlarını da kestiği için K9 revizyonuyla
+  çelişir. (root) `/Library/Application Support/GeminiCli/settings.json`: kullanıcının
+  etkileşimli gemini kullanımını da etkiler, `sudo` ister.
 - **K10** (b) Google etkin gelsin: Gemini kurulu/girişli olmayan makinede her mimar çağrısı önce
   `unavailable` + yedek olur; `validate_cross` tanımsız sağlayıcıya başvuran profili reddettiği
   için yorum satırı en güvenli varsayılandır.
@@ -694,7 +914,8 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
   olmadığından `schema.gen.ts` değişmedi (E'de yenilenir). `google_gemini_cli` sürücülü
   yapılandırma D'ye dek `UnknownDriverError` ile açılmaz.
 - **B0 düzeltme turu (2026-12-14, bağımsız denetim):** M1 — `{approval_mode}` yer tutucusu
-  kaldırıldı; `GOOGLE_ENFORCED_ARGS` (sürücü her çağrıda ekler) ve
+  kaldırıldı; `GOOGLE_ENFORCED_ARGS` (sürücü her çağrıda ekler; A üçüncü turunda
+  `google_enforced_args(...)` oldu) ve
   `GOOGLE_DEFAULT_COMMAND_TEMPLATE` (`--model={model}` biçimi) `contracts/config.py`'de; şablonda
   güvenlik bayrakları, dönüşüm/biçim belirteçli ve gömülü yer tutucular reddedilir (D1). M2 —
   `quota_resets_at` her kota türünde alt sınır, tavan yalnız geri çekilmeye (D3, D4, D6). m2 —
@@ -712,6 +933,30 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
   `extensions install …`, `hooks`, `skills`) ve tek başına `{model}`'e açıktı; şablon **sabit
   dilbilgisine** indirildi (`TEMPLATE_SLOT_FLAGS`, tek geçişli ayrıştırıcı; konumsal öğe yok,
   yuvalar en fazla bir kez, `{model}` zorunlu, kontrol karakteri yasak; `TEMPLATE_ALLOWED_FLAGS`
-  kaldırıldı) (D1 kural 1–5). Yanlış `strict`/"başa koyma alt komutu kırar" gözlemi düzeltildi.
+  kaldırıldı) (D1 kural 1–5). "Başa koyma alt komutu kırar" gözlemi düzeltildi; `strict`
+  gözlemi A adımında yeniden düzeltildi (bundle `.strict()` çağırır: bilinmeyen bayrak çıkış 1,
+  konumsal öğe/alt komut engellenmez).
   minor — D5 sözde kodunda `extra="forbid"`; `load_provider_health` açık sütun listesi notu.
-- A, C, F, D, E, G: başlanmadı.
+- **A (2026-12-14, bu dal `worktree-agent-a99f51b2b4ef1c2bd`, main'e henüz birleşmedi):**
+  `drivers/google_cli.py` `GoogleCliAdapter` (D1, D2, D4), sahte ikili + fikstürler, `claude_cli`
+  `quota_scope="window"`, `binary` yol kuralı, canlı smoke (`AIOS_LIVE=1`, varsayılan atlanır).
+  - **Düzeltme turu:** çalışma alanı yalıtımı (`workspace_hazards`: `.gemini`, `.env`; gemini
+    hiç başlatılmaz), daemon'a ait system ayar dosyasının çalışmadığı kanıtı, ortam temizliği +
+    `GEMINI_FORCED_ENV`, `retryDelay` 7 gün kırpma, günlük kota önceliği, dar kimlik ifadeleri.
+  - **İkinci düzeltme turu:** `ProviderAdapter.workspace_refusal` + havuz atlaması
+    (`pool.fallback`, `reason: "workspace_refusal"`), `.agents` ve `.geminiignore` reddi,
+    `health_check` `HEALTH_CHECK_CWD = /`; K9 revizyon talebi o turda K1 ile çeliştiği için
+    beklemeye alındı.
+  - **Üçüncü düzeltme turu (K9 revize, kullanıcı kararı):** `ProviderConfig.gemini_extensions` /
+    `gemini_mcp_servers` + ad doğrulaması; `GOOGLE_ENFORCED_ARGS` sabiti →
+    `google_enforced_args(extensions, mcp_servers)` (+ `GOOGLE_BASE_ENFORCED_ARGS`); ortam tablosu
+    (kişisel tercihler korunur, göreli yol değişkenleri kaldırılır: `GEMINI_PATH_ENV`); Delik 1
+    uyarısı (`user_permissive_config`); `app.yaml` yorum örneği. `drivers/registry`'deki
+    `BUILDERS["google_gemini_cli"]` D'ye aittir: iki alanı `GoogleCliAdapter(gemini_extensions=…,
+    gemini_mcp_servers=…)` olarak geçirmelidir.
+- **C (main'e birleşti, 9d733ab):** `drivers/circuit.py` (saf), havuz entegrasyonu, kalıcılık
+  protokolü, D8 olay yükleri; düzeltme turu (half_open'da deneme olmayan eski çağrı, flush iptal
+  güvenliği).
+- **F (main'e birleşti, 128ba04):** `architect_wide_context` profili, `select_planner_profile`,
+  6A dilimleyicinin mimar çağrısına bağlanması.
+- D, E, G: başlanmadı.

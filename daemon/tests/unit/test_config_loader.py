@@ -14,10 +14,11 @@ from aios_daemon.contracts.config import (
     ARCHITECT_PROFILE,
     DEFAULT_CONTEXT_BUDGET_CHARS,
     GOOGLE_DEFAULT_COMMAND_TEMPLATE,
-    GOOGLE_ENFORCED_ARGS,
+    DriverName,
     Profile,
     ProviderConfig,
     command_template_errors,
+    google_enforced_args,
 )
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "config_templates"
@@ -151,14 +152,20 @@ def test_default_template_shape_is_valid() -> None:
 _BASE = ["{binary}", "--model={model}", "--output-format={output_format}"]
 
 
-def test_enforced_security_args_cannot_appear_in_template() -> None:
-    # Sürücünün kendi eklediği güvenlik bayrakları şablonda yasaktır (tek kaynak sürücü; M1).
-    assert GOOGLE_ENFORCED_ARGS[:2] == ("--approval-mode", "plan")
-    errors = command_template_errors([*_BASE, *GOOGLE_ENFORCED_ARGS], "json")
-    for flag in (a for a in GOOGLE_ENFORCED_ARGS if a.startswith("-")):
+@pytest.mark.parametrize(
+    "enforced", [google_enforced_args(), google_enforced_args(["conductor"], ["github"])]
+)
+def test_enforced_security_args_cannot_appear_in_template(enforced: tuple[str, ...]) -> None:
+    # Sürücünün kendi eklediği güvenlik bayrakları (-e, --allowed-mcp-server-names dahil) şablonda
+    # yasaktır (tek kaynak sürücü; M1, K9 revize).
+    assert enforced[:2] == ("--approval-mode", "plan")
+    errors = command_template_errors([*_BASE, *enforced], "json")
+    for flag in (a for a in enforced if a.startswith("-")):
         assert any(f"'{flag}' yasak" in e for e in errors), (flag, errors)
-    for value in (a for a in GOOGLE_ENFORCED_ARGS if not a.startswith("-")):
+    for value in (a for a in enforced if not a.startswith("-")):
         assert any(f"konumsal öğe '{value}'" in e for e in errors), (value, errors)
+    for part in ("-e=none", "--extensions", "--allowed-mcp-server-names=x"):
+        assert any("yasak" in e for e in command_template_errors([*_BASE, part, "x"], "json"))
 
 
 @pytest.mark.parametrize(
@@ -442,7 +449,15 @@ def test_text_mode_template_needs_no_output_format(tmp_path: Path) -> None:
     assert cfg.parser_mode == "text" and cfg.command_template is not None
 
 
-@pytest.mark.parametrize("field", ['command_template: ["{binary}"]', "parser_mode: json"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        'command_template: ["{binary}"]',
+        "parser_mode: json",
+        'gemini_extensions: ["conductor"]',
+        "gemini_mcp_servers: []",
+    ],
+)
 def test_template_options_rejected_for_other_drivers(tmp_path: Path, field: str) -> None:
     a = tmp_path / "app.yaml"
     a.write_text(
@@ -496,3 +511,132 @@ def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Pa
     r.write_text(text)
     errors = validate_cross(app, load_routing_policy(r))
     assert len(errors) == 1 and "gemini_only" in errors[0]
+
+
+# --- A adımı: kontrol karakteri kümesi ve ProviderConfig.binary kuralı ---------------------------
+
+
+@pytest.mark.parametrize("ch", ["\x80", "\x85", "\x9b", "\x9f", " ", " "])
+def test_control_characters_c1_and_unicode_separators_rejected(ch: str) -> None:
+    errors = command_template_errors([*_BASE, "-p", f"a{ch}b"], "json")
+    assert any("kontrol karakteri" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("text", ["a\xa0b", "çalış ğüşıöİ", "日本語", "Ω ‼ ∑"])
+def test_printable_unicode_not_control(text: str) -> None:
+    assert command_template_errors([*_BASE, "-p", text], "json") == []
+
+
+@pytest.mark.parametrize(
+    "driver", ["claude_code_cli", "openai_codex_cli", "google_gemini_cli", "mock"]
+)
+@pytest.mark.parametrize(
+    "binary", ["gemini", "claude", "codex-1.2", "/usr/local/bin/gemini", "/a b/x"]
+)
+def test_binary_bare_name_or_absolute_accepted(driver: DriverName, binary: str) -> None:
+    assert ProviderConfig(driver=driver, binary=binary, models={}).binary == binary
+
+
+@pytest.mark.parametrize(
+    "driver", ["claude_code_cli", "openai_codex_cli", "google_gemini_cli", "mock"]
+)
+@pytest.mark.parametrize(
+    ("binary", "needle"),
+    [
+        ("bin/gemini", "göreli yol"),
+        ("./node_modules/.bin/gemini", "göreli yol"),
+        ("../gemini", "göreli yol"),
+        ("~/bin/gemini", "genişletilmez; mutlak yol"),
+        ("~veli/bin/gemini", "genişletilmez; mutlak yol"),
+        ("", "boş"),
+        ("   ", "boş"),
+        ("gemini\n", "kontrol karakteri"),
+        ("/usr/bin/gem\x00ini", "kontrol karakteri"),
+        ("gem\x85ini", "kontrol karakteri"),
+        ("gem ini", "kontrol karakteri"),
+    ],
+)
+def test_binary_relative_empty_or_control_rejected(
+    driver: DriverName, binary: str, needle: str
+) -> None:
+    with pytest.raises(ValueError, match=needle):
+        ProviderConfig(driver=driver, binary=binary, models={})
+
+
+def test_binary_relative_rejected_via_loader(tmp_path: Path) -> None:
+    a = tmp_path / "app.yaml"
+    a.write_text(
+        (TEMPLATES / "app.yaml")
+        .read_text()
+        .replace('    binary: "claude"\n', '    binary: "bin/claude"\n')
+    )
+    with pytest.raises(ConfigError) as ei:
+        load_app_config(a)
+    joined = "\n".join(ei.value.errors)
+    assert "providers.claude_cli" in joined and "göreli yol" in joined
+
+
+def test_binary_omitted_is_allowed() -> None:
+    assert ProviderConfig(driver="claude_code_cli", models={}).binary is None
+
+
+# --- K9 revize: gemini_extensions / gemini_mcp_servers (ADR-006 D1) -----------------------------
+
+
+def test_gemini_names_default_empty_and_valid_names_accepted(tmp_path: Path) -> None:
+    cfg = load_app_config(_google_app(tmp_path, "")).providers["google_cli"]
+    assert cfg.gemini_extensions == [] and cfg.gemini_mcp_servers == []
+    extra = (
+        '    gemini_extensions: ["conductor", "gh.tools_1", "A"]\n'
+        '    gemini_mcp_servers: ["github", "GitHub", "fs-local"]\n'
+    )
+    cfg = load_app_config(_google_app(tmp_path, extra)).providers["google_cli"]
+    assert cfg.gemini_extensions == ["conductor", "gh.tools_1", "A"]
+    # MCP adları gemini'de tam eşleşir: büyük/küçük harf farkı yineleme değildir.
+    assert cfg.gemini_mcp_servers == ["github", "GitHub", "fs-local"]
+
+
+@pytest.mark.parametrize(
+    ("field", "names", "needle"),
+    [
+        ("gemini_extensions", ["-y"], "geçersiz"),
+        ("gemini_extensions", ["--yolo"], "geçersiz"),
+        ("gemini_extensions", [""], "geçersiz"),
+        ("gemini_extensions", ["a,b"], "geçersiz"),
+        ("gemini_extensions", ["a b"], "geçersiz"),
+        ("gemini_extensions", ["a\nb"], "geçersiz"),
+        ("gemini_extensions", ["_x"], "geçersiz"),
+        ("gemini_extensions", ["x" * 65], "geçersiz"),
+        ("gemini_extensions", ["none"], "ayrılmış"),
+        ("gemini_extensions", ["NONE"], "ayrılmış"),
+        ("gemini_extensions", ["conductor", "Conductor"], "yineleniyor"),
+        ("gemini_mcp_servers", ["__aios_none__"], "geçersiz"),
+        ("gemini_mcp_servers", ["None"], "ayrılmış"),
+        ("gemini_mcp_servers", ["github", "github"], "yineleniyor"),
+        ("gemini_mcp_servers", ["git/hub"], "geçersiz"),
+    ],
+)
+def test_gemini_names_rejected(field: str, names: list[str], needle: str) -> None:
+    with pytest.raises(ValueError, match=needle) as exc:
+        ProviderConfig.model_validate({"driver": "google_gemini_cli", "models": {}, field: names})
+    assert field in str(exc.value)
+
+
+def test_google_enforced_args_forms() -> None:
+    assert google_enforced_args() == (
+        "--approval-mode",
+        "plan",
+        "--skip-trust",
+        "-e",
+        "none",
+        "--allowed-mcp-server-names",
+        "__aios_none__",
+    )
+    assert google_enforced_args(["a", "b"], ["m"])[3:] == (
+        "-e",
+        "a",
+        "-e",
+        "b",
+        "--allowed-mcp-server-names",
+        "m",
+    )

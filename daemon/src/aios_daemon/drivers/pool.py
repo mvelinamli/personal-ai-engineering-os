@@ -371,6 +371,22 @@ class ProviderPool:
                 continue
             cfg = self._configs[ref.provider]
             adapter = self._adapters[ref.provider]
+            refusal = adapter.workspace_refusal(req.workdir)
+            if refusal is not None:
+                # Ön-uç yalıtım reddi (ADR-006 D4): aday çağrılmaz; devre ve half_open deneme
+                # hakkı değişmez (sağlayıcı sağlığı hakkında bilgi değildir).
+                skipped.append(f"{ref.provider}/{ref.model}: {refusal}")
+                self._emit(
+                    {
+                        "type": "pool.fallback",
+                        "provider": ref.provider,
+                        "model": ref.model,
+                        "reason": "workspace_refusal",
+                        "detail": refusal,
+                    },
+                    on_event,
+                )
+                continue
             call = req.model_copy(update={"model": cfg.models[ref.model]})
             async with self._sems[ref.provider]:
                 # Semafor beklerken başka çağrı devreyi açmış ya da denemeyi almış olabilir.

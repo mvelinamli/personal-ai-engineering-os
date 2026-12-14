@@ -1,0 +1,2 @@
+{"type": "result", "status": "success", "stats": {"input_tokens": 1, "output_tokens": 1}}
+{"response": "stderr'den gelen yanıt sayılmaz"}

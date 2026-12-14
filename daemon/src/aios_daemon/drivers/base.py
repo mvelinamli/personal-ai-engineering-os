@@ -4,6 +4,7 @@ import json
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
 from aios_daemon.contracts.drivers import (
@@ -45,6 +46,15 @@ class ProviderAdapter(ABC):
     async def invoke(
         self, req: InvokeRequest, on_event: EventCallback | None = None
     ) -> InvokeResult: ...
+
+    def workspace_refusal(self, workdir: Path) -> str | None:
+        """Sağlayıcı bu çalışma dizininde çağrılmamalıysa nedeni; varsayılan ``None``.
+
+        ``ProviderPool`` ön-uçta sorar: ``None`` değilse aday çağrılmadan atlanır, devre durumu
+        ve ``half_open`` deneme hakkı değişmez (ADR-006 D4). Hızlı ve yan etkisiz olmalıdır.
+        """
+        del workdir
+        return None
 
 
 def _loads_dict(text: str) -> dict[str, Any] | None:

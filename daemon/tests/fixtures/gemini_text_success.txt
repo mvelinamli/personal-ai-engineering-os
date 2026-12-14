@@ -1,0 +1,2 @@
+Elbette, sonuç:
+{"ok": true, "n": 2}

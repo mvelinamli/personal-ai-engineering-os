@@ -28,12 +28,16 @@ providers:
   #   cooldown_on_quota_sec: 900
   #   models: { default: "gpt-5.3-codex" }
   # Opsiyonel: Gemini CLI kuruluysa açın (ADR-006). Yalnız okuma kiplerinde çalışır
-  # (planlayıcı/denetçi/mimar/triage); işçi olamaz. Eklentiler, MCP ve kişisel ayarlar kapalıdır.
+  # (planlayıcı/denetçi/mimar/triage); işçi olamaz. Kişisel ~/.gemini ayarları/notları yüklenir;
+  # eklentiler ve MCP sunucuları varsayılan kapalıdır, yalnız aşağıda adı yazılanlar açılır (bunlar
+  # plan kipinde de kendi süreçlerini/hook'larını çalıştırabilir — ADR-006 K9). Bir eklentinin MCP
+  # sunucusu da gemini_mcp_servers'a adıyla yazılmalıdır.
   # command_template verilmezse sürücünün varsayılanı kullanılır. Sabit dilbilgisi: "{binary}" +
   # yalnız -m/--model {model} (zorunlu), -o/--output-format {output_format}, -p/--prompt <metin>;
   # her biri en fazla bir kez, alt komut/konumsal öğe yok. İstem her zaman stdin'den gider. Güvenlik bayraklarını
-  # (--approval-mode plan, -e none, MCP kapalı, --skip-trust) sürücü her zaman kendisi ekler;
-  # şablonda bunlar ve -y/--yolo, -s/--sandbox, --policy vb. reddedilir.
+  # (--approval-mode plan, --skip-trust, -e <ad>|none, --allowed-mcp-server-names <ad>|kapalı)
+  # sürücü her zaman kendisi ekler; şablonda bunlar ve -y/--yolo, -s/--sandbox, --policy vb.
+  # reddedilir.
   # google_cli:
   #   driver: "google_gemini_cli"
   #   binary: "gemini"
@@ -43,6 +47,8 @@ providers:
   #   rate_backoff_base_sec: 60         # dakikalık hız sınırı: 60 → 120 s
   #   rate_backoff_max_sec: 120
   #   models: { pro: "gemini-2.5-pro", flash: "gemini-2.5-flash" }  # örnek kimlikler
+  #   gemini_extensions: ["conductor"]   # boş/yok → -e none (hiçbir eklenti)
+  #   gemini_mcp_servers: ["github"]     # boş/yok → hiçbir MCP sunucusu
   # Opsiyonel: yerel OpenAI uyumlu sunucu (Ollama vb.).
   # local_ollama:
   #   driver: "openai_compatible_http"
