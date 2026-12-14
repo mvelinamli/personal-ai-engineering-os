@@ -16,7 +16,7 @@ class ExecutionTelemetry(BaseModel):
     project_lang: str
     role: Literal["triage", "planner", "worker", "compressor", "verifier"]
     # Çağrının profil adı (ör. mimar ile planlayıcıyı ayırır; ADR-006 D10). Geriye uyumlu: eski
-    # kayıtlarda yok. lab.db'de henüz sütunu yok (lab/store.py ``UNPERSISTED_FIELDS``).
+    # kayıtlarda yok (NULL → None). lab.db sütunu: lab/store.py göç 2 (Faz 6C G).
     profile_name: str | None = None
     task_category: str
     attempt: int

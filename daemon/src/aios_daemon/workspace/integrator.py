@@ -173,18 +173,29 @@ async def carry_over(wt: WorktreeInfo, commit: str) -> list[str]:
 
 
 async def _cleanup(primary: BaseException | None, *steps: Callable[[], Awaitable[object]]) -> None:
-    """Geri alma adımlarını sırayla çalıştırır (ilk hatada durur).
+    """Geri alma adımlarını sırayla çalıştırır; her adım AYRI denenir (bir adımın hatası
+    sonrakileri atlatmaz: ör. `reset --hard` başarısız olsa da `clean` çalışır).
 
-    Asıl hata (`primary`) yokken temizlik hatası olduğu gibi yükselir. Asıl hata varken temizlik
-    hatası asıl hatayı MASKELEMEZ: günlüğe yazılır, asıl istisnaya `add_note` ile eklenir ve
-    yutulur; çağıranın `raise`'i asıl hatayı yükseltmeye devam eder."""
-    try:
-        for step in steps:
+    Hatalar toplanır. Asıl hata (`primary`) yokken ilk temizlik hatası yükselir, diğerleri ona
+    `add_note` ile eklenir. Asıl hata varken temizlik hataları asıl hatayı MASKELEMEZ: hepsi
+    günlüğe yazılır, asıl istisnaya not olarak eklenir ve yutulur; çağıranın `raise`'i asıl
+    hatayı yükseltmeye devam eder. Yalnız `Exception` toplanır (iptal/`KeyboardInterrupt`
+    beklendiği gibi hemen yayılır)."""
+    errors: list[Exception] = []
+    for step in steps:
+        try:
             await step()
-    except Exception as cleanup_exc:
-        if primary is None:
-            raise
-        note = f"geri alma da başarısız: {type(cleanup_exc).__name__}: {cleanup_exc}"
+        except Exception as exc:
+            errors.append(exc)
+    if not errors:
+        return
+    notes = [f"geri alma da başarısız: {type(e).__name__}: {e}" for e in errors]
+    if primary is None:
+        first = errors[0]
+        for note in notes[1:]:
+            first.add_note(note)
+        raise first
+    for note in notes:
         primary.add_note(note)
         logger.warning("%s (asıl hata: %s: %s)", note, type(primary).__name__, primary)
 

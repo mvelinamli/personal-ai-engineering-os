@@ -355,7 +355,12 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 
 * **Yetenek Matrisi (`AdapterCapabilities`):** `can_edit_files`, `supports_readonly_sandbox`, `supports_json_schema`, `reports_exact_tokens`, `model_family`.
 * **Salt Okunur Denetim:** `verifier` rolü her zaman `mode="read_only"` ile çağrılır.
-* **Eşzamanlılık ve Devre Kesici:** `ProviderPool`, sağlayıcı başına `asyncio.Semaphore` tutar; kota sinyali (`429` / `usage limit`) geldiğinde sağlayıcıyı soğumaya (`OPEN`) alır ve otomatik yedek sürücüye geçer. Faz 6C'de devre durumu runs.db'ye kalıcılaşır, yarı açık durum ve iki kota türü eklenir ([ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) D5–D7).
+* **Eşzamanlılık ve Devre Kesici:** `ProviderPool`, sağlayıcı başına `asyncio.Semaphore` tutar; kota sinyali (`429` / `usage limit`) geldiğinde sağlayıcıyı soğumaya (`open`) alır ve otomatik yedek sürücüye geçer. Faz 6C ([ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) D3–D9) ile:
+  * **Durum makinesi** `closed → open → half_open → closed|open` saf `drivers/circuit.py`'dedir; havuz bellekte sağlayıcı başına bir `ProviderHealth` tutar (süreç içinde tek doğruluk kaynağı) ve duvar saatini yalnız enjekte edilen `now`'dan okur (`registry.build_pool(now=…)`; aynı saat Google sürücüsünün `quota_resets_at` hesabına da geçer). Monotonik `clock` parametresi kaldırıldı.
+  * **İki kota türü** (`InvokeResult.quota_scope`): `rate` (RPM) → geri çekilme `min(60·2^(n−1), 120)`; `window` (günlük/pencere) → `cooldown_on_quota_sec`; tür belirsiz → `min(60·2^(n−1), cooldown_on_quota_sec)` (60, 120, … 900). Sağlayıcının bildirdiği `quota_resets_at` her türde alt sınırdır; tek üst sınır saat sıçraması kırpması (7 gün). `unavailable` 60 s, `auth_error` süresiz (elle sıfırlama ya da yeniden başlatmada K3).
+  * **Yarı açık:** süre dolunca (tembel `tick`) yalnız **tek** deneme çağrısı geçer; eşzamanlı diğer çağrılar `devre yarı açık (deneme sürüyor)` ile atlanıp yedeğe gider. Deneme yedek türünde biterse `open` (n+1), değilse `closed` (sayaç 0). Devre açılmadan önce başlamış eski çağrılar devreyi kapatamaz/sayacı artıramaz.
+  * **Yalıtım reddi:** sürücünün `workspace_refusal(workdir)` sonucu doluysa (Gemini: worktree'de `.gemini`/`.agents`/`.env`/`.geminiignore`) aday çağrılmadan atlanır (`pool.fallback`, `reason: "workspace_refusal"`); devreye dokunulmaz.
+  * **Olaylar:** `quota.circuit_opened` / `pool.circuit_opened|half_open|closed` / `pool.health_persist_failed` yükleri `state`, `quota_scope`, `cooldown_until`, `consecutive_failures` taşır; koşu akışına köprülenir (`OSEvent` tür listesi değişmedi). Küresel durum REST'tedir: `GET /api/providers/health` (`server_time` + sağlayıcı başına görünüm: `state`, `reason`, `cooldown_until`, `cooldown_remaining_sec`, `permanent`, `active`, `binary_found`) ve `POST /api/providers/{p}/reset`. UI üst çubuğu (`ProviderHealthBar`) 30 s yoklama + olayla anında yenileme yapar.
 * **Süreç ve Ortam Güvenliği:** Alt süreçler `start_new_session=True` ile kendi PGID'sinde açılır (sıfır zombi süreç); Daemon başlarken `$SHELL -lc 'env'` ile kullanıcının gerçek `PATH` değerini yakalar (GUI `PATH` körlüğünü çözer).
 * **Faz 2 Notları:**
   * `VerifierVerdict.criteria_met` artık `list[CriterionCheck]`'tir (strict JSON Schema serbest anahtarlı objeye izin vermez).
@@ -365,12 +370,17 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
   * Yerel modeller dosya düzenleyemez; `docs`/`chore` → `coder_light` (Sonnet) profiline yönlenir (Faz 3 kararı).
   * Codex CLI bayrakları henüz canlı doğrulanmadı.
   * Codex `can_edit_files=False`: `workspace-write` sandbox'ı kabuk komutu çalıştırabilir ve bu "worker'lara Bash verilmez" kuralıyla çelişir; bu yüzden yalnız `read_only`/`text_only` rolde (denetçi/triage) kullanılır. Kabuksuz düzenleme modu canlı doğrulanınca açılacaktır. Havuz `workspace_write` isteğinde `require_edit` uygular; yetenek reddi (`crash`) devre açmaz.
+* **Faz 6C — Google (Gemini CLI) sürücüsü** (`drivers/google_cli.py`, `driver: "google_gemini_cli"`, `model_family="google"`; ADR-006 D1, D2, D4):
+  * Yalnız okuma kipleri (K1): planlayıcı/denetçi/mimar/triage; `can_edit_files=False`, `workspace_write` reddedilir. Her çağrıda ikiliden hemen sonra zorunlu güvenlik argümanları eklenir: `--approval-mode plan --skip-trust -e none --allowed-mcp-server-names __aios_none__` (kullanıcı `gemini_extensions`/`gemini_mcp_servers`'a ad yazarsa `-e <ad>`/`--allowed-mcp-server-names <ad>`).
+  * `command_template` sabit dilbilgisine tabidir (`{binary}` + `{model}` zorunlu yuva + `{output_format}`/`-p` metni; konumsal öğe, yuva dışı bayrak ve güvenlik bayrağı yasak). İstem asla argv'ye girmez, stdin'den gider. `parser_mode`: `stream_json` (varsayılan) / `json` / `text` (token bilgisi yok, sayı uydurulmaz).
+  * Çalışma alanı yalıtımı: `--skip-trust` worktree ayarlarını yüklediği için `.gemini`/`.agents`/`.env`/`.geminiignore` bulunan alanda gemini hiç başlatılmaz (havuz yedeğe geçer); ortamdan K1'i ya da repo yalıtımını delen `GEMINI_*` değişkenleri kaldırılır. Kişisel `~/.gemini` ayarları açıktır; plan reddini ezebilecek kullanıcı izinleri (`tools.allowed`, `policyPaths`, `policies/*.toml`) yalnız uyarı (`task.progress`) üretir.
+  * Hata sınıflandırması (DOĞRULANMADI metinler): RPM → `quota_limit`/`rate`, günlük → `window`, diğer 429 → tür belirsiz; kimlik → `auth_error`; ikili yok → `unavailable`; `retryDelay`/"retry in N s" → `quota_resets_at`. CLI kurulu değilse açılış reddedilmez; `binary_found` REST'te görünür (`{binary} --version`, açılışta arka planda, 5 dk TTL).
 
 ---
 
 ## 8b. Faz 3 Kararları
 
-* **Koşu durumu `~/.aios/runs.db`'de** (ayrı SQLite); `lab.db` yalnız analitik/telemetri içindir.
+* **Koşu durumu `~/.aios/runs.db`'de** (ayrı SQLite); `lab.db` yalnız analitik/telemetri içindir. Faz 6C: sağlayıcı sağlığı da operasyonel durumdur ve runs.db'dedir (göç 3, `provider_health(provider PK, state, reason, quota_scope, cooldown_until, consecutive_failures, last_error, opened_at, updated_at)`, upsert; satırlar silinmez). Açılış sırası: kilit → yapılandırma → RunStore/LabStore → havuz (`persistence=RunStore`) → `load_health` (süresi geçmiş `open` ve süresiz auth `open` → `half_open`) → `flush`. Doğrulanamayan (bozuk) satır açılışı engellemez: uyarı günlüğe yazılır, sağlayıcı temiz `closed` başlar, ilk geçişte üzerine yazılır. lab.db göç 2: `telemetry.profile_name` (mimar ↔ planlayıcı ayrımı).
 * **Entegrasyonda `base_moved` → `ESCALATED`:** kullanıcıya sorulur, otomatik rebase yapılmaz.
 * **`docs`/`chore` → Sonnet** (`coder_light`); yerel model kurulu değil, hiçbir varsayılan profil ona bağımlı değildir. `validate_cross`, worker'a yönlenen her profilin zincirinde dosya düzenleyebilen (`claude_code_cli`) sağlayıcı bulunmasını zorlar.
 * **Açılışta yarım koşular** `INTERRUPTED` durumuna alınır; `EscalationReason`: blocked, no_progress, infra, repeated_fingerprint, max_attempts, base_moved, worktree_dirty, integration_conflict, integration_gate_failed, plan_invalid, no_approved_tasks. Her eskalasyonun bir nedeni vardır (`None` yok).
@@ -386,6 +396,8 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 ## 9. Üç Katmanlı Yapılandırma Şablonları
 
 ### A. `~/.aios/config.yaml` (Makine Altyapısı — AI Lab dokunmaz)
+Güncel şablon: `daemon/config_templates/app.yaml` (Faz 6C alanları orada yorumlarıyla). Aşağıdaki
+özet, Faz 6C'nin opsiyonel Google sağlayıcısını içerir.
 ```yaml
 version: 1
 daemon:
@@ -407,6 +419,17 @@ providers:
     max_concurrency: 2
     cooldown_on_quota_sec: 900
     models: { default: "gpt-5.3-codex" }
+  # google_cli:                       # opsiyonel (ADR-006); yalnız okuma kipleri
+  #   driver: "google_gemini_cli"
+  #   binary: "gemini"
+  #   parser_mode: "stream_json"      # stream_json | json | text
+  #   max_concurrency: 1
+  #   cooldown_on_quota_sec: 900      # window kotası; tür belirsizde geri çekilme tavanı
+  #   rate_backoff_base_sec: 60       # RPM: 60 → 120 s
+  #   rate_backoff_max_sec: 120
+  #   models: { pro: "gemini-2.5-pro", flash: "gemini-2.5-flash" }
+  #   gemini_extensions: []           # boş → -e none
+  #   gemini_mcp_servers: []          # boş → hiçbir MCP sunucusu
   local_ollama:
     driver: "openai_compatible_http"
     base_url: "http://127.0.0.1:11434/v1"
@@ -431,6 +454,10 @@ profiles:
   planner_default:
     primary: { provider: "claude_cli", model: "fable" }   # şemadaki "Ana agent: Fable (bazen Opus)"
     fallback: [{ provider: "codex_cli", model: "default" }]
+  architect_wide_context:    # Faz 6C (ADR-006 D10): complex triage ya da dosya > architect_min_files
+    primary: { provider: "claude_cli", model: "opus" }  # google_cli açıksa: google_cli/pro + Claude yedek
+    fallback: []
+    context_budget_chars: 400000       # 6A dilimleyici repo haritası bütçesi (yalnız mimar okur)
   coder_standard:
     primary: { provider: "claude_cli", model: "sonnet" }
     fallback: [{ provider: "codex_cli", model: "default" }]
@@ -448,6 +475,7 @@ profiles:
 
 routing_rules:
   fast_path_max_files: 1
+  architect_min_files: 8      # Faz 6C: tahmini dosya > 8 → architect_wide_context
   by_category:
     feature: "coder_standard"
     bugfix: "coder_reasoning"
@@ -552,11 +580,20 @@ Bilinen sınırlamalar (kabul edildi):
 hata yayılımı. Kararlar: [ADR-005](adr/005-dag-staging.md). DoD (elmas `W1 → [W2, W3] → W4`, W1
 hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
 
-**Faz 6C durumu — sürüyor (v0.2, `docs/plan-v0.2.md` §6.3).** Google (Gemini CLI) sürücüsü
-(yalnız okuma kipleri), runs.db'de kalıcı devre kesici (`provider_health`; hız sınırı / pencere
-kotası ayrımı, yarı açık tek deneme, UI geri sayımı) ve `architect_wide_context` profili.
-Kararlar: [ADR-006](adr/006-google-surucu-kalici-devre-kesici.md). §8 devre kesici, §8b ve §9
-şablon içerikleri ADR-006'nın G adımında güncellenir; o zamana dek ADR-006 önceliklidir.
+**Faz 6C durumu — tamamlandı (v0.2, `docs/plan-v0.2.md` §6.3).** Kararlar:
+[ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) (ayrıntılar §8, §8b, §9).
+* **Google (Gemini CLI) sürücüsü** (`drivers/google_cli.py`): yalnız okuma kipleri, zorunlu
+  güvenlik argümanları, sabit şablon dilbilgisi, istem stdin'de, çalışma alanı yalıtımı;
+  sahte ikiliyle smoke + uçtan uca (`daemon/tests/e2e/test_e2e_google.py`). Bayrak/çıktı
+  şekilleri canlı doğrulanana dek DOĞRULANMADI (`AIOS_LIVE=1` canlı smoke opsiyonel).
+* **Kalıcı devre kesici:** saf `drivers/circuit.py`, runs.db `provider_health`, iki kota türü
+  (rate/window), yarı açık tek deneme, yeniden başlatmada korunan `cooldown_until`
+  (`daemon/tests/e2e/test_e2e_provider_health.py`).
+* **`architect_wide_context` profili:** complex triage ya da tahmini dosya > 8 iken planlayıcının
+  yerine 6A dilimleyicinin repo haritasıyla (gizli dosyalar süzülür; bütçe 400 000 karakter);
+  telemetride `profile_name` (lab.db göç 2) (`daemon/tests/e2e/test_e2e_architect.py`).
+* **Sağlık REST'i ve UI çubuğu:** `GET /api/providers/health`, `POST /api/providers/{p}/reset`,
+  üst çubukta `ProviderHealthBar` (geri sayım `server_time`'a göre, auth için "Sıfırla").
 
 ---
 

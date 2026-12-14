@@ -3,17 +3,20 @@ D7, D9). Sahte duvar saati; gerçek CLI'ye istem gönderilmez (`--version` sahte
 
 import asyncio
 import json
-from collections.abc import Generator
+import sqlite3
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from aios_daemon.api.app import create_app
 from aios_daemon.api.binary_cache import BinaryCache
+from aios_daemon.api.deps import DaemonState
 from aios_daemon.context.ast_indexer import default_cache_dir
 from aios_daemon.contracts.health import ProviderHealth
 from aios_daemon.lab.run_store import RunStore
@@ -186,6 +189,29 @@ def test_half_open_with_probe_in_flight_is_not_active(tmp_path: Path) -> None:
         assert gem["state"] == "half_open" and gem["active"] is False
 
 
+def test_get_snapshot_is_consistent_across_flush(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET: ``now``, durum ve ``probe_in_flight`` flush'tan ÖNCE birlikte okunur; flush sırasında
+    ilerleyen saat ya da başlayan deneme yanıtı karıştırmaz."""
+    clock = Clock()
+    seed = [_open_quota(T0 - timedelta(seconds=1))]  # açılışta half_open
+    with provider_daemon(tmp_path, clock, seed=seed) as d:
+        pool = d.state.hub.pool
+        real_flush = pool.flush
+
+        async def racing_flush(extra: Any = None) -> None:
+            clock.t = T0 + timedelta(hours=1)
+            pool._probing.add("gem")  # pyright: ignore[reportPrivateUsage]
+            await real_flush(extra)
+
+        monkeypatch.setattr(pool, "flush", racing_flush)
+        body = _get(d)
+        assert datetime.fromisoformat(body["server_time"]) == T0
+        gem = _row(body, "gem")
+        assert gem["state"] == "half_open" and gem["active"] is True
+
+
 def test_startup_loads_and_flushes_auth_row_as_half_open(tmp_path: Path) -> None:
     """K3 (b): süresiz açık auth satırı açılışta half_open yüklenir ve hemen kalıcılaşır."""
     auth = ProviderHealth(
@@ -310,5 +336,68 @@ def test_binary_cache_check_error_is_false_and_empty_is_noop() -> None:
         empty.start()
         assert await empty.snapshot() == {}
         await empty.aclose()
+
+    asyncio.run(scenario())
+
+
+# --- kapanış: adımlar birbirinden bağımsız --------------------------------------------------------
+
+
+def test_shutdown_steps_run_even_if_hub_shutdown_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hub.shutdown patlasa da flush, binaries.aclose, remove_token ve iki depo kapanışı çalışır;
+    ilk hata en sonda yükselir."""
+    from aios_daemon.api import hub as hub_mod
+
+    async def boom(self: object) -> None:
+        raise RuntimeError("hub kapanmadı")
+
+    clock = Clock()
+    seed = [_open_quota(T0 + timedelta(minutes=10))]
+    seen: list[DaemonState] = []
+    with (
+        pytest.raises(RuntimeError, match="hub kapanmadı"),
+        provider_daemon(tmp_path, clock, seed=seed) as d,
+    ):
+        seen.append(d.state)
+        assert Path(d.state.settings.token_path).exists()
+        monkeypatch.setattr(hub_mod.OrchestratorHub, "shutdown", boom)
+        clock.t = T0 + timedelta(seconds=5)
+        d.state.hub.pool.reset("gem")  # kirli bırakılır: yalnız kapanış flush'ı yazar
+    (state,) = seen
+    assert not Path(state.settings.token_path).exists()  # remove_token çalıştı
+    assert state.binaries._task is None  # pyright: ignore[reportPrivateUsage] — aclose çalıştı
+    for store in (state.run_store, state.lab_store):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            store._db.execute("SELECT 1")  # pyright: ignore[reportPrivateUsage]
+    with RunStore(Path(state.settings.runs_db_path)) as store:
+        (row,) = [h for h in store.load_provider_health() if h.provider == "gem"]
+    assert row.state == "closed" and row.updated_at == clock.t  # pool.flush çalıştı
+
+
+def test_run_shutdown_steps_collects_errors() -> None:
+    from aios_daemon.api.app import run_shutdown_steps
+
+    ran: list[str] = []
+
+    def ok(name: str) -> Callable[[], None]:
+        return lambda: ran.append(name)
+
+    def bad(name: str) -> Callable[[], Any]:
+        async def run() -> None:
+            ran.append(name)
+            raise OSError(f"{name} patladı")
+
+        return run
+
+    async def scenario() -> None:
+        with pytest.raises(OSError, match="a patladı") as ei:
+            await run_shutdown_steps([("a", bad("a")), ("b", ok("b")), ("c", bad("c"))])
+        assert ran == ["a", "b", "c"]
+        assert any("c patladı" in n for n in ei.value.__notes__)
+        ran.clear()
+        await run_shutdown_steps([("x", ok("x"))])
+        assert ran == ["x"]
 
     asyncio.run(scenario())

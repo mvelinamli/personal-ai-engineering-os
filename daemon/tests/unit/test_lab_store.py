@@ -1,8 +1,9 @@
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from aios_daemon.contracts.telemetry import ExecutionTelemetry
-from aios_daemon.lab.store import COLUMNS, LabStore
+from aios_daemon.lab.store import _MIGRATIONS, COLUMNS, UNPERSISTED_FIELDS, LabStore  # pyright: ignore[reportPrivateUsage]
 
 
 def tel(
@@ -39,8 +40,10 @@ def tel(
 def test_wal_mode_schema_and_no_drift(tmp_path: Path) -> None:
     with LabStore(tmp_path / "lab.db") as store:
         assert store.journal_mode == "wal"
-        assert store.schema_version == 1
-        assert store.table_columns() == COLUMNS  # sözleşme ↔ tablo sapması yakalanır
+        assert store.schema_version == 2
+        # sözleşme ↔ tablo sapması yakalanır (sıra göçlerle değişebilir; INSERT adla yapılır)
+        assert sorted(store.table_columns()) == sorted(COLUMNS)
+        assert len(store.table_columns()) == len(COLUMNS)
 
 
 def test_roundtrip_and_reopen(tmp_path: Path) -> None:
@@ -98,11 +101,45 @@ def test_concurrent_write_and_read_is_consistent(tmp_path: Path) -> None:
         assert store.query_executions(limit=1000)[1] == 200
 
 
-def test_unpersisted_profile_name_is_dropped_not_failing(tmp_path: Path) -> None:
-    # profile_name sözleşmede var, tabloda (henüz) sütunu yok: yazma düşmez, okumada None.
+def test_profile_name_persisted(tmp_path: Path) -> None:
     t = tel("e-prof", "opus").model_copy(update={"profile_name": "architect_wide_context"})
-    with LabStore(tmp_path / "lab.db") as store:
-        assert "profile_name" not in COLUMNS
-        store.record(t)
-        (back,) = store.fetch("r1")
-        assert back.event_id == "e-prof" and back.profile_name is None
+    db = tmp_path / "lab.db"
+    with LabStore(db) as store:
+        assert "profile_name" in COLUMNS
+        store.record_many([t, tel("e-none", "sonnet", offset=1)])
+    with LabStore(db) as store:
+        back = {x.event_id: x for x in store.fetch("r1")}
+        assert back["e-prof"].profile_name == "architect_wide_context"
+        assert back["e-none"].profile_name is None
+        rows, total = store.query_executions()
+        assert total == 2 and {r.profile_name for r in rows} == {"architect_wide_context", None}
+
+
+def test_unpersisted_fields_subset_of_contract() -> None:
+    assert set(ExecutionTelemetry.model_fields) >= UNPERSISTED_FIELDS
+    assert "profile_name" not in UNPERSISTED_FIELDS
+    assert set(COLUMNS) == set(ExecutionTelemetry.model_fields) - UNPERSISTED_FIELDS
+
+
+def test_upgrades_v1_lab_db_keeping_rows(tmp_path: Path) -> None:
+    """Eski (göç 1) lab.db yükseltilir: satırlar korunur, profile_name None okunur."""
+    db = tmp_path / "lab.db"
+    conn = sqlite3.connect(db, isolation_level=None)
+    conn.executescript(f"BEGIN;\n{_MIGRATIONS[0]}\nPRAGMA user_version=1;\nCOMMIT;")
+    old = tel("e-old", "sonnet")
+    v1_cols = [c for c in COLUMNS if c != "profile_name"]
+    data = old.model_dump()
+    data["started_at"] = old.started_at.isoformat()
+    conn.execute(
+        f"INSERT INTO telemetry ({', '.join(v1_cols)}) VALUES ({', '.join('?' * len(v1_cols))})",
+        [data[c] for c in v1_cols],
+    )
+    conn.close()
+    with LabStore(db) as store:
+        assert store.schema_version == 2
+        assert store.table_columns()[-1] == "profile_name"
+        assert store.fetch("r1") == [old]  # profile_name None
+        store.record(tel("e-new", "opus", offset=5).model_copy(update={"profile_name": "p"}))
+        assert [x.profile_name for x in store.fetch("r1")] == [None, "p"]
+    with LabStore(db) as store:  # yeniden açılış göçü tekrar koşmaz
+        assert store.schema_version == 2

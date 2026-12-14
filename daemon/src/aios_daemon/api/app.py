@@ -6,8 +6,10 @@ Katman: api/ en üsttedir; core/ ve altı api'yi import etmez.
 
 import contextlib
 import fcntl
+import inspect
+import logging
 import os
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -43,6 +45,8 @@ from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
 
 NowFn = Callable[[], datetime]
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -125,6 +129,33 @@ def _wall_now() -> datetime:
     return datetime.now(UTC)
 
 
+ShutdownStep = tuple[str, Callable[[], object]]
+
+
+async def run_shutdown_steps(steps: Sequence[ShutdownStep]) -> None:
+    """Kapanış adımlarını sırayla ve BİRBİRİNDEN BAĞIMSIZ çalıştırır.
+
+    Bir adımın hatası (iptal dahil) sonrakileri atlatmaz: ``hub.shutdown`` patlasa da token
+    silinir, havuz son geçişleri yazar, ``binary_found`` turu iptal edilir ve iki depo kapanır.
+    Hatalar günlüğe yazılır; tüm adımlardan sonra ilk hata yükselir, diğerleri ona not olur.
+    Adım senkron ya da ``Awaitable`` dönen bir çağrılabilir olabilir.
+    """
+    first: BaseException | None = None
+    for name, step in steps:
+        try:
+            res = step()
+            if inspect.isawaitable(res):
+                await res
+        except BaseException as exc:
+            log.error("kapanış adımı başarısız (%s): %s: %s", name, type(exc).__name__, exc)
+            if first is None:
+                first = exc
+            else:
+                first.add_note(f"kapanış adımı da başarısız ({name}): {type(exc).__name__}: {exc}")
+    if first is not None:
+        raise first
+
+
 def create_app(
     settings: DaemonSettings,
     *,
@@ -144,7 +175,8 @@ def create_app(
     `pool.load_health(store.load_provider_health())` → `await pool.flush()` (yükleme dönüşümleri,
     ör. open → half_open, ADR-006 D7) → `binary_found` ilk turu arka planda → yarım koşuları kes +
     proje başına worktree GC → token yaz.
-    Kapanış: hub.shutdown (koşular durum değiştirmeden kesilir) → `pool.flush()` (son geçişler) →
+    Kapanış (her adım ayrı denenir, ilk hata en sonda yükselir): hub.shutdown (koşular durum
+    değiştirmeden kesilir) → `pool.flush()` (son geçişler) →
     `binary_found` turu iptal → token sil → depoları kapat → kilidi bırak.
     `pool_factory`/`env_factory`/`health_checks_factory`/`now` testlerde MockAdapter havuzu, sabit
     env, sahte `--version` denetimi ve sahte duvar saati için enjekte edilir.
@@ -237,14 +269,19 @@ def create_app(
             yield
         finally:
             app.state.aios = None
-            try:
-                await hub.shutdown()
-                await pool.flush()  # kesilen çağrıların son devre geçişleri (en iyi çaba)
-            finally:
-                await binaries.aclose()
-            remove_token(token_path, token)
-            run_store.close()
-            lab_store.close()
+            # Her adım ayrı denenir (``run_shutdown_steps``): biri patlasa da token silinir,
+            # son devre geçişleri yazılır ve depolar kapanır; ilk hata en sonda yükselir.
+            await run_shutdown_steps(
+                [
+                    ("hub.shutdown", hub.shutdown),
+                    # kesilen çağrıların son devre geçişleri (en iyi çaba); depo kapanmadan önce
+                    ("pool.flush", pool.flush),
+                    ("binaries.aclose", binaries.aclose),
+                    ("remove_token", lambda: remove_token(token_path, token)),
+                    ("run_store.close", run_store.close),
+                    ("lab_store.close", lab_store.close),
+                ]
+            )
 
     app = FastAPI(title="aios-daemon", lifespan=lifespan, docs_url=None, redoc_url=None)
     install_error_handlers(app)

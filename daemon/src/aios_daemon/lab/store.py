@@ -44,11 +44,18 @@ _MIGRATIONS: list[str] = [
     CREATE INDEX ix_telemetry_run ON telemetry(run_id);
     CREATE INDEX ix_telemetry_model ON telemetry(role, task_category, provider, model_name);
     """,
+    # 2 — Faz 6C (ADR-006 D10): çağrının profil adı (mimar ↔ planlayıcı ayrımı). Eski satırlarda
+    # NULL → okumada None (sözleşmede geriye uyumlu varsayılan).
+    """
+    ALTER TABLE telemetry ADD COLUMN profile_name TEXT;
+    """,
 ]
 
 # Sözleşmede olup tabloda (henüz) sütunu olmayan alanlar: yazılmaz, okumada varsayılanına düşer.
-# Sütun eklemek yeni bir ``_MIGRATIONS`` adımı ister (``profile_name``: Faz 6C cila turu).
-UNPERSISTED_FIELDS: frozenset[str] = frozenset({"profile_name"})
+# Sütun eklemek yeni bir ``_MIGRATIONS`` adımı ister; şu an boş (``profile_name`` göç 2 ile geldi).
+UNPERSISTED_FIELDS: frozenset[str] = frozenset()
+assert set(ExecutionTelemetry.model_fields) >= UNPERSISTED_FIELDS, "bilinmeyen alan"
+# Sözleşme sırasıyla (tablo sırası göçlerle farklı olabilir; INSERT sütun adlarıyla yapılır).
 COLUMNS: tuple[str, ...] = tuple(
     f for f in ExecutionTelemetry.model_fields if f not in UNPERSISTED_FIELDS
 )
