@@ -296,7 +296,7 @@ def _leaf_diff(old: object, new: object, prefix: str, out: list[str]) -> None:
             _leaf_diff(_MISSING, v, f"{prefix}.{key}" if prefix else str(key), out)
         return
     o_leaf, n_leaf = cast(object, old), cast(object, new)
-    if o_leaf != n_leaf or type(o_leaf) is not type(n_leaf):
+    if not policy_patch.same_value(o_leaf, n_leaf):  # diff_docs ile aynı tür-duyarlı kural
         out.append(prefix)
 
 

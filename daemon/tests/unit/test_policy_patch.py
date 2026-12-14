@@ -250,5 +250,18 @@ def test_diff_docs_and_value_roundtrip(doc: dict[str, Any]) -> None:
     assert policy_patch.get_value(doc, "verification.nope") == (False, None)
 
 
+def test_diff_docs_is_type_sensitive() -> None:
+    """``1`` → ``1.0`` ve ``True`` → ``1`` gerçek değişikliktir (yöneticinin kapsam denetimiyle aynı
+    kural); listeler içindeki tür farkı da yakalanır."""
+    assert not policy_patch.same_value(1, 1.0)
+    assert not policy_patch.same_value(True, 1)
+    assert not policy_patch.same_value([1], [1.0])
+    assert not policy_patch.same_value({"a": 1}, {"a": 1.0})
+    assert policy_patch.same_value({"a": [1, "b"]}, {"a": [1, "b"]})
+    old = {"a": 1, "b": True, "c": [1, 2], "d": "x"}
+    new = {"a": 1.0, "b": 1, "c": [1, 2.0], "d": "x"}
+    assert [d.yaml_path for d in policy_patch.diff_docs(old, new)] == ["a", "b", "c"]
+
+
 def test_template_policy_is_valid_after_noop_validate(doc: dict[str, Any]) -> None:
     assert isinstance(policy_patch.validate(doc), RoutingPolicy)

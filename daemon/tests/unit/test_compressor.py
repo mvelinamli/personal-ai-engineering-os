@@ -174,8 +174,10 @@ def test_deterministic_path_has_no_telemetry_and_factory_error_is_swallowed(
     assert out2.digest.compressor == "local_llm" and out2.telemetry is None
 
 
-def test_pool_exception_telemetry_names_primary_provider(tmp_path: Path) -> None:
-    """Havuz istisnasında telemetri boş sağlayıcı yerine profilin birincil adayını taşır."""
+def test_pool_exception_telemetry_has_unknown_provider(tmp_path: Path) -> None:
+    """Havuz istisnasında hangi adayın (hatta herhangi birinin) çağrıldığı bilinmez: telemetri
+    sağlayıcı/model boş taşır, `lab/stats.py` onu "bilinmiyor" dilimine koyar (ADR-007 D8);
+    zincirin ilk adayına yazılmaz (R3'ü yanlış şişirirdi)."""
     pool, prof = _pool(MockAdapter("m", script=[{}]))
 
     async def raising(*_a: object, **_k: object) -> InvokeResult:
@@ -196,5 +198,5 @@ def test_pool_exception_telemetry_names_primary_provider(tmp_path: Path) -> None
         )
     )
     assert out.digest.compressor == "tail"
-    assert seen == [("text_only", "m", "crash")]
-    assert models == ["m"]  # takma ad "fast" → somut model kimliği
+    assert seen == [("text_only", "", "crash")]
+    assert models == [""]

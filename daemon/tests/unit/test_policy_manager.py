@@ -371,6 +371,32 @@ def test_toggle_shadow_manual_source(env: Env) -> None:
         )
 
 
+def test_rollback_with_only_type_difference_is_allowed(env: Env) -> None:
+    """Yalnız tür farkı (``0`` → ``0.0``) olan geri alma 422 almamalı: ``diff_docs`` (izinli yollar)
+    ile kapsam denetimi (``_leaf_diff``) aynı tür-duyarlı kuralı kullanır."""
+    text = env.path.read_text("utf-8").replace(
+        "shadow_sample_rate: 0.0 ", "shadow_sample_rate: 0   "
+    )
+    env.path.write_text(text, "utf-8")
+    assert yaml.safe_load(text)["lab_experiments"]["shadow_sample_rate"] == 0
+    env.manager.toggle_shadow(
+        ShadowToggleRequest(
+            enabled=True, sample_rate=0.5, base_revision="default-v1", base_sha256=env.sha()
+        )
+    )
+    env.manager.toggle_shadow(
+        ShadowToggleRequest(
+            enabled=False, sample_rate=0.0, base_revision="lab-v1", base_sha256=env.sha()
+        )
+    )
+    rate = yaml.safe_load(env.path.read_text("utf-8"))["lab_experiments"]["shadow_sample_rate"]
+    assert isinstance(rate, float) and rate == 0.0
+    result = env.rollback("default-v1")
+    assert [d.yaml_path for d in result.revision.diff] == ["lab_experiments.shadow_sample_rate"]
+    restored = yaml.safe_load(env.path.read_text("utf-8"))["lab_experiments"]["shadow_sample_rate"]
+    assert type(restored) is int and restored == 0
+
+
 def test_current_document(env: Env) -> None:
     doc = env.manager.current()
     assert doc.revision == "default-v1" and doc.sha256 == env.sha()

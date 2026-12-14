@@ -185,7 +185,10 @@ gölge bitene kadar (dakikalarca) bekler; ayrıca kapı komutları CPU'yu payla�
    ve gölge her sağlayıcıda en fazla `max_concurrency - 1` yuva kullanabilir (`max_concurrency=1`
    ise gölge o sağlayıcıyı hiç kullanmaz). `ProviderPool.invoke(..., lane="shadow")` bunu seçer.
    Önalım kuralı yeni koşuyu zaten korur; bu katman yarış pencerelerini (iptal ile yuva bırakma
-   arası) kapatır.
+   arası) kapatır. Gölge kanalı yalnız profil zincirinin **ilk** adayını kullanır, yedeğe
+   **düşmez** (D6) ve devre `closed` değilse çağrı yapılmadan atlanır (`half_open` deneme hakkını
+   tüketmez); başarısız sonuç ya da ön-uç yalıtım reddi `pool.fallback` yerine
+   **`pool.shadow_no_fallback`** olayını (aynı `provider`/`model`/`reason` alanlarıyla) yayınlar.
 5. **Devre baskısı:** aday, birincil ya da (kademe biliniyor ve `skip` değilse) gölge
    denetçisinin sağlayıcısının devresi `open`/`half_open` ise veya son 6 saatte `quota_limit`
    görülmüşse (circuit_events, D7) iş **başlatılmaz** (`status="skipped_quota"`, `llm_calls=0`
@@ -414,7 +417,7 @@ geçmişi (D10) ise operasyoneldir → runs.db (ADR-006 K2 ile aynı gerekçe).
   | Shadow Parity | D6 |
   | Ort./medyan token, `prompt_chars` | `telemetry` (bilinmeyen token `None` → ayrı "bilinmiyor" sayacı; tahmin uydurulmaz) |
   | Ort./medyan/p90 süre | `telemetry.duration_ms` |
-  | Eskalasyon nedenleri | `task_outcomes.escalation_reason` dağılımı |
+  | Eskalasyon nedenleri | `task_outcomes.escalation_reason` dağılımı (yalnız en az bir deneme yapılmış görevler; ön-deneme altyapı eskalasyonları dahil değil) |
   | Kademe kaçırma | `first_verify_tier ∈ {skip, light}` ∧ `staging_failed=1` oranı (ADR-001 "Sonuçlar") |
   | Devre olayları | `circuit_events`: sağlayıcı başına açılma sayısı, tür, kapanmış açık aralıkların toplam süresi; hâlâ açıksa `open_since` |
 - **Danışman toplamları (tek metrik tanımı; düzeltme turu):** D9 kurallarının ihtiyaç duyduğu
@@ -533,7 +536,16 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
    `ruamel.yaml` gidiş-dönüş ile korunur (K7 a; yeni bağımlılık `ruamel.yaml`, yalnız
    `lab/policy_manager.py` kullanır, okuma yolu PyYAML `safe_load` olarak kalır). Politika
    dosyası bir symlink ise yazma `Path.resolve()` ile **gerçek** yola yapılır (symlink korunur;
-   F2 düzeltme turu).
+   F2 düzeltme turu). Yedek dizini (`history_dir`) bir symlink ise istek 422 ile **reddedilir**
+   (dizin oluşturulmaz, yedek ya da politika dosyası yazılmaz — diske dokunulmaz).
+   **Kapsam denetimi (anchor/alias/merge-key):** yazmadan önce eski dosya ile üretilen metin
+   PyYAML `safe_load` ile okunur ve yaprak düzeyinde karşılaştırılır; `policy_revision` dışındaki
+   değişen yaprak yolları onaylanan yollar (ve alt yolları) kümesinin alt kümesi değilse —
+   örneğin bir anchor/alias ya da `<<` merge-key paylaşımı mutasyonu başka profillere de
+   taşıyorsa — 422 döner ve diske dokunulmaz. Yaprak karşılaştırması tür-duyarlıdır (`1` ile
+   `1.0`, `true` ile `1` farklı); geri almanın izinli yollarını üreten `policy_patch.diff_docs`
+   da aynı kuralı (`policy_patch.same_value`) kullanır, böylece yalnız tür farkı içeren bir
+   geri alma yanlışlıkla 422 almaz.
 6. **Kayıt:** runs.db **göç 4** `policy_revisions(revision PK, parent_revision, applied_at,
    source TEXT CHECK (source IN ('advisor','rollback','manual_toggle')), report_id, diff_json,
    file_sha256, backup_path, summary)`.
@@ -589,7 +601,13 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
 
 **OSEvent:** yeni tür **yok** (ADR-006 K8 ile aynı gerekçe: Lab olayları koşuya bağlı değildir,
 küresel durum REST'tedir; UI Lab sekmesi açıkken 30 s yoklar). Gölge bilgilendirmesi
-`task.progress` (D2.6). Dolayısıyla `events.gen.ts` değişmez; `schema.gen.ts` yeni uçlar ve
+`task.progress` (D2.6).
+**Havuz olay yükü** (`task.progress` köprüsü ve `ProviderPool.subscribe` aboneleri; serbest
+sözlük, OSEvent türü değildir): bir `invoke` sırasında yayınlanan her olay `lane: "primary" |
+"shadow"` taşır; çağrı dışı olaylarda (`reset`, durum sorgusundaki tembel `tick`, `flush` hatası)
+`lane` alanı yoktur. Yeni yük türü `pool.shadow_no_fallback` (D3.4: gölge yedeğe düşmez).
+Devre olayları (`pool.circuit_*`, `quota.circuit_opened`) `from_state` (önceki durum) ve
+`updated_at` (geçiş anı, ISO-8601) taşır; `CircuitEventRecorder` bunları tahmin etmeden kaydeder. Dolayısıyla `events.gen.ts` değişmez; `schema.gen.ts` yeni uçlar ve
 `ExecutionTelemetry` alanları için `npm run gen:types` ile yenilenir (`gen:types:check` kapısı).
 
 ### D12 — Saf modüller ve import yönü
@@ -818,9 +836,10 @@ Yollar `daemon/` ve `ui/` altına görelidir; `src/aios_daemon/` öneki atlanmı
   (`set_policy`, aktif koşu durumu sorgusu), `api/deps.py`, `tests/api/test_lab*.py`. D10.7,
   D11 REST. Notlar: `PolicyManager` eşzamanlıdır (dosya yazımı + `fsync`) — uçlar onu
   `asyncio.to_thread` ile çağırır, olay döngüsünü bloklamaz. `CircuitEventRecorder` için havuz
-  olay yüküne `updated_at` ve `from_state` eklenmesi önerilir (olay anı ve geçişin kaynağı
-  kayıtta tahmin edilmez). P adımının havuz olaylarına `lane` alanı eklenir (F2 düzeltme turu
-  uyguluyor) — gölge kaynaklı devre/kota olayları ayırt edilebilir.
+  olay yüküne `updated_at` ve `from_state` eklendi — **uygulandı** (F2; olay anı ve geçişin
+  kaynağı kayıtta tahmin edilmez). P adımının havuz olaylarına `lane` alanı eklendi —
+  **uygulandı** (F2; çağrı dışı olaylarda yok, D11) — gölge kaynaklı devre/kota olayları ayırt
+  edilebilir.
 - **E — UI** (D'nin OpenAPI çıktısından sonra; bileşen iskeleti D ile paralel başlayabilir).
   `ui/src/screens/Lab.tsx`, `ui/src/components/lab/*` (+testler), `ui/src/api/{schema.gen.ts,
   types.ts,client.ts}`, `ui/src/lib/labels.ts` (+test). D11 UI; `npm run gen:types`.

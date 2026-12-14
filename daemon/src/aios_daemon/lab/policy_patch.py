@@ -293,8 +293,27 @@ def validate(
     return policy
 
 
+def same_value(a: object, b: object) -> bool:
+    """Tür-duyarlı derin eşitlik: ``1`` ile ``1.0`` ya da ``True`` ile ``1`` FARKLI sayılır (bir
+    YAML değerinin türünün değişmesi gerçek değişikliktir). Hem ``diff_docs`` hem yöneticinin kapsam
+    denetimi bu tek kuralı kullanır; aksi hâlde yalnız tür farkı olan bir geri alma, izinli
+    yollarda görünmeyip kapsam denetiminde 422 alırdı."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        da = cast("dict[object, object]", a)
+        db = cast("dict[object, object]", b)
+        return da.keys() == db.keys() and all(same_value(da[k], db[k]) for k in da)
+    if isinstance(a, list):
+        la = cast("list[object]", a)
+        lb = cast("list[object]", b)
+        return len(la) == len(lb) and all(same_value(x, y) for x, y in zip(la, lb, strict=True))
+    return a == b
+
+
 def diff_docs(old: Mapping[str, object], new: Mapping[str, object]) -> list[PolicyDiffEntry]:
-    """İki belgenin yaprak düzeyi farkı (listeler yaprak sayılır); ``policy_revision`` dahildir.
+    """İki belgenin yaprak düzeyi farkı (listeler yaprak sayılır; karşılaştırma ``same_value`` ile
+    tür-duyarlıdır); ``policy_revision`` dahildir.
     Sıra: eski belgenin anahtar sırası, ardından yalnız yenide olanlar (deterministik)."""
     out: list[PolicyDiffEntry] = []
     _diff_into(cast("Mapping[str, object]", to_plain(old)), to_plain(new), "", out)
@@ -315,7 +334,7 @@ def _diff_into(old: object, new: object, prefix: str, out: list[PolicyDiffEntry]
                 _diff_into(o[key], n[key], path, out)
         return
     o_leaf, n_leaf = cast(object, old), new
-    if o_leaf != n_leaf:
+    if not same_value(o_leaf, n_leaf):
         out.append(
             PolicyDiffEntry(
                 yaml_path=prefix, old_value=dump_value(o_leaf), new_value=dump_value(n_leaf)
