@@ -236,7 +236,7 @@ function Shell({ gen }: { gen: number }) {
           ))}
         </nav>
         <div className="ml-auto min-w-0">
-          <ProviderHealthBar events={view.events} />
+          <ProviderHealthBar events={view.events} runId={runId} />
         </div>
       </header>
       <div key={gen} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>

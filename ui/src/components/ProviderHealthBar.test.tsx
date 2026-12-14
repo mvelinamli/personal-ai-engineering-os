@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../api/client";
 import type { OSEvent, ProviderHealthList, ProviderHealthView } from "../api/types";
@@ -6,6 +6,7 @@ import { ApiContext } from "../hooks";
 import {
   EVENT_REFRESH_DEBOUNCE_MS,
   EXPIRY_GRACE_MS,
+  EXPIRY_REFETCH_MIN_GAP_MS,
   HEALTH_POLL_MS,
   isCircuitEvent,
   ProviderHealthBar,
@@ -39,10 +40,15 @@ const list = (providers: ProviderHealthView[], server_time = CLIENT_NOW.toISOStr
   providers,
 });
 
-const ev = (seq_id: number, event_type: OSEvent["event_type"], payload: Record<string, unknown> = {}): OSEvent => ({
+const ev = (
+  seq_id: number,
+  event_type: OSEvent["event_type"],
+  payload: Record<string, unknown> = {},
+  run_id = "r",
+): OSEvent => ({
   seq_id,
   timestamp: "2026-12-14T10:00:00Z",
-  run_id: "r",
+  run_id,
   task_id: null,
   event_type,
   payload,
@@ -52,13 +58,20 @@ type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>
 
 function setup(initial: ProviderHealthList, onOther?: Handler) {
   // skewMs verilirse server_time her yanıtta (sahte) istemci saati + skewMs olur (sunucu saati akar).
-  const state = { health: initial as ProviderHealthList | Error, skewMs: null as number | null };
+  // queue doluysa her GET sıradakini döndürür (sonra health'e döner).
+  const state = {
+    health: initial as ProviderHealthList | Error,
+    skewMs: null as number | null,
+    queue: [] as ProviderHealthList[],
+  };
   const calls: { method: string; url: string }[] = [];
   const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     const method = init?.method ?? "GET";
     calls.push({ method, url: u });
     if (method === "GET" && u.endsWith("/api/providers/health")) {
+      const queued = state.queue.shift();
+      if (queued) return json(200, queued);
       if (state.health instanceof Error) throw state.health;
       if (state.skewMs === null) return json(200, state.health);
       return json(200, { ...state.health, server_time: new Date(Date.now() + state.skewMs).toISOString() });
@@ -67,9 +80,9 @@ function setup(initial: ProviderHealthList, onOther?: Handler) {
     return json(404, { code: "not_found", message: "yok" });
   });
   const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
-  const ui = (events: OSEvent[] = []) => (
+  const ui = (events: OSEvent[] = [], runId?: string | null) => (
     <ApiContext.Provider value={client}>
-      <ProviderHealthBar events={events} />
+      <ProviderHealthBar events={events} runId={runId} />
     </ApiContext.Provider>
   );
   const gets = () => calls.filter((c) => c.method === "GET" && c.url.endsWith("/api/providers/health")).length;
@@ -81,6 +94,18 @@ async function tick(ms = 0) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+}
+
+/** Rozetin li içindeki sr-only durum metni (eski aria-label ile aynı bilgi). */
+function srLabel(text: string | RegExp) {
+  return screen.getByText(text, { selector: "li > .sr-only" });
+}
+
+/** sr-only durum metni verilen rozetin li öğesi. */
+function badgeOf(text: string) {
+  const li = srLabel(text).closest("li");
+  if (!li) throw new Error("li yok");
+  return li;
 }
 
 function setVisibility(v: "visible" | "hidden") {
@@ -124,16 +149,16 @@ describe("ProviderHealthBar geri sayım", () => {
     state.skewMs = 5 * 60_000;
     render(ui());
     await tick();
-    expect(screen.getByRole("timer")).toHaveTextContent("0:45");
-    expect(screen.getByRole("listitem", { name: /gemini: kota penceresi, 0:45 kaldı/ })).toBeInTheDocument();
+    expect(screen.getByTestId("countdown")).toHaveTextContent("0:45");
+    expect(srLabel(/gemini: kota penceresi, 0:45 kaldı/)).toBeInTheDocument();
 
     await tick(1000);
-    expect(screen.getByRole("timer")).toHaveTextContent("0:44");
+    expect(screen.getByTestId("countdown")).toHaveTextContent("0:44");
     await tick(30_000); // t=31 sn; 30 sn yoklaması sunucu saatiyle yeniden hizalar
     expect(gets()).toBe(2);
-    expect(screen.getByRole("timer")).toHaveTextContent("0:14");
+    expect(screen.getByTestId("countdown")).toHaveTextContent("0:14");
     await tick(14_000); // t=45 sn: süre doldu, fark payı henüz geçmedi
-    expect(screen.getByRole("timer")).toHaveTextContent("0:00");
+    expect(screen.getByTestId("countdown")).toHaveTextContent("0:00");
     expect(gets()).toBe(2);
 
     state.health = list([
@@ -141,8 +166,8 @@ describe("ProviderHealthBar geri sayım", () => {
     ]);
     await tick(EXPIRY_GRACE_MS);
     expect(gets()).toBe(3);
-    expect(screen.queryByRole("timer")).toBeNull();
-    expect(screen.getByRole("listitem", { name: "gemini: deneniyor" })).toBeInTheDocument();
+    expect(screen.queryByTestId("countdown")).toBeNull();
+    expect(srLabel("gemini: deneniyor")).toBeInTheDocument();
   });
 
   it("cooldown_until yoksa cooldown_remaining_sec yanıt anından sayılır", async () => {
@@ -151,8 +176,8 @@ describe("ProviderHealthBar geri sayım", () => {
     );
     render(ui());
     await tick();
-    expect(screen.getByRole("timer")).toHaveTextContent("1:01:40");
-    expect(screen.getByRole("listitem", { name: /claude: ulaşılamıyor/ })).toBeInTheDocument();
+    expect(screen.getByTestId("countdown")).toHaveTextContent("1:01:40");
+    expect(srLabel(/claude: ulaşılamıyor/)).toBeInTheDocument();
   });
 });
 
@@ -162,7 +187,7 @@ describe("ProviderHealthBar yoklama", () => {
     render(ui());
     await tick();
     expect(gets()).toBe(1);
-    expect(screen.getByRole("listitem", { name: "claude: sağlıklı" })).toBeInTheDocument();
+    expect(srLabel("claude: sağlıklı")).toBeInTheDocument();
     await tick(HEALTH_POLL_MS - 1);
     expect(gets()).toBe(1);
     await tick(1);
@@ -251,7 +276,7 @@ describe("ProviderHealthBar sıfırlama", () => {
       "http://x/api/providers/gemini/reset",
     ]);
     expect(gets()).toBe(2);
-    expect(screen.getByRole("listitem", { name: "gemini: sağlıklı" })).toBeInTheDocument();
+    expect(srLabel("gemini: sağlıklı")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /sıfırla/ })).toBeNull();
   });
 
@@ -294,23 +319,23 @@ describe("ProviderHealthBar gösterim", () => {
     );
     render(ui());
     await tick();
-    const gem = screen.getByRole("listitem", { name: "gemini: giriş gerekli — elle sıfırla" });
+    const gem = badgeOf("gemini: giriş gerekli — elle sıfırla");
     expect(gem).toHaveTextContent("giriş gerekli — elle sıfırla");
     expect(screen.getByRole("button", { name: "gemini devresini sıfırla" })).toHaveTextContent("Sıfırla");
-    expect(screen.queryByRole("timer")).toBeNull();
+    expect(screen.queryByTestId("countdown")).toBeNull();
 
-    const codex = screen.getByRole("listitem", { name: "codex: sağlıklı, kurulu değil" });
+    const codex = badgeOf("codex: sağlıklı, kurulu değil");
     expect(codex).toHaveTextContent("kurulu değil");
     expect(screen.queryByRole("button", { name: "codex devresini sıfırla" })).toBeNull();
     // binary_found=null (CLI olmayan sürücü) "kurulu değil" sayılmaz.
-    expect(screen.getByRole("listitem", { name: "local: sağlıklı" })).not.toHaveTextContent("kurulu değil");
+    expect(badgeOf("local: sağlıklı")).not.toHaveTextContent("kurulu değil");
   });
 
   it("yarı açık sağlayıcı 'deneniyor' ve Sıfırla gösterir", async () => {
     const { ui } = setup(list([pv({ state: "half_open", reason: "unavailable" })]));
     render(ui());
     await tick();
-    expect(screen.getByRole("listitem", { name: "claude: deneniyor" })).toHaveTextContent("deneniyor");
+    expect(badgeOf("claude: deneniyor")).toHaveTextContent("deneniyor");
     expect(screen.getByRole("button", { name: "claude devresini sıfırla" })).toBeInTheDocument();
   });
 
@@ -324,6 +349,191 @@ describe("ProviderHealthBar gösterim", () => {
     state.health = list([pv()]);
     await tick(HEALTH_POLL_MS);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("listitem", { name: "claude: sağlıklı" })).toBeInTheDocument();
+    expect(srLabel("claude: sağlıklı")).toBeInTheDocument();
+  });
+});
+
+describe("ProviderHealthBar düzeltme turu (Faz 6C E)", () => {
+  const openGemini = (over: Partial<ProviderHealthView> = {}) =>
+    pv({
+      provider: "gemini",
+      driver: "google_gemini_cli",
+      model_family: "google",
+      state: "open",
+      reason: "quota_limit",
+      quota_scope: "window",
+      cooldown_until: "2026-12-14T10:00:10Z",
+      cooldown_remaining_sec: 10,
+      active: false,
+      ...over,
+    });
+
+  it("geçmiş boş listeden sonra parti olarak gelir: o parti tetiklemez, sonraki yeni olay tetikler", async () => {
+    const { ui, gets } = setup(list([pv()]));
+    const { rerender } = render(ui([], "r"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    expect(gets()).toBe(1);
+
+    // useRunView geçmişi `after_seq=0` ile sonradan doldurur.
+    const history = [ev(10, "quota.circuit_opened"), ev(11, "task.progress", { type: "pool.circuit_closed" })];
+    rerender(ui(history, "r"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    expect(gets()).toBe(1);
+
+    rerender(ui([...history, ev(12, "task.progress", { type: "pool.circuit_opened" })], "r"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    expect(gets()).toBe(2);
+  });
+
+  it("koşu değişince yeni koşunun ilk partisi yeniden referans olur", async () => {
+    const { ui, gets } = setup(list([pv()]));
+    const { rerender } = render(ui([ev(1, "task.progress", { summary: "a" }, "r1")], "r1"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    expect(gets()).toBe(1);
+
+    // Aynı çizimde runId yeni, olaylar hâlâ eski koşunun (useRunView henüz boşaltmadı).
+    rerender(ui([ev(1, "task.progress", { summary: "a" }, "r1")], "r2"));
+    rerender(ui([], "r2"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    // Yeni koşunun geçmişi (daha büyük seq_id'li devre olayı) tetiklemez.
+    const h2 = [ev(50, "quota.circuit_opened", {}, "r2")];
+    rerender(ui(h2, "r2"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    expect(gets()).toBe(1);
+
+    rerender(ui([...h2, ev(51, "quota.circuit_opened", {}, "r2")], "r2"));
+    await tick(EVENT_REFRESH_DEBOUNCE_MS);
+    expect(gets()).toBe(2);
+  });
+
+  it("sunucu sürekli open + geçmiş cooldown_until dönerse sıkı döngü yok (anahtar provider+cooldown_until)", async () => {
+    // Sunucu saati akıyor (skew her yanıtta oynar), cooldown_until hep geçmişte ve hep aynı.
+    const { state, ui, gets } = setup(list([openGemini({ cooldown_until: "2026-12-14T09:59:00Z", cooldown_remaining_sec: 0 })]));
+    state.skewMs = 0;
+    render(ui());
+    await tick();
+    expect(gets()).toBe(2); // açılış + aynı açılış anahtarı için tek süre-dolumu yeniden çekmesi
+    await tick(20_000);
+    expect(gets()).toBe(2); // skew oynasa da aynı anahtar yeniden tetiklemez
+    await tick(HEALTH_POLL_MS);
+    expect(gets()).toBe(3); // yalnız 30 sn yoklaması
+  });
+
+  it("süre-dolumu yeniden çekmeleri arasında en az 5 sn bekler", async () => {
+    // Her yanıtta farklı (geçmiş) cooldown_until → her biri yeni anahtar; fren yine de 5 sn'dir.
+    const { state, ui, gets } = setup(list([]));
+    state.queue = [
+      list([openGemini({ cooldown_until: "2026-12-14T09:59:00Z" })]),
+      list([openGemini({ cooldown_until: "2026-12-14T09:59:01Z" })]),
+    ];
+    state.health = list([openGemini({ cooldown_until: "2026-12-14T09:59:02Z" })]);
+    render(ui());
+    await tick();
+    expect(gets()).toBe(2); // açılış + ilk süre-dolumu çekmesi (t=0); yanıtı yeni anahtar taşır
+    await tick(EXPIRY_REFETCH_MIN_GAP_MS - 1000);
+    expect(gets()).toBe(2);
+    await tick(1000);
+    expect(gets()).toBe(3); // t=5 sn
+    await tick(EXPIRY_REFETCH_MIN_GAP_MS - 1000);
+    expect(gets()).toBe(3);
+  });
+
+  it("sekme gizliyken sayaç durur ve süre dolsa da GET atılmaz; görünür olunca tek yükleme", async () => {
+    const { state, ui, gets } = setup(list([openGemini()]));
+    render(ui());
+    await tick();
+    expect(screen.getByTestId("countdown")).toHaveTextContent("0:10");
+    act(() => setVisibility("hidden"));
+    await tick(15_000); // süre + fark payı geçti
+    expect(gets()).toBe(1);
+    expect(screen.getByTestId("countdown")).toHaveTextContent("0:10"); // sayaç durdu
+
+    state.health = list([pv({ provider: "gemini", driver: "google_gemini_cli", state: "half_open" })]);
+    act(() => setVisibility("visible"));
+    await tick();
+    expect(gets()).toBe(2);
+    await tick(2000);
+    expect(gets()).toBe(2);
+    expect(srLabel("gemini: deneniyor")).toBeInTheDocument();
+  });
+
+  it("sıfırlama sürerken düğme kapalıdır, ikinci tıklama ikinci POST göndermez; diğer sağlayıcı etkilenmez", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    let release: (() => void) | null = null;
+    const { calls, ui } = setup(
+      list([openGemini({ reason: "auth_error", permanent: true, cooldown_until: null }), pv({ state: "half_open" })]),
+      (u, init) => {
+        if (init?.method === "POST" && u.endsWith("/api/providers/gemini/reset"))
+          return new Promise<Response>((res) => {
+            release = () => res(json(200, pv({ provider: "gemini" })));
+          });
+        if (init?.method === "POST") return json(200, pv());
+        return json(500, {});
+      },
+    );
+    render(ui());
+    await tick();
+    const btn = screen.getByRole("button", { name: "gemini devresini sıfırla" });
+    fireEvent.click(btn);
+    await tick();
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveTextContent("Sıfırlanıyor…");
+    fireEvent.click(btn);
+    await tick();
+    const claudeBtn = screen.getByRole("button", { name: "claude devresini sıfırla" });
+    expect(claudeBtn).toBeEnabled();
+    fireEvent.click(claudeBtn); // eşzamanlı ikinci sağlayıcı: gemini'nin meşgul durumu bozulmaz
+    await tick();
+    expect(btn).toBeDisabled();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual([
+      "http://x/api/providers/gemini/reset",
+      "http://x/api/providers/claude/reset",
+    ]);
+    act(() => release?.());
+    await tick();
+    expect(btn).toBeEnabled();
+  });
+
+  it("sıfırlama hatası hemen ardındaki yenilemede kalır, sonraki başarılı yüklemede temizlenir", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const perm = openGemini({ reason: "auth_error", permanent: true, cooldown_until: null });
+    const { ui, gets } = setup(list([perm]), () => json(500, { code: "internal", message: "patladı" }));
+    render(ui());
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "gemini devresini sıfırla" }));
+    await tick();
+    expect(gets()).toBe(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("gemini: patladı");
+    await tick(HEALTH_POLL_MS);
+    expect(gets()).toBe(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sıfırlama hatası ilgili sağlayıcı closed olunca (ilk yenilemede bile) temizlenir", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const perm = openGemini({ reason: "auth_error", permanent: true, cooldown_until: null });
+    const { state, ui } = setup(list([perm]), () => json(500, { code: "internal", message: "patladı" }));
+    render(ui());
+    await tick();
+    state.health = list([pv({ provider: "gemini", driver: "google_gemini_cli" })]);
+    fireEvent.click(screen.getByRole("button", { name: "gemini devresini sıfırla" }));
+    await tick();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(srLabel("gemini: sağlıklı")).toBeInTheDocument();
+  });
+
+  it("durum bilgisi li içinde sr-only metin olarak bulunur (aria-label yok, bilgi kaybı yok)", async () => {
+    const { ui } = setup(
+      list([openGemini({ cooldown_until: "2026-12-14T10:00:45Z" }), pv({ provider: "codex", driver: "openai_codex_cli", binary_found: false })]),
+    );
+    render(ui());
+    await tick();
+    const gem = badgeOf("gemini: kota penceresi, 0:45 kaldı");
+    expect(gem).not.toHaveAttribute("aria-label");
+    expect(gem).toHaveAttribute("title", "gemini: kota penceresi, 0:45 kaldı");
+    // Görünür tekrarlar erişilebilirlik ağacından gizli; düğme erişilebilir kalır.
+    expect(within(gem).getByTestId("countdown")).toHaveAttribute("aria-hidden", "true");
+    expect(within(gem).getByRole("button", { name: "gemini devresini sıfırla" })).toBeInTheDocument();
+    expect(badgeOf("codex: sağlıklı, kurulu değil")).not.toHaveAttribute("aria-label");
   });
 });

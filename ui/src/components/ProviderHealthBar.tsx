@@ -20,6 +20,8 @@ export const HEALTH_POLL_MS = 30_000;
 export const EVENT_REFRESH_DEBOUNCE_MS = 250;
 /** Geri sayım bittikten bu kadar sonra yeniden çekilir (ağ gecikmesi kaynaklı fark payı). */
 export const EXPIRY_GRACE_MS = 1_000;
+/** Süre-dolumu yeniden çekmeleri arasında en az bu kadar beklenir (hatalı sunucuya karşı döngü freni). */
+export const EXPIRY_REFETCH_MIN_GAP_MS = 5_000;
 
 /** Bu olay sağlayıcı devre durumunu değiştirdi mi (anında yenileme tetikleyicisi). */
 export function isCircuitEvent(ev: OSEvent): boolean {
@@ -33,6 +35,11 @@ interface Row {
   view: ProviderHealthView;
   /** Devrenin kapanacağı an (istemci saatiyle, ms); yoksa null. */
   deadline: number | null;
+  /**
+   * Bu açılışın kararlı kimliği (süre-dolumu yeniden çekmesi bir kez yapılsın diye). Sunucu
+   * değerlerinden türetilir; istemci saat farkı (skew) her yanıtta oynadığından `deadline` kullanılmaz.
+   */
+  key: string;
 }
 
 function toRows(providers: ProviderHealthView[], serverTime: string, receivedAt: number): Row[] {
@@ -45,23 +52,32 @@ function toRows(providers: ProviderHealthView[], serverTime: string, receivedAt:
       if (!Number.isNaN(until)) deadline = until - skew;
       else if (view.cooldown_remaining_sec != null) deadline = receivedAt + view.cooldown_remaining_sec * 1000;
     }
-    return { view, deadline };
+    const key = `${view.provider}|${view.cooldown_until ?? `upd:${view.updated_at ?? ""}`}`;
+    return { view, deadline, key };
   });
 }
 
-function maxSeq(events: readonly OSEvent[]): number {
-  let m = -1;
-  for (const e of events) if (e.seq_id > m) m = e.seq_id;
-  return m;
+interface ResetError {
+  text: string;
+  /** Bu sıra numarasından SONRA başlayan başarılı yükleme hatayı temizler. */
+  keepThroughSeq: number;
 }
 
-export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[] }) {
+export function ProviderHealthBar({
+  events = [],
+  runId,
+}: {
+  events?: readonly OSEvent[];
+  /** Olayların ait olduğu koşu; değişince olay referansı sıfırlanır (yeni koşunun geçmişi tetiklemez). */
+  runId?: string | null;
+}) {
   const api = useApi();
   const visible = usePageVisible();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [resetErr, setResetErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [resetErrs, setResetErrs] = useState<Record<string, ResetError>>({});
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const busyRef = useRef(new Set<string>()); // çift tıklamaya karşı eşzamanlı koruma
   const [now, setNow] = useState(() => Date.now());
   const seq = useRef(0);
 
@@ -76,6 +92,18 @@ export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[]
         setRows(toRows(list, d?.server_time ?? "", at));
         setNow(at);
         setLoadErr(null);
+        // Sıfırlama hatası: sağlayıcı kapandıysa/listede yoksa ya da hatadan sonraki ilk yükleme
+        // değilse temizlenir (hatanın hemen ardındaki yenileme onu silmesin).
+        setResetErrs((prev) => {
+          let changed = false;
+          const next: Record<string, ResetError> = {};
+          for (const [provider, err] of Object.entries(prev)) {
+            const v = list.find((p) => p.provider === provider);
+            if (!v || v.state === "closed" || my > err.keepThroughSeq) changed = true;
+            else next[provider] = err;
+          }
+          return changed ? next : prev;
+        });
       })
       .catch((e: unknown) => {
         if (my === seq.current) setLoadErr(errText(e));
@@ -98,19 +126,27 @@ export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[]
     return () => clearInterval(iv);
   }, [visible, load]);
 
-  // (b) Olayla anında yenileme. seq_id küreseldir ve artar: yalnız daha önce görülmemiş olaylara
-  // bakılır (ilk bağlamadaki geçmiş, açılış yüklemesiyle zaten kapsanır).
+  // (b) Olayla anında yenileme. useRunView bağlanınca geçmişi (`after_seq=0`) boş listeden SONRA
+  // bir parti olarak doldurur: koşu başına ilk boş olmayan parti referanstır (tetiklemez; açılış
+  // yüklemesi kapsar), yalnız ondan sonra gelen yeni seq_id'ler tetikler. Koşu değişince referans
+  // sıfırlanır; eski koşunun (aynı çizimde hâlâ duran) olayları run_id ile elenir.
   const lastSeq = useRef<number | null>(null);
+  const seqRun = useRef<string | null | undefined>(runId);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    if (seqRun.current !== runId) {
+      seqRun.current = runId;
+      lastSeq.current = null;
+    }
+    const mine = typeof runId === "string" ? events.filter((e) => e.run_id === runId) : events;
     const seen = lastSeq.current;
     if (seen === null) {
-      lastSeq.current = maxSeq(events);
+      if (mine.length > 0) lastSeq.current = mine.reduce((m, e) => (e.seq_id > m ? e.seq_id : m), -1);
       return;
     }
     let hit = false;
     let top = seen;
-    for (const e of events) {
+    for (const e of mine) {
       if (e.seq_id <= seen) continue;
       if (e.seq_id > top) top = e.seq_id;
       if (isCircuitEvent(e)) hit = true;
@@ -122,7 +158,7 @@ export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[]
       debounce.current = null;
       load();
     }, EVENT_REFRESH_DEBOUNCE_MS);
-  }, [events, load]);
+  }, [events, runId, load]);
   useEffect(
     () => () => {
       if (debounce.current) clearTimeout(debounce.current);
@@ -130,34 +166,53 @@ export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[]
     [],
   );
 
-  // (c) Saniyelik geri sayım + süre dolunca yeniden çekme (her bitiş anı için bir kez).
-  const deadlines = useMemo(
-    () => (rows ?? []).flatMap((r) => (r.deadline === null ? [] : [r.deadline])),
-    [rows],
-  );
-  const fired = useRef(new Set<number>());
+  // (c) Saniyelik geri sayım + süre dolunca yeniden çekme (her açılış anahtarı için bir kez, aralarında
+  // en az EXPIRY_REFETCH_MIN_GAP_MS). Gizli sekmede ikisi de durur; görünür olunca (a) hemen yükler.
+  const timed = useMemo(() => (rows ?? []).filter((r) => r.deadline !== null), [rows]);
+  const fired = useRef(new Set<string>());
+  const lastExpiryFetch = useRef(Number.NEGATIVE_INFINITY);
   useEffect(() => {
-    if (deadlines.length === 0) return;
+    // Listede artık olmayan açılış anahtarlarını buda.
+    const live = new Set((rows ?? []).map((r) => r.key));
+    for (const k of fired.current) if (!live.has(k)) fired.current.delete(k);
+  }, [rows]);
+  useEffect(() => {
+    if (!visible || timed.length === 0) return;
     const iv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(iv);
-  }, [deadlines]);
+  }, [timed, visible]);
   useEffect(() => {
-    const due = deadlines.filter((d) => now >= d + EXPIRY_GRACE_MS && !fired.current.has(d));
+    if (!visible) return;
+    const due = timed.filter(
+      (r) => r.deadline !== null && now >= r.deadline + EXPIRY_GRACE_MS && !fired.current.has(r.key),
+    );
     if (due.length === 0) return;
-    due.forEach((d) => fired.current.add(d));
+    if (now - lastExpiryFetch.current < EXPIRY_REFETCH_MIN_GAP_MS) return; // sonraki saniyede yeniden bakılır
+    due.forEach((r) => fired.current.add(r.key));
+    lastExpiryFetch.current = now;
     load();
-  }, [now, deadlines, load]);
+  }, [now, timed, visible, load]);
 
   const reset = async (provider: string) => {
+    if (busyRef.current.has(provider)) return;
     if (!confirm(`${provider} sağlayıcısının devresi sıfırlansın mı? (Sorun giderilmediyse yeniden açılabilir.)`)) return;
-    setBusy(provider);
-    setResetErr(null);
+    busyRef.current.add(provider);
+    setBusy(new Set(busyRef.current));
+    setResetErrs((prev) => {
+      if (!(provider in prev)) return prev;
+      const { [provider]: _drop, ...rest } = prev;
+      return rest;
+    });
     try {
       await api.resetProvider(provider);
     } catch (e) {
-      setResetErr(`${provider}: ${errText(e)}`);
+      // finally'deki yükleme seq.current + 1 alır: o yükleme hatayı silmez, sonrakiler siler.
+      // (Değer burada hesaplanır; setState güncelleyicisi tembel çalışır, o an seq çoktan artmış olur.)
+      const err: ResetError = { text: `${provider}: ${errText(e)}`, keepThroughSeq: seq.current + 1 };
+      setResetErrs((prev) => ({ ...prev, [provider]: err }));
     } finally {
-      setBusy(null);
+      busyRef.current.delete(provider);
+      setBusy(new Set(busyRef.current));
       load();
     }
   };
@@ -172,7 +227,7 @@ export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[]
             key={r.view.provider}
             row={r}
             now={now}
-            busy={busy === r.view.provider}
+            busy={busy.has(r.view.provider)}
             onReset={() => void reset(r.view.provider)}
           />
         ))}
@@ -182,11 +237,11 @@ export function ProviderHealthBar({ events = [] }: { events?: readonly OSEvent[]
           {L.loadError}: {loadErr}
         </p>
       )}
-      {resetErr && (
-        <p role="alert" className="text-rose-400">
-          {resetErr}
+      {Object.entries(resetErrs).map(([provider, err]) => (
+        <p key={provider} role="alert" className="text-rose-400">
+          {err.text}
         </p>
-      )}
+      ))}
     </div>
   );
 }
@@ -239,27 +294,31 @@ function ProviderBadge({
   const label = `${v.provider}: ${parts.join(", ")}`;
   const tone = healthy && notInstalled ? "border-zinc-700 text-zinc-400" : lk.tone;
 
+  // Durum metni li'nin İÇİNDE sr-only olarak verilir (li üzerindeki aria-label bazı okuyucularda
+  // okunmuyor); görünür parçalar aynı bilgiyi tekrarladığı için erişilebilirlik ağacından gizlenir.
   return (
     <li
-      aria-label={label}
       title={v.last_error ? `${label} — ${v.last_error}` : label}
       data-provider={v.provider}
       className={`flex items-center gap-1 rounded border px-1.5 py-0.5 ${tone}`}
     >
+      <span className="sr-only">{label}</span>
       <span aria-hidden="true">{healthy && notInstalled ? "∅" : lk.icon}</span>
-      <span className="font-medium">{v.provider}</span>
-      {/* Sağlıklı ve kurulu sağlayıcıda metin yalnız erişilebilirlik ağacında (çubuk sade kalır). */}
-      {healthy && !notInstalled ? (
-        <span className="sr-only">{lk.text}</span>
-      ) : (
-        !healthy && <span>{lk.text}</span>
-      )}
+      <span aria-hidden="true" className="font-medium">
+        {v.provider}
+      </span>
+      {/* Sağlıklı sağlayıcıda durum metni yalnız sr-only etikette (çubuk sade kalır). */}
+      {!healthy && <span aria-hidden="true">{lk.text}</span>}
       {lk.timer && (
-        <span role="timer" className="tabular-nums">
+        <span aria-hidden="true" data-testid="countdown" className="tabular-nums">
           {lk.timer}
         </span>
       )}
-      {notInstalled && <span className="text-zinc-400">{L.notInstalled}</span>}
+      {notInstalled && (
+        <span aria-hidden="true" className="text-zinc-400">
+          {L.notInstalled}
+        </span>
+      )}
       {lk.canReset && (
         <button
           type="button"
