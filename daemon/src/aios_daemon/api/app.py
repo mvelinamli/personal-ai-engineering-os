@@ -9,10 +9,11 @@ import fcntl
 import inspect
 import logging
 import os
+import secrets
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -37,10 +38,14 @@ from aios_daemon.config.env_resolver import resolve_login_env
 from aios_daemon.config.loader import load_app_config, load_routing_policy, validate_cross
 from aios_daemon.context.ast_indexer import default_cache_dir
 from aios_daemon.contracts.api import HealthResponse
-from aios_daemon.contracts.config import AppConfig, DaemonSettings
+from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy
+from aios_daemon.contracts.lab import PolicyRevision
+from aios_daemon.core.orchestrator import CircuitEventRecorder
+from aios_daemon.core.shadow_runner import ShadowRunner
 from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.drivers.registry import HealthCheck, build_health_checks, build_pool
+from aios_daemon.lab.policy_manager import PolicyManager
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
 
@@ -69,6 +74,9 @@ HealthChecksFactory = Callable[[AppConfig, Mapping[str, str]], Mapping[str, Heal
 DEFAULT_CONFIG_PATH = Path("~/.aios/config.yaml")
 DEFAULT_AIOS_HOME = Path("~/.aios")
 LOCK_NAME = "daemon.lock"
+SALT_NAME = "lab_salt"  # gölge örnekleme tuzu (ADR-007 D5); kurulum başına sabit, 0600
+POLICY_HISTORY_DIR = "policy_history"  # politika yedekleri (ADR-007 D10.4)
+CIRCUIT_EVENT_RETENTION = timedelta(days=180)
 
 # --- tek örnek kilidi ---------------------------------------------------------------------------
 
@@ -115,6 +123,37 @@ def release_instance_lock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
     with contextlib.suppress(OSError):
         os.close(fd)
+
+
+def load_or_create_salt(path: Path) -> str:
+    """Kurulum tuzu: dosya varsa okunur; yoksa `secrets` ile üretilip `O_EXCL` ile 0600 yazılır
+    (iki süreç yarışsa kazananın değeri okunur). Boş/okunamayan dosya yenilenmez → hata."""
+    path = path.expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        salt = path.read_text(encoding="utf-8").strip()
+        if not salt:
+            raise ValueError(f"{path}: boş tuz dosyası (silip yeniden başlatın)") from None
+        return salt
+    salt = secrets.token_hex(32)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(salt + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    return salt
+
+
+def _on_applied(hub: OrchestratorHub) -> Callable[[RoutingPolicy, PolicyRevision], None]:
+    """Onaylanan politikayı etkinleştirir (K6): yeni koşular alır, süren koşular anlık
+    görüntüsünü korur. `PolicyManager` bunu çalışan iş parçacığından çağırır; atama atomiktir."""
+
+    def apply(policy: RoutingPolicy, revision: PolicyRevision) -> None:
+        del revision
+        hub.set_policy(policy)
+
+    return apply
 
 
 def _default_pool(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:
@@ -227,6 +266,25 @@ def create_app(
             run_store.close()
             lab_store.close()
             raise
+        shadow: ShadowRunner | None = None
+        unsubscribe_circuit: Callable[[], None] = lambda: None  # noqa: E731
+        try:
+            # Devre geçmişi (lab.db circuit_events; "son 6 saatte quota" kuralı bunu okur, D3.5):
+            # havuz küresel olay aboneliği → CircuitEventRecorder; durum runs.db'den tohumlanır.
+            lab_store.prune_circuit_events(now_fn() - CIRCUIT_EVENT_RETENTION)
+            unsubscribe_circuit = pool.subscribe(
+                CircuitEventRecorder(
+                    lab_store, now=now_fn, initial=run_store.load_provider_health()
+                )
+            )
+            salt = load_or_create_salt(aios_home / SALT_NAME)
+            # `policy=` canlı politikadır: onaylı değişiklikten sonra (hub.set_policy) güncel kalır.
+            shadow = ShadowRunner(pool, lab_store, policy=lambda: hub.policy, salt=salt)
+        except BaseException:
+            unsubscribe_circuit()
+            run_store.close()
+            lab_store.close()
+            raise
         hub = OrchestratorHub(
             pool=pool,
             policy=policy,
@@ -234,6 +292,16 @@ def create_app(
             lab_store=lab_store,
             worktree_root=Path(settings.worktree_root),
             context_cache_dir=default_cache_dir(str(aios_home)),
+            shadow=shadow,
+        )
+        policy_manager = PolicyManager(
+            policy_path=Path(settings.routing_policy_path).expanduser(),
+            history_dir=aios_home / POLICY_HISTORY_DIR,
+            run_store=run_store,
+            app_config=app_cfg,
+            load_report=lab_store.load_advisor_report,
+            on_applied=_on_applied(hub),
+            now=now_fn,
         )
         try:
             binaries.start()
@@ -253,18 +321,19 @@ def create_app(
                 home=home,
             )
             await hub.reconcile_all()
+            shadow.start()  # boşta kuyruk; yeni koşular gelince önalım (ADR-007 D3)
             write_token(token_path, token)
             app.state.aios = DaemonState(
                 settings=settings,
                 token=token,
                 app_config=app_cfg,
-                policy=policy,
                 run_store=run_store,
                 lab_store=lab_store,
                 projects=registry,
                 hub=hub,
                 binaries=binaries,
                 now=now_fn,
+                policy_manager=policy_manager,
             )
             yield
         finally:
@@ -273,9 +342,12 @@ def create_app(
             # son devre geçişleri yazılır ve depolar kapanır; ilk hata en sonda yükselir.
             await run_shutdown_steps(
                 [
+                    # gölge ÖNCE: çalışan deney iptal + temizlik (ağaç/ref), hub kapanmadan
+                    ("shadow.aclose", shadow.aclose),
                     ("hub.shutdown", hub.shutdown),
                     # kesilen çağrıların son devre geçişleri (en iyi çaba); depo kapanmadan önce
                     ("pool.flush", pool.flush),
+                    ("circuit_recorder.unsubscribe", unsubscribe_circuit),
                     ("binaries.aclose", binaries.aclose),
                     ("remove_token", lambda: remove_token(token_path, token)),
                     ("run_store.close", run_store.close),

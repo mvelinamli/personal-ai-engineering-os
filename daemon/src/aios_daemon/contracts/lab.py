@@ -915,3 +915,29 @@ class ShadowToggleRequest(BaseModel):
     max_per_day: int | None = Field(default=None, ge=0, le=50)
     base_revision: str
     base_sha256: str = Field(pattern=_SHA256_HEX)
+
+
+class AdvisorAnalyzeRequest(BaseModel):
+    """``POST /api/lab/advisor/analyze`` gövdesi: danışmanın bakacağı veri penceresi."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project: str | None = None
+    days: int = Field(default=30, ge=1, le=365)
+    revision: str | None = None  # None: tüm revizyonlar; POLICY_REVISION_UNKNOWN: bilinmeyenler
+
+
+class PolicyRollbackRequest(BaseModel):
+    """``POST /api/lab/policy/rollback/{revision}`` gövdesi: iyimser kilit zorunludur (D10.8)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_revision: str
+    base_sha256: str = Field(pattern=_SHA256_HEX)
+
+
+class PolicyApplyResponse(BaseModel):
+    """Başarılı apply/rollback/toggle yanıtı: yeni revizyon kaydı + yazılan dosyanın görüntüsü."""
+
+    revision: PolicyRevision
+    document: PolicyDocument

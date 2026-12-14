@@ -15,6 +15,7 @@ from aios_daemon.api.binary_cache import BinaryCache
 from aios_daemon.api.hub import OrchestratorHub
 from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy
 from aios_daemon.core.orchestrator import Orchestrator
+from aios_daemon.lab.policy_manager import PolicyManager
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
 
@@ -27,13 +28,18 @@ class DaemonState:
     settings: DaemonSettings
     token: str
     app_config: AppConfig
-    policy: RoutingPolicy
     run_store: RunStore
     lab_store: LabStore
     projects: "ProjectRegistry"
     hub: OrchestratorHub
     binaries: BinaryCache  # CLI `binary_found` önbelleği (ADR-006 D9)
     now: Callable[[], datetime]  # UTC duvar saati; havuzla AYNI kaynak (server_time)
+    policy_manager: PolicyManager  # routing_policy.yaml'ın tek yazıcısı (ADR-007 D10)
+
+    @property
+    def policy(self) -> RoutingPolicy:
+        """Yeni koşuların kullandığı canlı politika (onaylı değişiklikte `hub.set_policy`)."""
+        return self.hub.policy
 
 
 def get_state(conn: HTTPConnection) -> DaemonState:
@@ -57,6 +63,10 @@ def get_run_store(conn: HTTPConnection) -> RunStore:
 
 def get_lab_store(conn: HTTPConnection) -> LabStore:
     return get_state(conn).lab_store
+
+
+def get_policy_manager(conn: HTTPConnection) -> PolicyManager:
+    return get_state(conn).policy_manager
 
 
 def get_projects(conn: HTTPConnection) -> "ProjectRegistry":

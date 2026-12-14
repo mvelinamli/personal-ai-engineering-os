@@ -94,6 +94,13 @@ class OrchestratorHub:
 
     # --- orkestratörler -----------------------------------------------------------------------
 
+    def set_policy(self, policy: RoutingPolicy) -> None:
+        """Onaylanan politikayı etkinleştirir (ADR-007 D10.7, K6 a): YENİ koşular bunu alır;
+        süren koşular başladıkları anlık görüntüyle (`_Run.policy`) biter."""
+        self.policy = policy
+        for orch in self._orchestrators.values():
+            orch.policy = policy
+
     def worktrees(self, project_id: str) -> WorktreeManager:
         project = self.run_store.get_project(project_id)
         if project is None:

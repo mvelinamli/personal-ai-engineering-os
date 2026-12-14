@@ -245,6 +245,203 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lab/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lab Stats
+         * @description Deterministik istatistik snapshot'ı (Wilson GA, kırılımlar, gölge liderlik tablosu).
+         *     `days`: pencere (varsayılan 30); `revision`: politika revizyonu süzgeci.
+         */
+        get: operations["lab_stats_api_lab_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lab Shadow
+         * @description Gölge deneyleri (en yeni önce) + aday başına liderlik tablosu (pencere/süzgeç aynı).
+         */
+        get: operations["lab_shadow_api_lab_shadow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/shadow/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lab Shadow Status
+         * @description Gölge durumu: anahtar, bugünkü (UTC günü) kullanım/tavan, kuyruk, çalışan deney.
+         */
+        get: operations["lab_shadow_status_api_lab_shadow_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/shadow/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lab Shadow Toggle
+         * @description Gölge deneyleri anahtarı (insan eylemi; `source="manual_toggle"`, yalnız
+         *     `lab_experiments.shadow_*`). Yeni koşular hemen yeni politikayı alır (K6).
+         */
+        post: operations["lab_shadow_toggle_api_lab_shadow_toggle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/advisor/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lab Advisor Analyze
+         * @description Kural tabanlı danışman raporu üretir ve `advisor_reports`'a yazar (idempotent: aynı
+         *     snapshot + politika revizyonu + parametre → aynı `report_id`). Hiçbir şey uygulanmaz.
+         */
+        post: operations["lab_advisor_analyze_api_lab_advisor_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/advisor/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lab Advisor Report */
+        get: operations["lab_advisor_report_api_lab_advisor_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lab Policy
+         * @description Diskteki politika (revizyon, sha256, metin) — iyimser kilidin `base_*` kaynağı.
+         */
+        get: operations["lab_policy_api_lab_policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/policy/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lab Policy Revisions */
+        get: operations["lab_policy_revisions_api_lab_policy_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/policy/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lab Policy Apply
+         * @description Tek bir öneriyi ya da tek bir `group_id` grubunu açık onayla uygular (K5 a).
+         */
+        post: operations["lab_policy_apply_api_lab_policy_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab/policy/rollback/{revision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lab Policy Rollback
+         * @description `revision` içeriğini YENİ bir revizyon olarak geri yazar (geçmiş silinmez).
+         */
+        post: operations["lab_policy_rollback_api_lab_policy_rollback__revision__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/providers/health": {
         parameters: {
             query?: never;
@@ -294,6 +491,127 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AdvisorAnalyzeRequest
+         * @description ``POST /api/lab/advisor/analyze`` gövdesi: danışmanın bakacağı veri penceresi.
+         */
+        AdvisorAnalyzeRequest: {
+            /** Project */
+            project?: string | null;
+            /**
+             * Days
+             * @default 30
+             */
+            days: number;
+            /** Revision */
+            revision?: string | null;
+        };
+        /**
+         * AdvisorReport
+         * @description Aynı snapshot + politika + ``AdvisorParams`` → aynı rapor; ``report_id`` =
+         *     sha256(snapshot_hash + policy_revision + sha256(params JSON))[:16]. Oluşturma anı raporda
+         *     değil, ``advisor_reports`` satırındadır.
+         */
+        AdvisorReport: {
+            /** Report Id */
+            report_id: string;
+            /** Based On Policy Revision */
+            based_on_policy_revision: string;
+            /** Snapshot Hash */
+            snapshot_hash: string;
+            /** Executive Summary */
+            executive_summary: string;
+            /** Mutations */
+            mutations?: components["schemas"]["PolicyMutation"][];
+            /** Context Suggestions */
+            context_suggestions?: components["schemas"]["ContextSuggestion"][];
+            /** Warnings */
+            warnings?: components["schemas"]["AdvisorWarning"][];
+            /**
+             * Insufficient Data Slices
+             * @default 0
+             */
+            insufficient_data_slices: number;
+        };
+        /** AdvisorWarning */
+        AdvisorWarning: {
+            /**
+             * Rule Id
+             * @enum {string}
+             */
+            rule_id: "R1" | "R1b" | "R2" | "R3" | "R4" | "CTX";
+            /** Message */
+            message: string;
+            /** Metric */
+            metric: string;
+        };
+        /**
+         * ApiError
+         * @description Tüm hata yanıtlarının gövdesi.
+         */
+        ApiError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * CategoryEscalation
+         * @description Kategori × eskalasyon nedeni; payda denenmiş (``attempts > 0``) görev.
+         */
+        CategoryEscalation: {
+            /** Task Category */
+            task_category: string;
+            /** Attempted */
+            attempted: number;
+            /** By Reason */
+            by_reason?: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * CircuitSummary
+         * @description Sağlayıcı başına devre özeti. ``open_seconds`` yalnız **kapanmış** açık aralıkların
+         *     toplamıdır (snapshot duvar saatine bağlı değil); hâlâ açıksa açılış anı ``open_since``'tedir
+         *     (süreyi gösterimde istemci hesaplar).
+         */
+        CircuitSummary: {
+            /** Provider */
+            provider: string;
+            /** Opened */
+            opened: number;
+            /** By Reason */
+            by_reason?: {
+                [key: string]: number;
+            };
+            /**
+             * Open Seconds
+             * @default 0
+             */
+            open_seconds: number;
+            /** Open Since */
+            open_since?: string | null;
+        };
+        /**
+         * ContextSuggestion
+         * @description Deterministik öneri; Markdown üretilmez, dosyaya yazılmaz (D9).
+         */
+        ContextSuggestion: {
+            /** Target Project */
+            target_project: string;
+            /** Reason */
+            reason: string;
+            /** Paths */
+            paths?: string[];
+        };
+        /** CrossFamilyRate */
+        CrossFamilyRate: {
+            /** Worker Family */
+            worker_family: string;
+            /** Verifier Family */
+            verifier_family: string;
+            catch_rate: components["schemas"]["Rate"];
+        };
         /**
          * DependencyEdge
          * @description Çekirdeğin eklediği otomatik sıralama kenarı (ADR-005 D7): `allowed_paths` kesişen iki
@@ -399,6 +717,24 @@ export interface components {
             /** Subject Family */
             subject_family?: string | null;
         };
+        /**
+         * FullVerifyStreak
+         * @description Kategori başına ``full`` denetimler (birincil kanal, ``blocking_findings`` bilinen).
+         */
+        FullVerifyStreak: {
+            /** Task Category */
+            task_category: string;
+            /** Full Verifications */
+            full_verifications: number;
+            /** Recent Window */
+            recent_window: number;
+            /** Recent N */
+            recent_n: number;
+            /** Recent Blocking */
+            recent_blocking: number;
+            /** Zero Streak */
+            zero_streak: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -452,6 +788,54 @@ export interface components {
             models: components["schemas"]["LabModelRow"][];
         };
         /**
+         * LabStatsSnapshot
+         * @description ``GET /api/lab/stats`` yanıtı; aynı girdi → bayt bayt aynı snapshot (``snapshot_hash``).
+         */
+        LabStatsSnapshot: {
+            /** Project */
+            project?: string | null;
+            /** Window Days */
+            window_days?: number | null;
+            /** Policy Revision */
+            policy_revision?: string | null;
+            params?: components["schemas"]["StatsParams"];
+            /** Slices */
+            slices?: components["schemas"]["StatsSlice"][];
+            /** Cross Family */
+            cross_family?: components["schemas"]["CrossFamilyRate"][];
+            /** Shadow */
+            shadow?: components["schemas"]["ShadowLeaderboardRow"][];
+            /** Escalation Reasons */
+            escalation_reasons?: {
+                [key: string]: number;
+            };
+            /** Tier Miss */
+            tier_miss?: {
+                [key: string]: components["schemas"]["Rate"];
+            };
+            /** Circuit */
+            circuit?: components["schemas"]["CircuitSummary"][];
+            /** Tier Miss By Category */
+            tier_miss_by_category?: components["schemas"]["TierMissByCategory"][];
+            /** Full Verify */
+            full_verify?: components["schemas"]["FullVerifyStreak"][];
+            /** Provider Calls */
+            provider_calls?: components["schemas"]["ProviderCallStats"][];
+            /** Escalation By Category */
+            escalation_by_category?: components["schemas"]["CategoryEscalation"][];
+            architect_timeout?: components["schemas"]["Rate"];
+            /**
+             * Skipped Rows
+             * @default 0
+             */
+            skipped_rows: number;
+            /**
+             * Snapshot Hash
+             * @default
+             */
+            snapshot_hash: string;
+        };
+        /**
          * PlanApproveBody
          * @description `POST /api/runs/{id}/plan/approve` → ResolveAction.APPROVE_PLAN.
          */
@@ -477,6 +861,132 @@ export interface components {
             /** Feedback */
             feedback: string;
         };
+        /**
+         * PolicyApplyRequest
+         * @description K5 a — tek tek onay: istek tam olarak **bir** mutasyon ya da **bir** ``group_id`` grubudur.
+         *
+         *     Sözleşme yalnız biçimi denetler (grup yoksa tek kimlik, yinelenen kimlik yok); kimliklerin
+         *     gruptaki mutasyonlarla birebir eşleşmesini ``lab/policy_manager`` (V) rapora bakarak denetler.
+         */
+        PolicyApplyRequest: {
+            /** Report Id */
+            report_id: string;
+            /** Mutation Ids */
+            mutation_ids: string[];
+            /** Group Id */
+            group_id?: string | null;
+            /** Base Revision */
+            base_revision: string;
+            /** Base Sha256 */
+            base_sha256: string;
+        };
+        /**
+         * PolicyApplyResponse
+         * @description Başarılı apply/rollback/toggle yanıtı: yeni revizyon kaydı + yazılan dosyanın görüntüsü.
+         */
+        PolicyApplyResponse: {
+            revision: components["schemas"]["PolicyRevision"];
+            document: components["schemas"]["PolicyDocument"];
+        };
+        /** PolicyDiffEntry */
+        PolicyDiffEntry: {
+            /** Yaml Path */
+            yaml_path: string;
+            /** Old Value */
+            old_value?: string | null;
+            /** New Value */
+            new_value?: string | null;
+        };
+        /** PolicyDocument */
+        PolicyDocument: {
+            /** Revision */
+            revision: string;
+            /** Sha256 */
+            sha256: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * PolicyMutation
+         * @description Tek bir YAML yolu değişikliği; ``old_value``/``new_value`` YAML metnidir (D9).
+         */
+        PolicyMutation: {
+            /** Mutation Id */
+            mutation_id: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Rule Id
+             * @enum {string}
+             */
+            rule_id: "R1" | "R1b" | "R2" | "R3" | "R4" | "CTX";
+            /** Yaml Path */
+            yaml_path: string;
+            /** Old Value */
+            old_value?: string | null;
+            /** New Value */
+            new_value: string;
+            /** Supporting Metric */
+            supporting_metric: string;
+            /** Window */
+            window: string;
+            /** Based On Policy Revision */
+            based_on_policy_revision: string;
+            /** Expected Impact */
+            expected_impact: string;
+            /** Risk */
+            risk: string;
+            /** Rollback Hint */
+            rollback_hint: string;
+        };
+        /**
+         * PolicyRevision
+         * @description runs.db ``policy_revisions`` satırı; ``diff`` sütunda ``diff_json`` olarak saklanır.
+         */
+        PolicyRevision: {
+            /** Revision */
+            revision: string;
+            /** Parent Revision */
+            parent_revision?: string | null;
+            /**
+             * Applied At
+             * Format: date-time
+             */
+            applied_at: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "advisor" | "rollback" | "manual_toggle";
+            /** Report Id */
+            report_id?: string | null;
+            /** Diff */
+            diff?: components["schemas"]["PolicyDiffEntry"][];
+            /** File Sha256 */
+            file_sha256: string;
+            /** Backup Path */
+            backup_path?: string | null;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+        };
+        /** PolicyRevisionList */
+        PolicyRevisionList: {
+            /** Items */
+            items: components["schemas"]["PolicyRevision"][];
+        };
+        /**
+         * PolicyRollbackRequest
+         * @description ``POST /api/lab/policy/rollback/{revision}`` gövdesi: iyimser kilit zorunludur (D10.8).
+         */
+        PolicyRollbackRequest: {
+            /** Base Revision */
+            base_revision: string;
+            /** Base Sha256 */
+            base_sha256: string;
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /** Path */
@@ -497,6 +1007,22 @@ export interface components {
              * Format: date-time
              */
             added_at: string;
+        };
+        /**
+         * ProviderCallStats
+         * @description (profil, sağlayıcı) başına birincil çağrı sayısı ve ``failure_tag`` dağılımı.
+         */
+        ProviderCallStats: {
+            /** Profile Name */
+            profile_name?: string | null;
+            /** Provider */
+            provider: string;
+            /** Calls */
+            calls: number;
+            /** Failure Tags */
+            failure_tags?: {
+                [key: string]: number;
+            };
         };
         /**
          * ProviderHealthList
@@ -555,6 +1081,27 @@ export interface components {
             last_error: string;
             /** Updated At */
             updated_at: string | null;
+        };
+        /**
+         * Rate
+         * @description k/n oranı + Wilson %95 güven aralığı. n == 0 → value/ci None.
+         */
+        Rate: {
+            /** K */
+            k: number;
+            /** N */
+            n: number;
+            /** Value */
+            value?: number | null;
+            /** Ci Low */
+            ci_low?: number | null;
+            /** Ci High */
+            ci_high?: number | null;
+            /**
+             * Insufficient Data
+             * @default false
+             */
+            insufficient_data: boolean;
         };
         /**
          * ResolveAction
@@ -651,6 +1198,266 @@ export interface components {
              */
             updated_at: string;
         };
+        /** ShadowExperimentPage */
+        ShadowExperimentPage: {
+            /** Items */
+            items: components["schemas"]["ShadowExperimentRecord"][];
+            /** Total */
+            total: number;
+            /**
+             * Skipped Rows
+             * @default 0
+             */
+            skipped_rows: number;
+            /** Leaderboard */
+            leaderboard?: components["schemas"]["ShadowLeaderboardRow"][];
+        };
+        /**
+         * ShadowExperimentRecord
+         * @description lab.db ``shadow_experiments`` satırı (göç 3) — sütunlar alan adlarıyla birebir.
+         *
+         *     Eşleştirme (K4 b): birincil 1. deneme ↔ aday tek deneme, ikisi de ``is_first_pass`` ile; gölge
+         *     denetçisi birincilinkiyle aynı profil/model ve aynı kademe (``verify_tier``).
+         */
+        ShadowExperimentRecord: {
+            /** Experiment Id */
+            experiment_id: string;
+            /** Run Id */
+            run_id: string;
+            /** Task Id */
+            task_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Project Lang */
+            project_lang: string;
+            /**
+             * Task Category
+             * @enum {string}
+             */
+            task_category: "feature" | "bugfix" | "refactor" | "test" | "docs" | "chore";
+            /** Policy Revision */
+            policy_revision?: string | null;
+            /**
+             * Variant
+             * @default default
+             */
+            variant: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "preempted" | "skipped_quota" | "error" | "dropped";
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Verify Tier */
+            verify_tier?: ("skip" | "light" | "full") | null;
+            /** Tier Source */
+            tier_source?: ("primary" | "candidate") | null;
+            /** Candidate Tier Would Be */
+            candidate_tier_would_be?: ("skip" | "light" | "full") | null;
+            /** Verifier Provider */
+            verifier_provider?: string | null;
+            /** Verifier Model */
+            verifier_model?: string | null;
+            /** Primary Provider */
+            primary_provider: string;
+            /** Primary Model */
+            primary_model: string;
+            /** Primary Family */
+            primary_family: string;
+            /** Primary First Pass */
+            primary_first_pass: boolean;
+            /** Primary Gate Passed */
+            primary_gate_passed?: boolean | null;
+            /** Primary Blocking Findings */
+            primary_blocking_findings?: number | null;
+            /** Primary Tokens In */
+            primary_tokens_in?: number | null;
+            /** Primary Tokens Out */
+            primary_tokens_out?: number | null;
+            /**
+             * Primary Prompt Chars
+             * @default 0
+             */
+            primary_prompt_chars: number;
+            /**
+             * Primary Duration Ms
+             * @default 0
+             */
+            primary_duration_ms: number;
+            /**
+             * Primary Lines Changed
+             * @default 0
+             */
+            primary_lines_changed: number;
+            primary_final_state?: components["schemas"]["TaskState"] | null;
+            /** Primary Attempts */
+            primary_attempts?: number | null;
+            /** Candidate Provider */
+            candidate_provider: string;
+            /** Candidate Model */
+            candidate_model: string;
+            /** Candidate Family */
+            candidate_family: string;
+            /** Candidate First Pass */
+            candidate_first_pass?: boolean | null;
+            /** Candidate Precheck Passed */
+            candidate_precheck_passed?: boolean | null;
+            /** Candidate Gate Passed */
+            candidate_gate_passed?: boolean | null;
+            /** Candidate Blocking Findings */
+            candidate_blocking_findings?: number | null;
+            /** Candidate Minor Findings */
+            candidate_minor_findings?: number | null;
+            /** Candidate Failure Tag */
+            candidate_failure_tag?: ("none" | "quota_limit" | "timeout" | "schema_error" | "scope_violation" | "gate_fail" | "verifier_reject" | "no_progress" | "infra_error" | "worker_blocked") | null;
+            /** Candidate Tokens In */
+            candidate_tokens_in?: number | null;
+            /** Candidate Tokens Out */
+            candidate_tokens_out?: number | null;
+            /**
+             * Candidate Prompt Chars
+             * @default 0
+             */
+            candidate_prompt_chars: number;
+            /**
+             * Candidate Duration Ms
+             * @default 0
+             */
+            candidate_duration_ms: number;
+            /**
+             * Candidate Lines Changed
+             * @default 0
+             */
+            candidate_lines_changed: number;
+            /**
+             * Llm Calls
+             * @default 0
+             */
+            llm_calls: number;
+            /**
+             * Winner
+             * @default none
+             * @enum {string}
+             */
+            winner: "candidate" | "primary" | "tie" | "none";
+            /**
+             * Blind Winner
+             * @default not_judged
+             * @enum {string}
+             */
+            blind_winner: "primary" | "candidate" | "tie" | "not_judged";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+        };
+        /**
+         * ShadowLeaderboardRow
+         * @description Aday × birincil (× kategori) gölge özeti; eşleştirme K4 b tanımıyla.
+         */
+        ShadowLeaderboardRow: {
+            /** Candidate Provider */
+            candidate_provider: string;
+            /** Candidate Model */
+            candidate_model: string;
+            /** Primary Provider */
+            primary_provider: string;
+            /** Primary Model */
+            primary_model: string;
+            /** Task Category */
+            task_category?: string | null;
+            /** N */
+            n: number;
+            parity: components["schemas"]["Rate"];
+            candidate_fpy: components["schemas"]["Rate"];
+            primary_fpy: components["schemas"]["Rate"];
+            /**
+             * Both Failed
+             * @default 0
+             */
+            both_failed: number;
+            /**
+             * Discordant Candidate
+             * @default 0
+             */
+            discordant_candidate: number;
+            /**
+             * Discordant Primary
+             * @default 0
+             */
+            discordant_primary: number;
+            /** Mcnemar P */
+            mcnemar_p?: number | null;
+            /** Median Token Ratio */
+            median_token_ratio?: number | null;
+            /**
+             * Token Ratio N
+             * @default 0
+             */
+            token_ratio_n: number;
+            /**
+             * Tier Mismatch
+             * @default 0
+             */
+            tier_mismatch: number;
+            /**
+             * Insufficient Data
+             * @default false
+             */
+            insufficient_data: boolean;
+        };
+        /** ShadowStatusResponse */
+        ShadowStatusResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Today Count */
+            today_count: number;
+            /** Max Per Day */
+            max_per_day: number;
+            /**
+             * Today Llm Calls
+             * @default 0
+             */
+            today_llm_calls: number;
+            /**
+             * Today Tokens In
+             * @default 0
+             */
+            today_tokens_in: number;
+            /**
+             * Today Tokens Out
+             * @default 0
+             */
+            today_tokens_out: number;
+            /**
+             * Today Tokens Unknown
+             * @default 0
+             */
+            today_tokens_unknown: number;
+            /** Queue Len */
+            queue_len: number;
+            /** Running */
+            running?: string | null;
+            /** Last Skip Reason */
+            last_skip_reason?: string | null;
+        };
+        /** ShadowToggleRequest */
+        ShadowToggleRequest: {
+            /** Enabled */
+            enabled: boolean;
+            /** Sample Rate */
+            sample_rate?: number | null;
+            /** Max Per Day */
+            max_per_day?: number | null;
+            /** Base Revision */
+            base_revision: string;
+            /** Base Sha256 */
+            base_sha256: string;
+        };
         /** StartRunRequest */
         StartRunRequest: {
             /** Project Id */
@@ -662,6 +1469,86 @@ export interface components {
         StartRunResponse: {
             /** Run Id */
             run_id: string;
+        };
+        /** StatsParams */
+        StatsParams: {
+            /**
+             * Min Samples Display
+             * @default 10
+             */
+            min_samples_display: number;
+            /**
+             * Min Samples Advise
+             * @default 20
+             */
+            min_samples_advise: number;
+            /**
+             * Z
+             * @default 1.96
+             */
+            z: number;
+            /**
+             * Recent Full Window
+             * @default 20
+             */
+            recent_full_window: number;
+        };
+        /**
+         * StatsSlice
+         * @description Kırılım dilimi: (project_lang, task_category, role, provider, model_name, profile_name).
+         */
+        StatsSlice: {
+            /** Project Lang */
+            project_lang?: string | null;
+            /** Task Category */
+            task_category?: string | null;
+            /** Role */
+            role?: string | null;
+            /** Provider */
+            provider?: string | null;
+            /** Model Name */
+            model_name?: string | null;
+            /** Profile Name */
+            profile_name?: string | null;
+            /** Calls */
+            calls: number;
+            fpy?: components["schemas"]["Rate"] | null;
+            success?: components["schemas"]["Rate"] | null;
+            /** Retry Amplification */
+            retry_amplification?: number | null;
+            scope_discipline?: components["schemas"]["Rate"] | null;
+            schema_reliability?: components["schemas"]["Rate"] | null;
+            /**
+             * Tokens Known
+             * @default 0
+             */
+            tokens_known: number;
+            /**
+             * Tokens Unknown
+             * @default 0
+             */
+            tokens_unknown: number;
+            /** Avg Tokens In */
+            avg_tokens_in?: number | null;
+            /** Median Tokens In */
+            median_tokens_in?: number | null;
+            /** Avg Tokens Out */
+            avg_tokens_out?: number | null;
+            /** Median Tokens Out */
+            median_tokens_out?: number | null;
+            /** Avg Prompt Chars */
+            avg_prompt_chars?: number | null;
+            /** Avg Duration Ms */
+            avg_duration_ms?: number | null;
+            /** Median Duration Ms */
+            median_duration_ms?: number | null;
+            /** P90 Duration Ms */
+            p90_duration_ms?: number | null;
+            /**
+             * Insufficient Data
+             * @default false
+             */
+            insufficient_data: boolean;
         };
         /** TaskContract */
         TaskContract: {
@@ -773,6 +1660,20 @@ export interface components {
             light: number;
             /** Full */
             full: number;
+        };
+        /**
+         * TierMissByCategory
+         * @description Kategori × kademe kaçırma: ``staging_failed`` / staging'e ulaşan görev (D8 tanımı).
+         */
+        TierMissByCategory: {
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "skip" | "light";
+            /** Task Category */
+            task_category: string;
+            miss: components["schemas"]["Rate"];
         };
         /** ValidationError */
         ValidationError: {
@@ -1262,6 +2163,7 @@ export interface operations {
                 project?: string | null;
                 since?: string | null;
                 role?: ("triage" | "planner" | "worker" | "compressor" | "verifier") | null;
+                lane?: ("primary" | "shadow") | null;
             };
             header?: never;
             path?: never;
@@ -1295,6 +2197,7 @@ export interface operations {
                 project?: string | null;
                 since?: string | null;
                 role?: ("triage" | "planner" | "worker" | "compressor" | "verifier") | null;
+                lane?: ("primary" | "shadow") | null;
                 limit?: number;
                 offset?: number;
             };
@@ -1320,6 +2223,371 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lab_stats_api_lab_stats_get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+                days?: number | null;
+                revision?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabStatsSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lab_shadow_api_lab_shadow_get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+                days?: number | null;
+                revision?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowExperimentPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lab_shadow_status_api_lab_shadow_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowStatusResponse"];
+                };
+            };
+        };
+    };
+    lab_shadow_toggle_api_lab_shadow_toggle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShadowToggleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyApplyResponse"];
+                };
+            };
+            /** @description rapor/yedek/politika yok */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description iyimser kilit: eski revizyon/sha/old_value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description geçersiz istek ya da politika */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    lab_advisor_analyze_api_lab_advisor_analyze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdvisorAnalyzeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisorReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lab_advisor_report_api_lab_advisor_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisorReport"];
+                };
+            };
+            /** @description rapor/yedek/politika yok */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lab_policy_api_lab_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyDocument"];
+                };
+            };
+            /** @description rapor/yedek/politika yok */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    lab_policy_revisions_api_lab_policy_revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyRevisionList"];
+                };
+            };
+        };
+    };
+    lab_policy_apply_api_lab_policy_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyApplyResponse"];
+                };
+            };
+            /** @description rapor/yedek/politika yok */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description iyimser kilit: eski revizyon/sha/old_value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description geçersiz istek ya da politika */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    lab_policy_rollback_api_lab_policy_rollback__revision__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                revision: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyRollbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyApplyResponse"];
+                };
+            };
+            /** @description rapor/yedek/politika yok */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description iyimser kilit: eski revizyon/sha/old_value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description geçersiz istek ya da politika */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
