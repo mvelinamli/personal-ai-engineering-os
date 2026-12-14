@@ -62,7 +62,8 @@ _PLACEHOLDER_SLOTS: frozenset[str] = frozenset({"model", "output_format"})
 # Zorunlu yuva: model her çağrıda yönlendiriciden gelir; şablon onu atlarsa CLI kendi varsayılan
 # modelini sessizce çalıştırır (ADR-006 D1). output_format yalnız parser_mode != text iken zorunlu.
 _REQUIRED_SLOTS: frozenset[str] = frozenset({"model"})
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+# C0 (\x00-\x1f), DEL, C1 (\x80-\x9f) ve Unicode satır/paragraf ayırıcıları (U+2028/U+2029).
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 # google_gemini_cli model kimlikleri: '-' ile başlayamaz (argv'de bayrak sanılmasın).
 GOOGLE_MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 
@@ -147,6 +148,22 @@ def command_template_errors(template: list[str], parser_mode: ParserMode) -> lis
     return errors
 
 
+def binary_errors(binary: str) -> list[str]:
+    """``ProviderConfig.binary`` kuralı (saf; tüm sürücüler, ADR-006 D1): '/' içermeyen yalın ad
+    (PATH araması) ya da mutlak yol. Göreli yol reddedilir: alt süreç cwd'si worktree olduğundan
+    ``bin/gemini`` / ``./node_modules/.bin/gemini`` incelenen reponun dosyasını çalıştırabilir."""
+    if not binary.strip():
+        return ["binary boş olamaz"]
+    if _CONTROL_CHARS.search(binary):
+        return ["binary kontrol karakteri içeremez"]
+    if "/" in binary and not binary.startswith("/"):
+        return [
+            f"binary '{binary}' göreli yol olamaz (cwd worktree'dir): '/' içermeyen yalın ad "
+            "(PATH) ya da mutlak yol"
+        ]
+    return []
+
+
 # --- ~/.aios/config.yaml ------------------------------------------------------------------------
 
 
@@ -189,6 +206,8 @@ class ProviderConfig(BaseModel):
     @model_validator(mode="after")
     def _check_driver_options(self) -> Self:
         errors: list[str] = []
+        if self.binary is not None:
+            errors += binary_errors(self.binary)
         if self.driver not in TEMPLATED_DRIVERS:
             errors += [
                 f"{name} yalnız {', '.join(sorted(TEMPLATED_DRIVERS))} sürücüsünde kullanılır"

@@ -1,0 +1,1 @@
+[API Error: 403 PERMISSION_DENIED] The caller does not have permission to access model gemini-ultra

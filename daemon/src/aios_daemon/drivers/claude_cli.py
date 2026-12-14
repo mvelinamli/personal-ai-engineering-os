@@ -276,11 +276,14 @@ class ClaudeCliAdapter(ProviderAdapter):
         rejected = state.rate_status == "rejected"
         if is_error or rejected:
             kind = self._error_kind(result, text, stderr, rejected)
+            resets_at = state.resets_at if kind == "quota_limit" else None
             return base.model_copy(
                 update={
                     "error_kind": kind,
                     "error_detail": _clip(text or stderr or str(result.get("subtype")), 2000),
-                    "quota_resets_at": state.resets_at if kind == "quota_limit" else None,
+                    "quota_resets_at": resets_at,
+                    # ADR-006 D3: sıfırlanma anı bildirildiyse abonelik penceresi, yoksa belirsiz.
+                    "quota_scope": "window" if resets_at is not None else None,
                 }
             )
         if res.exit_code != 0:

@@ -85,11 +85,15 @@ gibi dosya + alan adıyla `ConfigError`'a (açılış reddi) çevirir. Böylece 
 `ProviderConfig` de aynı kurala tabidir. `command_template` ve açıkça yazılmış `parser_mode`
 başka sürücüde reddedilir (sessizce yok sayılmaz). **İstem asla argv'ye girmez** (ps/günlükte
 görünürlük, ARG_MAX): her zaman stdin'den gider.
+**`binary` (tüm sürücüler):** `/` içermeyen yalın ad (PATH araması) ya da mutlak yol olmalıdır;
+göreli yol (`bin/gemini`, `./node_modules/.bin/gemini`) `cwd = worktree` olduğundan incelenen
+reponun dosyasını çalıştırabileceği için reddedilir; boş ve kontrol karakterli değer de reddedilir.
 
 Şablon kuralları (her biri reddedilir, hepsi birlikte raporlanır; üçüncü düzeltme turunda bayrak
 izin listesinin yerine **sabit dilbilgisi**):
 1. Boş şablon; ilk öğesi tam olarak `{binary}` olmayan şablon.
-2. Hiçbir öğe kontrol karakteri içeremez: `\x00`–`\x1f` (NUL, `\t`, `\n`, `\r` dahil) ve `\x7f`.
+2. Hiçbir öğe kontrol karakteri içeremez: `\x00`–`\x1f` (NUL, `\t`, `\n`, `\r` dahil), `\x7f`,
+   C1 aralığı `\x80`–`\x9f` ve U+2028/U+2029 (satır/paragraf ayırıcı).
 3. `parser_mode != "text"` iken `{output_format}` yuvasının yokluğu; her kipte `{model}` yuvasının
    yokluğu (aşağıda).
 4. **Yer tutucular yalnız yuva değeridir.** `{model}` ve `{output_format}` yalnız kendi yuvasının
@@ -138,8 +142,8 @@ izin listesinin yerine **sabit dilbilgisi**):
      komutu ilk konumsal öğeden seçer; bu yüzden şablonda konumsal öğe yasaktır.
      `GOOGLE_ENFORCED_ARGS` yine ikiliden hemen sonra (başa) konur: amaç, şablonun son öğesi
      değer bekleyen bir bayrak olsa bile güvenlik argümanlarını yutamamasıdır; alt komut seçimini
-     engellemez. Paketteki yargs yapılandırması `strict` değildir (varsayılan `strict=false`);
-     dilbilgisi buna dayanmaz.
+     engellemez. `strict()` açıktır: bilinmeyen bayrak çıkış 1 verir. `$0 [query..]` olduğu için
+     strict konumsal öğeyi ve alt komutu engellemez; dilbilgisi buna dayanmaz.
 
 **Sürücünün eklediği sabit argümanlar** (`contracts/config.GOOGLE_ENFORCED_ARGS`; A adımı bunu
 kullanır, **DOĞRULANMADI** — G'deki canlı smoke testinde sabitlenir):
@@ -712,6 +716,8 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
   `extensions install …`, `hooks`, `skills`) ve tek başına `{model}`'e açıktı; şablon **sabit
   dilbilgisine** indirildi (`TEMPLATE_SLOT_FLAGS`, tek geçişli ayrıştırıcı; konumsal öğe yok,
   yuvalar en fazla bir kez, `{model}` zorunlu, kontrol karakteri yasak; `TEMPLATE_ALLOWED_FLAGS`
-  kaldırıldı) (D1 kural 1–5). Yanlış `strict`/"başa koyma alt komutu kırar" gözlemi düzeltildi.
+  kaldırıldı) (D1 kural 1–5). "Başa koyma alt komutu kırar" gözlemi düzeltildi; `strict`
+  gözlemi A adımında yeniden düzeltildi (bundle `.strict()` çağırır: bilinmeyen bayrak çıkış 1,
+  konumsal öğe/alt komut engellenmez).
   minor — D5 sözde kodunda `extra="forbid"`; `load_provider_health` açık sütun listesi notu.
 - A, C, F, D, E, G: başlanmadı.

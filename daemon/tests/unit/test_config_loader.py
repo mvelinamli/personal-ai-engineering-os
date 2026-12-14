@@ -15,6 +15,7 @@ from aios_daemon.contracts.config import (
     DEFAULT_CONTEXT_BUDGET_CHARS,
     GOOGLE_DEFAULT_COMMAND_TEMPLATE,
     GOOGLE_ENFORCED_ARGS,
+    DriverName,
     Profile,
     ProviderConfig,
     command_template_errors,
@@ -496,3 +497,69 @@ def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Pa
     r.write_text(text)
     errors = validate_cross(app, load_routing_policy(r))
     assert len(errors) == 1 and "gemini_only" in errors[0]
+
+
+# --- A adımı: kontrol karakteri kümesi ve ProviderConfig.binary kuralı ---------------------------
+
+
+@pytest.mark.parametrize("ch", ["\x80", "\x85", "\x9b", "\x9f", " ", " "])
+def test_control_characters_c1_and_unicode_separators_rejected(ch: str) -> None:
+    errors = command_template_errors([*_BASE, "-p", f"a{ch}b"], "json")
+    assert any("kontrol karakteri" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("text", ["a\xa0b", "çalış ğüşıöİ", "日本語", "Ω ‼ ∑"])
+def test_printable_unicode_not_control(text: str) -> None:
+    assert command_template_errors([*_BASE, "-p", text], "json") == []
+
+
+@pytest.mark.parametrize(
+    "driver", ["claude_code_cli", "openai_codex_cli", "google_gemini_cli", "mock"]
+)
+@pytest.mark.parametrize(
+    "binary", ["gemini", "claude", "codex-1.2", "/usr/local/bin/gemini", "/a b/x"]
+)
+def test_binary_bare_name_or_absolute_accepted(driver: DriverName, binary: str) -> None:
+    assert ProviderConfig(driver=driver, binary=binary, models={}).binary == binary
+
+
+@pytest.mark.parametrize(
+    "driver", ["claude_code_cli", "openai_codex_cli", "google_gemini_cli", "mock"]
+)
+@pytest.mark.parametrize(
+    ("binary", "needle"),
+    [
+        ("bin/gemini", "göreli yol"),
+        ("./node_modules/.bin/gemini", "göreli yol"),
+        ("../gemini", "göreli yol"),
+        ("~/bin/gemini", "göreli yol"),
+        ("", "boş"),
+        ("   ", "boş"),
+        ("gemini\n", "kontrol karakteri"),
+        ("/usr/bin/gem\x00ini", "kontrol karakteri"),
+        ("gem\x85ini", "kontrol karakteri"),
+        ("gem ini", "kontrol karakteri"),
+    ],
+)
+def test_binary_relative_empty_or_control_rejected(
+    driver: DriverName, binary: str, needle: str
+) -> None:
+    with pytest.raises(ValueError, match=needle):
+        ProviderConfig(driver=driver, binary=binary, models={})
+
+
+def test_binary_relative_rejected_via_loader(tmp_path: Path) -> None:
+    a = tmp_path / "app.yaml"
+    a.write_text(
+        (TEMPLATES / "app.yaml")
+        .read_text()
+        .replace('    binary: "claude"\n', '    binary: "bin/claude"\n')
+    )
+    with pytest.raises(ConfigError) as ei:
+        load_app_config(a)
+    joined = "\n".join(ei.value.errors)
+    assert "providers.claude_cli" in joined and "göreli yol" in joined
+
+
+def test_binary_omitted_is_allowed() -> None:
+    assert ProviderConfig(driver="claude_code_cli", models={}).binary is None

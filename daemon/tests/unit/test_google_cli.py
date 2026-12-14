@@ -1,0 +1,521 @@
+"""Google Gemini CLI sürücüsü (ADR-006 D1, D2, D4). Gerçek CLI yok: sahte ikili + fikstürler."""
+
+import asyncio
+import json
+import os
+import stat
+import sys
+import time
+from collections.abc import Coroutine
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aios_daemon.contracts.config import (
+    GOOGLE_DEFAULT_COMMAND_TEMPLATE,
+    GOOGLE_ENFORCED_ARGS,
+    ParserMode,
+)
+from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, NormalizedEvent
+from aios_daemon.drivers.google_cli import (
+    GoogleCliAdapter,
+    build_command,
+    classify_error,
+    parse_json,
+    parse_stream,
+    parse_text,
+    retry_delay_seconds,
+    usage_from_stats,
+)
+
+FIX = Path(__file__).parent.parent / "fixtures"
+FAKE = FIX / "bin" / "fake_gemini.py"
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+PRO = "gemini-2.5-pro"
+
+
+def run[T](coro: Coroutine[Any, Any, T]) -> T:
+    return asyncio.run(coro)
+
+
+def _lines(name: str) -> list[str]:
+    return (FIX / name).read_text(encoding="utf-8").splitlines()
+
+
+def _req(
+    workdir: Path,
+    mode: InvokeMode = "read_only",
+    *,
+    schema: dict[str, Any] | None = None,
+    system: str = "",
+    timeout: int = 30,
+    prompt: str = "selam GİZLİ_İSTEM",
+) -> InvokeRequest:
+    return InvokeRequest(
+        prompt=prompt,
+        system_prompt=system,
+        workdir=workdir,
+        mode=mode,
+        model="pro",
+        output_schema=schema,
+        timeout_sec=timeout,
+    )
+
+
+def _fake_bin(tmp: Path) -> str:
+    """``#!<sys.executable>`` satırlı yürütülebilir sarmalayıcı (ADR-006 test stratejisi)."""
+    path = tmp / "bin" / "gemini"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(FAKE)!r}, run_name='__main__')\n"
+    )
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+def _adapter(
+    tmp: Path,
+    scenario: str,
+    *,
+    parser_mode: ParserMode = "stream_json",
+    template: list[str] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> GoogleCliAdapter:
+    env = {
+        "FAKE_GEMINI_SCENARIO": scenario,
+        "FAKE_GEMINI_RECORD": str(tmp / "record.json"),
+        **(extra_env or {}),
+    }
+    return GoogleCliAdapter(
+        "google",
+        binary=_fake_bin(tmp),
+        models={"pro": PRO},
+        env=env,
+        command_template=template,
+        parser_mode=parser_mode,
+        now=lambda: NOW,
+    )
+
+
+def _record(tmp: Path) -> dict[str, Any]:
+    return json.loads((tmp / "record.json").read_text(encoding="utf-8"))
+
+
+def _work(tmp: Path) -> Path:
+    w = tmp / "work"
+    w.mkdir(exist_ok=True)
+    return w
+
+
+# --- komut (D1) ---------------------------------------------------------------------------------
+
+
+def test_build_command_default_template_and_enforced_args_first() -> None:
+    cmd = build_command("/opt/gemini", PRO, "stream_json")
+    n = len(GOOGLE_ENFORCED_ARGS)
+    assert cmd[0] == "/opt/gemini"
+    assert tuple(cmd[1 : 1 + n]) == GOOGLE_ENFORCED_ARGS
+    assert cmd[1 + n :] == [
+        f"--model={PRO}",
+        "--output-format=stream-json",
+        "-p",
+        "Follow the instructions above.",
+    ]
+    assert len(GOOGLE_DEFAULT_COMMAND_TEMPLATE) == len(cmd) - n
+
+
+@pytest.mark.parametrize(
+    ("mode", "fmt"), [("stream_json", "stream-json"), ("json", "json"), ("text", "text")]
+)
+def test_build_command_output_format(mode: ParserMode, fmt: str) -> None:
+    cmd = build_command("gemini", PRO, mode)
+    assert f"--output-format={fmt}" in cmd
+
+
+def test_build_command_custom_template_slots_and_literal_braces() -> None:
+    tpl = ["{binary}", "-m", "{model}", "-o", "{output_format}", "--prompt={{devam}}"]
+    cmd = build_command("gemini", PRO, "json", tpl)
+    assert cmd == ["gemini", *GOOGLE_ENFORCED_ARGS, "-m", PRO, "-o", "json", "--prompt={devam}"]
+
+
+def test_build_command_trailing_value_flag_cannot_swallow_enforced_args() -> None:
+    # Şablonun son öğesi değer bekleyen bayrak olsa bile güvenlik argümanları ondan önce gelir.
+    cmd = build_command("gemini", PRO, "text", ["{binary}", "-p", "x", "-m", "{model}"])
+    assert cmd.index("--approval-mode") < cmd.index("-m")
+    assert cmd[-1] == PRO
+
+
+def test_adapter_rejects_invalid_template() -> None:
+    with pytest.raises(ValueError, match="konumsal"):
+        GoogleCliAdapter("g", command_template=["{binary}", "mcp", "-m", "{model}"])
+
+
+def test_capabilities() -> None:
+    caps = GoogleCliAdapter("g").capabilities
+    assert caps.model_family == "google"
+    assert not caps.can_edit_files
+    assert not caps.supports_json_schema
+    assert caps.supports_readonly_sandbox
+    assert caps.reports_exact_tokens
+    assert GoogleCliAdapter("g", parser_mode="json").capabilities.reports_exact_tokens
+    assert not GoogleCliAdapter("g", parser_mode="text").capabilities.reports_exact_tokens
+
+
+# --- akış ayrıştırıcı (D2) ----------------------------------------------------------------------
+
+
+def test_parse_stream_success() -> None:
+    state, events = parse_stream(_lines("gemini_stream_success.jsonl"), PRO)
+    assert state.result is not None and state.result["status"] == "success"
+    assert state.text == '{"ok": true, "n": 2}'
+    assert state.model == PRO
+    assert [e.kind for e in events] == ["tool_call", "message"]
+    assert events[0].summary == "read_file README.md"
+    usage = usage_from_stats(state.result["stats"], PRO)
+    assert (usage.tokens_in, usage.tokens_out, usage.cached) == (120, 30, 20)
+
+
+def test_parse_stream_delta_joins_and_tolerates_unknown() -> None:
+    state, events = parse_stream(_lines("gemini_stream_delta.jsonl"), PRO)
+    assert state.segments == ["Dosyaya bakıyorum.", '{"ok": true, "n": 2}']
+    assert [e.kind for e in events] == ["message", "file_change", "message"]
+    assert events[1].summary == "write_file notes.md"
+    assert events[2].summary == '{"ok": true, "n": 2}'
+    usage = usage_from_stats(state.result and state.result.get("stats"), PRO)
+    assert (usage.tokens_in, usage.tokens_out, usage.cached) == (70, 20, None)
+
+
+def test_parse_stream_noise_lines_skipped() -> None:
+    state, events = parse_stream(_lines("gemini_stream_noise.jsonl"), PRO)
+    assert state.result is not None
+    assert state.text == '{"ok": true, "n": 2}'
+    assert [e.kind for e in events] == ["message"]
+
+
+def test_parse_stream_error_event_is_warning() -> None:
+    state, events = parse_stream(_lines("gemini_stream_quota_rpm.jsonl"), PRO)
+    assert [e.kind for e in events] == ["warning"]
+    assert "429" in state.errors[0]
+
+
+def test_parse_stream_model_downgrade_warning() -> None:
+    state, events = parse_stream(_lines("gemini_stream_model_downgrade.jsonl"), PRO)
+    assert state.model == "gemini-2.5-flash"
+    warnings = [e for e in events if e.kind == "warning"]
+    assert len(warnings) == 1
+    assert warnings[0].summary == f"model düşürüldü: {PRO} → gemini-2.5-flash"
+
+
+def test_parse_stream_no_tokens_is_none() -> None:
+    usage = usage_from_stats({"duration_ms": 3}, PRO)
+    assert (usage.tokens_in, usage.tokens_out, usage.cached) == (None, None, None)
+    assert usage_from_stats(None, PRO).tokens_in is None
+    assert usage_from_stats({"input_tokens": True, "output_tokens": -1}, PRO).tokens_in is None
+
+
+def test_parse_stream_robust() -> None:
+    lines = ["", "{", "[1]", '{"type": "message", "role": "assistant", "content": 5}', "{}"]
+    state, events = parse_stream(lines, PRO)
+    assert state.result is None and events == [] and state.text == ""
+
+
+# --- JSON / metin ayrıştırıcı -------------------------------------------------------------------
+
+
+def test_parse_json_with_prefix_noise_and_pretty_print() -> None:
+    obj = parse_json((FIX / "gemini_json_success.json").read_text(encoding="utf-8"))
+    assert obj is not None and obj["response"] == '{"ok": true, "n": 2}'
+    usage = usage_from_stats(obj["stats"], PRO)
+    # İki model: token'lar toplanır (çıktı = candidates + thoughts); istenen model listede.
+    assert (usage.tokens_in, usage.tokens_out, usage.cached) == (110, 37, 40)
+    assert usage.model == PRO
+
+
+def test_parse_json_fallbacks() -> None:
+    assert parse_json("") is None
+    assert parse_json("tamamen metin") is None
+    assert parse_json('{"response": "a"}') == {"response": "a"}
+    assert parse_json('bilgi\n{"response": "b"}\nson') == {"response": "b"}
+
+
+def test_usage_models_downgrade_picks_largest() -> None:
+    stats = {
+        "models": {
+            "gemini-2.5-flash-lite": {"tokens": {"prompt": 5, "candidates": 1, "total": 6}},
+            "gemini-2.5-flash": {"tokens": {"prompt": 50, "candidates": 9, "total": 59}},
+        }
+    }
+    assert usage_from_stats(stats, PRO).model == "gemini-2.5-flash"
+
+
+def test_parse_text() -> None:
+    assert parse_text("  merhaba\n\n") == "merhaba"
+
+
+# --- D4 sınıflandırma ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "exit_code", "expected"),
+    [
+        ("429 RESOURCE_EXHAUSTED requests per minute", 1, ("quota_limit", "rate")),
+        ("RESOURCE_EXHAUSTED GenerateRequestsPerMinutePerProject", 1, ("quota_limit", "rate")),
+        ("rateLimitExceeded 429", 1, ("quota_limit", "rate")),
+        ("Quota exceeded: RPM", 1, ("quota_limit", "rate")),
+        ("Quota exceeded for metric generate_requests_per_day", 1, ("quota_limit", "window")),
+        ("429 daily quota exhausted", 1, ("quota_limit", "window")),
+        ("You reached your usage limit", 1, ("quota_limit", "window")),
+        ("429 Too Many Requests", 1, ("quota_limit", None)),
+        ("quota exceeded", 1, ("quota_limit", None)),
+        ("Please set an Auth method", 1, ("auth_error", None)),
+        ("GEMINI_API_KEY environment variable not found", 1, ("auth_error", None)),
+        ("401 UNAUTHENTICATED", 1, ("auth_error", None)),
+        ("please login again", 1, ("auth_error", None)),
+        ("403 PERMISSION_DENIED for model", 1, ("auth_error", None)),
+        ("", 41, ("auth_error", None)),
+        ("something exploded", 1, ("crash", None)),
+        ("", 42, ("crash", None)),
+        ("", 53, ("crash", None)),
+        ("retry in 42.9s due to transient failure", 1, ("crash", None)),
+    ],
+)
+def test_classify_error(text: str, exit_code: int, expected: tuple[str, str | None]) -> None:
+    assert classify_error(text, exit_code) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ('"retryDelay": "23s"', 23.0),
+        ('{"retryDelay":"3.5s"}', 3.5),
+        ("retryDelay: 120s", 120.0),
+        ("Please retry in 23.4s.", 23.4),
+        ("retry in 500ms", 0.5),
+        ("retry in 7", 7.0),
+        ("no hint", None),
+    ],
+)
+def test_retry_delay(text: str, seconds: float | None) -> None:
+    assert retry_delay_seconds(text) == seconds
+
+
+# --- sahte ikiliyle uçtan uca (DoD 1) -----------------------------------------------------------
+
+
+def test_invoke_stream_success_prompt_on_stdin_only(tmp_path: Path) -> None:
+    seen: list[NormalizedEvent] = []
+    work = _work(tmp_path)
+    res = run(
+        _adapter(tmp_path, "stream_success").invoke(
+            _req(work, system="SİSTEM", schema={"type": "object", "required": ["ok"]}),
+            seen.append,
+        )
+    )
+    assert res.ok, res.error_detail
+    assert res.parsed_json == {"ok": True, "n": 2}
+    assert (res.tokens_in, res.tokens_out, res.cached_tokens) == (120, 30, 20)
+    assert res.model == PRO and res.exit_code == 0
+    assert res.quota_scope is None and res.quota_resets_at is None
+    assert [e.kind for e in seen] == ["tool_call", "message"]
+    rec = _record(tmp_path)
+    assert rec["stdin"] == "SİSTEM\n\nselam GİZLİ_İSTEM"
+    argv: list[str] = rec["argv"]
+    assert not any("GİZLİ_İSTEM" in a or "SİSTEM" in a for a in argv)
+    n = len(GOOGLE_ENFORCED_ARGS)
+    assert tuple(argv[:n]) == GOOGLE_ENFORCED_ARGS
+    assert argv[n:] == [
+        f"--model={PRO}",
+        "--output-format=stream-json",
+        "-p",
+        "Follow the instructions above.",
+    ]
+    assert rec["cwd"] == str(work.resolve())
+    assert rec["env"]["NO_COLOR"] == "1"
+
+
+@pytest.mark.parametrize("mode", ["read_only", "text_only"])
+def test_invoke_modes_use_plan_approval(tmp_path: Path, mode: InvokeMode) -> None:
+    res = run(_adapter(tmp_path, "stream_success").invoke(_req(_work(tmp_path), mode)))
+    assert res.ok
+    argv: list[str] = _record(tmp_path)["argv"]
+    assert argv[argv.index("--approval-mode") + 1] == "plan"
+    assert "--yolo" not in argv and "-y" not in argv
+
+
+def test_invoke_workspace_write_rejected_without_running(tmp_path: Path) -> None:
+    res = run(_adapter(tmp_path, "stream_success").invoke(_req(_work(tmp_path), "workspace_write")))
+    assert res.error_kind == "crash"
+    assert "workspace_write" in res.error_detail
+    assert not (tmp_path / "record.json").exists()
+
+
+def test_invoke_stream_delta_noise(tmp_path: Path) -> None:
+    for scenario in ("stream_delta", "stream_noise"):
+        res = run(_adapter(tmp_path, scenario).invoke(_req(_work(tmp_path), schema={})))
+        assert res.ok, (scenario, res.error_detail)
+        assert res.parsed_json == {"ok": True, "n": 2}
+
+
+def test_invoke_stderr_json_is_not_output(tmp_path: Path) -> None:
+    res = run(_adapter(tmp_path, "stderr_json").invoke(_req(_work(tmp_path))))
+    assert res.error_kind == "crash"
+    assert res.raw_output == ""
+    assert "result" in res.error_detail or "type" in res.error_detail
+
+
+def test_invoke_json_mode(tmp_path: Path) -> None:
+    seen: list[NormalizedEvent] = []
+    res = run(
+        _adapter(tmp_path, "json_success", parser_mode="json").invoke(
+            _req(_work(tmp_path)), seen.append
+        )
+    )
+    assert res.ok, res.error_detail
+    assert res.parsed_json == {"ok": True, "n": 2}
+    assert (res.tokens_in, res.tokens_out, res.cached_tokens) == (110, 37, 40)
+    assert seen == []
+    assert "--output-format=json" in _record(tmp_path)["argv"]
+
+
+def test_invoke_json_model_downgrade(tmp_path: Path) -> None:
+    seen: list[NormalizedEvent] = []
+    adapter = _adapter(tmp_path, "json_model_downgrade", parser_mode="json")
+    res = run(adapter.invoke(_req(_work(tmp_path)), seen.append))
+    assert res.ok
+    assert res.model == "gemini-2.5-flash"
+    assert [e.summary for e in seen] == [f"model düşürüldü: {PRO} → gemini-2.5-flash"]
+
+
+def test_invoke_json_error_daily_quota(tmp_path: Path) -> None:
+    res = run(_adapter(tmp_path, "json_error", parser_mode="json").invoke(_req(_work(tmp_path))))
+    assert res.error_kind == "quota_limit"
+    assert res.quota_scope == "window"
+    assert res.quota_resets_at == NOW + timedelta(seconds=120)
+
+
+def test_invoke_text_mode(tmp_path: Path) -> None:
+    tpl = ["{binary}", "-m", "{model}", "-p", "go"]
+    adapter = _adapter(tmp_path, "text_success", parser_mode="text", template=tpl)
+    res = run(adapter.invoke(_req(_work(tmp_path))))
+    assert res.ok
+    assert res.raw_output == 'Elbette, sonuç:\n{"ok": true, "n": 2}'
+    assert res.parsed_json == {"ok": True, "n": 2}
+    assert (res.tokens_in, res.tokens_out, res.cached_tokens) == (None, None, None)
+    argv: list[str] = _record(tmp_path)["argv"]
+    assert argv[len(GOOGLE_ENFORCED_ARGS) :] == ["-m", PRO, "-p", "go"]
+
+
+def test_invoke_model_downgrade_records_actual(tmp_path: Path) -> None:
+    seen: list[NormalizedEvent] = []
+    res = run(
+        _adapter(tmp_path, "stream_model_downgrade").invoke(_req(_work(tmp_path)), seen.append)
+    )
+    assert res.ok
+    assert res.model == "gemini-2.5-flash"
+    assert any(e.kind == "warning" and "düşürüldü" in e.summary for e in seen)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "kind", "scope", "resets_sec"),
+    [
+        ("stream_quota_rpm", "quota_limit", "rate", 23),
+        ("stream_quota_daily", "quota_limit", "window", 3600),
+        ("stderr_quota", "quota_limit", None, None),
+        ("stream_auth", "auth_error", None, None),
+        ("stderr_auth", "auth_error", None, None),
+        ("stderr_forbidden", "auth_error", None, None),
+        ("exit_42", "crash", None, None),
+        ("empty_ok", "crash", None, None),
+    ],
+)
+def test_invoke_error_table(
+    tmp_path: Path, scenario: str, kind: str, scope: str | None, resets_sec: int | None
+) -> None:
+    res = run(_adapter(tmp_path, scenario).invoke(_req(_work(tmp_path))))
+    assert res.error_kind == kind, res.error_detail
+    assert res.quota_scope == scope
+    expected = NOW + timedelta(seconds=resets_sec) if resets_sec is not None else None
+    assert res.quota_resets_at == expected
+    assert res.error_detail
+    assert len(res.error_detail) <= 2000
+
+
+def test_invoke_retried_429_warning_does_not_mask_auth(tmp_path: Path) -> None:
+    lines = [
+        '{"type": "error", "severity": "warning", "message": "Attempt 1 failed with status 429"}',
+        '{"type": "result", "status": "error", "error": {"message": "401 UNAUTHENTICATED"}}',
+    ]
+    fx = tmp_path / "auth_after_429.jsonl"
+    fx.write_text("\n".join(lines) + "\n")
+    res = run(_scripted(tmp_path, fx, 1).invoke(_req(_work(tmp_path))))
+    assert res.error_kind == "auth_error" and res.quota_scope is None
+
+
+def test_invoke_warning_used_when_result_error_is_generic(tmp_path: Path) -> None:
+    lines = [
+        '{"type": "error", "severity": "error", "message": "429 quota exceeded per minute"}',
+        '{"type": "result", "status": "error"}',
+    ]
+    fx = tmp_path / "generic.jsonl"
+    fx.write_text("\n".join(lines) + "\n")
+    res = run(_scripted(tmp_path, fx, 1).invoke(_req(_work(tmp_path))))
+    assert (res.error_kind, res.quota_scope) == ("quota_limit", "rate")
+
+
+def _scripted(tmp: Path, stdout_file: Path, code: int) -> GoogleCliAdapter:
+    """Fikstür dışı tek seferlik çıktı için küçük kabuk ikilisi."""
+    path = tmp / "gemini_sh"
+    path.write_text(f'#!/bin/sh\ncat > /dev/null\ncat "{stdout_file}"\nexit {code}\n')
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return GoogleCliAdapter("g", binary=str(path), models={"pro": PRO}, now=lambda: NOW)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_invoke_timeout_kills_process_group(tmp_path: Path) -> None:
+    pidfile = tmp_path / "grandchild.pid"
+    adapter = _adapter(tmp_path, "sleep", extra_env={"FAKE_GEMINI_PIDFILE": str(pidfile)})
+    res = run(adapter.invoke(_req(_work(tmp_path), timeout=2)))
+    assert res.error_kind == "timeout"
+    assert res.exit_code is None
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(pid)
+
+
+def test_invoke_missing_binary_unavailable(tmp_path: Path) -> None:
+    adapter = GoogleCliAdapter("g", binary=str(tmp_path / "yok"), models={"pro": PRO})
+    res = run(adapter.invoke(_req(_work(tmp_path))))
+    assert res.error_kind == "unavailable"
+
+
+def test_invoke_missing_workdir_is_crash_not_unavailable(tmp_path: Path) -> None:
+    res = run(_adapter(tmp_path, "stream_success").invoke(_req(tmp_path / "yok")))
+    assert res.error_kind == "crash"
+
+
+def test_invoke_rejects_bad_model_id(tmp_path: Path) -> None:
+    adapter = GoogleCliAdapter("g", binary=_fake_bin(tmp_path), models={"pro": "--yolo"})
+    res = run(adapter.invoke(_req(_work(tmp_path))))
+    assert res.error_kind == "crash" and "model" in res.error_detail
+
+
+def test_invoke_schema_error(tmp_path: Path) -> None:
+    schema = {"type": "object", "required": ["eksik"]}
+    res = run(_adapter(tmp_path, "stream_success").invoke(_req(_work(tmp_path), schema=schema)))
+    assert res.error_kind == "schema_error"
+
+
+def test_health_check(tmp_path: Path) -> None:
+    assert run(_adapter(tmp_path, "stream_success").health_check()) is True
+    assert run(GoogleCliAdapter("g", binary=str(tmp_path / "yok")).health_check()) is False

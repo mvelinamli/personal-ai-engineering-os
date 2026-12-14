@@ -1,0 +1,6 @@
+{"type": "init", "timestamp": "2026-12-14T10:00:00.000Z", "session_id": "s-0001", "model": "gemini-2.5-pro"}
+{"type": "message", "timestamp": "2026-12-14T10:00:00.100Z", "role": "user", "content": "selam"}
+{"type": "tool_use", "timestamp": "2026-12-14T10:00:01.000Z", "tool_name": "read_file", "tool_id": "t-1", "parameters": {"file_path": "README.md"}}
+{"type": "tool_result", "timestamp": "2026-12-14T10:00:01.200Z", "tool_id": "t-1", "status": "success", "output": "# demo"}
+{"type": "message", "timestamp": "2026-12-14T10:00:02.000Z", "role": "assistant", "content": "{\"ok\": true, \"n\": 2}"}
+{"type": "result", "timestamp": "2026-12-14T10:00:02.100Z", "status": "success", "stats": {"total_tokens": 150, "input_tokens": 120, "output_tokens": 30, "cached": 20, "duration_ms": 2100, "tool_calls": 1}}

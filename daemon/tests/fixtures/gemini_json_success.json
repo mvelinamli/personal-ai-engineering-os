@@ -1,0 +1,19 @@
+Loaded cached credentials.
+{
+  "session_id": "s-0008",
+  "response": "{\"ok\": true, \"n\": 2}",
+  "stats": {
+    "models": {
+      "gemini-2.5-pro": {
+        "api": {"totalRequests": 1, "totalErrors": 0, "totalLatencyMs": 1800},
+        "tokens": {"prompt": 100, "candidates": 20, "total": 140, "cached": 40, "thoughts": 15, "tool": 0}
+      },
+      "gemini-2.5-flash-lite": {
+        "api": {"totalRequests": 1, "totalErrors": 0, "totalLatencyMs": 200},
+        "tokens": {"prompt": 10, "candidates": 2, "total": 12, "cached": 0, "thoughts": 0, "tool": 0}
+      }
+    },
+    "tools": {"totalCalls": 0},
+    "files": {"totalLinesAdded": 0, "totalLinesRemoved": 0}
+  }
+}

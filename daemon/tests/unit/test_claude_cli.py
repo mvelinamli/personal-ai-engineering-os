@@ -151,6 +151,26 @@ def test_invoke_quota(tmp_path: Path) -> None:
     assert res.error_kind == "quota_limit"
     assert res.quota_resets_at is not None
     assert int(res.quota_resets_at.timestamp()) == 1797168000
+    assert res.quota_scope == "window"  # ADR-006 D3: sıfırlanma anı bildirildi → pencere
+
+
+def test_invoke_quota_without_reset_has_no_scope(tmp_path: Path) -> None:
+    lines = [ln for ln in _lines("claude_stream_quota.jsonl") if "rate_limit_event" not in ln]
+    fx = tmp_path / "quota_no_reset.jsonl"
+    fx.write_text("\n".join(lines) + "\n")
+    binary = _fake_bin(tmp_path, f'cat > /dev/null\ncat "{fx}"\nexit 1\n')
+    res = run(_adapter(binary).invoke(_req(workdir=tmp_path)))
+    assert res.error_kind == "quota_limit"
+    assert res.quota_resets_at is None
+    assert res.quota_scope is None  # K5: tür belirsiz
+
+
+def test_invoke_non_quota_error_has_no_scope(tmp_path: Path) -> None:
+    fx = FIX / "claude_stream_error.jsonl"
+    binary = _fake_bin(tmp_path, f'cat > /dev/null\ncat "{fx}"\nexit 1\n')
+    res = run(_adapter(binary).invoke(_req(workdir=tmp_path)))
+    assert res.error_kind == "crash"
+    assert res.quota_scope is None and res.quota_resets_at is None
 
 
 def test_invoke_is_error_crash(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
 from aios_daemon.drivers.base import ProviderAdapter
 from aios_daemon.drivers.claude_cli import ClaudeCliAdapter
 from aios_daemon.drivers.codex_cli import CodexCliAdapter
+from aios_daemon.drivers.google_cli import GoogleCliAdapter
 from aios_daemon.drivers.local_http import OpenAICompatibleHttpAdapter
 
 pytestmark = [
@@ -59,6 +60,15 @@ def test_codex_live() -> None:
         pytest.skip("codex PATH'te yok")
     model = os.environ.get("AIOS_LIVE_CODEX_MODEL", "gpt-5.3-codex")
     _check(_ask(CodexCliAdapter("codex", models={"default": model}), "default"))
+
+
+def test_google_live() -> None:
+    # ADR-006 G: varsayılan şablonun (-p + stdin, stream-json, GOOGLE_ENFORCED_ARGS) canlı
+    # doğrulaması. Abonelik kotası harcar; yalnız AIOS_LIVE=1 ile.
+    if shutil.which("gemini") is None:
+        pytest.skip("gemini PATH'te yok")
+    model = os.environ.get("AIOS_LIVE_GEMINI_MODEL", "gemini-2.5-flash")
+    _check(_ask(GoogleCliAdapter("google", models={"default": model}), "default"))
 
 
 def test_local_live() -> None:
