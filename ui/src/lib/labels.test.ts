@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OSEvent } from "../api/types";
-import { describeEvent, describeTriage, shortenPaths } from "./labels";
+import { circuitReason, describeEvent, describeTriage, fmtCountdown, shortenPaths } from "./labels";
 
 const progress = (payload: Record<string, unknown>, task_id: string | null = null): OSEvent => ({
   seq_id: 1,
@@ -18,7 +18,7 @@ describe("describeEvent task.progress", () => {
 
   it("summary yoksa pool olayının type/provider/reason'ını kullanır", () => {
     expect(describeEvent(progress({ type: "pool.circuit_opened", provider: "p", reason: "unavailable" }, "T1"))).toBe(
-      "Görev T1: pool.circuit_opened · p · unavailable",
+      "Görev T1: Sağlayıcı devresi açıldı · p · ulaşılamıyor",
     );
     expect(describeEvent(progress({ kind: "warning", summary: "özet" }))).toBe("özet");
   });
@@ -92,5 +92,29 @@ describe("describeEvent Faz 6B (ADR-005)", () => {
     expect(describeEvent(progress({ kind: "warning", gate_modified_tracked: ["a.py"] }))).toBe(
       "Kapı izlenen dosyaları değiştirdi, geri alındı: a.py",
     );
+  });
+});
+
+describe("sağlayıcı sağlığı etiketleri", () => {
+  it("geri sayımı m:ss / s:mm:ss biçimler, negatifi 0 sayar", () => {
+    expect(fmtCountdown(59.2)).toBe("1:00");
+    expect(fmtCountdown(5)).toBe("0:05");
+    expect(fmtCountdown(3700)).toBe("1:01:40");
+    expect(fmtCountdown(-3)).toBe("0:00");
+  });
+
+  it("kota nedeni türüyle, diğerleri hata türüyle yazılır", () => {
+    expect(circuitReason("quota_limit", "rate")).toBe("oran sınırı");
+    expect(circuitReason("quota_limit", "window")).toBe("kota penceresi");
+    expect(circuitReason("quota_limit", null)).toBe("kota");
+    expect(circuitReason("auth_error", null)).toBe("giriş gerekli");
+    expect(circuitReason("yeni_tur", null)).toBe("yeni_tur");
+  });
+
+  it("bilinmeyen pool türü ham yazılır", () => {
+    expect(describeEvent(progress({ type: "pool.circuit_closed", provider: "g", reason: "none" }))).toBe(
+      "Sağlayıcı devresi kapandı · g · —",
+    );
+    expect(describeEvent(progress({ type: "pool.yeni", provider: "g" }))).toBe("pool.yeni · g");
   });
 });

@@ -8,6 +8,8 @@ import type {
   PlanReviseBody,
   ProjectCreate,
   ProjectInfo,
+  ProviderHealthList,
+  ProviderHealthView,
   RunActionResponse,
   RunSnapshot,
   RunState,
@@ -392,6 +394,12 @@ export class ApiClient {
   /** Yanıt `{items, total, limit, offset}`. */
   labExecutions = (q: { limit: number; offset: number }) =>
     this.request<LabExecutionsResponse>("GET", `/api/lab/executions${qs(q)}`);
+
+  // --- sağlayıcı sağlığı (ADR-006 D9) ---
+  providersHealth = () => this.request<ProviderHealthList>("GET", "/api/providers/health");
+  /** Devreyi elle `closed` yapar; güncel görünümü döner (404: bilinmeyen sağlayıcı). */
+  resetProvider = (provider: string) =>
+    this.request<ProviderHealthView>("POST", `/api/providers/${enc(provider)}/reset`);
 }
 
 function enc(s: string): string {

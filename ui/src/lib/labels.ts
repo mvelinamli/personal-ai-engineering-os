@@ -130,6 +130,63 @@ export function shortenPaths(text: string, roots: readonly string[]): string {
   return out;
 }
 
+// --- sağlayıcı sağlığı (ADR-006 D8/D9) --------------------------------------------------------
+
+/** Havuzun `task.progress` köprüsünden geçen olay türleri (yük `type` alanı). */
+export const POOL_EVENT_LABEL: Record<string, string> = {
+  "pool.circuit_opened": "Sağlayıcı devresi açıldı",
+  "pool.circuit_half_open": "Sağlayıcı devresi yarı açık (deneniyor)",
+  "pool.circuit_closed": "Sağlayıcı devresi kapandı",
+  "pool.health_persist_failed": "Sağlayıcı sağlık kaydı yazılamadı",
+  "pool.fallback": "Yedek sağlayıcıya geçildi",
+  "pool.skipped": "Sağlayıcı atlandı",
+};
+
+/** Devreyi açan (ya da son açan) hata türü; ErrorKind değerleri. */
+export const CIRCUIT_REASON_LABEL: Record<string, string> = {
+  none: "—",
+  quota_limit: "kota",
+  auth_error: "giriş gerekli",
+  unavailable: "ulaşılamıyor",
+  timeout: "zaman aşımı",
+  schema_error: "şema hatası",
+  crash: "çöktü",
+  workspace_refusal: "çalışma alanı yalıtımı",
+};
+
+/** Kota türü (QuotaScope): kısa vadeli oran sınırı ya da abonelik penceresi. */
+export const QUOTA_SCOPE_LABEL: Record<string, string> = {
+  rate: "oran sınırı",
+  window: "kota penceresi",
+};
+
+export const PROVIDER_HEALTH_LABEL = {
+  title: "Sağlayıcı sağlığı",
+  healthy: "sağlıklı",
+  open: "devre açık",
+  halfOpen: "deneniyor",
+  permanent: "giriş gerekli — elle sıfırla",
+  notInstalled: "kurulu değil",
+  reset: "Sıfırla",
+  resetting: "Sıfırlanıyor…",
+  loadError: "Sağlayıcı durumu alınamadı",
+} as const;
+
+/** Devre açılış nedeni: kota ise türüyle (oran/pencere), değilse hata türü etiketi. */
+export function circuitReason(reason: string, scope: string | null | undefined): string {
+  if (reason === "quota_limit" && scope) return QUOTA_SCOPE_LABEL[scope] ?? `kota (${scope})`;
+  return CIRCUIT_REASON_LABEL[reason] ?? reason;
+}
+
+/** Saniye → "m:ss" (bir saatten uzunsa "s:mm:ss"). Negatif değer 0 sayılır. */
+export function fmtCountdown(totalSec: number): string {
+  const t = Math.max(0, Math.ceil(totalSec));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = String(t % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
 /** Zaman çizelgesi için tek satırlık olay açıklaması. */
 export function describeEvent(ev: OSEvent): string {
   const p = ev.payload;
@@ -158,8 +215,16 @@ export function describeEvent(ev: OSEvent): string {
         const msg = `Kapı izlenen dosyaları değiştirdi, geri alındı: ${modified.join(", ")}`;
         return ev.task_id ? `Görev ${ev.task_id}: ${msg}` : msg;
       }
-      // pool.* köprüsü (ör. pool.circuit_opened) summary taşımaz: type/reason'a düş.
-      const pool = [s("type"), s("provider"), s("reason")].filter(Boolean).join(" · ");
+      // pool.* köprüsü (ör. pool.circuit_opened) summary taşımaz: type/reason'a düş (ADR-006 D8).
+      const type = s("type");
+      const reason = s("reason");
+      const pool = [
+        POOL_EVENT_LABEL[type] ?? type,
+        s("provider"),
+        type.startsWith("pool.") ? (CIRCUIT_REASON_LABEL[reason] ?? reason) : reason,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       const triage = p.role === "triage" ? describeTriage(s("summary")) : null;
       if (triage) return triage;
       const what = s("summary") || pool || s("kind");

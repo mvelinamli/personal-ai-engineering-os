@@ -5,7 +5,7 @@ import type { ApiClient } from "../api/client";
 import type { DependencyEdge, OSEvent, ReviewFinding, RunSnapshot, RunState, TaskRecord } from "../api/types";
 import { TERMINAL_RUN_STATES } from "../api/types";
 import { Button, Empty, ErrorNote, Panel, inputCls } from "../components/ui";
-import { errText, useApi, useLoader, type RunView } from "../hooks";
+import { errText, useApi, useLoader, usePageVisible, type RunView } from "../hooks";
 import {
   autoEdgesOf,
   describeAutoEdge,
@@ -153,16 +153,6 @@ function Projects({ selected, onSelect }: { selected: string | null; onSelect: (
  *  durur. */
 export const RUNS_POLL_MS = 5000;
 const SETTLED_RUN_STATES: readonly RunState[] = [...TERMINAL_RUN_STATES, "INTERRUPTED"];
-
-function usePageVisible(): boolean {
-  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
-  useEffect(() => {
-    const on = () => setVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", on);
-    return () => document.removeEventListener("visibilitychange", on);
-  }, []);
-  return visible;
-}
 
 function Runs({
   projectId,

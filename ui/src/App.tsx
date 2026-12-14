@@ -13,6 +13,7 @@ import {
   UNVERIFIED_MESSAGE,
 } from "./api/client";
 import { DaemonBanner } from "./components/DaemonBanner";
+import { ProviderHealthBar } from "./components/ProviderHealthBar";
 import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
@@ -234,6 +235,9 @@ function Shell({ gen }: { gen: number }) {
             </button>
           ))}
         </nav>
+        <div className="ml-auto min-w-0">
+          <ProviderHealthBar events={view.events} />
+        </div>
       </header>
       <div key={gen} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === "workspace" && (

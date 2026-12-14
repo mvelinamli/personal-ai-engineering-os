@@ -94,7 +94,7 @@ export function Lab() {
                   <th className={th}>Zaman</th>
                   <th className={th}>Proje</th>
                   <th className={th}>Koşu / görev</th>
-                  <th className={th}>Rol</th>
+                  <th className={th}>Rol (profil)</th>
                   <th className={th}>Model</th>
                   <th className={`${th} text-right`}>Deneme</th>
                   <th className={`${th} text-right`}>Süre</th>
@@ -113,7 +113,16 @@ export function Lab() {
                       <code title={e.run_id}>{e.run_id.slice(0, 8)}</code>
                       {e.task_id && <code className="text-zinc-500"> / {e.task_id}</code>}
                     </td>
-                    <td className={td}>{e.role}</td>
+                    <td className={td}>
+                      {e.role}
+                      {/* Hangi rota profili (ör. architect_wide_context ile planlayıcı ayrımı, ADR-006 D10). */}
+                      {e.profile_name && (
+                        <span className="text-zinc-500" title="Rota profili">
+                          {" "}
+                          ({e.profile_name})
+                        </span>
+                      )}
+                    </td>
                     <td className={td}>
                       {e.provider}/{e.model_name}
                     </td>

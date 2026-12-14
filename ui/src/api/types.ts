@@ -31,6 +31,10 @@ export type TaskDiffResponse = S["TaskDiffResponse"];
 export type LabModelRow = S["LabModelRow"];
 export type LabModelsResponse = S["LabModelsResponse"];
 export type LabExecutionsResponse = S["LabExecutionsResponse"];
+/** Sağlayıcı devre durumu (ADR-006 D9; contracts/health.py). */
+export type ProviderHealthList = S["ProviderHealthList"];
+export type ProviderHealthView = S["ProviderHealthView"];
+export type CircuitState = ProviderHealthView["state"];
 
 // --- blackboard.py / run.py -------------------------------------------------------------------
 

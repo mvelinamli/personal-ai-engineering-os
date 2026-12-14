@@ -51,6 +51,17 @@ export function useLoader<T>(fn: () => Promise<T>, deps: unknown[]) {
   return { data, error, loading, reload };
 }
 
+/** Sekme görünür mü (`visibilitychange`); gizliyken yoklamalar durur. */
+export function usePageVisible(): boolean {
+  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  return visible;
+}
+
 /** Zaman çizelgesinde tutulan en fazla olay sayısı (eskiler atılır). */
 export const MAX_EVENTS = 2000;
 const EVENT_FLUSH_MS = 50;

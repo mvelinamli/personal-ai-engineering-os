@@ -245,6 +245,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/providers/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Providers Health
+         * @description Yapılandırmadaki her sağlayıcının devre durumu (yapılandırma sırasıyla).
+         *
+         *     ``server_time`` havuzla aynı duvar saatinden okunur: UI geri sayımı istemci saatine değil
+         *     buna göre çizer. ``binary_found`` önbellekten gelir (``api/binary_cache.py``: açılışta bir
+         *     kez + en çok 5 dk'da bir arka planda); CLI olmayan sürücülerde None.
+         */
+        get: operations["providers_health_api_providers_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{provider}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Provider
+         * @description Devreyi elle ``closed`` yapar (ör. ``gemini`` girişi düzeltildikten sonra), kalıcılaştırır
+         *     ve güncel görünümü döner. Bilinmeyen sağlayıcı → 404.
+         */
+        post: operations["reset_provider_api_providers__provider__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -284,6 +329,8 @@ export interface components {
              * @enum {string}
              */
             role: "triage" | "planner" | "worker" | "compressor" | "verifier";
+            /** Profile Name */
+            profile_name?: string | null;
             /** Task Category */
             task_category: string;
             /** Attempt */
@@ -434,6 +481,64 @@ export interface components {
              * Format: date-time
              */
             added_at: string;
+        };
+        /**
+         * ProviderHealthList
+         * @description ``GET /api/providers/health`` yanıtı. Geri sayım istemci saatine değil server_time'a göre
+         *     çizilir (istemci saat kayması).
+         */
+        ProviderHealthList: {
+            /**
+             * Server Time
+             * Format: date-time
+             */
+            server_time: string;
+            /** Providers */
+            providers: components["schemas"]["ProviderHealthView"][];
+        };
+        /**
+         * ProviderHealthView
+         * @description ``GET /api/providers/health`` satırı: kalıcı durum + yapılandırma + çalışma anı bilgisi.
+         */
+        ProviderHealthView: {
+            /** Provider */
+            provider: string;
+            /**
+             * Driver
+             * @enum {string}
+             */
+            driver: "claude_code_cli" | "openai_codex_cli" | "openai_compatible_http" | "google_gemini_cli" | "mock";
+            /**
+             * Model Family
+             * @enum {string}
+             */
+            model_family: "anthropic" | "openai" | "google" | "local";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "closed" | "open" | "half_open";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "none" | "quota_limit" | "auth_error" | "unavailable" | "timeout" | "schema_error" | "crash";
+            /** Quota Scope */
+            quota_scope: ("rate" | "window") | null;
+            /** Cooldown Until */
+            cooldown_until: string | null;
+            /** Cooldown Remaining Sec */
+            cooldown_remaining_sec?: number | null;
+            /** Permanent */
+            permanent: boolean;
+            /** Active */
+            active: boolean;
+            /** Binary Found */
+            binary_found: boolean | null;
+            /** Last Error */
+            last_error: string;
+            /** Updated At */
+            updated_at: string | null;
         };
         /**
          * ResolveAction
@@ -1190,6 +1295,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LabExecutionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    providers_health_api_providers_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHealthList"];
+                };
+            };
+        };
+    };
+    reset_provider_api_providers__provider__reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHealthView"];
                 };
             };
             /** @description Validation Error */
