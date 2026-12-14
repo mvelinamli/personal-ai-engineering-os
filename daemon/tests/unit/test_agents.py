@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -237,3 +238,91 @@ def test_events_bridged() -> None:
     r = _runner({"a": _one(REPORT)}, {"p": ["a"]}, events)
     _run(r.work(TASK, Path(".")))
     assert any(t == "task.progress" and p.get("role") == "worker" for t, p in events)
+
+
+# --- ADR-007 C: telemetri zenginleştirme -------------------------------------------------------
+
+FINDINGS_VERDICT = {
+    **VERDICT,
+    "verdict": "request_changes",
+    "findings": [
+        {"severity": s, "file_path": "src/a.py", "line_hint": 1, "issue": "i", "suggested_fix": "f"}
+        for s in ("blocker", "major", "major", "minor", "nit")
+    ],
+}
+
+
+def test_telemetry_carries_policy_revision_and_primary_lane() -> None:
+    call = _run(_runner({"a": _one(REPORT)}, {"p": ["a"]}).work(TASK, Path(".")))
+    t = call.telemetry
+    assert t.policy_revision == "r" and t.lane == "primary" and t.experiment_id is None
+    assert t.blocking_findings is None and t.minor_findings is None and t.subject_family is None
+
+
+def test_verify_counts_findings_untruncated_and_subject_family() -> None:
+    # max_findings=1 kırpması sayımı etkilemez: 3 blocking (blocker+2 major), 2 diğer.
+    pol = VerificationPolicy(max_findings=1)
+    ad = MockAdapter("v", "openai", script=[FINDINGS_VERDICT])
+    r = _runner({"v": ad}, {"verifier_full": ["v"]}, policy_ver=pol)
+    call = _run(r.verify(TASK, Path("."), "d", "g", tier="full", worker_family="anthropic"))
+    t = call.telemetry
+    assert (t.blocking_findings, t.minor_findings) == (3, 2)
+    assert t.subject_family == "anthropic" and t.model_family == "openai"
+
+
+def test_verify_failed_call_has_no_counts() -> None:
+    bad = InvokeResult(provider="a", model="m", raw_output="x", exit_code=0, duration_ms=1)
+    r = _runner({"a": _one(bad)}, {"verifier_light": ["a"]})
+    t = _run(r.verify(TASK, Path("."), "d", "g", tier="light", worker_family="google")).telemetry
+    assert t.blocking_findings is None and t.minor_findings is None
+    assert t.subject_family == "google"
+
+
+def test_verify_frozen_profile_spec_and_verification_override() -> None:
+    """Gölge (S adımı) dondurulmuş denetçi modeli + politika görüntüsüyle çağırabilir."""
+    frozen = MockAdapter("frozen", "openai", script=[FINDINGS_VERDICT])
+    other = MockAdapter("other", "openai", script=[VERDICT])
+    r = _runner({"frozen": frozen, "other": other}, {"verifier_full": ["other"]})
+    pol = VerificationPolicy(block_on_severities=["blocker"])
+    call = _run(
+        r.verify(
+            TASK,
+            Path("."),
+            "d",
+            "g",
+            tier="full",
+            worker_family="anthropic",
+            profile_spec=Profile(primary=ModelRef(provider="frozen", model="m")),
+            verification=pol,
+            lane="shadow",
+            experiment_id="E1",
+        )
+    )
+    assert frozen.calls and not other.calls
+    t = call.telemetry
+    assert (t.blocking_findings, t.minor_findings) == (1, 4)
+    assert t.lane == "shadow" and t.experiment_id == "E1"
+
+
+def test_shadow_worker_row_built_by_constructor() -> None:
+    call = _run(
+        _runner({"a": _one(REPORT)}, {"p": ["a"]}).work(
+            TASK, Path("."), lane="shadow", experiment_id="E9"
+        )
+    )
+    assert call.telemetry.lane == "shadow" and call.telemetry.experiment_id == "E9"
+
+
+def test_call_telemetry_for_compressor() -> None:
+    r = _runner({"a": _one(REPORT)}, {"p": ["a"]})
+    req = InvokeRequest(prompt="abc", workdir=Path("."), mode="text_only")
+    res = InvokeResult(provider="a", model="concrete", raw_output="ok", exit_code=0, duration_ms=5)
+    t = r.call_telemetry(
+        "compressor", TASK, 2, req, res, datetime.now(UTC), profile_name="compressor_local"
+    )
+    assert t.role == "compressor" and t.attempt == 2 and t.task_id == "W1"
+    assert t.profile_name == "compressor_local" and t.policy_revision == "r"
+    assert t.schema_valid and t.failure_tag == "none" and t.prompt_chars == 3
+    failed = res.model_copy(update={"error_kind": "timeout"})
+    t2 = r.call_telemetry("compressor", TASK, 2, req, failed, datetime.now(UTC))
+    assert t2.failure_tag == "timeout" and not t2.schema_valid

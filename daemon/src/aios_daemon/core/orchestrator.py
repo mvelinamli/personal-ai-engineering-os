@@ -15,7 +15,7 @@ Havuz dışarıdan enjekte edilir; somut sürücü import edilmez.
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +34,8 @@ from aios_daemon.contracts.errors import (
     RunNotResumable,
 )
 from aios_daemon.contracts.events import OSEvent
+from aios_daemon.contracts.health import CircuitState, ProviderHealth
+from aios_daemon.contracts.lab import CircuitEvent
 from aios_daemon.contracts.run import (
     DependencyEdge,
     EscalationReason,
@@ -141,6 +143,10 @@ _ACCEPTS: dict[RunState, frozenset[ResolveAction]] = {
 class _Run:
     snap: RunSnapshot
     repo: Path
+    # Koşunun politika anlık görüntüsü (ADR-007 D10.7, K6 a): `Orchestrator.policy` sonradan
+    # değişse de (hub.set_policy) süren koşu başladığı politikayla biter; telemetri/görev sonucu
+    # `policy_revision`'ı buradan.
+    policy: RoutingPolicy
     agents: AgentRunner
     decisions: asyncio.Queue[ResolveRequest] = field(default_factory=asyncio.Queue[ResolveRequest])
     changed: asyncio.Event = field(default_factory=asyncio.Event)  # her olayda yenilenir
@@ -171,7 +177,10 @@ class Orchestrator:
         context_cache_dir: Path | None = None,
     ) -> None:
         """`context_cache_dir`: mimar çağrısındaki AST dilimleyicinin disk önbelleği
-        (`context.ast_indexer.default_cache_dir(aios_home)`); None → önbelleksiz (yalnız bellek)."""
+        (`context.ast_indexer.default_cache_dir(aios_home)`); None → önbelleksiz (yalnız bellek).
+
+        `policy` yeni koşuların politikasıdır; her koşu başlarken `_Run.policy`'ye kopyalanır
+        (ADR-007 D10.7). Değiştirmek yalnız sonraki koşuları etkiler."""
         self.pool = pool
         self.policy = policy
         self.project = project
@@ -208,7 +217,8 @@ class Orchestrator:
             updated_at=now,
         )
         self.run_store.create_run(snap)
-        ctx = _Run(snap=snap, repo=repo, agents=self._agents(run_id))
+        policy = self.policy  # anlık görüntü: koşu boyunca sabit (ADR-007 D10.7)
+        ctx = _Run(snap=snap, repo=repo, policy=policy, agents=self._agents(run_id, policy))
         self._runs[run_id] = ctx
         ctx.task = asyncio.create_task(self._drive(ctx), name=f"aios-run-{run_id}")
         return run_id
@@ -255,7 +265,7 @@ class Orchestrator:
             raise DecisionRejected("önceki karar henüz işlenmedi")
         if req.action not in _ACCEPTS.get(state, frozenset()):
             raise DecisionRejected(f"{state.value} durumunda '{req.action.value}' beklenmiyor")
-        if req.profile_override is not None and req.profile_override not in self.policy.profiles:
+        if req.profile_override is not None and req.profile_override not in ctx.policy.profiles:
             raise DecisionRejected(f"profil tanımlı değil: {req.profile_override}")
         if req.action in _TASK_ACTIONS:
             runner = ctx.runners.get(req.task_id or "")
@@ -305,7 +315,7 @@ class Orchestrator:
 
     # --- olay / durum -------------------------------------------------------------------------
 
-    def _agents(self, run_id: str) -> AgentRunner:
+    def _agents(self, run_id: str, policy: RoutingPolicy) -> AgentRunner:
         def sink(event_type: str, payload: dict[str, Any]) -> None:
             ctx = self._runs.get(run_id)
             if ctx is not None:
@@ -313,7 +323,7 @@ class Orchestrator:
 
         return AgentRunner(
             self.pool,
-            self.policy,
+            policy,
             on_event=sink,
             run_id=run_id,
             project_name=self.project.project_name,
@@ -377,7 +387,7 @@ class Orchestrator:
     async def _flow(self, ctx: _Run) -> None:
         await self._set_state(ctx, RunState.TRIAGING)
         triage = await self._triage(ctx)
-        if should_fast_path(triage, self.policy):
+        if should_fast_path(triage, ctx.policy):
             contract = self._fast_path_contract(ctx, triage)
             ctx.snap.plan = PlanProposal(summary="Fast Path: tek görev", tasks=[contract])
             await self._set_state(ctx, RunState.FAST_PATH)
@@ -402,7 +412,7 @@ class Orchestrator:
     async def _triage(self, ctx: _Run) -> TriageResult:
         call = await ctx.agents.triage(
             ctx.snap.request,
-            profile=self._role_profile("triage"),
+            profile=self._role_profile(ctx, "triage"),
             workdir=ctx.repo,
         )
         self._record(call.telemetry)
@@ -417,15 +427,16 @@ class Orchestrator:
             rationale=f"triage başarısız: {call.result.error_kind}"[:400],
         )
 
-    def _role_profile(self, role: Role) -> str:
+    @staticmethod
+    def _role_profile(ctx: _Run, role: Role) -> str:
         try:
-            return select_profile(self.policy, "", role)
+            return select_profile(ctx.policy, "", role)
         except UnknownProfile:
             return str(role)
 
     def _fast_path_contract(self, ctx: _Run, triage: TriageResult) -> TaskContract:
         try:
-            profile = select_profile(self.policy, triage.category, "worker")
+            profile = select_profile(ctx.policy, triage.category, "worker")
         except UnknownProfile:
             profile = "coder_standard"
         return TaskContract(
@@ -460,7 +471,7 @@ class Orchestrator:
         Gizli dosyalar (proje `protected_paths` + `REPO_MAP_SECRET_GLOBS`, büyük/küçük harf
         duyarsız) dilimleyiciye hiç verilmez: 0. halka tam içerik taşır (ADR-006 D10).
         """
-        profile = self.policy.profiles.get(profile_name)
+        profile = ctx.policy.profiles.get(profile_name)
         if profile is None:
             return None
         budget = profile.context_budget_chars
@@ -506,15 +517,18 @@ class Orchestrator:
             return None  # boş harita: dosya listesine düş
         return clip_repo_map(sliced.rendered, budget)
 
-    def _validate_plan(self, plan: PlanProposal) -> tuple[list[TaskContract], list[DependencyEdge]]:
+    @staticmethod
+    def _validate_plan(
+        ctx: _Run, plan: PlanProposal
+    ) -> tuple[list[TaskContract], list[DependencyEdge]]:
         """Saf doğrulama (`dag.validate_plan`: kimlik deseni, bağımlılık, döngü, desenler) →
         profil seçimi → görünür otomatik kenarlar (`dag.with_auto_edges`, Invariant 4, D7)."""
         validate_plan(plan.tasks)
         out: list[TaskContract] = []
         for t in plan.tasks:
-            if t.assigned_profile not in self.policy.profiles:
+            if t.assigned_profile not in ctx.policy.profiles:
                 try:
-                    name = select_profile(self.policy, t.task_category, "worker")
+                    name = select_profile(ctx.policy, t.task_category, "worker")
                 except UnknownProfile:
                     name = t.assigned_profile
                 t = t.model_copy(update={"assigned_profile": name})
@@ -527,12 +541,12 @@ class Orchestrator:
     ) -> list[TaskContract] | None:
         request = ctx.snap.request
         # K6: karmaşık/geniş işte planlayıcı yerine mimar profili; dilim yalnız bu çağrıda (K7).
-        profile = select_planner_profile(self.policy, triage)
+        profile = select_planner_profile(ctx.policy, triage)
         repo_map: str | None = None
         if profile == ARCHITECT_PROFILE:
             repo_map = await self._architect_repo_map(ctx, profile)
         else:
-            profile = self._role_profile("planner")
+            profile = self._role_profile(ctx, "planner")
         summary = "" if repo_map is not None else await self._repo_summary(ctx)
         while True:
             await self._set_state(ctx, RunState.PLANNING)
@@ -546,7 +560,7 @@ class Orchestrator:
                 )
                 return None
             try:
-                tasks, edges = self._validate_plan(call.parsed)
+                tasks, edges = self._validate_plan(ctx, call.parsed)
             except PlanError as exc:
                 await self._escalate(ctx, EscalationReason.PLAN_INVALID, f"plan geçersiz: {exc}")
                 return None
@@ -616,7 +630,7 @@ class Orchestrator:
         return TaskDeps(
             agents=ctx.agents,
             pool=self.pool,
-            policy=self.policy,
+            policy=ctx.policy,
             project=self.project,
             wt=self.wt,
             run_store=self.run_store,
@@ -1189,6 +1203,71 @@ async def _cleanup_worktrees(
         # Temizlik hatası koşu sonucunu değiştirmez; olay olarak raporlanır (force yok).
         return {"kind": "warning", "summary": f"temizlik hatası: {exc}"}
     return None
+
+
+# --- AI Lab: devre kesici geçmişi (ADR-007 D7, eksik 6) ------------------------------------------
+
+# Havuz olay türü → yeni durum; `from_state` olayda yoksa izlenen son durumdan türetilir.
+_CIRCUIT_EVENT_STATES: dict[str, CircuitState] = {
+    "pool.circuit_opened": "open",
+    "quota.circuit_opened": "open",
+    "pool.circuit_half_open": "half_open",
+    "pool.circuit_closed": "closed",
+}
+
+
+class CircuitEventRecorder:
+    """`ProviderPool` küresel olay aboneliği → lab.db `circuit_events` (salt ekleme; ADR-007 D7).
+
+    Havuz olay yükü (`drivers/pool._event_payload`) yeni durumu (`state`) taşır ama önceki durumu
+    taşımaz: `from_state` yükte varsa o, yoksa sağlayıcı başına izlenen son durum (açılışta
+    `initial` — runs.db `provider_health` — ile tohumlanır), o da yoksa temiz `closed`
+    (`half_open`/`closed` olayında `open`) kabul edilir. Anı enjekte edilen `now` verir (havuz
+    yükünde zaman yok). Devre dışı olay türleri yok sayılır. **Yazma hatası havuzu etkilemez**
+    (yutulur, günlüğe yazılır). Bağlama (`ProviderPool(on_event=…)` / P adımının abonelik noktası)
+    API katmanındadır (D adımı)."""
+
+    def __init__(
+        self,
+        lab_store: LabStore,
+        *,
+        now: Callable[[], datetime] | None = None,
+        initial: Iterable[ProviderHealth] = (),
+    ) -> None:
+        self._store = lab_store
+        self._now = now or (lambda: datetime.now(UTC))
+        self._states: dict[str, CircuitState] = {h.provider: h.state for h in initial}
+
+    def __call__(self, event: dict[str, Any]) -> None:
+        try:
+            rec = self.to_event(event)
+            if rec is not None:
+                self._store.record_circuit_event(rec)
+        except Exception as exc:
+            logger.warning("circuit_events yazılamadı: %s", exc)
+
+    def to_event(self, event: dict[str, Any]) -> CircuitEvent | None:
+        """Olayı `CircuitEvent`'e çevirir ve izlenen durumu günceller; devre olayı değilse None."""
+        to_state = _CIRCUIT_EVENT_STATES.get(str(event.get("type", "")))
+        if to_state is None:
+            return None
+        provider = str(event["provider"])
+        default: CircuitState = "closed" if to_state == "open" else "open"
+        raw_from = event.get("from_state")
+        from_state = raw_from if raw_from is not None else self._states.get(provider, default)
+        self._states[provider] = to_state
+        cooldown = event.get("cooldown_until")
+        return CircuitEvent.model_validate(
+            {
+                "provider": provider,
+                "from_state": from_state,
+                "to_state": to_state,
+                "reason": event.get("reason") or "none",
+                "quota_scope": event.get("quota_scope"),
+                "cooldown_until": datetime.fromisoformat(cooldown) if cooldown else None,
+                "at": self._now(),
+            }
+        )
 
 
 def _log_late_merge_error(fut: asyncio.Future[MergeResult]) -> None:
