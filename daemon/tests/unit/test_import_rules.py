@@ -276,7 +276,7 @@ def test_circuit_never_reads_clock() -> None:
 
 
 # --- ADR-007 D12: saf lab modülleri, lab ◄ core yönü, gölge çalıştırıcı yalıtımı ----------------
-# Saf lab modülleri A/V/S adımlarında yazılır; dosya yoksa test atlanır, varsa kural zorunludur.
+# Saf lab modülleri (A/V/S adımları) — hepsi mevcut; dosya yoksa test KIRILIR (ADR-007 DoD 5).
 LAB_PURE_MODULES = (
     "lab/stats.py",
     "lab/advisor.py",
@@ -358,8 +358,7 @@ def test_lab_pure_sibling_import_forms(source: str, allowed: bool) -> None:
 @pytest.mark.parametrize("module", LAB_PURE_MODULES)
 def test_lab_pure_modules_import_nothing_impure(module: str) -> None:
     path = PKG / module
-    if not path.is_file():
-        pytest.skip(f"{module} henüz yazılmadı (ADR-007 A/V/S)")
+    assert path.is_file(), module
     imports = _lab_pure_imports(path.read_text(encoding="utf-8"), _package(path))
     assert _hits(imports, LAB_PURE_IMPURE) == []
     internal = _hits(imports, ("aios_daemon",))
@@ -424,7 +423,26 @@ def test_core_never_imports_policy_manager() -> None:
 def test_shadow_runner_never_touches_integration() -> None:
     """Gölge deney staging/base'e inemez (ADR-007 D2.3): entegratör import edilmez."""
     path = PKG / "core" / "shadow_runner.py"
-    if not path.is_file():
-        pytest.skip("core/shadow_runner.py henüz yazılmadı (ADR-007 S)")
-    forbidden = ("aios_daemon.workspace.integrator", "aios_daemon.lab.policy_manager")
+    assert path.is_file()
+    forbidden = (
+        "aios_daemon.workspace.integrator",
+        "aios_daemon.lab.policy_manager",
+        "aios_daemon.core.orchestrator",
+        "aios_daemon.api",
+    )
     assert _hits(_imports(path), forbidden) == []
+    # Görev commit'i / staging yolu da çağrılmaz (D2.3).
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    called = {
+        n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+    }
+    banned = {"commit_work", "apply_to_staging", "merge_into_base", "_stage", "open_staging"}
+    assert called & banned == set()
+
+
+def test_shadow_policy_is_listed_pure() -> None:
+    """ADR-007 D12: gölge örnekleme politikası saf modül listesindedir (I/O kardeşi değil)."""
+    assert "lab/shadow_policy.py" in LAB_PURE_MODULES
+    assert "lab/shadow_policy.py" not in LAB_IO_MODULES

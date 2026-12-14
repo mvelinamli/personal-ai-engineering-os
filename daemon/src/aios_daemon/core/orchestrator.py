@@ -69,6 +69,7 @@ from aios_daemon.core.router import (
     select_profile,
     should_fast_path,
 )
+from aios_daemon.core.shadow_runner import ShadowOffer, ShadowRunner
 from aios_daemon.core.state_machine import (
     can_transition_run,
     can_transition_task,
@@ -137,6 +138,18 @@ _ACCEPTS: dict[RunState, frozenset[ResolveAction]] = {
     RunState.AWAITING_MERGE_APPROVAL: frozenset({ResolveAction.APPROVE_MERGE}),
     RunState.ESCALATED: _TASK_ACTIONS,
 }
+# Gölge deneyler için "meşgul" koşu durumları (ADR-007 D3.2); kullanıcı onayı bekleyen koşular
+# (plan/merge onayı, ESCALATED) boşta sayılır.
+_BUSY_RUN_STATES = frozenset(
+    {
+        RunState.INTAKE,
+        RunState.TRIAGING,
+        RunState.PLANNING,
+        RunState.FAST_PATH,
+        RunState.EXECUTING_TASKS,
+        RunState.INTEGRATING,
+    }
+)
 
 
 @dataclass
@@ -161,6 +174,8 @@ class _Run:
     merge_head: str | None = None
     aborting: bool = False
     merging: bool = False  # APPROVE_MERGE kabul edildi, birleştirme sonuçlanmadı
+    # Gölge önerisi yapılmış görevler (görev başına en çok bir kez; ADR-007 D3.1).
+    shadow_offered: set[str] = field(default_factory=set[str])
 
 
 class Orchestrator:
@@ -175,8 +190,13 @@ class Orchestrator:
         lab_store: LabStore | None,
         on_event: OSEventSink | None = None,
         context_cache_dir: Path | None = None,
+        shadow: ShadowRunner | None = None,
     ) -> None:
-        """`context_cache_dir`: mimar çağrısındaki AST dilimleyicinin disk önbelleği
+        """`shadow`: daemon düzeyi gölge çalıştırıcısı (ADR-007 D3); None → gölge kapalı. Verilirse
+        orkestratör meşguliyet yoklayıcısını kaydeder, terminal görevi `offer` eder ve yeni
+        üretim işinde `preempt`, boşta kalınca `poke` çağırır.
+
+        `context_cache_dir`: mimar çağrısındaki AST dilimleyicinin disk önbelleği
         (`context.ast_indexer.default_cache_dir(aios_home)`); None → önbelleksiz (yalnız bellek).
 
         `policy` yeni koşuların politikasıdır; her koşu başlarken `_Run.policy`'ye kopyalanır
@@ -192,6 +212,10 @@ class Orchestrator:
         self.architect_slice_timeout_sec = ARCHITECT_SLICE_TIMEOUT_SEC
         self.baselines = BaselineCache()
         self._runs: dict[str, _Run] = {}
+        self.shadow = shadow
+        self._shadow_unregister = (
+            shadow.register_activity(self.is_busy) if shadow is not None else None
+        )
 
     # --- genel API ----------------------------------------------------------------------------
 
@@ -222,8 +246,34 @@ class Orchestrator:
         policy = self.policy.model_copy(deep=True)
         ctx = _Run(snap=snap, repo=repo, policy=policy, agents=self._agents(run_id, policy))
         self._runs[run_id] = ctx
+        # Koşu INTAKE'te kayıtlı (meşgul): çalışan gölge iş hemen çekilir (K1 b, D3.3).
+        self._shadow_preempt()
         ctx.task = asyncio.create_task(self._drive(ctx), name=f"aios-run-{run_id}")
         return run_id
+
+    def is_busy(self) -> bool:
+        """Gölge için meşguliyet (ADR-007 D3.2): yaşayan bir koşu üretim durumundaysa, birleştirme
+        sürüyorsa ya da işlenmemiş kullanıcı kararı varsa (karar işi sürdürecek)."""
+        for ctx in self._runs.values():
+            if ctx.task is None or ctx.task.done():
+                continue
+            if ctx.snap.state in _BUSY_RUN_STATES or ctx.merging or not ctx.decisions.empty():
+                return True
+        return False
+
+    def detach_shadow(self) -> None:
+        """Meşguliyet yoklayıcısını gölge çalıştırıcısından kaldırır (proje unutulunca)."""
+        if self._shadow_unregister is not None:
+            self._shadow_unregister()
+            self._shadow_unregister = None
+
+    def _shadow_preempt(self) -> None:
+        if self.shadow is not None:
+            self.shadow.preempt()
+
+    def _shadow_poke(self) -> None:
+        if self.shadow is not None and not self.is_busy():
+            self.shadow.poke()
 
     def has_run(self, run_id: str) -> bool:
         """Koşu bu süreçte (bellekte) mi? Değilse yalnız `abort_detached` ile iptal edilir."""
@@ -276,6 +326,7 @@ class Orchestrator:
         if req.action is ResolveAction.APPROVE_MERGE:
             ctx.merging = True  # ikinci merge/iptal birleştirme sonuçlanana dek 409
         await ctx.decisions.put(req)
+        self._shadow_preempt()  # karar üretim işini sürdürür: gölge çekilir (D3.3)
 
     async def wait_until(
         self, run_id: str, predicate: Callable[[RunSnapshot], bool], timeout: float = 30.0
@@ -344,6 +395,10 @@ class Orchestrator:
         source = ctx.snap.state
         ctx.snap.state = transition_run(source, target)
         self._emit(ctx, "run.state_changed", {"from": source.value, "to": target.value, **extra})
+        if target in _BUSY_RUN_STATES:
+            self._shadow_preempt()
+        else:
+            self._shadow_poke()
 
     def _sync_task(self, ctx: _Run, record: TaskRecord) -> None:
         tasks = {t.task_id: t for t in ctx.snap.tasks}
@@ -385,6 +440,9 @@ class Orchestrator:
             ctx.merging = False
             while not ctx.decisions.empty():
                 ctx.decisions.get_nowait()
+            if self.shadow is not None:
+                # Akış bitti (task henüz "done" değil): döngü kuyruğa yeniden baksın.
+                asyncio.get_running_loop().call_soon(self._shadow_poke)
 
     async def _flow(self, ctx: _Run) -> None:
         await self._set_state(ctx, RunState.TRIAGING)
@@ -827,6 +885,8 @@ class Orchestrator:
                             raise
                         if outcome.record.state is TaskState.APPROVED:
                             ctx.retrying.discard(tid)
+                        if outcome.record.state in (TaskState.APPROVED, TaskState.ESCALATED):
+                            await self._offer_shadow(ctx, ctx.runners[tid])
                     continue
                 escalated = [
                     t for t in graph.order if ctx.runners[t].record.state is TaskState.ESCALATED
@@ -1092,6 +1152,42 @@ class Orchestrator:
     def _record(self, tel: ExecutionTelemetry) -> None:
         if self.lab_store is not None:
             self.lab_store.record(tel)
+
+    async def _offer_shadow(self, ctx: _Run, runner: TaskRunner) -> None:
+        """ADR-007 D3.1: görev ilk kez APPROVED/ESCALATED olunca (1. deneme özeti varsa) gölge
+        örnekleme kararı + kuyruk. Hata koşuyu etkilemez (`ShadowRunner.offer` raise etmez)."""
+        shadow = self.shadow
+        tid = runner.contract.task_id
+        if shadow is None or tid in ctx.shadow_offered:
+            return
+        first = runner.first_attempt
+        task_base = runner.record.base_commit
+        if first is None or not task_base:
+            return
+        ctx.shadow_offered.add(tid)
+        run_id = ctx.snap.run_id
+
+        def notify(payload: dict[str, Any]) -> None:
+            live = self._runs.get(run_id)
+            if live is not None and not is_terminal_run(live.snap.state):
+                self._emit(live, "task.progress", payload)
+
+        await shadow.offer(
+            ShadowOffer(
+                run_id=run_id,
+                run_base=ctx.snap.base_commit,
+                task_base=task_base,
+                contract=runner.contract,
+                primary=first,
+                final_state=runner.record.state,
+                attempts=runner.record.attempt,
+                policy=ctx.policy,
+                project=self.project,
+                wt=self.wt,
+                baselines=self.baselines,
+                notify=notify,
+            )
+        )
 
 
 # --- süreç dışı koşular / yardımcılar -------------------------------------------------------------

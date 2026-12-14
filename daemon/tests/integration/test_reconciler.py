@@ -2,10 +2,14 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from aios_daemon.contracts.run import RunSnapshot, RunState, TaskRecord, TaskState
 from aios_daemon.core.reconciler import reconcile_on_startup
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.workspace.worktree import WorktreeManager
+
+from .conftest import sh_git
 
 
 def _run(run_id: str, state: RunState) -> RunSnapshot:
@@ -104,3 +108,52 @@ async def _daemon_owned(mgr: WorktreeManager, tmp_path: Path) -> None:
         assert not Path(staging.path).exists() and not Path(baseline.path).exists()
         assert [w.path for w in await mgr.list_managed()] == [odd.path]
         await mgr.remove(odd)
+
+
+def test_prunes_lab_worktrees_and_refs(mgr: WorktreeManager, tmp_path: Path) -> None:
+    asyncio.run(_prunes_lab(mgr, tmp_path))
+
+
+async def _prunes_lab(mgr: WorktreeManager, tmp_path: Path) -> None:
+    """ADR-007 D2: yarım kalmış gölge ağaçları (kirli olsa da, `--force` daemon'a ait olduğu için
+    serbest) ve artık `refs/aios/lab/*` ref'leri açılışta budanır; koşu ağaçlarına dokunulmaz."""
+    with RunStore(tmp_path / "runs.db") as store:
+        store.create_run(_run("r1", RunState.ESCALATED))
+        kept = await mgr.create("r1", "t1", "main")
+        await mgr.pin_lab_ref("exp1", "main")
+        await mgr.pin_lab_ref("exp2", "main")  # ağacı hiç açılmamış (kuyrukta kalmış) deney
+        lab = await mgr.create_lab("exp1")
+        (Path(lab.path) / "src" / "a.py").write_text("def a():\n    return 42\n")  # kirli
+        bl = await mgr.create("_lab", "exp1-bl", "main", run_hooks=False)  # gölge baseline ağacı
+        assert {w.run_id for w in await mgr.list_managed()} == {"r1", "_lab"}
+
+        report = await reconcile_on_startup(store, mgr)
+
+        assert sorted(report.removed_worktrees) == sorted([lab.path, bl.path])
+        assert report.skipped_dirty == []
+        assert sorted(report.pruned_lab_refs) == ["refs/aios/lab/exp1", "refs/aios/lab/exp2"]
+        assert not Path(lab.path).exists() and Path(kept.path).exists()
+        assert [w.run_id for w in await mgr.list_managed()] == ["r1"]
+        assert await mgr.list_lab_refs() == []
+        branches = sh_git(mgr.repo, "branch", "--list", "aios/_lab/*")
+        assert branches == ""
+        await mgr.cleanup_run("r1", [kept])
+
+
+def test_remove_lab_rejects_foreign_paths(mgr: WorktreeManager) -> None:
+    asyncio.run(_rejects(mgr))
+
+
+async def _rejects(mgr: WorktreeManager) -> None:
+    task = await mgr.create("r1", "t1", "main")
+    try:
+        with pytest.raises(ValueError):
+            await mgr.remove_lab(task)  # koşu ağacı: gölge değil
+        bogus = mgr.lab_info("exp9").model_copy(update={"path": task.path})
+        with pytest.raises(ValueError):
+            await mgr.remove_lab(bogus)  # yol beklenen _lab/<id> değil
+        with pytest.raises(ValueError):
+            mgr.lab_info("../evil")
+        assert Path(task.path).exists()
+    finally:
+        await mgr.cleanup_run("r1", [task])
