@@ -65,9 +65,12 @@ async def compress_failure(
     try:
         res = await asyncio.wait_for(pool.invoke(profile, req), timeout=_LLM_TIMEOUT_SEC + 5)
     except Exception as exc:
+        # Hangi adayda düştüğü bilinmez; telemetri boş sağlayıcı yerine zincirin ilk adayını taşır.
+        chain = profile.chain()
+        ref = chain[0] if chain else None
         res = InvokeResult(
-            provider="",
-            model="",
+            provider=ref.provider if ref is not None else "",
+            model=(pool.model_id(ref) or ref.model) if ref is not None else "",
             raw_output="",
             exit_code=None,
             duration_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),

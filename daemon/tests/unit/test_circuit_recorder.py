@@ -107,3 +107,51 @@ def test_real_pool_events_feed_recorder(tmp_path: Path) -> None:
     )
     assert any(e["type"] == "pool.circuit_opened" for e in events)
     lab.close()
+
+
+def test_pool_payload_from_state_and_updated_at_are_used(tmp_path: Path) -> None:
+    """Havuz yükü `from_state` + `updated_at` taşır; kayıt anı havuzun geçiş anıdır (kendi
+    saati değil). `open → open` (soğuma uzatma) bilinçli olarak kaydedilir."""
+    lab = LabStore(tmp_path / "lab.db")
+    t_pool = T0 + timedelta(hours=1)
+    rec = CircuitEventRecorder(lab, now=lambda: T0)
+    err = mock_result("a", error_kind="unavailable")
+    ad = MockAdapter("a", "anthropic", script=[err, err])
+    events: list[dict[str, Any]] = []
+
+    def sink(ev: dict[str, Any]) -> None:
+        events.append(ev)
+        rec(ev)
+
+    pool = ProviderPool(
+        dict[str, ProviderAdapter]({"a": ad}),
+        {"a": ProviderConfig(driver="mock", models={"m": "mm"})},
+        now=lambda: t_pool,
+        on_event=sink,
+    )
+    req = InvokeRequest(prompt="x", workdir=tmp_path, mode="text_only")
+    asyncio.run(pool.invoke(Profile(primary=ModelRef(provider="a", model="m")), req))
+    opened = [e for e in events if e["type"] == "pool.circuit_opened"]
+    assert opened[0]["from_state"] == "closed"
+    assert opened[0]["updated_at"] == t_pool.isoformat()
+    assert opened[0]["lane"] == "primary"
+    [ev] = lab.fetch_circuit_events()
+    assert ev.at == t_pool and ev.from_state == "closed"
+    # Açık devreye elle kayıt: open → open (izlenen durum) kaydedilir.
+    rec({"type": "pool.circuit_opened", "provider": "a", "reason": "unavailable"})
+    got = sorted((e.from_state, e.to_state) for e in lab.fetch_circuit_events())
+    assert got == [("closed", "open"), ("open", "open")]
+    lab.close()
+
+
+def test_closed_without_history_defaults_to_open(tmp_path: Path) -> None:
+    lab = LabStore(tmp_path / "lab.db")
+    rec = CircuitEventRecorder(lab, now=lambda: T0)
+    ev = rec.to_event({"type": "pool.circuit_closed", "provider": "z", "reason": "none"})
+    assert ev is not None and (ev.from_state, ev.to_state) == ("open", "closed")
+    assert ev.at == T0  # updated_at yok → enjekte edilen saat
+    bad = rec.to_event(
+        {"type": "pool.circuit_opened", "provider": "z", "updated_at": "dün", "reason": "none"}
+    )
+    assert bad is not None and bad.at == T0 and bad.from_state == "closed"
+    lab.close()

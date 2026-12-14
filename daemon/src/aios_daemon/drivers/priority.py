@@ -9,6 +9,11 @@ Kurallar:
   ``capacity=1`` ⇒ 0: gölge bu semaforu hiç kullanamaz, ``acquire`` ``ValueError`` yükseltir).
 - İptal güvenliği: bekleyen iptal edilirse kuyruktan çıkar; yuva kendisine devredildikten sonra
   iptal gelirse yuva geri bırakılır (sızıntı yok) ve sıradaki bekleyen uyandırılır.
+- **Kullanım sözleşmesi:** yuva yalnız ``async with sem.slot(p):`` ile alınmalıdır. Çıplak
+  ``acquire``/``release`` sahiplik jetonu taşımaz: ``release(p)`` yalnız ``p`` kanalının sayacını
+  düşürür, çağıranın gerçekten o kanalda yuva tuttuğunu doğrulayamaz (yanlış kanalla bırakma ya da
+  çift bırakma başka bir çağrının yuvasını "çalar"; sayaç sıfırın altına inmez ama kanal sınırı —
+  gölge ``shadow_limit`` — bozulabilir). ``slot()`` edinme ile bırakmayı aynı ``p`` ile eşler.
 
 Saf asyncio; saat, I/O, rastgelelik yok.
 """
@@ -99,6 +104,7 @@ class PrioritySemaphore:
     # --- edinme / bırakma ---------------------------------------------------------------------
 
     async def acquire(self, priority: Priority = PRIMARY) -> None:
+        """Düşük düzey edinme; doğrudan kullanmayın — ``slot()`` (modül belgesi: sözleşme)."""
         if priority not in (PRIMARY, SHADOW):
             raise ValueError(f"bilinmeyen öncelik: {priority!r}")
         if not self.admits(priority):
@@ -127,6 +133,8 @@ class PrioritySemaphore:
             raise
 
     def release(self, priority: Priority = PRIMARY) -> None:
+        """Düşük düzey bırakma; yalnız ``slot()`` (ve ``acquire``'ın iptal yolu) çağırır.
+        Aynı ``priority`` ile ve edinme başına tam bir kez çağrılmalıdır."""
         if self._in_use[priority] <= 0:
             raise ValueError(f"tutulmayan yuva bırakılamaz (öncelik {priority})")
         self._in_use[priority] -= 1

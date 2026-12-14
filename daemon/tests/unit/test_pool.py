@@ -17,6 +17,7 @@ from aios_daemon.drivers.mock import MockAdapter, mock_result
 from aios_daemon.drivers.pool import (
     HALF_OPEN_BUSY,
     SHADOW_CIRCUIT_PRESSURE,
+    SHADOW_NO_FALLBACK_EVENT,
     SHADOW_NO_SLOT,
     ProviderPool,
 )
@@ -1004,3 +1005,108 @@ def test_subscribe_receives_all_events_and_errors_are_swallowed() -> None:
     unsub()  # ikinci çağrı zararsız
     pool.reset("a")
     assert seen == ["quota.circuit_opened", "pool.fallback"]
+
+
+# --- denetim düzeltmeleri: olaylarda lane/from_state/updated_at, gölge yarışları -------------
+
+
+def test_events_carry_lane_and_shadow_has_no_fallback_event() -> None:
+    clock = Clock()
+    a = MockAdapter("a", script=[_err("quota_limit")])
+    b = MockAdapter("b")
+    events: list[dict[str, Any]] = []
+    pool = _pool({"a": a, "b": b}, clock, events=events, conc=2)
+    r = _run(pool.invoke(_profile("a", "b"), _req(), lane="shadow"))
+    assert r.error_kind == "quota_limit" and not b.calls
+    assert [e["type"] for e in events] == ["quota.circuit_opened", SHADOW_NO_FALLBACK_EVENT]
+    assert all(e["lane"] == "shadow" for e in events)
+    opened = events[0]
+    assert opened["from_state"] == "closed" and opened["state"] == "open"
+    assert opened["updated_at"] == T0.isoformat()
+    assert events[1]["reason"] == "quota_limit"
+    events.clear()
+    assert _run(pool.invoke(_profile("a", "b"), _req())).ok  # birincil: a açık → b
+    assert [e["type"] for e in events] == ["pool.skipped"]
+    assert events[0]["lane"] == "primary"
+    events.clear()
+    clock.t += 5
+    pool.reset("a")  # çağrı dışı olay: lane alanı yok
+    [closed] = events
+    assert closed["type"] == "pool.circuit_closed" and "lane" not in closed
+    assert closed["from_state"] == "open" and closed["updated_at"] == clock().isoformat()
+
+
+def test_shadow_workspace_refusal_is_not_reported_as_fallback() -> None:
+    a = Refusing("a")
+    a.refuse = "yalıtım reddi"
+    events: list[dict[str, Any]] = []
+    pool = _pool({"a": a, "b": MockAdapter("b")}, events=events, conc=2)
+    r = _run(pool.invoke(_profile("a", "b"), _req(), lane="shadow"))
+    assert r.error_kind == "unavailable" and not a.calls
+    assert [(e["type"], e["reason"], e["lane"]) for e in events] == [
+        (SHADOW_NO_FALLBACK_EVENT, "workspace_refusal", "shadow")
+    ]
+
+
+def test_shadow_result_after_circuit_opened_is_stale() -> None:
+    """Gölge çağrısı sürerken birincil devreyi açar; gölgenin geç gelen başarısı devreyi
+    kapatmaz (deneme değil), geç gelen hatası da yarı açık devrede deneme sayılmaz."""
+    clock = Clock()
+    a = Tagged("a")
+    pool = _pool({"a": a}, clock, conc=3)  # type: ignore[dict-item]
+    prof = _profile("a")
+
+    async def go() -> None:
+        s1 = asyncio.create_task(pool.invoke(prof, _preq("s1"), lane="shadow"))
+        s2 = asyncio.create_task(pool.invoke(prof, _preq("s2"), lane="shadow"))
+        p1 = asyncio.create_task(pool.invoke(prof, _preq("p1")))
+        await _settle()
+        assert sorted(a.started()) == ["p1", "s1", "s2"]
+        a.finish("p1", _err("unavailable"))
+        assert (await p1).error_kind == "unavailable"
+        assert pool.status()["a"].state == "open"
+        a.finish("s1")  # açık devrede eski başarı
+        assert (await s1).ok
+        h = pool.health("a")
+        assert h is not None and h.state == "open" and h.consecutive_failures == 1
+        clock.t += 61
+        assert pool.status()["a"].state == "half_open"
+        a.finish("s2", _err("timeout"))  # yarı açıkta eski hata: deneme değil
+        assert (await s2).error_kind == "timeout"
+        h = pool.health("a")
+        assert h is not None and h.state == "half_open" and not pool.probe_in_flight("a")
+        assert pool.slot_usage("a") == (0, 0)
+
+    _run(go())
+
+
+def test_shadow_cancel_and_waiting_primary_resolve_together() -> None:
+    """Gölge iptali ile birincilin bitişi aynı adımda: bekleyen birincil yuvayı alır, sızıntı
+    yok, gölge sonradan yuva alamaz."""
+    a = Tagged("a")
+    pool = _pool({"a": a}, conc=2)  # type: ignore[dict-item]
+    prof = _profile("a")
+
+    async def go() -> None:
+        p1 = asyncio.create_task(pool.invoke(prof, _preq("p1")))
+        s1 = asyncio.create_task(pool.invoke(prof, _preq("s1"), lane="shadow"))
+        await _settle()
+        p2 = asyncio.create_task(pool.invoke(prof, _preq("p2")))
+        s2 = asyncio.create_task(pool.invoke(prof, _preq("s2"), lane="shadow"))
+        await _settle()
+        assert a.started() == ["p1", "s1"] and pool.slot_usage("a") == (1, 1)
+        s1.cancel()
+        a.finish("p1")
+        with contextlib.suppress(asyncio.CancelledError):
+            await s1
+        assert (await p1).ok
+        await _settle()
+        live = [p for p, fut in a.pending if not fut.done()]  # iptal edilen s1 hariç
+        assert live == ["p2", "s2"]  # önce birincil, sonra gölge (limit 1)
+        assert pool.slot_usage("a") == (1, 1)
+        a.finish("p2")
+        a.finish("s2")
+        await asyncio.gather(p2, s2)
+        assert pool.slot_usage("a") == (0, 0) and pool.status()["a"].active == 0
+
+    _run(go())

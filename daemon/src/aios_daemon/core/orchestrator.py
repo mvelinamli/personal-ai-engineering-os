@@ -217,7 +217,9 @@ class Orchestrator:
             updated_at=now,
         )
         self.run_store.create_run(snap)
-        policy = self.policy  # anlık görüntü: koşu boyunca sabit (ADR-007 D10.7)
+        # Anlık görüntü: koşu boyunca sabit (ADR-007 D10.7). Derin kopya — `self.policy`'nin iç
+        # nesneleri (profiller, kurallar) yerinde değiştirilse bile süren koşu etkilenmez.
+        policy = self.policy.model_copy(deep=True)
         ctx = _Run(snap=snap, repo=repo, policy=policy, agents=self._agents(run_id, policy))
         self._runs[run_id] = ctx
         ctx.task = asyncio.create_task(self._drive(ctx), name=f"aios-run-{run_id}")
@@ -1219,13 +1221,20 @@ _CIRCUIT_EVENT_STATES: dict[str, CircuitState] = {
 class CircuitEventRecorder:
     """`ProviderPool` küresel olay aboneliği → lab.db `circuit_events` (salt ekleme; ADR-007 D7).
 
-    Havuz olay yükü (`drivers/pool._event_payload`) yeni durumu (`state`) taşır ama önceki durumu
-    taşımaz: `from_state` yükte varsa o, yoksa sağlayıcı başına izlenen son durum (açılışta
-    `initial` — runs.db `provider_health` — ile tohumlanır), o da yoksa temiz `closed`
-    (`half_open`/`closed` olayında `open`) kabul edilir. Anı enjekte edilen `now` verir (havuz
-    yükünde zaman yok). Devre dışı olay türleri yok sayılır. **Yazma hatası havuzu etkilemez**
-    (yutulur, günlüğe yazılır). Bağlama (`ProviderPool(on_event=…)` / P adımının abonelik noktası)
-    API katmanındadır (D adımı)."""
+    Havuz devre olayı yükü (`drivers/pool._set`) yeni durumu (`state`), önceki durumu
+    (`from_state`) ve geçiş anını (`updated_at`, ISO-8601) taşır; kayıt bunları kullanır.
+    Yedek türetme (alanları taşımayan eski/dış olaylar için):
+    - `from_state` yoksa sağlayıcı başına izlenen son durum (açılışta `initial` — runs.db
+      `provider_health` — ile tohumlanır); o da yoksa (geçmiş bilinmiyor) makul varsayılan:
+      `open` olayında temiz `closed`, `half_open` olayında `open` (yarı açılma yalnız açık devreden
+      olur), `closed` olayında `open` (kapanış çoğunlukla elle sıfırlama ya da yarı açık denemenin
+      başarısıdır; hangisi olduğu bilinmediğinden "açıktan kapandı" en az yanıltıcı olanıdır).
+    - `updated_at` yoksa ya da ayrıştırılamazsa an, enjekte edilen `now`'dan alınır.
+    **`open → open` bilinçli olarak kaydedilir:** açık devrede yeni hata soğumayı uzatır
+    (`cooldown_until` değişir); bu olay kota baskısının sürdüğünü gösterir (D3.5 "son 6 saatte
+    `quota_limit`" kuralı da bunu kullanır). Devre dışı olay türleri yok sayılır. **Yazma hatası
+    havuzu etkilemez** (yutulur, günlüğe yazılır). Bağlama (`ProviderPool(on_event=…)` / P adımının
+    abonelik noktası) API katmanındadır (D adımı)."""
 
     def __init__(
         self,
@@ -1257,6 +1266,12 @@ class CircuitEventRecorder:
         from_state = raw_from if raw_from is not None else self._states.get(provider, default)
         self._states[provider] = to_state
         cooldown = event.get("cooldown_until")
+        at = self._now()
+        raw_at = event.get("updated_at")
+        if isinstance(raw_at, str) and raw_at:
+            with contextlib.suppress(ValueError):
+                parsed = datetime.fromisoformat(raw_at)
+                at = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
         return CircuitEvent.model_validate(
             {
                 "provider": provider,
@@ -1265,7 +1280,7 @@ class CircuitEventRecorder:
                 "reason": event.get("reason") or "none",
                 "quota_scope": event.get("quota_scope"),
                 "cooldown_until": datetime.fromisoformat(cooldown) if cooldown else None,
-                "at": self._now(),
+                "at": at,
             }
         )
 

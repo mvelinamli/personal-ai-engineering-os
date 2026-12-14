@@ -311,7 +311,7 @@ def experiments() -> list[ShadowExperimentRecord]:
 # --- devre olayları ---------------------------------------------------------------------------
 # codex: kapalı→açık (quota) T0, açık→yarı açık +600 s, yarı açık→açık (quota) +700 s,
 #   açık→kapalı +1000 s → 2 açılış, açıkta 600 + 300 = 900 s.
-# gemini: kapalı→açık (auth) +2000 s, kapanmadı → yalnız now_ts verilirse sayılır.
+# gemini: kapalı→açık (auth) +2000 s, kapanmadı → süreye girmez, `open_since` = +2000 s.
 CIRCUIT_T0 = T0 + timedelta(days=5)
 
 

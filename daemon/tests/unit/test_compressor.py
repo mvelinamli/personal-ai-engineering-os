@@ -172,3 +172,29 @@ def test_deterministic_path_has_no_telemetry_and_factory_error_is_swallowed(
         )
     )
     assert out2.digest.compressor == "local_llm" and out2.telemetry is None
+
+
+def test_pool_exception_telemetry_names_primary_provider(tmp_path: Path) -> None:
+    """Havuz istisnasında telemetri boş sağlayıcı yerine profilin birincil adayını taşır."""
+    pool, prof = _pool(MockAdapter("m", script=[{}]))
+
+    async def raising(*_a: object, **_k: object) -> InvokeResult:
+        raise RuntimeError("havuz bozuk")
+
+    pool.invoke = raising  # type: ignore[method-assign]
+    models: list[str] = []
+    seen: list[tuple[str, str, str]] = []
+    factory = _factory(seen)
+
+    def capture(req: InvokeRequest, res: InvokeResult, started: datetime) -> ExecutionTelemetry:
+        models.append(res.model)
+        return factory(req, res, started)
+
+    out = _run(
+        compress_failure(
+            _outcome(_tail(), tmp_path), pool=pool, profile=prof, telemetry_factory=capture
+        )
+    )
+    assert out.digest.compressor == "tail"
+    assert seen == [("text_only", "m", "crash")]
+    assert models == ["m"]  # takma ad "fast" → somut model kimliği

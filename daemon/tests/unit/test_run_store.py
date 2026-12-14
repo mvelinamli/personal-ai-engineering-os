@@ -305,6 +305,19 @@ def test_policy_revisions_roundtrip_order_and_numbering(tmp_path: Path) -> None:
             s.add_policy_revision(r1)  # geçmiş değiştirilmez
 
 
+def test_policy_revisions_same_timestamp_sorted_numerically(tmp_path: Path) -> None:
+    """Aynı ``applied_at``'te eşitlik bozma sayısaldır: lab-v10 > lab-v9 > lab-v2 > adsızlar."""
+    with RunStore(tmp_path / "runs.db") as s:
+        for name in ("lab-v9", "lab-v10", "manual", "lab-v2"):
+            s.add_policy_revision(_rev(name))
+        assert [r.revision for r in s.list_policy_revisions()] == [
+            "lab-v10",
+            "lab-v9",
+            "lab-v2",
+            "manual",
+        ]
+
+
 def test_policy_revisions_migration_upgrades_v3_db(tmp_path: Path) -> None:
     p = tmp_path / "runs.db"
     db = sqlite3.connect(p, isolation_level=None)

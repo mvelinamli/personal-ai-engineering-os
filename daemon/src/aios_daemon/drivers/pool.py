@@ -11,6 +11,14 @@ Kanallar (ADR-007 D3.4): ``invoke(..., lane="primary")`` (varsayılan) bugünkü
 zinciri kullanılmaz (yalnız zincirin ilk adayı), ve devre ``closed`` değilse (``open`` ya da
 ``half_open`` — gölge deneme hakkını tüketmez) çağrı yapılmadan atlanır. Gölge çağrısının sonucu
 devreye birincil ile aynı şekilde işlenir (kota paylaşılan aboneliktir).
+
+Olay yükü (``task.progress`` köprüsü ve ``subscribe`` aboneleri; OSEvent türü değildir — yalnız
+``quota.circuit_opened`` bir OSEvent türüdür ve yükü serbest sözlüktür): bir ``invoke`` sırasında
+yayınlanan her olay ``"lane": "primary" | "shadow"`` taşır; çağrı dışı olaylarda (``reset``,
+durum sorgusundaki tembel ``tick``, ``flush`` hatası) ``lane`` alanı yoktur. Gölgede yedek zinciri
+olmadığından başarısız sonuç ya da yalıtım reddi ``pool.fallback`` değil ``pool.shadow_no_fallback``
+olayı üretir (aynı ``reason``). Devre olayları (``pool.circuit_*``, ``quota.circuit_opened``)
+ayrıca ``from_state`` (önceki durum) ve ``updated_at`` (geçiş anı, ISO-8601) taşır.
 """
 
 import asyncio
@@ -46,6 +54,7 @@ _FALLBACK_KINDS: frozenset[ErrorKind] = frozenset({"quota_limit", "auth_error", 
 HALF_OPEN_BUSY = "devre yarı açık (deneme sürüyor)"
 SHADOW_NO_SLOT = "gölge yuvası yok (max_concurrency=1)"
 SHADOW_CIRCUIT_PRESSURE = "gölge: devre baskısı"
+SHADOW_NO_FALLBACK_EVENT = "pool.shadow_no_fallback"
 
 _LANE_PRIORITY: dict[Lane, Priority] = {"primary": PRIMARY, "shadow": SHADOW}
 
@@ -102,7 +111,11 @@ class ProviderPool:
         t = self._now_fn()
         return t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
 
-    def _emit(self, event: PoolEvent, extra: PoolEventCallback | None) -> None:
+    def _emit(
+        self, event: PoolEvent, extra: PoolEventCallback | None, lane: Lane | None = None
+    ) -> None:
+        if lane is not None:
+            event = {**event, "lane": lane}
         if self._on_event is not None:
             self._on_event(event)
         for sub in tuple(self._subscribers):
@@ -116,7 +129,11 @@ class ProviderPool:
     def subscribe(self, callback: PoolEventCallback) -> Callable[[], None]:
         """Küresel olay aboneliği (ADR-007 P): her havuz olayı (``pool.*``, ``quota.*``) —
         hangi koşudan/kanaldan gelirse gelsin — aboneye de iletilir. Abone hatası yutulur ve
-        günlüğe yazılır. Dönen çağrılabilir aboneliği kaldırır (tekrar çağrılması zararsız)."""
+        günlüğe yazılır. Dönen çağrılabilir aboneliği kaldırır (tekrar çağrılması zararsız).
+
+        **Abone senkron ve hızlı olmalıdır:** olay döngüsünde, devre geçişinin ortasında doğrudan
+        çağrılır (``await`` edilmez; coroutine döndürmesi işe yaramaz). Uzun iş (ör. disk yazımı
+        yoğunsa) aboneliğin kendi kuyruğuna/iş parçacığına aktarılmalıdır."""
         self._subscribers.append(callback)
 
         def unsubscribe() -> None:
@@ -137,6 +154,7 @@ class ProviderPool:
         old: ProviderHealth,
         new: ProviderHealth,
         extra: PoolEventCallback | None,
+        lane: Lane | None = None,
     ) -> ProviderHealth:
         """Geçişi uygular: bellek, kirli işareti ve olay (D8). ``new is old`` ⇒ hiçbir şey."""
         if new is old:
@@ -151,7 +169,9 @@ class ProviderPool:
             etype = "pool.circuit_half_open"
         else:
             etype = "pool.circuit_closed"
-        self._emit(self._event_payload(etype, new), extra)
+        payload = self._event_payload(etype, new)
+        payload["from_state"] = old.state
+        self._emit(payload, extra, lane)
         return new
 
     def _event_payload(self, etype: str, h: ProviderHealth) -> PoolEvent:
@@ -169,13 +189,19 @@ class ProviderPool:
             "cooldown_sec": cooldown_sec,
             "consecutive_failures": h.consecutive_failures,
             "permanent": h.permanent,
+            "updated_at": h.updated_at.isoformat(),
         }
 
-    def _refresh(self, provider: str, extra: PoolEventCallback | None = None) -> ProviderHealth:
+    def _refresh(
+        self,
+        provider: str,
+        extra: PoolEventCallback | None = None,
+        lane: Lane | None = None,
+    ) -> ProviderHealth:
         """Tembel ``tick``: süresi dolan açık devre ``half_open``'a geçer."""
         now = self._now()
         old = self._get(provider, now)
-        return self._set(provider, old, circuit.tick(old, now), extra)
+        return self._set(provider, old, circuit.tick(old, now), extra, lane)
 
     def health(self, provider: str) -> ProviderHealth | None:
         """Güncel (tick uygulanmış) durum; hiç kaydı yoksa ``None`` (REST: ``updated_at=None``)."""
@@ -345,7 +371,7 @@ class ProviderPool:
     def _circuit_skip(
         self, provider: str, extra: PoolEventCallback | None, lane: Lane = "primary"
     ) -> str | None:
-        h = self._refresh(provider, extra)
+        h = self._refresh(provider, extra, lane)
         if h.state == "open":
             return f"devre açık ({h.reason})"
         if lane == "shadow" and h.state != "closed":
@@ -386,6 +412,7 @@ class ProviderPool:
         extra: PoolEventCallback | None,
         *,
         probe: bool,
+        lane: Lane | None = None,
     ) -> None:
         """Çağrı sonucunu devreye işler. ``probe``: çağrı ``half_open``'da tek deneme olarak mı
         başladı; değilse ``half_open``'daki sonucu ``open``'daki eski çağrı kuralıyla işlenir."""
@@ -403,7 +430,7 @@ class ProviderPool:
                 # Bu çağrının kendi denemesi ``_record``'dan önce bırakılır; dolu ise başka çağrı.
                 probe_in_flight=provider in self._probing,
             )
-        self._set(provider, old, new, extra)
+        self._set(provider, old, new, extra, lane)
 
     async def invoke(
         self,
@@ -424,8 +451,10 @@ class ProviderPool:
         skipped: list[str] = []
         last: InvokeResult | None = None
         chain = profile.chain()
+        fallback_type = "pool.fallback"
         if lane == "shadow":
             chain = chain[:1]  # D6: gölgede yedek zinciri kullanılmaz
+            fallback_type = SHADOW_NO_FALLBACK_EVENT
         for ref in chain:
             reason = self._skip_reason(ref, require_edit, exclude_families, on_event, lane)
             if reason is not None:
@@ -438,6 +467,7 @@ class ProviderPool:
                         "reason": reason,
                     },
                     on_event,
+                    lane,
                 )
                 continue
             cfg = self._configs[ref.provider]
@@ -449,13 +479,14 @@ class ProviderPool:
                 skipped.append(f"{ref.provider}/{ref.model}: {refusal}")
                 self._emit(
                     {
-                        "type": "pool.fallback",
+                        "type": fallback_type,
                         "provider": ref.provider,
                         "model": ref.model,
                         "reason": "workspace_refusal",
                         "detail": refusal,
                     },
                     on_event,
+                    lane,
                 )
                 continue
             call = req.model_copy(update={"model": cfg.models[ref.model]})
@@ -472,6 +503,7 @@ class ProviderPool:
                             "reason": reason,
                         },
                         on_event,
+                        lane,
                     )
                     continue
                 # half_open: bu çağrı tek deneme olur (kontrol ile işaret arasında await yok).
@@ -486,18 +518,19 @@ class ProviderPool:
                     if probe:
                         # İptalde de bırakılır; durum half_open kalır (sonraki çağrı dener).
                         self._probing.discard(ref.provider)
-            self._record(ref.provider, result, on_event, probe=probe)
+            self._record(ref.provider, result, on_event, probe=probe, lane=lane)
             await self.flush(on_event)
             if result.error_kind not in _FALLBACK_KINDS:
                 return result
             self._emit(
                 {
-                    "type": "pool.fallback",
+                    "type": fallback_type,
                     "provider": ref.provider,
                     "model": ref.model,
                     "reason": result.error_kind,
                 },
                 on_event,
+                lane,
             )
             last = result
         await self.flush(on_event)  # atlama sırasındaki tembel geçişler (open → half_open)

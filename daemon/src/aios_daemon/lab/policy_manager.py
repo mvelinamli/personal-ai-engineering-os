@@ -8,17 +8,32 @@ I/O modülüdür (``LAB_IO_MODULES``); ``api/`` çağırır, ``core/`` import et
    her mutasyonun ``old_value``'su güncel değerle eşleşmeli → aksi ``PolicyConflictError`` (409).
 3. **Bellekte uygula + doğrula:** saf ``policy_patch`` (izin listesi) → ``RoutingPolicy`` →
    ``validate_cross`` → yazılacak metin PyYAML ``safe_load`` ile yeniden okunup aynı değeri
-   verdiği doğrulanır. Hata → ``PolicyValidationError`` (422), diske dokunulmaz.
+   verdiği doğrulanır. **Kapsam denetimi:** eski ve yeni metnin (PyYAML ile okunmuş) yaprak
+   farkı (``policy_revision`` hariç) yalnız onaylanan yollarda ya da onların altında olmalı —
+   YAML anchor/alias (``&base``/``*base``) ya da merge-key (``<<: *base``) paylaşımı nedeniyle
+   bir mutasyon onaylanmayan bir yolu da değiştiriyorsa yazılmaz. Hata → ``PolicyValidationError``
+   (422), diske dokunulmaz.
 4. **Yedek:** mevcut dosya ``<history>/routing_policy.<eski_revizyon>.<sha8>.yaml`` (dosya
    ``0600``, dizin ``0700``).
 5. **Yazma:** yeni revizyon ``lab-v<n>``; geçici dosya → ``fsync`` → ``os.replace`` → dizin
    ``fsync``. Yorumlar/anahtar sırası ``ruamel.yaml`` gidiş-dönüşüyle korunur (K7 a).
 6. **Kayıt:** runs.db ``policy_revisions`` (``RunStore.add_policy_revision``); kayıt başarısızsa
-   eski dosya geri yazılır.
+   (istisna) eski dosya geri yazılır. **Bilinen kenar durum:** süreç, yeni dosyanın
+   ``os.replace``'i ile runs.db kaydı arasında **çökerse** (SIGKILL, güç kesintisi) disk yeni
+   ``lab-v<n>`` revizyonunu taşır ama ``policy_revisions``'ta satırı yoktur; yedek dosyası
+   ``<history>``'de durur. Sonuç güvenlidir: sonraki numara ``max(runs.db, dosyadaki lab-v<n>) + 1``
+   olduğundan revizyon adı çakışmaz; yalnız o revizyonun geçmiş satırı (ve dolayısıyla ondan
+   önceki revizyona "geri al" eşlemesi) eksik kalır — yedek dosyası elle geri yüklenebilir.
 7. **Etkinleşme** D adımında: dönüş değeri (``ApplyResult.policy``) ve isteğe bağlı
    ``on_applied`` geri çağırması ``hub.set_policy``'ye bağlanır.
 8. **Geri alma:** seçilen revizyonun içeriği (o revizyondan sonraki uygulamanın yedeği) aynı
    3–6 adımlarından **yeni** revizyon olarak yazılır (``source="rollback"``); yedek yok → 404.
+   İyimser kilit (``base_revision`` + ``base_sha256``) burada da **zorunludur**.
+
+Bağlar (symlink): ``policy_path`` bir bağ ise yazım ``resolve()`` edilmiş gerçek dosyaya atomik
+yapılır (bağ korunur). ``history_dir`` (son bileşeni) bir bağ ise reddedilir
+(``PolicyValidationError``): yedekler ``0700`` özel dizinde tutulur, bağın hedefinin izinleri
+değiştirilmez.
 """
 
 from __future__ import annotations
@@ -262,6 +277,32 @@ def restore_unchanged_lines(original: str, dumped: str) -> str:
     return merged if same else dumped
 
 
+def _leaf_diff(old: object, new: object, prefix: str, out: list[str]) -> None:
+    """Yaprak düzeyi değişen yollar (eşlemeler özyinelenir; liste ve skaler yapraktır; yalnız bir
+    tarafta olan alt ağacın yaprakları tek tek eklenir)."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        o = cast("dict[object, object]", old)
+        n = cast("dict[object, object]", new)
+        for key in [*o, *(k for k in n if k not in o)]:
+            path = f"{prefix}.{key}" if prefix else str(key)
+            _leaf_diff(o.get(key, _MISSING), n.get(key, _MISSING), path, out)
+        return
+    if isinstance(old, dict) and new is _MISSING:
+        for key, v in cast("dict[object, object]", old).items():
+            _leaf_diff(v, _MISSING, f"{prefix}.{key}" if prefix else str(key), out)
+        return
+    if isinstance(new, dict) and old is _MISSING:
+        for key, v in cast("dict[object, object]", new).items():
+            _leaf_diff(_MISSING, v, f"{prefix}.{key}" if prefix else str(key), out)
+        return
+    o_leaf, n_leaf = cast(object, old), cast(object, new)
+    if o_leaf != n_leaf or type(o_leaf) is not type(n_leaf):
+        out.append(prefix)
+
+
+_MISSING = object()
+
+
 # --- yönetici ------------------------------------------------------------------------------------
 
 
@@ -341,7 +382,12 @@ class PolicyManager:
                 f"{m.rule_id} {m.yaml_path}: {m.old_value} → {m.new_value}" for m in mutations
             )
             return self._commit(
-                cur, source="advisor", report_id=report.report_id, diff=diff, summary=summary
+                cur,
+                source="advisor",
+                report_id=report.report_id,
+                diff=diff,
+                summary=summary,
+                allowed_paths=[m.yaml_path for m in mutations],
             )
 
     @staticmethod
@@ -375,14 +421,14 @@ class PolicyManager:
         self,
         revision: str,
         *,
-        base_revision: str | None = None,
-        base_sha256: str | None = None,
+        base_revision: str,
+        base_sha256: str,
     ) -> ApplyResult:
-        """``revision``'ın içeriğini yeni revizyon olarak geri yazar (D10.8; geçmiş silinmez)."""
+        """``revision``'ın içeriğini yeni revizyon olarak geri yazar (D10.8; geçmiş silinmez).
+        İyimser kilit zorunludur: kilitsiz geri alma elle yapılmış düzenlemeyi ezebilir."""
         with self._lock:
             cur = self._read()
-            if base_revision is not None or base_sha256 is not None:
-                self._check_base(cur, base_revision, base_sha256)
+            self._check_base(cur, base_revision, base_sha256)
             if revision == cur.revision:
                 raise PolicyValidationError(f"'{revision}' zaten güncel revizyon")
             backup = self._backup_of(revision)
@@ -401,6 +447,7 @@ class PolicyManager:
                 summary=f"{revision} revizyonuna geri dönüş",
                 new_doc=restored,
                 reference=backup_raw,
+                allowed_paths=[d.yaml_path for d in diff],
             )
 
     def _backup_of(self, revision: str) -> Path:
@@ -450,7 +497,12 @@ class PolicyManager:
             diff = self._patch(cur.doc, changes, scope="manual_toggle")
             summary = ", ".join(f"{d.yaml_path}={d.new_value}" for d in diff)
             return self._commit(
-                cur, source="manual_toggle", report_id=None, diff=diff, summary=summary
+                cur,
+                source="manual_toggle",
+                report_id=None,
+                diff=diff,
+                summary=summary,
+                allowed_paths=[c.yaml_path for c in changes],
             )
 
     # --- iç adımlar --------------------------------------------------------------------------
@@ -502,7 +554,35 @@ class PolicyManager:
             raise PolicyValidationError("üretilen YAML PyYAML ile farklı okunuyor; yazılmadı")
         return policy
 
+    @staticmethod
+    def _check_scope(before_raw: bytes, after_text: str, allowed: Sequence[str]) -> None:
+        """Gerçek fark (PyYAML okuması; ``policy_revision`` hariç) onaylanan yollarla sınırlı mı?
+        Anchor/alias ya da merge-key paylaşımı bir mutasyonu başka yollara taşırsa → 422."""
+        try:
+            before: object = yaml.safe_load(before_raw.decode("utf-8"))
+            after: object = yaml.safe_load(after_text)
+        except yaml.YAMLError as exc:
+            raise PolicyValidationError(f"kapsam denetimi için YAML okunamadı: {exc}") from exc
+        changed: list[str] = []
+        _leaf_diff(before, after, "", changed)
+        prefixes = tuple(f"{p}." for p in allowed)
+        extra = [
+            p
+            for p in changed
+            if p != "policy_revision" and p not in allowed and not p.startswith(prefixes)
+        ]
+        if extra:
+            raise PolicyValidationError(
+                "değişiklik onaylanmayan yolları da etkiliyor (YAML anchor/alias ya da merge-key "
+                f"paylaşımı?): {', '.join(extra)}; yazılmadı",
+                errors=[f"onaylanmayan değişiklik: {p}" for p in extra],
+            )
+
     def _write_backup(self, cur: _Current) -> Path:
+        if self._history.is_symlink():
+            raise PolicyValidationError(
+                f"{self._history}: yedek dizini bir sembolik bağ; reddedildi (gerçek dizini verin)"
+            )
         self._history.mkdir(parents=True, exist_ok=True, mode=_DIR_MODE)
         os.chmod(self._history, _DIR_MODE)
         rev = _FILENAME_UNSAFE.sub("_", cur.revision)[:80] or "unknown"
@@ -526,6 +606,7 @@ class PolicyManager:
         summary: str,
         new_doc: Doc | None = None,
         reference: bytes | None = None,
+        allowed_paths: Sequence[str],
     ) -> ApplyResult:
         doc = new_doc if new_doc is not None else cur.doc
         ref_text = (reference if reference is not None else cur.raw).decode("utf-8")
@@ -535,11 +616,14 @@ class PolicyManager:
         buf = io.StringIO()
         _yaml().dump(doc, buf)  # pyright: ignore[reportUnknownMemberType]
         text = restore_unchanged_lines(ref_text, buf.getvalue())
+        self._check_scope(cur.raw, text, allowed_paths)
         policy = self._validate(doc, text)
         data = text.encode("utf-8")
         backup = self._write_backup(cur)
-        mode = self._path.stat().st_mode & 0o777
-        atomic_write(self._path, data, mode=mode)
+        # Bağ ise gerçek dosyaya yaz: os.replace bağın kendisini düz dosyayla değiştirmesin.
+        target = self._path.resolve()
+        mode = target.stat().st_mode & 0o777
+        atomic_write(target, data, mode=mode)
         rev = PolicyRevision(
             revision=new_rev,
             parent_revision=cur.revision or None,
@@ -555,7 +639,7 @@ class PolicyManager:
             self._store.add_policy_revision(rev)
         except BaseException:
             # Kayıt yoksa dosya da eski hâline döner (geçmiş ile disk ayrışmasın).
-            atomic_write(self._path, cur.raw, mode=mode)
+            atomic_write(target, cur.raw, mode=mode)
             raise
         if self._on_applied is not None:
             try:

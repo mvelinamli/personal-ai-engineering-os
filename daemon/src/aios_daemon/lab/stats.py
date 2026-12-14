@@ -3,13 +3,15 @@
 SQL yalnız süzer (``LabStore.fetch_stats_input``: proje, zaman penceresi 7/30/90 gün ya da
 ``policy_revision``); bütün metrikler burada hesaplanır. Saflık (D12, ``LAB_PURE_MODULES``): I/O,
 LLM, saat, rastgelelik, asyncio yok; yalnız ``contracts/`` + izinli stdlib. Aynı girdi → bayt bayt
-aynı snapshot (``snapshot_hash`` = sha256(snapshot JSON'u, hash alanı boşken)). Duvar saati
-gerekirse (açık kalan devrenin süresi) çağıran ``now_ts`` (Unix saniyesi) verir.
+aynı snapshot (``snapshot_hash`` = sha256(snapshot JSON'u, hash alanı boşken)); snapshot duvar
+saatine hiç bağlı değildir (açık kalan devre süreye katılmaz, ``open_since`` ile verilir).
 
 Metrik tanımları:
 
 * **Telemetri dilimi** — anahtar ``(project_lang, task_category, role, provider, model_name,
   profile_name)``; yalnız ``lane="primary"`` satırları (gölge verisi ``experiments``'tadır).
+  Boş ``provider``/``model_name`` (sıkıştırıcı istisnası, "uygun aday yok") ``"bilinmiyor"``
+  dilimine konur (çağrı sayılır, uydurulmaz).
   ``calls`` satır sayısı; ``schema_reliability`` = ``schema_valid`` / çağrı (her rol);
   ``scope_discipline`` = 1 − ``scope_violation`` / işçi çağrısı (yalnız ``role="worker"``).
   Token: ``tokens_in`` ve ``tokens_out`` ikisi de biliniyorsa "bilinen", aksi "bilinmiyor"
@@ -33,13 +35,22 @@ Metrik tanımları:
   ``parity`` = aday ≥ birincil; ``both_failed`` ayrı; McNemar kesin: ``b`` yalnız aday geçti,
   ``c`` yalnız birincil geçti, ``p = min(1, 2·P(X ≤ min(b, c)))``, ``X ~ Bin(b + c, 0.5)``
   (``b + c = 0`` → 1.0). ``median_token_ratio`` = aday (in+out) / birincil (in+out), iki taraf da
-  tam biliniyorsa. Kademe uyuşmazlıklı deneyler eşleştirmeden çıkarılmaz; sayıları
-  ``tier_mismatch_counts`` ile aynı anahtarla verilir.
-* **Eskalasyon nedenleri** — ``escalation_reason`` dağılımı (anahtar sıralı).
+  tam biliniyorsa (``token_ratio_n`` = dayandığı deney sayısı). Kademe uyuşmazlıklı deneyler
+  eşleştirmeden çıkarılmaz; satırın ``tier_mismatch`` alanında sayılır.
+* **Eskalasyon nedenleri** — denenmiş (``attempts > 0``) görevlerde ``escalation_reason``
+  dağılımı (anahtar sıralı); ``escalation_by_category`` aynı tanımı kategori başına verir
+  (payda: kategorideki denenmiş görev).
 * **Kademe kaçırma** — ``first_verify_tier ∈ {skip, light}`` başına: ``staging_failed`` /
-  staging'e ulaşan görev (APPROVED ∨ ``staging_failed``).
+  staging'e ulaşan görev (APPROVED ∨ ``staging_failed``); ``tier_miss_by_category`` aynı tanımla
+  kategori × kademe.
+* **Son N full denetim** (``full_verify``) — kategori başına ``role="verifier"``,
+  ``verify_tier="full"``, ``blocking_findings`` bilinen satırlar ``(UTC started_at, event_id)``
+  sırasıyla: son ``recent_full_window`` denetimde blocking toplamı ve en yeniden geriye sıfır
+  serisi.
+* **Sağlayıcı çağrıları** (``provider_calls``) — (profil, sağlayıcı) başına çağrı ve ``none``
+  dışı ``failure_tag`` sayıları; ``architect_timeout`` = mimar profili çağrılarında ``timeout``.
 * **Devre olayları** — sağlayıcı başına ``to_state="open"`` geçiş sayısı, açılış nedenleri ve
-  ``open`` durumunda geçen toplam süre (açık kalan aralık yalnız ``now_ts`` verilirse sayılır).
+  kapanmış ``open`` aralıklarının toplam süresi; hâlâ açıksa açılış anı ``open_since``.
 * **Örnek yeterliliği** — her ``Rate`` Wilson %95 GA taşır; ``n < min_samples_display`` →
   ``insufficient_data=True`` (değer yine verilir).
 """
@@ -53,12 +64,15 @@ from collections import defaultdict
 from collections.abc import Iterable
 from fractions import Fraction
 
-from aios_daemon.contracts.config import POLICY_REVISION_UNKNOWN
+from aios_daemon.contracts.config import ARCHITECT_PROFILE, POLICY_REVISION_UNKNOWN
 from aios_daemon.contracts.lab import (
+    CategoryEscalation,
     CircuitEvent,
     CircuitSummary,
     CrossFamilyRate,
+    FullVerifyStreak,
     LabStatsSnapshot,
+    ProviderCallStats,
     Rate,
     ShadowExperimentRecord,
     ShadowLeaderboardRow,
@@ -66,6 +80,7 @@ from aios_daemon.contracts.lab import (
     StatsParams,
     StatsSlice,
     TaskOutcome,
+    TierMissByCategory,
 )
 from aios_daemon.contracts.run import TaskState
 from aios_daemon.contracts.telemetry import ExecutionTelemetry
@@ -83,8 +98,9 @@ LeaderKey = tuple[str, str, str, str, str | None]
 # --- temel istatistik -----------------------------------------------------------------------------
 
 
-def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
-    """Wilson skor aralığı (n > 0). Sınırlar [0, 1]'e kırpılır; k = 0 → alt 0, k = n → üst 1."""
+def wilson(k: int, n: int, z: float) -> tuple[float, float]:
+    """Wilson skor aralığı (n > 0). ``z`` tek kaynaktan (``StatsParams.z``) gelir. Sınırlar
+    [0, 1]'e kırpılır; k = 0 → alt 0, k = n → üst 1."""
     if n <= 0:
         raise ValueError("n > 0 olmalı")
     p = k / n
@@ -164,8 +180,14 @@ def _attempted(o: TaskOutcome) -> bool:
 # --- dilimler ---------------------------------------------------------------------------------
 
 
+def _provider(t: ExecutionTelemetry) -> str:
+    """Boş sağlayıcı (sıkıştırıcı istisnası / "uygun aday yok" satırı) → ``"bilinmiyor"``."""
+    return t.provider or UNKNOWN_LABEL
+
+
 def _tel_key(t: ExecutionTelemetry) -> SliceKey:
-    return (t.project_lang, t.task_category, t.role, t.provider, t.model_name, t.profile_name)
+    model = t.model_name or UNKNOWN_LABEL
+    return (t.project_lang, t.task_category, t.role, _provider(t), model, t.profile_name)
 
 
 def _utc_iso(t: ExecutionTelemetry) -> str:
@@ -300,18 +322,6 @@ def _group_experiments(
     return groups
 
 
-def tier_mismatch_counts(experiments: list[ShadowExperimentRecord]) -> dict[LeaderKey, int]:
-    """Liderlik tablosu anahtarı başına kademe uyuşmazlıklı tamamlanmış deney sayısı (D6, D8:
-    ayrıca sayılır/işaretlenir; eşleştirmeden çıkarılmaz). Anahtar ``ShadowLeaderboardRow``
-    alanlarıyla aynı sıradadır; kategori ``None`` = tüm kategoriler."""
-    return {
-        key: sum(e.tier_mismatch for e in rows)
-        for key, rows in sorted(
-            _group_experiments(experiments).items(), key=lambda kv: _sort_key(kv[0])
-        )
-    }
-
-
 def _token_total(tokens_in: int | None, tokens_out: int | None) -> int | None:
     if tokens_in is None or tokens_out is None:
         return None
@@ -355,6 +365,8 @@ def _leaderboard(
                 discordant_primary=c_,
                 mcnemar_p=mcnemar_exact(b, c_),
                 median_token_ratio=_median(ratios),
+                token_ratio_n=len(ratios),
+                tier_mismatch=sum(e.tier_mismatch for e in rows),
                 insufficient_data=n < params.min_samples_display,
             )
         )
@@ -364,28 +376,135 @@ def _leaderboard(
 # --- görev düzeyi dağılımlar ------------------------------------------------------------------
 
 
+def _escalation_reason(o: TaskOutcome) -> str | None:
+    """Eskalasyon nedeni (tek tanım): yalnız denenmiş görevlerde (``attempts > 0``)."""
+    if not _attempted(o) or o.escalation_reason is None:
+        return None
+    return str(o.escalation_reason.value)
+
+
 def _escalation_reasons(outcomes: list[TaskOutcome]) -> dict[str, int]:
     counts: dict[str, int] = defaultdict(int)
     for o in outcomes:
-        if o.escalation_reason is not None:
-            counts[str(o.escalation_reason.value)] += 1
+        reason = _escalation_reason(o)
+        if reason is not None:
+            counts[reason] += 1
     return dict(sorted(counts.items()))
+
+
+def _escalation_by_category(outcomes: list[TaskOutcome]) -> list[CategoryEscalation]:
+    attempted: dict[str, int] = defaultdict(int)
+    reasons: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for o in outcomes:
+        if not _attempted(o):
+            continue
+        attempted[o.task_category] += 1
+        reason = _escalation_reason(o)
+        if reason is not None:
+            reasons[o.task_category][reason] += 1
+    return [
+        CategoryEscalation(
+            task_category=cat,
+            attempted=attempted[cat],
+            by_reason=dict(sorted(reasons[cat].items())),
+        )
+        for cat in sorted(attempted)
+    ]
+
+
+def _reached_staging(o: TaskOutcome) -> bool:
+    return o.final_state == TaskState.APPROVED or o.staging_failed
 
 
 def _tier_miss(outcomes: list[TaskOutcome], params: StatsParams) -> dict[str, Rate]:
     out: dict[str, Rate] = {}
     for tier in TIER_MISS_TIERS:
-        reached = [
-            o
-            for o in outcomes
-            if o.first_verify_tier == tier
-            and (o.final_state == TaskState.APPROVED or o.staging_failed)
-        ]
+        reached = [o for o in outcomes if o.first_verify_tier == tier and _reached_staging(o)]
         out[tier] = rate(sum(o.staging_failed for o in reached), len(reached), params)
     return out
 
 
-def _circuit(events: list[CircuitEvent], now_ts: float | None) -> list[CircuitSummary]:
+def _tier_miss_by_category(
+    outcomes: list[TaskOutcome], params: StatsParams
+) -> list[TierMissByCategory]:
+    """Kategori × kademe kaçırma; ``_tier_miss`` ile aynı pay/payda (staging'e ulaşan)."""
+    counts: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    for o in outcomes:
+        tier = o.first_verify_tier
+        if tier not in TIER_MISS_TIERS or not _reached_staging(o):
+            continue
+        c = counts[(tier, o.task_category)]
+        c[0] += o.staging_failed
+        c[1] += 1
+    order = {t: i for i, t in enumerate(TIER_MISS_TIERS)}
+    return [
+        TierMissByCategory.model_validate(
+            {"tier": tier, "task_category": cat, "miss": rate(k, n, params)}
+        )
+        for (tier, cat), (k, n) in sorted(
+            counts.items(), key=lambda kv: (order[kv[0][0]], kv[0][1])
+        )
+    ]
+
+
+def _full_verify(
+    telemetry: list[ExecutionTelemetry], params: StatsParams
+) -> list[FullVerifyStreak]:
+    by_cat: dict[str, list[ExecutionTelemetry]] = defaultdict(list)
+    for t in telemetry:
+        if t.role == "verifier" and t.verify_tier == "full" and t.blocking_findings is not None:
+            by_cat[t.task_category].append(t)
+    window = params.recent_full_window
+    out: list[FullVerifyStreak] = []
+    for cat in sorted(by_cat):
+        rows = sorted(by_cat[cat], key=lambda t: (_utc_iso(t), t.event_id))
+        blocking = [t.blocking_findings or 0 for t in rows]
+        recent = blocking[-window:]
+        streak = 0
+        for b in reversed(blocking):
+            if b:
+                break
+            streak += 1
+        out.append(
+            FullVerifyStreak(
+                task_category=cat,
+                full_verifications=len(rows),
+                recent_window=window,
+                recent_n=len(recent),
+                recent_blocking=sum(recent),
+                zero_streak=streak,
+            )
+        )
+    return out
+
+
+def _provider_calls(telemetry: list[ExecutionTelemetry]) -> list[ProviderCallStats]:
+    calls: dict[tuple[str | None, str], int] = defaultdict(int)
+    tags: dict[tuple[str | None, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for t in telemetry:
+        key = (t.profile_name, _provider(t))
+        calls[key] += 1
+        if t.failure_tag != "none":
+            tags[key][t.failure_tag] += 1
+    return [
+        ProviderCallStats(
+            profile_name=profile,
+            provider=provider,
+            calls=calls[(profile, provider)],
+            failure_tags=dict(sorted(tags[(profile, provider)].items())),
+        )
+        for profile, provider in sorted(calls, key=_sort_key)
+    ]
+
+
+def _architect_timeout(telemetry: list[ExecutionTelemetry], params: StatsParams) -> Rate:
+    rows = [t for t in telemetry if t.profile_name == ARCHITECT_PROFILE]
+    return rate(sum(t.failure_tag == "timeout" for t in rows), len(rows), params)
+
+
+def _circuit(events: list[CircuitEvent]) -> list[CircuitSummary]:
+    """Duvar saati okunmaz: yalnız kapanmış açık aralıklar süreye girer; açık kalan devrenin
+    açılış anı ``open_since`` (snapshot yalnız girdiye bağlı kalır, D8)."""
     by_provider: dict[str, list[CircuitEvent]] = defaultdict(list)
     for ev in events:
         by_provider[ev.provider].append(ev)
@@ -395,25 +514,23 @@ def _circuit(events: list[CircuitEvent], now_ts: float | None) -> list[CircuitSu
         opened = 0
         reasons: dict[str, int] = defaultdict(int)
         seconds = 0.0
-        open_since: float | None = None
+        open_since: CircuitEvent | None = None
         for ev in evs:
-            ts = ev.at.timestamp()
             if ev.to_state == "open":
                 opened += 1
                 reasons[ev.reason] += 1
                 if open_since is None:
-                    open_since = ts
+                    open_since = ev
             elif open_since is not None:
-                seconds += max(0.0, ts - open_since)
+                seconds += max(0.0, ev.at.timestamp() - open_since.at.timestamp())
                 open_since = None
-        if open_since is not None and now_ts is not None:
-            seconds += max(0.0, now_ts - open_since)
         out.append(
             CircuitSummary(
                 provider=provider,
                 opened=opened,
                 by_reason=dict(sorted(reasons.items())),
                 open_seconds=seconds,
+                open_since=None if open_since is None else open_since.at,
             )
         )
     return out
@@ -428,11 +545,8 @@ def snapshot_hash(snapshot: LabStatsSnapshot) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def compute(
-    inp: StatsInput, params: StatsParams | None = None, *, now_ts: float | None = None
-) -> LabStatsSnapshot:
-    """Tüm metrikler (D8). ``now_ts``: açık kalan devrenin süresi için Unix saniyesi (yoksa o
-    aralık sayılmaz). Aynı girdi → bayt bayt aynı snapshot."""
+def compute(inp: StatsInput, params: StatsParams | None = None) -> LabStatsSnapshot:
+    """Tüm metrikler (D8). Aynı girdi + parametre → bayt bayt aynı snapshot (duvar saati yok)."""
     params = params or StatsParams()
     telemetry = [t for t in inp.telemetry if t.lane == "primary"]
     snap = LabStatsSnapshot(
@@ -445,7 +559,12 @@ def compute(
         shadow=_leaderboard(inp.experiments, params),
         escalation_reasons=_escalation_reasons(inp.outcomes),
         tier_miss=_tier_miss(inp.outcomes, params),
-        circuit=_circuit(inp.circuit_events, now_ts),
+        circuit=_circuit(inp.circuit_events),
+        tier_miss_by_category=_tier_miss_by_category(inp.outcomes, params),
+        full_verify=_full_verify(telemetry, params),
+        provider_calls=_provider_calls(telemetry),
+        escalation_by_category=_escalation_by_category(inp.outcomes),
+        architect_timeout=_architect_timeout(telemetry, params),
         skipped_rows=inp.skipped_rows,
     )
     return snap.model_copy(update={"snapshot_hash": snapshot_hash(snap)})

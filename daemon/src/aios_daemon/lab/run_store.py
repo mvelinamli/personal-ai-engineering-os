@@ -126,6 +126,14 @@ _POLICY_COLUMNS: tuple[str, ...] = (
 )
 _LAB_REVISION_RE = re.compile(r"lab-v([0-9]+)")
 
+
+def _revision_number(revision: str) -> tuple[int, int, str]:
+    """Sıralama anahtarı: ``lab-v<n>`` → ``(1, n, ad)``; diğerleri ``(0, 0, ad)``."""
+    if m := _LAB_REVISION_RE.fullmatch(revision):
+        return (1, int(m.group(1)), revision)
+    return (0, 0, revision)
+
+
 log = logging.getLogger(__name__)
 
 
@@ -415,13 +423,18 @@ class RunStore:
         return PolicyRevision.model_validate(data)
 
     def list_policy_revisions(self) -> list[PolicyRevision]:
-        """En yeni önce."""
+        """En yeni önce: ``applied_at`` azalan; eşitlikte ``lab-v<n>`` revizyon numarasına göre
+        sayısal azalan (``lab-v10`` > ``lab-v9``), numarasızlar en sonda ada göre azalan."""
         with self._lock:
             rows = self._db.execute(
                 f"SELECT {', '.join(_POLICY_COLUMNS)} FROM policy_revisions "
                 "ORDER BY applied_at DESC, revision DESC"
             ).fetchall()
-        return [self._policy_revision(r) for r in rows]
+        revs = [self._policy_revision(r) for r in rows]
+        # SQL metin sıralaması "lab-v9" > "lab-v10" der; eşitlik bozma sayısal (kararlı sıralama).
+        revs.sort(key=lambda r: _revision_number(r.revision), reverse=True)
+        revs.sort(key=lambda r: r.applied_at, reverse=True)
+        return revs
 
     def get_policy_revision(self, revision: str) -> PolicyRevision | None:
         with self._lock:

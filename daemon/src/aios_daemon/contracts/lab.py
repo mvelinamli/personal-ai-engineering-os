@@ -532,7 +532,9 @@ class StatsParams(BaseModel):
 
     min_samples_display: int = Field(default=10, ge=1)
     min_samples_advise: int = Field(default=20, ge=1)
-    z: float = 1.96  # Wilson %95
+    z: float = 1.96  # Wilson %95 (tek kaynak; ``lab/stats.wilson`` varsayılan taşımaz)
+    # Kategori başına "son N full denetim" penceresi (D8 ``full_verify``; danışman R2).
+    recent_full_window: int = Field(default=20, ge=1)
 
     @model_validator(mode="after")
     def _advise_ge_display(self) -> Self:
@@ -617,16 +619,76 @@ class ShadowLeaderboardRow(BaseModel):
     discordant_primary: int = Field(default=0, ge=0)
     mcnemar_p: float | None = None
     median_token_ratio: float | None = None  # aday/birincil; iki taraf da token bildirdiyse
+    token_ratio_n: int = Field(default=0, ge=0)  # medyanın dayandığı deney sayısı
+    # Kademe uyuşmazlıklı (adayın kendi kademesi ≠ değerlendirme kademesi) deney sayısı; bu
+    # deneyler eşleştirmeden çıkarılmaz, yalnız işaretlenir (D8).
+    tier_mismatch: int = Field(default=0, ge=0)
     insufficient_data: bool = False
+
+    @model_validator(mode="after")
+    def _counts_le_n(self) -> Self:
+        if self.token_ratio_n > self.n or self.tier_mismatch > self.n:
+            raise ValueError("token_ratio_n ve tier_mismatch n'yi aşamaz")
+        return self
 
 
 class CircuitSummary(BaseModel):
+    """Sağlayıcı başına devre özeti. ``open_seconds`` yalnız **kapanmış** açık aralıkların
+    toplamıdır (snapshot duvar saatine bağlı değil); hâlâ açıksa açılış anı ``open_since``'tedir
+    (süreyi gösterimde istemci hesaplar)."""
+
     model_config = ConfigDict(extra="forbid")
 
     provider: str
     opened: int = Field(ge=0)
     by_reason: dict[str, int] = Field(default_factory=dict[str, int])
     open_seconds: float = Field(default=0.0, ge=0.0)
+    open_since: AwareDatetime | None = None
+
+
+class TierMissByCategory(BaseModel):
+    """Kategori × kademe kaçırma: ``staging_failed`` / staging'e ulaşan görev (D8 tanımı)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tier: Literal["skip", "light"]
+    task_category: str
+    miss: Rate
+
+
+class FullVerifyStreak(BaseModel):
+    """Kategori başına ``full`` denetimler (birincil kanal, ``blocking_findings`` bilinen)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_category: str
+    full_verifications: int = Field(ge=0)
+    recent_window: int = Field(ge=1)  # StatsParams.recent_full_window
+    recent_n: int = Field(ge=0)  # min(recent_window, full_verifications)
+    recent_blocking: int = Field(ge=0)  # son recent_n denetimde blocking toplamı
+    # En yeni denetimden geriye, blocking == 0 olan ardışık denetim sayısı.
+    zero_streak: int = Field(ge=0)
+
+
+class ProviderCallStats(BaseModel):
+    """(profil, sağlayıcı) başına birincil çağrı sayısı ve ``failure_tag`` dağılımı."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile_name: str | None = None
+    provider: str
+    calls: int = Field(ge=0)
+    failure_tags: dict[str, int] = Field(default_factory=dict[str, int])  # "none" hariç
+
+
+class CategoryEscalation(BaseModel):
+    """Kategori × eskalasyon nedeni; payda denenmiş (``attempts > 0``) görev."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_category: str
+    attempted: int = Field(ge=0)
+    by_reason: dict[str, int] = Field(default_factory=dict[str, int])
 
 
 class LabStatsSnapshot(BaseModel):
@@ -645,6 +707,17 @@ class LabStatsSnapshot(BaseModel):
     # Kademe kaçırma (ADR-001 Sonuçlar): first_verify_tier ∈ {skip, light} ∧ staging_failed.
     tier_miss: dict[str, Rate] = Field(default_factory=dict[str, Rate])
     circuit: list[CircuitSummary] = Field(default_factory=list[CircuitSummary])
+    # Danışman (D9) toplamları — metrik tanımı tek yerde (lab/stats.py).
+    tier_miss_by_category: list[TierMissByCategory] = Field(
+        default_factory=list[TierMissByCategory]
+    )
+    full_verify: list[FullVerifyStreak] = Field(default_factory=list[FullVerifyStreak])
+    provider_calls: list[ProviderCallStats] = Field(default_factory=list[ProviderCallStats])
+    escalation_by_category: list[CategoryEscalation] = Field(
+        default_factory=list[CategoryEscalation]
+    )
+    # Mimar profili (ADR-006 D10) çağrılarında timeout oranı.
+    architect_timeout: Rate = Field(default_factory=lambda: Rate(k=0, n=0))
     # StatsInput.skipped_rows aynen (bozuk satır atlandı; veri eksik olabilir uyarısı).
     skipped_rows: int = Field(default=0, ge=0)
     snapshot_hash: str = ""
@@ -718,8 +791,9 @@ class AdvisorWarning(BaseModel):
 
 
 class AdvisorReport(BaseModel):
-    """Aynı snapshot + politika → aynı rapor; ``report_id`` = sha256(snapshot_hash +
-    policy_revision)[:16]. Oluşturma anı raporda değil, ``advisor_reports`` satırındadır."""
+    """Aynı snapshot + politika + ``AdvisorParams`` → aynı rapor; ``report_id`` =
+    sha256(snapshot_hash + policy_revision + sha256(params JSON))[:16]. Oluşturma anı raporda
+    değil, ``advisor_reports`` satırındadır."""
 
     model_config = ConfigDict(extra="forbid")
 

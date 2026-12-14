@@ -91,6 +91,14 @@ class Env:
     def sha(self) -> str:
         return hashlib.sha256(self.path.read_bytes()).hexdigest()
 
+    def rollback(self, revision: str) -> pm_mod.ApplyResult:
+        """Güncel dosyanın revizyon/sha'sıyla (iyimser kilit zorunlu) geri alma."""
+        return self.manager.rollback(
+            revision,
+            base_revision=load_routing_policy(self.path).policy_revision,
+            base_sha256=self.sha(),
+        )
+
     def req(self, ids: list[str], group: str | None = None, **kw: Any) -> PolicyApplyRequest:
         base: dict[str, Any] = {
             "report_id": "rep1",
@@ -297,7 +305,7 @@ def test_rollback_creates_new_revision_with_old_content(env: Env) -> None:
     original = env.path.read_text("utf-8")
     env.manager.apply(env.req(["m1"]))
     env.manager.apply(env.req(["g1a", "g1b"], group="g1"))
-    result = env.manager.rollback("default-v1")
+    result = env.rollback("default-v1")
     assert result.revision.revision == "lab-v3"
     assert result.revision.source == "rollback" and result.revision.report_id is None
     assert result.revision.parent_revision == "lab-v2"
@@ -311,7 +319,7 @@ def test_rollback_creates_new_revision_with_old_content(env: Env) -> None:
     assert "policy_revision" not in paths
     # Geçmiş silinmez; ara revizyona da dönülebilir.
     assert [r.revision for r in env.store.list_policy_revisions()][:1] == ["lab-v3"]
-    mid = env.manager.rollback("lab-v1")
+    mid = env.rollback("lab-v1")
     assert mid.revision.revision == "lab-v4"
     assert load_routing_policy(env.path).routing_rules.by_category["docs"] == "coder_reasoning"
     assert "lab_test_opus" not in load_routing_policy(env.path).profiles
@@ -319,10 +327,10 @@ def test_rollback_creates_new_revision_with_old_content(env: Env) -> None:
 
 def test_rollback_errors(env: Env) -> None:
     with pytest.raises(PolicyNotFoundError):
-        env.manager.rollback("lab-v7")
+        env.rollback("lab-v7")
     env.manager.apply(env.req(["m1"]))
     with pytest.raises(PolicyValidationError):
-        env.manager.rollback("lab-v1")  # zaten güncel
+        env.rollback("lab-v1")  # zaten güncel
     with pytest.raises(PolicyConflictError):
         env.manager.rollback("default-v1", base_revision="lab-v1", base_sha256="0" * 64)
     # Yedek dosyası silinmişse 404.
@@ -330,7 +338,7 @@ def test_rollback_errors(env: Env) -> None:
     assert backup is not None and backup.backup_path is not None
     Path(backup.backup_path).unlink()
     with pytest.raises(PolicyNotFoundError):
-        env.manager.rollback("default-v1")
+        env.rollback("default-v1")
 
 
 def test_revision_number_continues_from_file_when_db_lost(env: Env) -> None:
@@ -405,3 +413,125 @@ def test_restore_unchanged_lines_keeps_original_spacing_only_when_equivalent() -
     assert pm_mod.restore_unchanged_lines(original, dumped) == 'a: { x: "1", y: "2" }\nb: [1, 3]\n'
     # Tırnak içi ", " normalleştirmede eşit görünür ama değer farklıdır → dumped aynen döner.
     assert pm_mod.restore_unchanged_lines('a: "p, q"\n', 'a: "p,q"\n') == 'a: "p,q"\n'
+
+
+# --- denetim düzeltmeleri: anchor/alias kapsamı, zorunlu kilit, bağlar ---------------------------
+
+_ALIAS_REPORT = AdvisorReport(
+    report_id="rep-alias",
+    based_on_policy_revision="default-v1",
+    snapshot_hash="abc",
+    executive_summary="s",
+    mutations=[
+        mut(
+            "a1",
+            "profiles.coder_light.primary",
+            '{"provider": "claude_cli", "model": "sonnet"}',
+            '{"provider": "claude_cli", "model": "opus"}',
+        ),
+    ],
+)
+
+
+def _alias_report(_rid: str) -> AdvisorReport:
+    return _ALIAS_REPORT
+
+
+def _primary_model(path: Path, profile: str) -> str | None:
+    ref = load_routing_policy(path).profiles[profile].primary
+    return ref.model if ref is not None else None
+
+
+def _with_shared_profile(env: Env, block: str) -> None:
+    """``coder_light`` ile ``coder_standard`` YAML paylaşımıyla aynı düğümü kullansın."""
+    text = env.path.read_text("utf-8")
+    start = text.index("  coder_light:")
+    end = text.index("  coder_reasoning:")
+    env.path.write_text(text[:start] + block + text[end:], "utf-8")
+    env.manager._load_report = _alias_report  # pyright: ignore[reportPrivateUsage]
+
+
+def _assert_alias_rejected(env: Env) -> None:
+    before = env.path.read_bytes()
+    req = env.req(["a1"], report_id="rep-alias")
+    with pytest.raises(PolicyValidationError) as exc:
+        env.manager.apply(req)
+    assert "profiles.coder_standard.primary" in str(exc.value)
+    assert exc.value.status == 422
+    assert env.path.read_bytes() == before
+    assert not env.history.exists() or list(env.history.iterdir()) == []
+    assert env.store.list_policy_revisions() == [] and env.applied == []
+
+
+def test_alias_shared_node_change_is_rejected(env: Env) -> None:
+    _with_shared_profile(
+        env,
+        "  coder_light: &base\n"
+        '    primary: { provider: "claude_cli", model: "sonnet" }\n'
+        "    fallback: []\n"
+        "  coder_standard: *base\n",
+    )
+    assert _primary_model(env.path, "coder_standard") == "sonnet"
+    _assert_alias_rejected(env)
+
+
+def test_merge_key_shared_node_change_is_rejected(env: Env) -> None:
+    _with_shared_profile(
+        env,
+        "  coder_light: &base\n"
+        '    primary: { provider: "claude_cli", model: "sonnet" }\n'
+        "    fallback: []\n"
+        "  coder_standard:\n"
+        "    <<: *base\n",
+    )
+    assert _primary_model(env.path, "coder_standard") == "sonnet"
+    _assert_alias_rejected(env)
+
+
+def test_unshared_profile_change_still_applies(env: Env) -> None:
+    env.manager._load_report = _alias_report  # pyright: ignore[reportPrivateUsage]
+    result = env.manager.apply(env.req(["a1"], report_id="rep-alias"))
+    assert _primary_model(env.path, "coder_light") == "opus"
+    assert _primary_model(env.path, "coder_standard") == "sonnet"
+    assert [d.yaml_path for d in result.revision.diff] == ["profiles.coder_light.primary"]
+
+
+def test_rollback_requires_optimistic_lock(env: Env) -> None:
+    env.manager.apply(env.req(["m1"]))
+    with pytest.raises(TypeError):
+        env.manager.rollback("default-v1")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    with pytest.raises(PolicyConflictError):
+        env.manager.rollback("default-v1", base_revision="lab-v1", base_sha256="0" * 64)
+    with pytest.raises(PolicyConflictError):
+        env.manager.rollback("default-v1", base_revision="default-v1", base_sha256=env.sha())
+    assert env.rollback("default-v1").revision.revision == "lab-v2"
+
+
+def test_symlinked_policy_path_writes_real_file_and_keeps_link(tmp_path: Path, env: Env) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    real = real_dir / "routing_policy.yaml"
+    real.write_bytes(env.path.read_bytes())
+    os.chmod(real, 0o640)
+    env.path.unlink()
+    env.path.symlink_to(real)
+    result = env.manager.apply(env.req(["m1"]))
+    assert env.path.is_symlink() and env.path.resolve() == real.resolve()
+    assert hashlib.sha256(real.read_bytes()).hexdigest() == result.sha256
+    assert stat.S_IMODE(real.stat().st_mode) == 0o640
+    assert load_routing_policy(env.path).routing_rules.by_category["docs"] == "coder_reasoning"
+    assert [p.name for p in real_dir.iterdir()] == ["routing_policy.yaml"]  # geçici dosya kalmadı
+
+
+def test_symlinked_history_dir_is_rejected(tmp_path: Path, env: Env) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o755)
+    os.chmod(elsewhere, 0o755)
+    env.history.symlink_to(elsewhere)
+    before = env.path.read_bytes()
+    with pytest.raises(PolicyValidationError):
+        env.manager.apply(env.req(["m1"]))
+    assert env.path.read_bytes() == before
+    assert list(elsewhere.iterdir()) == []
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o755
+    assert env.store.list_policy_revisions() == []

@@ -1,25 +1,28 @@
 """Lab Danışmanı (ADR-007 D9, K3 a): kural tabanlı öneri motoru — 0 token, deterministik.
 
 Saf modül (D12): I/O, LLM, saat, rastgelelik, asyncio yok; yalnız ``contracts/`` + saf lab
-kardeşi ``policy_patch`` + izinli stdlib. Aynı girdi → aynı rapor; ``report_id`` =
-``sha256(snapshot_hash + policy_revision)[:16]``.
+kardeşi ``policy_patch`` + izinli stdlib. Aynı snapshot + politika + parametre → aynı rapor;
+``report_id`` = ``sha256(snapshot_hash + policy_revision + sha256(params JSON))[:16]``.
 
-Girdi: ``LabStatsSnapshot`` (saf ``lab/stats.compute`` çıktısı) + güncel ``RoutingPolicy``.
-Snapshot'ta bulunmayan ham ölçümler (R2 son-N ``full`` denetim bulguları, R3 sağlayıcı başına
-``quota_limit``/``timeout`` oranı, R4 kategori bazında eskalasyon payı ve mimar zaman aşımı) için
-aynı pencerenin ``StatsInput``'u isteğe bağlı ``inp`` olarak verilir; verilmezse bu kurallar
-çalışmaz (öneri uydurulmaz).
+Girdi yalnız ``advise(snapshot, policy, params)``: ``LabStatsSnapshot`` (saf
+``lab/stats.compute`` çıktısı) + güncel ``RoutingPolicy``. Kuralların ihtiyaç duyduğu bütün
+toplamlar (kategori × kademe kaçırma, son-N ``full`` denetim sıfır serisi, (profil, sağlayıcı)
+``failure_tag`` sayıları, kategori × eskalasyon nedeni, mimar zaman aşımı) snapshot'tadır;
+metrik tanımı tek yerdedir (``lab/stats.py``, D8). Danışman ham satır okumaz.
 
 Kurallar (eşikler ``AdvisorParams``):
 - **R1** gölge: aday ``n ≥ min``, McNemar ``p < r1_max_p``, aday FPY ≥ birincil FPY +
   ``r1_min_fpy_gain`` → ``routing_rules.by_category.<kat>`` adayı birincil yapan profile; yoksa
-  yeni ``profiles.lab_<kat>_<model>`` + yönlendirme (tek ``group_id``).
+  yeni ``profiles.lab_<kat>_<model>`` + yönlendirme (tek ``group_id``). Kategori başına tek
+  öneri: uygun adaylardan R1 önce, sonra en düşük p, eşitlikte en yüksek FPY farkı, sonra ad.
 - **R1b** eşit kalite, daha ucuz: parity ≥ ``r1b_min_parity`` ∧ medyan token oranı ≤
-  ``r1b_max_token_ratio`` → aynı mutasyon, beklenen etki "kota tasarrufu".
+  ``r1b_max_token_ratio`` (oran ``token_ratio_n ≥ min`` deneye dayanmalı) → aynı mutasyon,
+  beklenen etki "kota tasarrufu".
 - **R2** denetim eşikleri: son ``r2_quiet_window`` ``full`` denetimde 0 blocker/major →
   kategoriyi ``light_categories``'e ekle; ``skip``/``light`` kaçırma oranı > ``r2_max_miss_rate``
   → eşiği yarıya indir (+ kategori bazında aşan kategoriyi listeden çıkar); kaçırma 0 ∧
-  ``n ≥ r2_raise_min_n`` → eşiği ×``r2_raise_factor`` (tavan ``r2_*_ceiling``).
+  ``n ≥ r2_raise_min_n`` → eşiği ×``r2_raise_factor`` (tavan ``r2_*_ceiling``; yeni değer
+  güncelden büyük değilse öneri yok).
 - **R3** yedek sırası: profilin birincil sağlayıcısında ``quota_limit``/``timeout`` oranı >
   ``r3_primary_fail_rate`` (n ≥ min) ∧ yedekte < ``r3_fallback_ok_rate`` (n ≥
   ``min_samples_display``) → ``primary``/``fallback[0]`` yer değiştirme (tek grup).
@@ -32,8 +35,11 @@ Danışman ``n < min_samples_advise`` (en az 20; ``AdvisorParams``, ``StatsParam
 mutasyon ``policy_patch`` izin listesinden ve şema doğrulamasından geçirilir (izin listesi
 dışı → ``PolicyPatchError``; programlama hatası).
 
+``insufficient_data_slices``: ``0 < calls < min`` telemetri dilimleri + ``n < min`` gölge satırları
+(``calls == 0`` görev düzeyi dilimler sayılmaz).
+
 ``ContextSuggestion`` (aynı ``allowed_paths`` deseninde iki aile art arda başarısız) için gereken
-``allowed_paths`` bilgisi bugün ne snapshot'ta ne ``StatsInput``'ta var; bu fazda boş döner.
+``allowed_paths`` bilgisi bugün snapshot'ta yok; bu fazda boş döner.
 """
 
 from __future__ import annotations
@@ -41,7 +47,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import cast
@@ -56,10 +62,8 @@ from aios_daemon.contracts.lab import (
     PolicyMutation,
     Rate,
     ShadowLeaderboardRow,
-    StatsInput,
 )
-from aios_daemon.contracts.run import EscalationReason, TaskState
-from aios_daemon.contracts.telemetry import ExecutionTelemetry
+from aios_daemon.contracts.run import EscalationReason
 from aios_daemon.lab import policy_patch
 
 R3_FAIL_TAGS: frozenset[str] = frozenset({"quota_limit", "timeout"})
@@ -77,8 +81,15 @@ def effective_min_samples(
     )
 
 
-def report_id_for(snapshot_hash: str, policy_revision: str) -> str:
-    return hashlib.sha256((snapshot_hash + policy_revision).encode("utf-8")).hexdigest()[:16]
+def params_digest(params: AdvisorParams) -> str:
+    """``AdvisorParams`` özeti (sözleşme alan sırasıyla JSON'un sha256'sı)."""
+    return hashlib.sha256(params.model_dump_json().encode("utf-8")).hexdigest()
+
+
+def report_id_for(snapshot_hash: str, policy_revision: str, params: AdvisorParams) -> str:
+    """Aynı snapshot + politika + parametre → aynı ``report_id`` (D9/D11 idempotent analiz)."""
+    key = snapshot_hash + policy_revision + params_digest(params)
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
 # --- biçim yardımcıları -------------------------------------------------------------------------
@@ -215,6 +226,7 @@ def _r1_rule(ctx: _Ctx, row: ShadowLeaderboardRow) -> AdvisorRuleId | None:
     if (
         row.parity.value is not None
         and row.parity.value >= prm.r1b_min_parity
+        and row.token_ratio_n >= ctx.min_n
         and row.median_token_ratio is not None
         and row.median_token_ratio <= prm.r1b_max_token_ratio
     ):
@@ -222,32 +234,56 @@ def _r1_rule(ctx: _Ctx, row: ShadowLeaderboardRow) -> AdvisorRuleId | None:
     return None
 
 
-def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
-    out: list[PolicyMutation] = []
-    policy = ctx.policy
-    rows = sorted(
-        (r for r in ctx.snapshot.shadow if r.task_category is not None),
-        key=lambda r: (r.task_category or "", r.candidate_provider, r.candidate_model),
-    )
-    routes: dict[str, str] = {str(k): v for k, v in policy.routing_rules.by_category.items()}
-    handled: set[str] = set()  # kategori başına en çok bir öneri (aynı yol çakışmasın)
-    for row in rows:
-        cat = row.task_category or ""
-        if cat in handled or cat not in routes:
+def _fpy_gain(row: ShadowLeaderboardRow) -> float:
+    cand, prim = row.candidate_fpy.value, row.primary_fpy.value
+    return 0.0 if cand is None or prim is None else cand - prim
+
+
+_RankKey = tuple[bool, float, float, str, str]
+
+
+def _best_candidates(ctx: _Ctx) -> list[tuple[ShadowLeaderboardRow, AdvisorRuleId]]:
+    """Kategori başına en iyi uygun aday (aynı yol iki kez önerilmez): R1 önce, sonra en düşük
+    p, eşitlikte en yüksek FPY farkı, sonra sağlayıcı/model adı."""
+    routes: dict[str, str] = {str(k): v for k, v in ctx.policy.routing_rules.by_category.items()}
+    best: dict[str, tuple[_RankKey, ShadowLeaderboardRow, AdvisorRuleId]] = {}
+    for row in ctx.snapshot.shadow:
+        cat = row.task_category
+        if cat is None or cat not in routes:
+            continue
+        current = ctx.policy.profiles.get(routes[cat])
+        if current is None or current.primary is None:
+            continue
+        # Deney güncel birincile karşı değilse (politika değişmiş) öneri yok.
+        cur_p = current.primary
+        if (cur_p.provider, cur_p.model) != (row.primary_provider, row.primary_model):
             continue
         rule = _r1_rule(ctx, row)
         if rule is None:
             continue
+        p = row.mcnemar_p if row.mcnemar_p is not None else 1.0
+        key: _RankKey = (
+            rule != "R1",
+            p,
+            -_fpy_gain(row),
+            row.candidate_provider,
+            row.candidate_model,
+        )
+        prev = best.get(cat)
+        if prev is None or key < prev[0]:
+            best[cat] = (key, row, rule)
+    return [(best[cat][1], best[cat][2]) for cat in sorted(best)]
+
+
+def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
+    out: list[PolicyMutation] = []
+    policy = ctx.policy
+    routes: dict[str, str] = {str(k): v for k, v in policy.routing_rules.by_category.items()}
+    for row, rule in _best_candidates(ctx):
+        cat = row.task_category or ""
         current_name = routes[cat]
-        current = policy.profiles.get(current_name)
-        if current is None or current.primary is None:
-            continue
+        current = policy.profiles[current_name]
         cand = ModelRef(provider=row.candidate_provider, model=row.candidate_model)
-        cur_p = current.primary
-        # Deney güncel birincile karşı değilse (politika değişmiş) öneri yok.
-        if (cur_p.provider, cur_p.model) != (row.primary_provider, row.primary_model):
-            continue
-        handled.add(cat)
         metric = _shadow_metric(row)
         impact = (
             f"{cat} görevlerinde ilk deneme başarısı artar "
@@ -321,73 +357,48 @@ def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
 # --- R2: denetim eşikleri ------------------------------------------------------------------------
 
 
-def _quiet_full_categories(ctx: _Ctx, inp: StatsInput) -> list[tuple[str, int]]:
-    """Son ``r2_quiet_window`` (ve en az ``min_n``) ``full`` denetimi 0 blocker/major olan
-    kategoriler (yalnız ``light_categories``'te olmayanlar)."""
+def _quiet_full_categories(ctx: _Ctx) -> list[tuple[str, int]]:
+    """En yeni ``max(r2_quiet_window, min_n)`` ``full`` denetimi 0 blocker/major olan kategoriler
+    (snapshot ``full_verify.zero_streak``; yalnız ``light_categories``'te olmayanlar)."""
     window = max(ctx.params.r2_quiet_window, ctx.min_n)
     light = set(ctx.policy.verification.light_categories)
-    by_cat: dict[str, list[ExecutionTelemetry]] = defaultdict(list)
-    for t in inp.telemetry:
-        if (
-            t.lane == "primary"
-            and t.role == "verifier"
-            and t.verify_tier == "full"
-            and t.blocking_findings is not None
-        ):
-            by_cat[t.task_category].append(t)
     out: list[tuple[str, int]] = []
-    for cat in sorted(by_cat):
+    for fv in sorted(ctx.snapshot.full_verify, key=lambda f: f.task_category):
+        cat = fv.task_category
         if cat in light or cat not in policy_patch.TASK_CATEGORIES:
             continue
-        rows = sorted(by_cat[cat], key=lambda t: (t.started_at, t.event_id))[-window:]
-        if len(rows) >= window and sum(t.blocking_findings or 0 for t in rows) == 0:
-            out.append((cat, len(rows)))
+        if fv.zero_streak >= window:
+            out.append((cat, window))
     return out
 
 
 def _miss_rates(
-    ctx: _Ctx, inp: StatsInput | None
+    ctx: _Ctx,
 ) -> tuple[dict[str, tuple[int, int]], dict[tuple[str, str], tuple[int, int]]]:
-    """Kademe kaçırma (D8): ``first_verify_tier ∈ {skip, light}`` ∧ ``staging_failed``.
-    Dönüş: kademe → (k, n) ve (kademe, kategori) → (k, n). ``inp`` yoksa snapshot'ın
-    ``tier_miss`` kademe anahtarları (``skip``/``light``) kullanılır."""
+    """Kademe kaçırma (D8, snapshot): kademe → (k, n) ve (kademe, kategori) → (k, n); payda
+    staging'e ulaşan görev (``lab/stats`` tanımı)."""
     tiers: dict[str, tuple[int, int]] = {}
-    per_cat: dict[tuple[str, str], tuple[int, int]] = {}
-    if inp is None:
-        for tier in ("skip", "light"):
-            r = ctx.snapshot.tier_miss.get(tier)
-            if r is not None:
-                tiers[tier] = (r.k, r.n)
-        return tiers, per_cat
-    t_count: Counter[str] = Counter()
-    t_miss: Counter[str] = Counter()
-    c_count: Counter[tuple[str, str]] = Counter()
-    c_miss: Counter[tuple[str, str]] = Counter()
-    for o in inp.outcomes:
-        tier = o.first_verify_tier
-        if tier not in ("skip", "light"):
-            continue
-        t_count[tier] += 1
-        c_count[(tier, o.task_category)] += 1
-        if o.staging_failed:
-            t_miss[tier] += 1
-            c_miss[(tier, o.task_category)] += 1
-    tiers = {t: (t_miss[t], t_count[t]) for t in sorted(t_count)}
-    per_cat = {key: (c_miss[key], c_count[key]) for key in sorted(c_count)}
+    for tier in ("skip", "light"):
+        r = ctx.snapshot.tier_miss.get(tier)
+        if r is not None:
+            tiers[tier] = (r.k, r.n)
+    per_cat = {
+        (row.tier, row.task_category): (row.miss.k, row.miss.n)
+        for row in ctx.snapshot.tier_miss_by_category
+    }
     return tiers, per_cat
 
 
-def _rule_r2(ctx: _Ctx, inp: StatsInput | None) -> list[PolicyMutation]:
+def _rule_r2(ctx: _Ctx) -> list[PolicyMutation]:
     out: list[PolicyMutation] = []
     prm, ver = ctx.params, ctx.policy.verification
     lists = {"skip": ver.skip_categories, "light": ver.light_categories}
     # Liste değişiklikleri yol başına tek mutasyonda birleşir (aynı yol iki kez önerilmez).
     adds: dict[str, list[tuple[str, str]]] = {"skip": [], "light": []}
     removes: dict[str, list[tuple[str, str]]] = {"skip": [], "light": []}
-    if inp is not None:
-        for cat, n in _quiet_full_categories(ctx, inp):
-            adds["light"].append((cat, f"{cat}: son {n} full denetimde blocker/major 0"))
-    tiers, per_cat = _miss_rates(ctx, inp)
+    for cat, n in _quiet_full_categories(ctx):
+        adds["light"].append((cat, f"{cat}: son {n} full denetimde blocker/major 0"))
+    tiers, per_cat = _miss_rates(ctx)
     ceilings = {"skip": prm.r2_skip_ceiling, "light": prm.r2_light_ceiling}
     thresholds = {"skip": ver.skip_max_changed_lines, "light": ver.light_max_changed_lines}
     for tier in ("skip", "light"):
@@ -403,7 +414,7 @@ def _rule_r2(ctx: _Ctx, inp: StatsInput | None) -> list[PolicyMutation]:
         new: int | None = None
         if rate > prm.r2_max_miss_rate:
             new = max(1, cur // 2)
-            for (t, cat), (ck, cn) in per_cat.items():
+            for (t, cat), (ck, cn) in sorted(per_cat.items()):
                 if t != tier or cat not in lists[tier] or cn < ctx.min_n:
                     continue
                 if _ratio(ck, cn) > prm.r2_max_miss_rate:
@@ -411,13 +422,17 @@ def _rule_r2(ctx: _Ctx, inp: StatsInput | None) -> list[PolicyMutation]:
                     removes[tier].append((cat, note))
             impact = f"{tier} kademesine daha az görev düşer; kaçırma azalır"
             risk = "daha çok görev üst kademede denetlenir (token artar)"
+            if new >= cur:
+                new = None  # zaten en küçük eşik: düşürme önerisi yok
         elif k == 0 and n >= max(prm.r2_raise_min_n, ctx.min_n):
             new = min(ceilings[tier], math.floor(cur * prm.r2_raise_factor))
             impact = f"daha büyük diff'ler {tier} kademesinde denetlenir (token tasarrufu)"
             risk = "denetim seyrekleşir"
+            if new <= cur:
+                new = None  # tavanda ya da üstünde: "artır" önerisi düşüş olamaz
         else:
             continue
-        if new != cur:
+        if new is not None:
             out.append(
                 _mutation(
                     ctx,
@@ -463,25 +478,21 @@ def _rule_r2(ctx: _Ctx, inp: StatsInput | None) -> list[PolicyMutation]:
 # --- R3: yedek sırası ----------------------------------------------------------------------------
 
 
-def _fail_rates(inp: StatsInput) -> dict[tuple[str, str], tuple[int, int]]:
-    """(profil, sağlayıcı) → (quota_limit/timeout çağrı sayısı, çağrı sayısı)."""
-    fails: Counter[tuple[str, str]] = Counter()
-    calls: Counter[tuple[str, str]] = Counter()
-    for t in inp.telemetry:
-        if t.lane != "primary" or t.profile_name is None:
+def _fail_rates(ctx: _Ctx) -> dict[tuple[str, str], tuple[int, int]]:
+    """(profil, sağlayıcı) → (quota_limit/timeout çağrı sayısı, çağrı sayısı); snapshot
+    ``provider_calls``'tan (profili bilinmeyen satırlar R3'e girmez)."""
+    out: dict[tuple[str, str], tuple[int, int]] = {}
+    for row in ctx.snapshot.provider_calls:
+        if row.profile_name is None:
             continue
-        key = (t.profile_name, t.provider)
-        calls[key] += 1
-        if t.failure_tag in R3_FAIL_TAGS:
-            fails[key] += 1
-    return {key: (fails[key], calls[key]) for key in sorted(calls)}
+        fails = sum(row.failure_tags.get(tag, 0) for tag in sorted(R3_FAIL_TAGS))
+        out[(row.profile_name, row.provider)] = (fails, row.calls)
+    return out
 
 
-def _rule_r3(ctx: _Ctx, inp: StatsInput | None) -> list[PolicyMutation]:
-    if inp is None:
-        return []
+def _rule_r3(ctx: _Ctx) -> list[PolicyMutation]:
     out: list[PolicyMutation] = []
-    rates = _fail_rates(inp)
+    rates = _fail_rates(ctx)
     min_fb = ctx.snapshot.params.min_samples_display
     for name in sorted(ctx.policy.profiles):
         prof: Profile = ctx.policy.profiles[name]
@@ -533,7 +544,7 @@ def _rule_r3(ctx: _Ctx, inp: StatsInput | None) -> list[PolicyMutation]:
 # --- R4: uyarılar (mutasyon yok) ------------------------------------------------------------------
 
 
-def _rule_r4(ctx: _Ctx, inp: StatsInput | None) -> list[AdvisorWarning]:
+def _rule_r4(ctx: _Ctx) -> list[AdvisorWarning]:
     prm = ctx.params
     out: list[AdvisorWarning] = []
     for s in ctx.snapshot.slices:
@@ -566,20 +577,12 @@ def _rule_r4(ctx: _Ctx, inp: StatsInput | None) -> list[AdvisorWarning]:
                     f"({_pct(_ratio(unknown[prov], n))})",
                 )
             )
-    if inp is None:
-        return out
-    by_cat: dict[str, list[EscalationReason | None]] = defaultdict(list)
-    for o in inp.outcomes:
-        by_cat[o.task_category].append(
-            o.escalation_reason if o.final_state == TaskState.ESCALATED else None
-        )
-    for cat in sorted(by_cat):
-        items = by_cat[cat]
-        if len(items) < ctx.min_n:
+    for esc in sorted(ctx.snapshot.escalation_by_category, key=lambda e: e.task_category):
+        cat, n = esc.task_category, esc.attempted
+        if n < ctx.min_n:
             continue
-        counts = Counter(r.value for r in items if r is not None)
-        for reason, k in sorted(counts.items()):
-            share = _ratio(k, len(items))
+        for reason, k in sorted(esc.by_reason.items()):
+            share = _ratio(k, n)
             if share <= prm.r4_escalation_share:
                 continue
             msg = f"{cat}: '{reason}' eskalasyonu tekrarlıyor"
@@ -588,22 +591,16 @@ def _rule_r4(ctx: _Ctx, inp: StatsInput | None) -> list[AdvisorWarning]:
                     f" (verification.max_attempts={ctx.policy.verification.max_attempts} sert "
                     "tavandır, danışman değiştirmez — ADR-001; görev bölme/bağlam iyileştirin)"
                 )
-            out.append(
-                AdvisorWarning(
-                    rule_id="R4", message=msg, metric=f"{k}/{len(items)} ({_pct(share)})"
-                )
+            out.append(AdvisorWarning(rule_id="R4", message=msg, metric=f"{k}/{n} ({_pct(share)})"))
+    arch = ctx.snapshot.architect_timeout
+    if arch.n >= ctx.min_n and _ratio(arch.k, arch.n) > prm.r4_architect_timeout_rate:
+        out.append(
+            AdvisorWarning(
+                rule_id="R4",
+                message=f"{ARCHITECT_PROFILE}: zaman aşımı sık (ADR-006 D10 'izlenecek')",
+                metric=f"timeout {_rate_text(arch)}",
             )
-    arch = [t for t in inp.telemetry if t.lane == "primary" and t.profile_name == ARCHITECT_PROFILE]
-    if len(arch) >= ctx.min_n:
-        k = sum(1 for t in arch if t.failure_tag == "timeout")
-        if _ratio(k, len(arch)) > prm.r4_architect_timeout_rate:
-            out.append(
-                AdvisorWarning(
-                    rule_id="R4",
-                    message=f"{ARCHITECT_PROFILE}: zaman aşımı sık (ADR-006 D10 'izlenecek')",
-                    metric=f"timeout {k}/{len(arch)} ({_pct(_ratio(k, len(arch)))})",
-                )
-            )
+        )
     return out
 
 
@@ -654,25 +651,23 @@ def advise(
     snapshot: LabStatsSnapshot,
     policy: RoutingPolicy,
     params: AdvisorParams | None = None,
-    *,
-    inp: StatsInput | None = None,
 ) -> AdvisorReport:
-    """Kural tabanlı danışman raporu (0 token, deterministik). ``inp`` snapshot'ın üretildiği
-    ham girdidir (isteğe bağlı; R2 son-N, R3, R4 eskalasyon/mimar kuralları için)."""
+    """Kural tabanlı danışman raporu (0 token, deterministik; D9). Tek girdi snapshot'tır."""
     prm = params or AdvisorParams()
     min_n = effective_min_samples(snapshot, policy, prm)
     doc = cast("dict[str, object]", policy_patch.to_plain(policy.model_dump(mode="json")))
     ctx = _Ctx(
         snapshot=snapshot, policy=policy, params=prm, min_n=min_n, window=_window(snapshot), doc=doc
     )
-    mutations = [*_rule_r1(ctx), *_rule_r2(ctx, inp), *_rule_r3(ctx, inp)]
+    mutations = [*_rule_r1(ctx), *_rule_r2(ctx), *_rule_r3(ctx)]
     _assert_safe(ctx, mutations)
-    warnings = _rule_r4(ctx, inp)
-    insufficient = sum(1 for s in snapshot.slices if s.calls < min_n) + sum(
+    warnings = _rule_r4(ctx)
+    # calls == 0 görev düzeyi dilimler (işçi telemetrisi pencere dışında) yetersiz sayılmaz.
+    insufficient = sum(1 for s in snapshot.slices if 0 < s.calls < min_n) + sum(
         1 for r in snapshot.shadow if r.n < min_n
     )
     return AdvisorReport(
-        report_id=report_id_for(snapshot.snapshot_hash, policy.policy_revision),
+        report_id=report_id_for(snapshot.snapshot_hash, policy.policy_revision, prm),
         based_on_policy_revision=policy.policy_revision,
         snapshot_hash=snapshot.snapshot_hash,
         executive_summary=_summary(mutations, warnings, insufficient, min_n),

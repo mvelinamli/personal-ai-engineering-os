@@ -195,6 +195,7 @@ class AgentRunner:
                     exclude_families=exclude,
                     on_event=self._pool_bridge(),
                     on_adapter_event=self._bridge(role, task.task_id if task else None),
+                    lane=lane,
                 )
             except Exception as exc:
                 result = InvokeResult(

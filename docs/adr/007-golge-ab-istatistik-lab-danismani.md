@@ -193,7 +193,9 @@ gölge bitene kadar (dakikalarca) bekler; ayrıca kapı komutları CPU'yu payla�
    açık bulunursa deney `status="error"` (`status_reason="verifier_circuit_open"`) olur ve
    yapılan çağrı nedeniyle tavana sayılır (yedek zinciri kullanılmaz, D6).
    Gölge çağrısı kota hatası alırsa devre normal şekilde açılır (kota gerçekten paylaşılan
-   aboneliktir; bu bilgi doğrudur) ve **o gün** başka gölge iş başlatılmaz.
+   aboneliktir; bu bilgi doğrudur) ve **o gün** başka gölge iş başlatılmaz. Gölgenin
+   `auth_error`/`unavailable` sonuçları da sağlayıcı devresini birincildeki gibi işler (bilgi
+   sağlayıcı düzeyindedir: kimlik doğrulama ya da erişilemezlik kanaldan bağımsızdır).
 
 ### D4 — Maliyet/token bütçesi ve tavanlar (K2 a, K4 b; ADR-001 ile uyum)
 Sıfır API maliyeti modelinde "maliyet" = abonelik kota payıdır; gölge deney **saf ek yük**tür ve
@@ -414,7 +416,26 @@ geçmişi (D10) ise operasyoneldir → runs.db (ADR-006 K2 ile aynı gerekçe).
   | Ort./medyan/p90 süre | `telemetry.duration_ms` |
   | Eskalasyon nedenleri | `task_outcomes.escalation_reason` dağılımı |
   | Kademe kaçırma | `first_verify_tier ∈ {skip, light}` ∧ `staging_failed=1` oranı (ADR-001 "Sonuçlar") |
-  | Devre olayları | `circuit_events`: sağlayıcı başına açılma sayısı, tür, toplam kapalı kalma süresi |
+  | Devre olayları | `circuit_events`: sağlayıcı başına açılma sayısı, tür, kapanmış açık aralıkların toplam süresi; hâlâ açıksa `open_since` |
+- **Danışman toplamları (tek metrik tanımı; düzeltme turu):** D9 kurallarının ihtiyaç duyduğu
+  bütün toplamlar snapshot'ta hesaplanır, danışman ham satır okumaz:
+  `tier_miss_by_category` (kategori × `skip`/`light` kaçırma; payda yukarıdaki gibi staging'e
+  ulaşan görev), `full_verify` (kategori başına `role="verifier"`, `verify_tier="full"`,
+  `blocking_findings` bilinen satırlar `(UTC started_at, event_id)` sırasıyla: toplam, son
+  `StatsParams.recent_full_window` (=20) denetimde blocking toplamı, en yeniden geriye sıfır
+  serisi `zero_streak`), `provider_calls` ((profil, sağlayıcı) başına çağrı + `none` dışı
+  `failure_tag` sayıları), `escalation_by_category` (kategori × neden; payda denenmiş görev —
+  `escalation_reasons` da yalnız `attempts > 0` görevleri sayar), `architect_timeout`
+  (`architect_wide_context` çağrılarında `timeout` oranı). Liderlik satırı `tier_mismatch`
+  (uyuşmazlıklı deney sayısı) ve `token_ratio_n` (medyan token oranının dayandığı deney sayısı)
+  taşır. Boş `provider`/`model_name` satırları (sıkıştırıcı istisnası, havuzda "uygun aday
+  yok") `"bilinmiyor"` dilimine konur. Naive `started_at` UTC kabul edilir (sıralama UTC
+  ISO metniyle; yerel saat okunmaz). Wilson `z` tek kaynaktan: `StatsParams.z`.
+- **Duvar saati yok (belirlenimcilik):** snapshot yalnız `StatsInput` + `StatsParams`'a bağlıdır.
+  Açık kalan devre aralığı `open_seconds`'a **katılmaz**; `CircuitSummary.open_since` (son
+  kapanmamış açılışın `at`'i) verilir, canlı süreyi gösterimde istemci hesaplar. Böylece
+  `snapshot_hash` (ve dolayısıyla `report_id`) aynı veri için analiz anından bağımsızdır
+  (alternatif `as_of` alanı reddedildi: her analizde yeni hash → idempotent rapor bozulurdu).
 - **Zaman pencereleri:** `days ∈ {7, 30, 90}` (varsayılan 30) ya da `policy_revision=<r>`
   (revizyon öncesi/sonrası karşılaştırması). `since` mevcut uçlarda olduğu gibi kabul edilir.
 - **İstatistiksel anlamlılık (K8 b):** her oran `Rate{k, n, value, ci_low, ci_high}` taşır
@@ -437,29 +458,36 @@ geçmişi (D10) ise operasyoneldir → runs.db (ADR-006 K2 ile aynı gerekçe).
 
 ### D9 — Lab Danışmanı: kural tabanlı öneri motoru (K3 a)
 - **Motor:** saf `lab/advisor.advise(snapshot: LabStatsSnapshot, policy: RoutingPolicy, params)
-  -> AdvisorReport` — 0 token, deterministik; aynı snapshot + politika → aynı rapor (`report_id`
-  = `sha256(snapshot_hash + policy_revision)`'ın ilk 16 hanesi). LLM yok; `executive_summary`
-  şablonlu Türkçe cümlelerden üretilir.
+  -> AdvisorReport` — 0 token, deterministik; aynı snapshot + politika + `AdvisorParams` → aynı
+  rapor (`report_id` = `sha256(snapshot_hash + policy_revision + sha256(AdvisorParams JSON))`'ın
+  ilk 16 hanesi). Tek girdi snapshot'tır (ham `StatsInput` parametresi yok); R2–R4'ün
+  toplamları D8'de tanımlıdır. LLM yok; `executive_summary` şablonlu Türkçe cümlelerden üretilir.
 - **Kurallar** (her biri `rule_id`, eşikler `AdvisorParams`'ta sabit, birim testli):
   - **R1 model/profil değiştir:** bir kategoride gölge deneylerinde (D6 tanımı, işçi + denetçi)
     aday `n ≥ 20`, McNemar
     p < 0.10 ve aday FPY ≥ birincil FPY + 0.15 → `routing_rules.by_category.<cat>` için adayı
     birincil yapan profil önerisi. Aday zaten bir profilin birincilise o profile yönlendirme;
     değilse **yeni profil ekleme** (`profiles.lab_<cat>_<model>`, yedek zinciri mevcut profilden
-    kopyalanır) + yönlendirme — iki değişiklik tek atomik `PolicyMutation` grubudur.
+    kopyalanır) + yönlendirme — iki değişiklik tek atomik `PolicyMutation` grubudur. Kategori
+    başına tek öneri: uygun adaylardan R1, R1b'den önce; sonra en düşük p, eşitlikte en yüksek
+    FPY farkı, sonra sağlayıcı/model adı.
   - **R1b eşit kalite, daha ucuz:** parity ≥ %90 (n ≥ 20) ve medyan `token_ratio ≤ 0.7` (iki
-    taraf da token bildiriyorsa) → aynı mutasyon, `expected_impact` "kota tasarrufu".
+    taraf da token bildiriyorsa; medyan `token_ratio_n ≥ 20` deneye dayanmalı) → aynı mutasyon,
+    `expected_impact` "kota tasarrufu".
   - **R2 denetim eşikleri:** bir kategoride `full` denetimlerin `blocking_findings` toplamı son 20
     denetimde 0 ve kategori `light_categories`'te değilse → ekleme önerisi; `skip`/`light`
     kademesinde kaçırma oranı (D8) > %10 (n ≥ 20) → ilgili `*_max_changed_lines` eşiğini yarıya
     indirme ya da kategoriyi listeden çıkarma önerisi. Kaçırma 0 ve n ≥ 40 ise eşiği en çok ×1.5
-    (tavan: `skip` 120, `light` 400) artırma önerisi.
+    (tavan: `skip` 120, `light` 400) artırma önerisi; yeni değer güncelden büyük değilse (eşik
+    tavanda/üstünde) öneri yok. "Son 20" snapshot'ın `full_verify.zero_streak`'inden okunur.
   - **R3 yedek sırası:** bir profilin birincil sağlayıcısında `quota_limit`/`timeout` oranı
     > %30 (n ≥ 20) ve yedekte < %10 → `primary`/`fallback[0]` yer değiştirme önerisi.
   - **R4 uyarılar (mutasyon yok):** schema reliability < %80; tekrarlayan aynı eskalasyon
     nedeni (ör. `scope`) bir kategoride > %30; mimar (`architect_wide_context`) çağrılarında
     `timeout` > %20 (ADR-006 D10 "izlenecek" notu); `tokens` bilinmeyen çağrı oranı > %50
-    (ölçümün güvenilmezliği).
+    (ölçümün güvenilmezliği). Eskalasyon payının paydası denenmiş görevdir.
+  - **Yetersiz veri sayacı:** `insufficient_data_slices` = `0 < calls < min` telemetri dilimleri
+    + `n < min` gölge satırları (`calls = 0` görev düzeyi dilimler sayılmaz).
   - **ContextSuggestion:** bu fazda yalnız deterministik: aynı `allowed_paths` deseninde iki
     farklı aile art arda başarısızsa "`.aios/context.md`'ye bu modül için açıklama ekleyin" +
     yol listesi. Markdown **üretilmez**, dosyaya **yazılmaz** (insan yazar).
@@ -498,11 +526,14 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
    D9) → `RoutingPolicy.model_validate` → `validate_cross(app_cfg, policy)` (gölge/işçi zinciri
    düzenleyebilen sağlayıcı kuralı dahil). Hata → 422 `config_invalid`, diske dokunulmaz.
 4. **Yedek:** mevcut dosya `~/.aios/policy_history/routing_policy.<eski_revizyon>.<sha8>.yaml`
-   olarak (`0600`, dizin `0700`, `osutil/fsperm`) kopyalanır.
+   olarak kopyalanır; izinler doğrudan `os.chmod` ile dosya `0600`, dizin `0700`
+   (`osutil/fsperm`'de genel bir yardımcı yok).
 5. **Yazma:** yeni `policy_revision` = `lab-v<n>` (n = runs.db'deki en büyük + 1); geçici dosyaya
    yaz → `fsync` → `os.replace` (atomik) → dizin `fsync`. Yorumlar ve anahtar sırası
    `ruamel.yaml` gidiş-dönüş ile korunur (K7 a; yeni bağımlılık `ruamel.yaml`, yalnız
-   `lab/policy_manager.py` kullanır, okuma yolu PyYAML `safe_load` olarak kalır).
+   `lab/policy_manager.py` kullanır, okuma yolu PyYAML `safe_load` olarak kalır). Politika
+   dosyası bir symlink ise yazma `Path.resolve()` ile **gerçek** yola yapılır (symlink korunur;
+   F2 düzeltme turu).
 6. **Kayıt:** runs.db **göç 4** `policy_revisions(revision PK, parent_revision, applied_at,
    source TEXT CHECK (source IN ('advisor','rollback','manual_toggle')), report_id, diff_json,
    file_sha256, backup_path, summary)`.
@@ -513,9 +544,15 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
 8. **Geri alma:** `POST /api/lab/policy/rollback/{revision}` seçilen revizyonun yedeğini aynı
    3–7 adımlarından geçirerek **yeni** bir revizyon olarak yazar (`source="rollback"`, ileri
    yönlü geçmiş; geçmiş silinmez). Yedek dosyası yoksa 404.
+   İstek gövdesinde `base_revision` + `base_sha256` zorunludur (2. adımdaki iyimser kilit).
 9. **Gölgeyi açma/kapama:** UI'daki "Gölge deneyleri" anahtarı da aynı yoldan
    (`source="manual_toggle"`, yalnız `lab_experiments.*` alanları; kullanıcının kendi eylemi
    olduğu için danışman yasağı burada geçerli değildir) yazar.
+10. **Bilinen sınır — dosya ile kayıt arası çökme:** 5. adım (dosya `os.replace`) ile 6. adım
+   (runs.db satırı) arasında daemon çökerse yeni dosya diskte kalır ama o revizyonun
+   `policy_revisions` satırı olmaz; yedek dosyası diskte kalır. Bu revizyona geri alma isteği
+   404 döner (satır yok); bir sonraki uygulama dosyanın `policy_revision`'ını ve sha256'sını
+   yeniden okuyarak devam eder. İki fazlı kayıt bu fazda eklenmez.
 
 ### D11 — REST, UI ve olaylar
 **Yeni uçlar** (`api/routes_lab.py`, hepsi token korumalı, hata `ApiError`):
@@ -529,12 +566,13 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
   bugün **başlamış** ve tavana sayılan deneylerdir (`shadow_usage(bugün).experiments`); D5'teki
   örnekleme `today_count`'undan (buna ek olarak kuyrukta bekleyen işler) farklıdır.
 - `POST /api/lab/advisor/analyze` → `AdvisorReport` (0 token; sonuç `advisor_reports`'a yazılır,
-  aynı `report_id` idempotent).
+  aynı `report_id` idempotent: aynı snapshot + politika revizyonu + `AdvisorParams` → aynı rapor;
+  snapshot duvar saatine bağlı olmadığı için tekrar analiz aynı kimliği üretir).
 - `GET /api/lab/advisor/reports/{report_id}`.
 - `GET /api/lab/policy` → `{revision, sha256, text}` (mevcut dosya, salt okunur) ve
   `GET /api/lab/policy/revisions`.
 - `POST /api/lab/policy/apply` (D10.1: tek mutasyon ya da tek grup),
-  `POST /api/lab/policy/rollback/{revision}`,
+  `POST /api/lab/policy/rollback/{revision}` (gövde `{base_revision, base_sha256}` zorunlu),
   `POST /api/lab/shadow/toggle` (`{enabled, sample_rate?, max_per_day?, base_revision,
   base_sha256}`).
 - Mevcut `/models` ve `/executions`'a `lane` süzgeci (varsayılan `primary`) eklenir.
@@ -778,7 +816,11 @@ Yollar `daemon/` ve `ui/` altına görelidir; `src/aios_daemon/` öneki atlanmı
 - **D — API ve bağlama** (A, V, S'den sonra). `api/routes_lab.py`, `api/app.py` (ShadowRunner
   yaşam döngüsü, `circuit_events` aboneliği, `PolicyManager`, tuz dosyası), `api/hub.py`
   (`set_policy`, aktif koşu durumu sorgusu), `api/deps.py`, `tests/api/test_lab*.py`. D10.7,
-  D11 REST.
+  D11 REST. Notlar: `PolicyManager` eşzamanlıdır (dosya yazımı + `fsync`) — uçlar onu
+  `asyncio.to_thread` ile çağırır, olay döngüsünü bloklamaz. `CircuitEventRecorder` için havuz
+  olay yüküne `updated_at` ve `from_state` eklenmesi önerilir (olay anı ve geçişin kaynağı
+  kayıtta tahmin edilmez). P adımının havuz olaylarına `lane` alanı eklenir (F2 düzeltme turu
+  uyguluyor) — gölge kaynaklı devre/kota olayları ayırt edilebilir.
 - **E — UI** (D'nin OpenAPI çıktısından sonra; bileşen iskeleti D ile paralel başlayabilir).
   `ui/src/screens/Lab.tsx`, `ui/src/components/lab/*` (+testler), `ui/src/api/{schema.gen.ts,
   types.ts,client.ts}`, `ui/src/lib/labels.ts` (+test). D11 UI; `npm run gen:types`.
@@ -835,3 +877,19 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   sabiti; `PrimaryFirstAttempt`: `verifier` verildiyse `verifier_profile` zorunlu (ShadowJob aynı
   profil denetimi artık birebir eşitlik). D11'e `today_count` tanım notu. Testler: yer tutucu →
   1 → 2 çağrı (primary/candidate kaynaklı) → completed akışı.
+- **A, P, C, V (2026-12-14, ana ağaçta birleşti):** A — saf `lab/stats.py` + sentetik fikstür;
+  P — `drivers/priority.py` + havuz `lane`; C — telemetri zenginleştirme, `task_outcomes`, 1.
+  deneme özeti; V — `lab/advisor.py`, `lab/policy_patch.py`, `lab/policy_manager.py`.
+  **A/V düzeltme turu (bağımsız denetim FixPacket):** `ShadowLeaderboardRow.tier_mismatch` +
+  `token_ratio_n` (≤ n doğrulayıcısı; `tier_mismatch_counts` yardımcısı kaldırıldı);
+  `compute(inp, params)` duvar saati almaz — açık devre süresi yerine `CircuitSummary.open_since`
+  (D8); danışmanın isteğe bağlı `inp: StatsInput` parametresi kaldırıldı, imza D9'daki gibi
+  `advise(snapshot, policy, params)`; R2–R4 toplamları snapshot'a taşındı
+  (`tier_miss_by_category`, `full_verify`, `provider_calls`, `escalation_by_category`,
+  `architect_timeout`; `StatsParams.recent_full_window`); `report_id` artık `AdvisorParams`
+  özetini de içerir; R1 kategori içi en iyi aday, R1b `token_ratio_n ≥ min`, R2 "artır" dalında
+  `new ≤ cur` atlanır, `insufficient_data_slices` görev düzeyi (`calls = 0`) dilimleri saymaz;
+  `wilson` varsayılan `z` taşımaz; boş sağlayıcı → `"bilinmiyor"` dilimi; eskalasyon dağılımı
+  yalnız denenmiş görevler. Testler: naive/aware karışımı, aynı `started_at`'te `event_id`
+  eşitlik bozma, yalnız `tokens_out=None`, tek örnekte p90. F2 (paralel): `policy_manager`
+  symlink `resolve()`, havuz olaylarına `lane` (D10/D adımı notları bu ADR'de).

@@ -26,6 +26,7 @@ from aios_daemon.contracts.lab import (
     SampleDecision,
     ShadowExperimentRecord,
     ShadowJob,
+    ShadowLeaderboardRow,
     StatsParams,
     TaskOutcome,
     compare_first_pass,
@@ -599,6 +600,29 @@ def test_rate_bounds() -> None:
         Rate(k=3, n=2)
     with pytest.raises(ValidationError):
         Rate(k=0, n=0, value=0.0)
+
+
+def test_leaderboard_row_counts_bounded_by_n() -> None:
+    r = Rate(k=1, n=2, value=0.5)
+    base: dict[str, Any] = {
+        "candidate_provider": "c",
+        "candidate_model": "m",
+        "primary_provider": "p",
+        "primary_model": "n",
+        "n": 2,
+        "parity": r,
+        "candidate_fpy": r,
+        "primary_fpy": r,
+    }
+    row = ShadowLeaderboardRow.model_validate(base)
+    assert (row.tier_mismatch, row.token_ratio_n) == (0, 0)
+    assert ShadowLeaderboardRow.model_validate(base | {"tier_mismatch": 2, "token_ratio_n": 2})
+    for bad in ({"tier_mismatch": 3}, {"token_ratio_n": 3}, {"tier_mismatch": -1}):
+        with pytest.raises(ValidationError):
+            ShadowLeaderboardRow.model_validate(base | bad)
+    assert StatsParams().recent_full_window == 20
+    with pytest.raises(ValidationError):
+        StatsParams(recent_full_window=0)
 
 
 def test_policy_revision_report_only_for_advisor() -> None:

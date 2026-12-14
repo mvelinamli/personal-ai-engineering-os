@@ -1,7 +1,8 @@
 """Saf istatistik motoru (ADR-007 D8, A adımı). Beklenen değerler fikstür kurallarından elle
 hesaplanmıştır (``tests/fixtures/lab_synthetic.py`` başlığı)."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from aios_daemon.contracts.lab import (
     TaskOutcome,
 )
 from aios_daemon.contracts.run import TaskState
+from aios_daemon.contracts.telemetry import ExecutionTelemetry
 from aios_daemon.lab import stats
 from aios_daemon.lab.stats import (
     compute,
@@ -23,7 +25,6 @@ from aios_daemon.lab.stats import (
     percentile_nearest_rank,
     policy_revision_label,
     rate,
-    tier_mismatch_counts,
     wilson,
 )
 from tests.fixtures import lab_synthetic as syn
@@ -44,15 +45,19 @@ def _slice(snap: LabStatsSnapshot, **key: str | None) -> StatsSlice:
 
 
 def test_wilson_reference_values() -> None:
-    lo, hi = wilson(5, 10)
+    z = StatsParams().z
+    lo, hi = wilson(5, 10, z)
     assert lo == pytest.approx(0.2366, abs=1e-4)
     assert hi == pytest.approx(0.7634, abs=1e-4)
-    lo, hi = wilson(0, 10)
+    lo, hi = wilson(0, 10, z)
     assert lo == 0.0
     assert hi == pytest.approx(3.8416 / 13.8416, abs=1e-9)
-    assert wilson(10, 10)[1] == 1.0
+    assert wilson(10, 10, z)[1] == 1.0
     with pytest.raises(ValueError):
-        wilson(0, 0)
+        wilson(0, 0, z)
+    # z tek kaynaktan: StatsParams.z değişirse aralık değişir.
+    wide = rate(5, 10, StatsParams(z=2.58))
+    assert wide.ci_low is not None and wide.ci_low < 0.2366 - 0.03
 
 
 def test_rate_insufficient_below_display_threshold() -> None:
@@ -273,16 +278,24 @@ def test_shadow_total_rows_per_pair(snap: LabStatsSnapshot) -> None:
 
 def test_tier_mismatch_counted_not_excluded(snap: LabStatsSnapshot) -> None:
     exps = syn.experiments()
-    counts = tier_mismatch_counts(exps)
-    assert counts[("claude", "claude-opus", "claude", "claude-sonnet", "feature")] == 3
-    assert counts[("claude", "claude-opus", "claude", "claude-sonnet", None)] == 3
-    assert counts[("claude", "claude-opus", "codex", "gpt-5", "bugfix")] == 0
+    counts = {(r.primary_model, r.task_category): r.tier_mismatch for r in snap.shadow}
+    assert counts == {
+        ("claude-sonnet", "feature"): 3,
+        ("claude-sonnet", None): 3,
+        ("gpt-5", "bugfix"): 0,
+        ("gpt-5", None): 0,
+    }
     # Uyuşmazlıklı deneyler eşleştirmeden çıkarılmaz: tam tabloda n = 20, onlarsız 17.
     full = next(r for r in snap.shadow if r.task_category == "feature")
     assert full.n == 20
     without = compute(StatsInput(experiments=[e for e in exps if not e.tier_mismatch]))
     row = next(r for r in without.shadow if r.task_category == "feature")
-    assert row.n == 17
+    assert (row.n, row.tier_mismatch) == (17, 0)
+
+
+def test_token_ratio_sample_count(snap: LabStatsSnapshot) -> None:
+    a = next(r for r in snap.shadow if r.task_category == "feature")
+    assert a.token_ratio_n == 18  # j = 0, 1 aday token bilinmiyor
 
 
 def test_shadow_token_ratio_none_when_unknown() -> None:
@@ -292,7 +305,7 @@ def test_shadow_token_ratio_none_when_unknown() -> None:
         if e.status == "completed"
     ]
     snap = compute(StatsInput(experiments=exps))
-    assert all(r.median_token_ratio is None for r in snap.shadow)
+    assert all(r.median_token_ratio is None and r.token_ratio_n == 0 for r in snap.shadow)
 
 
 # --- eskalasyon, kademe kaçırma, devre --------------------------------------------------------
@@ -303,11 +316,42 @@ def test_escalation_reasons(snap: LabStatsSnapshot) -> None:
     assert list(snap.escalation_reasons) == sorted(snap.escalation_reasons)
 
 
+def test_escalation_by_category(snap: LabStatsSnapshot) -> None:
+    rows = {e.task_category: (e.attempted, e.by_reason) for e in snap.escalation_by_category}
+    # bugfix: i = 30..49, 48 hiç denenmedi → 19 payda.
+    assert rows == {
+        "bugfix": (19, {"blocked": 1, "no_progress": 1}),
+        "feature": (30, {"max_attempts": 3}),
+    }
+
+
+def test_escalation_never_attempted_excluded() -> None:
+    o = syn.outcome(9).model_copy(update={"attempts": 0})
+    snap = compute(StatsInput(outcomes=[o]))
+    assert snap.escalation_reasons == {} and snap.escalation_by_category == []
+
+
 def test_tier_miss(snap: LabStatsSnapshot) -> None:
     assert list(snap.tier_miss) == ["skip", "light"]
     skip, light = snap.tier_miss["skip"], snap.tier_miss["light"]
     assert (skip.k, skip.n, light.k, light.n) == (2, 10, 2, 10)
     assert skip.value == pytest.approx(0.2)
+
+
+def test_tier_miss_by_category(snap: LabStatsSnapshot) -> None:
+    got = [(r.tier, r.task_category, r.miss.k, r.miss.n) for r in snap.tier_miss_by_category]
+    # skip: 1, 6, 11, 16, 21, 26 (feature; düşen 1, 6) + 31, 36, 41, 46; light: +1 kaydırma.
+    assert got == [
+        ("skip", "bugfix", 0, 4),
+        ("skip", "feature", 2, 6),
+        ("light", "bugfix", 0, 4),
+        ("light", "feature", 2, 6),
+    ]
+    # Toplamla aynı tanım (tek metrik tanımı).
+    for tier in ("skip", "light"):
+        rows = [r.miss for r in snap.tier_miss_by_category if r.tier == tier]
+        assert sum(r.k for r in rows) == snap.tier_miss[tier].k
+        assert sum(r.n for r in rows) == snap.tier_miss[tier].n
 
 
 def test_tier_miss_denominator_only_reached_staging() -> None:
@@ -318,6 +362,8 @@ def test_tier_miss_denominator_only_reached_staging() -> None:
     snap = compute(StatsInput(outcomes=[o, escalated]))
     assert (snap.tier_miss["skip"].k, snap.tier_miss["skip"].n) == (1, 1)
     assert snap.tier_miss["light"].n == 0 and snap.tier_miss["light"].value is None
+    [by_cat] = snap.tier_miss_by_category
+    assert (by_cat.tier, by_cat.miss.k, by_cat.miss.n) == ("skip", 1, 1)
 
 
 def test_circuit_summary(snap: LabStatsSnapshot) -> None:
@@ -331,12 +377,11 @@ def test_circuit_summary(snap: LabStatsSnapshot) -> None:
     assert (by["gemini"].opened, by["gemini"].open_seconds) == (1, 0.0)
 
 
-def test_circuit_open_interval_uses_injected_now() -> None:
-    inp = syn.synthetic_input()
-    now_ts = (syn.CIRCUIT_T0 + timedelta(seconds=2500)).timestamp()
-    by = {c.provider: c for c in compute(inp, now_ts=now_ts).circuit}
-    assert by["gemini"].open_seconds == 500.0
-    assert by["codex"].open_seconds == 900.0
+def test_circuit_still_open_reports_open_since_not_wall_clock(snap: LabStatsSnapshot) -> None:
+    """Açık kalan aralık süreye katılmaz; açılış anı açık alan (snapshot saatten bağımsız)."""
+    by = {c.provider: c for c in snap.circuit}
+    assert by["gemini"].open_since == syn.CIRCUIT_T0 + timedelta(seconds=2000)
+    assert by["codex"].open_since is None
 
 
 def test_circuit_events_order_independent() -> None:
@@ -390,6 +435,8 @@ def test_empty_input() -> None:
     snap = compute(StatsInput())
     assert snap.slices == [] and snap.shadow == [] and snap.circuit == []
     assert snap.cross_family == [] and snap.escalation_reasons == {}
+    assert snap.full_verify == [] and snap.provider_calls == [] and snap.tier_miss_by_category == []
+    assert snap.architect_timeout.n == 0 and snap.architect_timeout.insufficient_data
     assert all(r.n == 0 and r.insufficient_data for r in snap.tier_miss.values())
     assert len(snap.snapshot_hash) == 64
 
@@ -398,3 +445,134 @@ def test_fixture_has_fifty_runs() -> None:
     inp = syn.synthetic_input()
     assert len({o.run_id for o in inp.outcomes}) == syn.N_RUNS == 50
     assert len({t.run_id for t in inp.telemetry}) == 49  # 48 hiç denenmedi
+
+
+# --- danışman toplamları (D8 tek tanım; D9 R2–R4) --------------------------------------------
+
+T1 = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
+
+
+def _row(eid: str, **kw: Any) -> ExecutionTelemetry:
+    base: dict[str, Any] = {
+        "event_id": eid,
+        "run_id": "r",
+        "task_id": "t1",
+        "project_name": "p",
+        "project_lang": "python",
+        "role": "worker",
+        "profile_name": "default",
+        "task_category": "feature",
+        "attempt": 1,
+        "provider": "claude",
+        "model_family": "anthropic",
+        "model_name": "claude-sonnet",
+        "started_at": T1,
+        "duration_ms": 700,
+        "prompt_chars": 10,
+        "tokens_in": 100,
+        "tokens_out": 20,
+        "process_exit_code": 0,
+        "schema_valid": True,
+    }
+    base.update(kw)
+    return ExecutionTelemetry.model_validate(base)
+
+
+def _verifier(eid: str, started_at: datetime, blocking: int) -> ExecutionTelemetry:
+    return _row(
+        eid,
+        role="verifier",
+        profile_name="verifier",
+        verify_tier="full",
+        blocking_findings=blocking,
+        started_at=started_at,
+    )
+
+
+def test_provider_calls_and_failure_tags(snap: LabStatsSnapshot) -> None:
+    rows = {(r.profile_name, r.provider): r for r in snap.provider_calls}
+    # Dilim sayılarıyla aynı: default/claude 20 çağrı (scope 4, 8), default/codex 21 (scope 20).
+    assert (rows[("default", "claude")].calls, rows[("default", "claude")].failure_tags) == (
+        20,
+        {"scope_violation": 2},
+    )
+    assert rows[("default", "codex")].failure_tags == {"scope_violation": 1}
+    assert rows[("default", "codex")].calls == 21
+    assert all("none" not in r.failure_tags for r in snap.provider_calls)
+
+
+def test_architect_timeout_rate() -> None:
+    rows = [
+        _row(f"a{i}", profile_name="architect_wide_context", role="planner", failure_tag=tag)
+        for i, tag in enumerate(["timeout", "timeout", "none", "quota_limit"])
+    ]
+    snap = compute(StatsInput(telemetry=[*rows, _row("w", failure_tag="timeout")]))
+    assert (snap.architect_timeout.k, snap.architect_timeout.n) == (2, 4)
+    arch = next(r for r in snap.provider_calls if r.profile_name == "architect_wide_context")
+    assert arch.failure_tags == {"quota_limit": 1, "timeout": 2}
+
+
+def test_full_verify_streak_with_naive_aware_mix() -> None:
+    """Naive (UTC kabul) ve farklı ofsetli aware zamanlar UTC'de sıralanır."""
+    plus2 = timezone(timedelta(hours=2))
+    plus1 = timezone(timedelta(hours=1))
+    rows = [
+        _verifier("v1", datetime(2026, 12, 2, 11, 0, tzinfo=plus2), 0),  # 09:00Z
+        _verifier("v2", datetime(2026, 12, 2, 10, 0), 1),  # naive → 10:00Z
+        _verifier("v3", datetime(2026, 12, 2, 12, 0, tzinfo=plus1), 0),  # 11:00Z
+    ]
+    [fv] = compute(StatsInput(telemetry=rows)).full_verify
+    assert (fv.task_category, fv.full_verifications, fv.recent_n) == ("feature", 3, 3)
+    assert (fv.recent_blocking, fv.zero_streak, fv.recent_window) == (1, 1, 20)
+    assert compute(StatsInput(telemetry=list(reversed(rows)))).full_verify == [fv]
+
+
+def test_full_verify_recent_window_and_tie_break_by_event_id() -> None:
+    rows = [_verifier(f"v{i:02d}", T1 + timedelta(minutes=i), 1 if i == 0 else 0) for i in range(5)]
+    # Aynı started_at: event_id sırası ("x-a" blocking 1, "x-b" 0) → en yeni "x-b".
+    tie = [
+        _verifier("x-b", T1 + timedelta(hours=1), 0),
+        _verifier("x-a", T1 + timedelta(hours=1), 3),
+    ]
+    params = StatsParams(recent_full_window=4)
+    [fv] = compute(StatsInput(telemetry=rows + tie), params).full_verify
+    assert (fv.full_verifications, fv.recent_n, fv.recent_window) == (7, 4, 4)
+    assert (fv.recent_blocking, fv.zero_streak) == (3, 1)
+    # Bilinmeyen bulgu sayısı ve full dışı kademe sayılmaz.
+    other = [
+        _row("n1", role="verifier", verify_tier="full", blocking_findings=None),
+        _row("l1", role="verifier", verify_tier="light", blocking_findings=2),
+    ]
+    assert compute(StatsInput(telemetry=other)).full_verify == []
+
+
+def test_first_worker_tie_break_by_event_id() -> None:
+    """Aynı started_at'te 1. deneme işçisi event_id sırasıyla sonuncudur (deterministik)."""
+    a = _row("w-a", provider="codex", model_name="gpt-5", run_id="run-03")
+    b = _row("w-b", provider="gemini", model_name="gemini-pro", run_id="run-03")
+    out = syn.outcome(3)
+    for tel in ([a, b], [b, a]):
+        snap = compute(StatsInput(telemetry=tel, outcomes=[out]))
+        owner = next(s for s in snap.slices if s.fpy is not None)
+        assert owner.provider == "gemini"
+
+
+def test_tokens_out_only_unknown_and_single_sample_p90() -> None:
+    snap = compute(StatsInput(telemetry=[_row("w1", tokens_out=None)]))
+    [s] = snap.slices
+    assert (s.tokens_known, s.tokens_unknown) == (0, 1)
+    assert s.avg_tokens_in is None and s.avg_tokens_out is None
+    assert (s.median_duration_ms, s.p90_duration_ms) == (700.0, 700.0)
+
+
+def test_empty_provider_goes_to_unknown_slice() -> None:
+    """Sıkıştırıcı istisnası / "uygun aday yok" satırı (provider="") ayrı bir boş dilim açmaz."""
+    rows = [
+        _row("c1", role="compressor", provider="", model_name="", failure_tag="timeout"),
+        _row("w1"),
+    ]
+    snap = compute(StatsInput(telemetry=rows))
+    assert not any(s.provider == "" for s in snap.slices)
+    unk = next(s for s in snap.slices if s.role == "compressor")
+    assert (unk.provider, unk.model_name, unk.calls) == ("bilinmiyor", "bilinmiyor", 1)
+    assert {r.provider for r in snap.provider_calls} == {"bilinmiyor", "claude"}

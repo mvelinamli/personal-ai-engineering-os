@@ -52,10 +52,17 @@ def _runner(
     profiles: dict[str, list[str]],
     events: list[tuple[str, dict[str, Any]]] | None = None,
     policy_ver: VerificationPolicy | None = None,
+    max_concurrency: int = 2,
 ) -> AgentRunner:
+    # max_concurrency=2: gölge şeridi sağlayıcı başına en çok max-1 yuva kullanır (ADR-007 D3.4).
     pool = ProviderPool(
         dict(adapters),  # type: ignore[arg-type]
-        {n: ProviderConfig(driver="mock", models={"m": "concrete"}) for n in adapters},
+        {
+            n: ProviderConfig(
+                driver="mock", models={"m": "concrete"}, max_concurrency=max_concurrency
+            )
+            for n in adapters
+        },
     )
     profs = {
         k: Profile(
@@ -326,3 +333,34 @@ def test_call_telemetry_for_compressor() -> None:
     failed = res.model_copy(update={"error_kind": "timeout"})
     t2 = r.call_telemetry("compressor", TASK, 2, req, failed, datetime.now(UTC))
     assert t2.failure_tag == "timeout" and not t2.schema_valid
+
+
+def test_shadow_lane_reaches_pool_no_fallback_chain() -> None:
+    """`lane` havuza iletilir: gölgede düşük öncelikli yuva, yedek zinciri yok (D3.4/D6)."""
+    err = mock_result("a", None, error_kind="unavailable", detail="t")  # yedeğe geçiren tür
+    primary = MockAdapter("a", "anthropic", script=[err, err])
+    backup = MockAdapter("b", "anthropic", script=[REPORT, REPORT])
+    r = _runner({"a": primary, "b": backup}, {"p": ["a", "b"]})
+    seen: list[str] = []
+    real_invoke = r._pool.invoke  # pyright: ignore[reportPrivateUsage]
+
+    async def spy(*args: Any, **kwargs: Any) -> InvokeResult:
+        seen.append(kwargs.get("lane", "<yok>"))
+        return await real_invoke(*args, **kwargs)
+
+    r._pool.invoke = spy  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    shadow = _run(r.work(TASK, Path("."), lane="shadow", experiment_id="E1"))
+    assert seen == ["shadow"]
+    assert shadow.result.error_kind == "unavailable" and primary.calls
+    assert not backup.calls  # yedek denenmedi
+    primary_call = _run(r.work(TASK, Path(".")))
+    assert seen == ["shadow", "primary"]
+    assert primary_call.parsed is not None and backup.calls  # birincilde yedek zinciri çalışır
+
+
+def test_shadow_lane_single_slot_provider_is_not_used() -> None:
+    """`max_concurrency=1` sağlayıcıyı gölge hiç kullanmaz (birincilin tek yuvası korunur)."""
+    ad = MockAdapter("a", "anthropic", script=[REPORT])
+    r = _runner({"a": ad}, {"p": ["a"]}, max_concurrency=1)
+    call = _run(r.work(TASK, Path("."), lane="shadow", experiment_id="E1"))
+    assert call.result.error_kind == "unavailable" and not ad.calls
