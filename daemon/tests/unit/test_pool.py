@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import time
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -6,8 +8,10 @@ from typing import Any
 
 from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig
 from aios_daemon.contracts.drivers import ErrorKind, InvokeRequest, InvokeResult, NormalizedEvent
+from aios_daemon.contracts.health import ProviderHealth
+from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.mock import MockAdapter, mock_result
-from aios_daemon.drivers.pool import ProviderPool
+from aios_daemon.drivers.pool import HALF_OPEN_BUSY, ProviderPool
 
 
 def _run[T](coro: Awaitable[T]) -> T:
@@ -17,12 +21,17 @@ def _run[T](coro: Awaitable[T]) -> T:
     return asyncio.run(wrap())
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.t = 1000.0
+T0 = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 
-    def __call__(self) -> float:
-        return self.t
+
+class Clock:
+    """Sahte duvar saati (`now`); `t` saniye cinsinden ilerletilir."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> datetime:
+        return T0 + timedelta(seconds=self.t)
 
 
 def _req() -> InvokeRequest:
@@ -49,17 +58,20 @@ def _pool(
     events: list[dict[str, Any]] | None = None,
     conc: int = 1,
     cooldown: int = 900,
+    store: HealthPersistence | None = None,
 ) -> ProviderPool:
     return ProviderPool(
         dict(adapters),  # type: ignore[arg-type]
         {n: _cfg(conc, cooldown) for n in adapters},
-        clock=clock or Clock(),
+        now=clock or Clock(),
         on_event=events.append if events is not None else None,
+        persistence=store,
     )
 
 
 def _err(kind: ErrorKind, **kw: Any) -> InvokeResult:
-    return mock_result("x", error_kind=kind, **kw)
+    base = mock_result("x", error_kind=kind, detail=kw.pop("detail", ""))
+    return InvokeResult.model_validate({**base.model_dump(), **kw})
 
 
 def test_fallback_chain_and_model_resolution() -> None:
@@ -87,15 +99,20 @@ def test_no_fallback_on_timeout_schema_crash() -> None:
         assert r.error_kind == kind and not b.calls
 
 
-def test_circuit_opens_and_closes_with_fake_clock() -> None:
+def test_circuit_opens_half_opens_and_closes_with_fake_now() -> None:
     clock = Clock()
     events: list[dict[str, Any]] = []
-    a = MockAdapter("a", script=[_err("quota_limit"), {"ok": 1}])
+    window = _err("quota_limit", quota_scope="window")
+    a = MockAdapter("a", script=[window, {"ok": 1}])
     b = MockAdapter("b")
     pool = _pool({"a": a, "b": b}, clock, events, cooldown=100)
     prof = _profile("a", "b")
     _run(pool.invoke(prof, _req()))
-    assert any(e["type"] == "quota.circuit_opened" and e["provider"] == "a" for e in events)
+    opened = next(e for e in events if e["type"] == "quota.circuit_opened")
+    assert opened["provider"] == "a" and opened["quota_scope"] == "window"
+    assert opened["state"] == "open" and opened["consecutive_failures"] == 1
+    assert opened["cooldown_until"] == (T0 + timedelta(seconds=100)).isoformat()
+    assert opened["cooldown_sec"] == 100
     assert pool.status()["a"].cooldown_remaining_sec == 100
     _run(pool.invoke(prof, _req()))
     assert len(a.calls) == 1  # devre açık: atlandı
@@ -103,23 +120,33 @@ def test_circuit_opens_and_closes_with_fake_clock() -> None:
     assert pool.is_open("a")
     clock.t += 2
     assert not pool.is_open("a")
+    assert pool.status()["a"].state == "half_open"
+    assert any(e["type"] == "pool.circuit_half_open" for e in events)
     r = _run(pool.invoke(prof, _req()))
     assert r.provider == "a" and len(a.calls) == 2
+    h = pool.health("a")
+    assert h is not None and h.state == "closed" and h.consecutive_failures == 0
+    assert h.cooldown_until is None and h.quota_scope is None and h.opened_at is None
+    assert events[-1]["type"] == "pool.circuit_closed"
 
 
-def test_resets_at_takes_precedence_when_later() -> None:
+def test_resets_at_is_lower_bound_with_fake_now() -> None:
     clock = Clock()
-    later = datetime.now(UTC) + timedelta(seconds=5000)
-    a = MockAdapter("a", script=[_err("quota_limit").model_copy(update={"quota_resets_at": later})])
-    pool = _pool({"a": a, "b": MockAdapter("b")}, clock, cooldown=100)
+    later = T0 + timedelta(seconds=5000)
+    q = _err("quota_limit", quota_resets_at=later)  # tür belirsiz (K5): R tavanı aşsa da uyulur
+    pool = _pool({"a": MockAdapter("a", script=[q]), "b": MockAdapter("b")}, clock, cooldown=100)
     _run(pool.invoke(_profile("a", "b"), _req()))
-    assert 4990 < pool.status()["a"].cooldown_remaining_sec <= 5000
-    # daha erken resets_at → cooldown_on_quota_sec kazanır
-    soon = datetime.now(UTC) + timedelta(seconds=10)
-    a2 = MockAdapter("a", script=[_err("quota_limit").model_copy(update={"quota_resets_at": soon})])
-    pool2 = _pool({"a": a2, "b": MockAdapter("b")}, clock, cooldown=100)
+    assert pool.status()["a"].cooldown_remaining_sec == 5000
+    # kısa resets_at → geri çekilme terimi (60 s) kazanır
+    soon = _err("quota_limit", quota_resets_at=T0 + timedelta(seconds=10))
+    pool2 = _pool({"a": MockAdapter("a", script=[soon]), "b": MockAdapter("b")}, clock)
     _run(pool2.invoke(_profile("a", "b"), _req()))
-    assert pool2.status()["a"].cooldown_remaining_sec == 100
+    assert pool2.status()["a"].cooldown_remaining_sec == 60
+    # tz'siz quota_resets_at UTC sayılır
+    naive = _err("quota_limit", quota_scope="window", quota_resets_at=datetime(2026, 12, 14, 14))
+    pool3 = _pool({"a": MockAdapter("a", script=[naive]), "b": MockAdapter("b")}, clock)
+    _run(pool3.invoke(_profile("a", "b"), _req()))
+    assert pool3.status()["a"].cooldown_remaining_sec == 7200
 
 
 def test_auth_error_permanent_until_reset() -> None:
@@ -230,3 +257,225 @@ def test_family_of() -> None:
     pool = ProviderPool({"a": MockAdapter("a", "openai")}, {"a": _cfg()})
     assert pool.family_of("a") == "openai"
     assert pool.family_of("yok") is None
+
+
+# --- ADR-006: yarı açık deneme, geri çekilme, kalıcılık ------------------------------------------
+
+
+class FakeStore:
+    """Sahte ``HealthPersistence``: yazılanları sırayla tutar; isteğe bağlı gecikme/hata."""
+
+    def __init__(
+        self, rows: list[ProviderHealth] | None = None, *, delay: float = 0.0, fail: bool = False
+    ) -> None:
+        self.rows = rows or []
+        self.saved: list[ProviderHealth] = []
+        self.delay = delay
+        self.fail = fail
+
+    def load_provider_health(self) -> list[ProviderHealth]:
+        return list(self.rows)
+
+    def save_provider_health(self, h: ProviderHealth) -> None:
+        if self.delay:
+            time.sleep(self.delay)  # iş parçacığında (asyncio.to_thread) çalışır
+        if self.fail:
+            raise OSError("disk dolu")
+        self.saved.append(h)
+
+
+def _opened(pool: ProviderPool, provider: str) -> ProviderHealth:
+    h = pool.health(provider)
+    assert h is not None
+    return h
+
+
+def test_half_open_allows_single_probe_concurrent_call_skipped() -> None:
+    clock = Clock()
+    events: list[dict[str, Any]] = []
+    a = MockAdapter("a", script=[_err("unavailable"), {"ok": 1}], delay=0.02)
+    b = MockAdapter("b")
+    pool = _pool({"a": a, "b": b}, clock, events, conc=2)
+    prof = _profile("a", "b")
+    _run(pool.invoke(prof, _req()))
+    clock.t += 60
+    assert pool.status()["a"].state == "half_open"
+
+    async def both() -> list[InvokeResult]:
+        return list(await asyncio.gather(pool.invoke(prof, _req()), pool.invoke(prof, _req())))
+
+    r1, r2 = _run(both())
+    assert len(a.calls) == 2  # ilk açılış + TEK deneme
+    assert {r1.provider, r2.provider} == {"a", "b"}
+    assert any(e["type"] == "pool.skipped" and e["reason"] == HALF_OPEN_BUSY for e in events)
+    assert _opened(pool, "a").state == "closed" and not pool.probe_in_flight("a")
+
+
+def test_probe_cancel_releases_flag_and_stays_half_open() -> None:
+    clock = Clock()
+    a = MockAdapter("a", script=[_err("unavailable"), {"ok": 1}])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, clock)
+    prof = _profile("a", "b")
+    _run(pool.invoke(prof, _req()))
+    clock.t += 61
+    slow = MockAdapter("a", script=[{"ok": 1}], delay=5)
+    pool._adapters["a"] = slow  # pyright: ignore[reportPrivateUsage]
+
+    async def go() -> None:
+        task = asyncio.create_task(pool.invoke(prof, _req()))
+        await asyncio.sleep(0.02)
+        assert pool.probe_in_flight("a") and pool.status()["a"].probe_in_flight
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    _run(go())
+    assert not pool.probe_in_flight("a")
+    assert _opened(pool, "a").state == "half_open"
+
+
+def test_rate_backoff_sequence_and_reset_on_close() -> None:
+    clock = Clock()
+    rate = _err("quota_limit", quota_scope="rate")
+    a = MockAdapter("a", script=[rate, rate, rate, {"ok": 1}, rate])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, clock)
+    prof = _profile("a", "b")
+    waits: list[float] = []
+    for _ in range(3):
+        _run(pool.invoke(prof, _req()))
+        h = _opened(pool, "a")
+        assert h.state == "open" and h.quota_scope == "rate"
+        waits.append(pool.status()["a"].cooldown_remaining_sec)
+        clock.t += waits[-1]
+    assert waits == [60, 120, 120]
+    assert _opened(pool, "a").consecutive_failures == 3
+    assert _run(pool.invoke(prof, _req())).provider == "a"  # deneme başarılı → closed
+    h = _opened(pool, "a")
+    assert h.state == "closed" and h.consecutive_failures == 0
+    _run(pool.invoke(prof, _req()))
+    assert pool.status()["a"].cooldown_remaining_sec == 60  # geri çekilme baştan
+
+
+def test_timeout_in_half_open_closes_and_resets_counter() -> None:
+    clock = Clock()
+    a = MockAdapter("a", script=[_err("quota_limit"), _err("timeout")])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, clock)
+    _run(pool.invoke(_profile("a", "b"), _req()))
+    clock.t += 60
+    r = _run(pool.invoke(_profile("a", "b"), _req()))
+    assert r.error_kind == "timeout"
+    h = _opened(pool, "a")
+    assert h.state == "closed" and h.consecutive_failures == 0 and h.cooldown_until is None
+
+
+def test_persistence_writes_transitions_and_last_write_is_last_state() -> None:
+    clock = Clock()
+    store = FakeStore(delay=0.03)
+    a = MockAdapter("a", script=[_err("quota_limit", quota_scope="window")])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, clock, store=store)
+
+    async def go() -> None:
+        async def reset_soon() -> None:
+            await asyncio.sleep(0.01)  # ilk yazma (open) iş parçacığında sürerken
+            pool.reset("a")
+            await pool.flush()
+
+        await asyncio.gather(pool.invoke(_profile("a", "b"), _req()), reset_soon())
+
+    _run(go())
+    assert [h.state for h in store.saved] == ["open", "closed"]
+    assert store.saved[-1] == pool.health("a")
+
+
+def test_persist_failure_does_not_break_invoke() -> None:
+    events: list[dict[str, Any]] = []
+    store = FakeStore(fail=True)
+    a = MockAdapter("a", script=[_err("unavailable")])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, Clock(), events, store=store)
+    r = _run(pool.invoke(_profile("a", "b"), _req()))
+    assert r.ok and r.provider == "b"
+    failed = [e for e in events if e["type"] == "pool.health_persist_failed"]
+    assert failed and failed[0]["provider"] == "a" and "disk dolu" in failed[0]["detail"]
+    assert pool.is_open("a")  # bellek durumu geçerli kalır
+
+
+def test_load_health_rules_and_flush() -> None:
+    clock = Clock()
+    now = clock()
+    rows = [
+        ProviderHealth(
+            provider="a",
+            state="open",
+            reason="quota_limit",
+            quota_scope="window",
+            cooldown_until=now - timedelta(seconds=1),
+            consecutive_failures=1,
+            opened_at=now - timedelta(hours=1),
+            updated_at=now - timedelta(hours=1),
+        ),
+        ProviderHealth(
+            provider="b",
+            state="open",
+            reason="unavailable",
+            cooldown_until=now + timedelta(days=30),
+            consecutive_failures=1,
+            updated_at=now,
+        ),
+        ProviderHealth(
+            provider="c",
+            state="open",
+            reason="auth_error",
+            consecutive_failures=1,
+            updated_at=now,
+        ),
+        ProviderHealth(provider="ghost", state="open", reason="auth_error", updated_at=now),
+    ]
+    store = FakeStore(rows)
+    adapters = {
+        "a": MockAdapter("a"),
+        "b": MockAdapter("b"),
+        "c": MockAdapter("c", script=[_err("auth_error", detail="login")]),
+    }
+    pool = _pool(adapters, clock, store=store)
+    pool.load_health(store.load_provider_health())
+    st = pool.status()
+    assert st["a"].state == "half_open"
+    assert st["b"].state == "open" and st["b"].cooldown_remaining_sec == 7 * 24 * 3600
+    assert st["c"].state == "half_open"  # K3: süresiz auth → yarı açık
+    assert "ghost" not in st and pool.health("ghost") is None
+    _run(pool.flush())
+    assert sorted(h.provider for h in store.saved) == ["a", "b", "c"]
+    # K3: deneme yine auth → süresiz open
+    r = _run(pool.invoke(_profile("c", "a"), _req()))
+    assert r.provider == "a"
+    c = _opened(pool, "c")
+    assert c.permanent and c.consecutive_failures == 2 and c.last_error == "login"
+    assert [h for h in store.saved if h.provider == "c"][-1] == c
+    assert _opened(pool, "a").state == "closed"  # a'nın yarı açık denemesi başarılı
+
+
+def test_health_none_without_record_and_reset_persists() -> None:
+    store = FakeStore()
+    a = MockAdapter("a", script=[_err("auth_error")])
+    pool = _pool({"a": a, "b": MockAdapter("b")}, Clock(), store=store)
+    assert pool.health("a") is None and pool.health_all() == {"a": None, "b": None}
+    _run(pool.invoke(_profile("a", "b"), _req()))
+    assert _opened(pool, "a").permanent
+    h = pool.reset("a")
+    assert h.state == "closed" and h.reason == "auth_error"  # reason UI için kalır
+    _run(pool.flush())
+    assert store.saved[-1] == h
+
+
+def test_legacy_monotonic_clock_still_accepted() -> None:
+    t = [1000.0]
+    a = MockAdapter("a", script=[_err("unavailable")])
+    pool = ProviderPool(
+        {"a": a, "b": MockAdapter("b")},
+        {"a": _cfg(), "b": _cfg()},
+        clock=lambda: t[0],
+    )
+    _run(pool.invoke(_profile("a", "b"), _req()))
+    assert pool.is_open("a")
+    t[0] += 61
+    assert not pool.is_open("a")
