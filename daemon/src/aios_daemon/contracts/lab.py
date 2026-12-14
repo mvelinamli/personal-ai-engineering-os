@@ -77,6 +77,8 @@ TERMINAL_TASK_STATES: frozenset[TaskState] = frozenset(
 # günlük tavana sayılır. Başlangıçta tavan dolmuşsa iş "dropped" + "daily_cap" olur.
 SHADOW_REASON_INTERRUPTED = "interrupted"
 SHADOW_REASON_DAILY_CAP = "daily_cap"
+# Başlangıç denetiminde gölge kapatılmışsa iş "dropped" + "disabled" olur (D3.1; tavana sayılmaz).
+SHADOW_REASON_DISABLED = "disabled"
 # Kademe → denetçi eşlemesinin anahtarları (skip kademesinde denetçi yok).
 VerifierTier = Literal["light", "full"]
 _SHA256_HEX = r"^[0-9a-f]{64}$"
@@ -119,6 +121,8 @@ class PrimaryFirstAttempt(BaseModel):
         needs = self.verify_tier in ("light", "full")
         if needs != (self.verifier is not None):
             raise ValueError("verifier yalnız ve her zaman light/full kademesinde verilir")
+        if self.verifier is not None and not self.verifier_profile:
+            raise ValueError("verifier verildiyse verifier_profile zorunlu")
         gate_ok = self.precheck_passed and self.gate_passed is True
         if gate_ok != (self.verify_tier is not None):
             raise ValueError("verify_tier yalnız ve her zaman precheck ∧ kapı geçtiyse seçilir")
@@ -206,8 +210,7 @@ class ShadowJob(BaseModel):
         tier = self.primary.verify_tier
         if tier in ("light", "full"):
             tv = self.tier_verifiers[tier]
-            same_profile = self.primary.verifier_profile in (None, tv.profile)
-            if tv.model != self.primary.verifier or not same_profile:
+            if tv.model != self.primary.verifier or self.primary.verifier_profile != tv.profile:
                 raise ValueError("gölge denetçisi birincilin 1. deneme denetçisiyle aynı olmalı")
         if self.verification.require_cross_family:
             for t in needed:
@@ -341,6 +344,16 @@ class ShadowExperimentRecord(BaseModel):
             return self
         if self.candidate_precheck_passed is None or self.candidate_first_pass is None:
             raise ValueError("tamamlanan deneyde aday sonucu zorunlu")
+        # Kademe temsili: "skip" seçilmiş kademedir (denetçisiz); None = hiç kademe seçilmedi
+        # (iki taraf da kapıda düştü / aday kapıya ulaşmadı).
+        if self.candidate_precheck_passed is False and self.candidate_gate_passed is not None:
+            raise ValueError("aday precheck'te düştüyse kapı koşmaz (candidate_gate_passed=None)")
+        if self.candidate_gate_passed is True and self.verify_tier is None:
+            raise ValueError(
+                "kapıyı geçen aday bir kademede değerlendirilir; birincil skip → 'skip'"
+            )
+        # primary_gate_passed ∧ verify_tier ⇒ tier_source="primary": yukarıdaki iki kuraldan çıkar
+        # (verify_tier ⇔ tier_source; "candidate" yalnız birincil kapıda düştüyse) — testli.
         if self.llm_calls < 1:
             raise ValueError("tamamlanan deney en az bir (işçi) çağrısı yapmıştır")
         if self.candidate_gate_passed is True and self.verify_tier in ("light", "full"):
@@ -373,12 +386,28 @@ def shadow_stub_record(
     status_reason: str,
     at: datetime,
     llm_calls: int = 0,
+    verify_tier: VerifyTier | None = None,
+    tier_source: TierSource | None = None,
+    verifier: ModelRef | None = None,
+    candidate_precheck_passed: bool | None = None,
+    candidate_gate_passed: bool | None = None,
+    candidate_tier_would_be: VerifyTier | None = None,
 ) -> ShadowExperimentRecord:
     """Aday sonucu olmayan deney satırı (D3.1, D3.5): çökme yer tutucusu (``error`` +
     ``interrupted``, ``at`` = başlama anı), ``dropped`` (``at`` = düşürülme anı) ya da
     ``skipped_quota``. ``*_model`` alanları ``ModelRef`` takma adıdır (somut model kimliği çağrıdan
-    önce bilinmez). Denetçi çağrısından önceki güncellemede kademe alanları çağıran tarafından
-    ``model_validate`` ile eklenir (``llm_calls=2`` kademesiz satırda geçersizdir).
+    önce bilinmez).
+
+    Denetçi çağrısından önceki güncelleme (``llm_calls=2``) kademe alanlarını taşır; kademesiz
+    satırda ``llm_calls=2`` geçersizdir. İsteğe bağlı kademe parametreleri:
+
+    - ``tier_source="primary"``: ``verify_tier`` = birincilin 1. deneme kademesi
+      (``job.primary.verify_tier``; birincil kapıyı geçmiş olmalı), ``verifier`` = o kademenin
+      denetçisi. Aday kapıyı geçtiyse ``candidate_precheck_passed=True``,
+      ``candidate_gate_passed=True`` ve ``candidate_tier_would_be`` (adayın kendi kademesi) verilir.
+    - ``tier_source="candidate"`` (birincil kapıda düştü): ``candidate_precheck_passed=True``,
+      ``candidate_gate_passed=True``, ``candidate_tier_would_be`` zorunlu ve ``verify_tier`` ona
+      eşit; ``verifier`` = ``job.tier_verifiers[verify_tier].model`` (``skip`` değilse).
     """
     p = job.primary
     return ShadowExperimentRecord(
@@ -408,6 +437,13 @@ def shadow_stub_record(
         candidate_provider=job.candidate.provider,
         candidate_model=job.candidate.model,
         candidate_family=job.candidate_family,
+        verify_tier=verify_tier,
+        tier_source=tier_source,
+        verifier_provider=None if verifier is None else verifier.provider,
+        verifier_model=None if verifier is None else verifier.model,
+        candidate_precheck_passed=candidate_precheck_passed,
+        candidate_gate_passed=candidate_gate_passed,
+        candidate_tier_would_be=candidate_tier_would_be,
         llm_calls=llm_calls,
         created_at=at,
     )

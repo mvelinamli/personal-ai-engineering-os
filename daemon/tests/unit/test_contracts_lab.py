@@ -225,6 +225,11 @@ def test_primary_first_attempt_verifier_iff_tier() -> None:
         _primary(gate_passed=False)
     with pytest.raises(ValidationError, match="kapı geçtiyse"):
         _primary(verify_tier=None, verifier=None)
+    # Denetçi verildiyse profili de verilir (gölge aynı profil/modelle denetler).
+    with pytest.raises(ValidationError, match="verifier_profile zorunlu"):
+        _primary(verifier_profile=None)
+    with pytest.raises(ValidationError, match="verifier_profile zorunlu"):
+        _primary(verifier_profile="")
 
 
 CODEX = ModelRef(provider="codex_cli", model="gpt")
@@ -421,6 +426,137 @@ def test_shadow_record_call_count_rules() -> None:
         ).winner
         == "tie"
     )
+
+
+def test_completed_record_tier_presence_rules() -> None:
+    """MINOR 1: completed dalında kademe varlığı / kaynağı / precheck→kapı tutarlılığı."""
+    # Aday kapıyı geçti ama kademe yok → reddedilir (birincil skip ise verify_tier="skip").
+    with pytest.raises(ValidationError, match="kademede değerlendirilir"):
+        _record(
+            primary_first_pass=False,
+            primary_gate_passed=False,
+            tier_source=None,
+            verify_tier=None,
+            verifier_provider=None,
+            verifier_model=None,
+            candidate_tier_would_be="light",
+            candidate_blocking_findings=None,
+            llm_calls=1,
+            winner="candidate",
+        )
+    # Birincil skip: kademe "skip" ile temsil edilir (None değil) → geçerli.
+    skip = _record(
+        verify_tier="skip",
+        candidate_tier_would_be="light",
+        verifier_provider=None,
+        verifier_model=None,
+        candidate_blocking_findings=None,
+        llm_calls=1,
+    )
+    assert skip.verify_tier == "skip" and skip.tier_mismatch is True
+    # Birincil kapıyı geçti ∧ kademe var ⇒ tier_source="primary" (candidate reddedilir).
+    with pytest.raises(ValidationError, match="yalnız birincil kapıda düştüyse"):
+        _record(tier_source="candidate", verify_tier="full", candidate_tier_would_be="full")
+    with pytest.raises(ValidationError, match="birlikte"):
+        _record(tier_source=None)
+    # Aday precheck'te düştü ⇒ kapı koşmaz.
+    for gate in (True, False):
+        with pytest.raises(ValidationError, match="kapı koşmaz"):
+            _record(
+                candidate_precheck_passed=False,
+                candidate_gate_passed=gate,
+                candidate_tier_would_be=None,
+                candidate_blocking_findings=None,
+                candidate_first_pass=False,
+                llm_calls=1,
+                winner="primary",
+            )
+    # Gerçek senaryolar: aday kapıda düştü (birincil kademesi korunur), birincil kapıda düştü +
+    # aday kapıyı geçti (aday kaynaklı skip), preempted kısmi sonuç.
+    assert (
+        _record(
+            candidate_gate_passed=False,
+            candidate_tier_would_be=None,
+            candidate_blocking_findings=None,
+            candidate_first_pass=False,
+            llm_calls=1,
+            winner="primary",
+        ).verify_tier
+        == "full"
+    )
+    cand_skip = _record(
+        primary_first_pass=False,
+        primary_gate_passed=False,
+        tier_source="candidate",
+        verify_tier="skip",
+        candidate_tier_would_be="skip",
+        verifier_provider=None,
+        verifier_model=None,
+        candidate_blocking_findings=None,
+        llm_calls=1,
+        winner="candidate",
+    )
+    assert cand_skip.candidate_first_pass is True
+    partial = _record(
+        status="preempted",
+        winner="none",
+        candidate_first_pass=None,
+        candidate_gate_passed=None,  # kapı sırasında önalım
+        candidate_tier_would_be=None,
+        candidate_blocking_findings=None,
+        llm_calls=1,
+    )
+    assert partial.status == "preempted" and partial.verify_tier == "full"
+
+
+def test_shadow_stub_record_tier_params() -> None:
+    """MINOR 2: denetçiden önceki yer tutucu kademe alanlarını stub taşır (elle validate yok)."""
+    job = _job()
+    kw: dict[str, Any] = {"status": "error", "status_reason": SHADOW_REASON_INTERRUPTED, "at": T0}
+    ph = shadow_stub_record(
+        job,
+        **kw,
+        llm_calls=2,
+        verify_tier="full",
+        tier_source="primary",
+        verifier=HAIKU,
+        candidate_precheck_passed=True,
+        candidate_gate_passed=True,
+        candidate_tier_would_be="light",
+    )
+    assert (ph.verify_tier, ph.tier_source, ph.verifier_model, ph.llm_calls) == (
+        "full",
+        "primary",
+        "haiku",
+        2,
+    )
+    failed = _primary(gate_passed=False, verify_tier=None, verifier=None, blocking_findings=None)
+    cjob = _job(primary=failed, tier_verifiers={"light": V_LIGHT, "full": V_FULL})
+    cph = shadow_stub_record(
+        cjob,
+        **kw,
+        llm_calls=2,
+        verify_tier="light",
+        tier_source="candidate",
+        verifier=V_LIGHT.model,
+        candidate_precheck_passed=True,
+        candidate_gate_passed=True,
+        candidate_tier_would_be="light",
+    )
+    assert cph.tier_source == "candidate"
+    with pytest.raises(ValidationError, match="adayın kademesidir"):
+        shadow_stub_record(
+            cjob,
+            **kw,
+            llm_calls=2,
+            verify_tier="full",
+            tier_source="candidate",
+            candidate_precheck_passed=True,
+            candidate_gate_passed=True,
+            candidate_tier_would_be="light",
+        )
+    with pytest.raises(ValidationError, match="yalnız aday kapıyı geçtiyse"):
+        shadow_stub_record(job, **kw, llm_calls=1, candidate_tier_would_be="light")
 
 
 def test_unknown_revision_marker_is_reserved() -> None:

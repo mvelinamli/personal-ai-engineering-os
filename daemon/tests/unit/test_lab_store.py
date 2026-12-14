@@ -6,19 +6,26 @@ from typing import Any, get_args
 
 import pytest
 
-from aios_daemon.contracts.config import POLICY_REVISION_UNKNOWN
-from aios_daemon.contracts.control import VerifyTier
+from aios_daemon.contracts.blackboard import TaskContract
+from aios_daemon.contracts.config import POLICY_REVISION_UNKNOWN, ModelRef
+from aios_daemon.contracts.control import VerificationPolicy, VerifyTier
 from aios_daemon.contracts.lab import (
     SHADOW_REASON_DAILY_CAP,
+    SHADOW_REASON_DISABLED,
     SHADOW_REASON_INTERRUPTED,
     AdvisorReport,
     BlindWinner,
     CircuitEvent,
+    PrimaryFirstAttempt,
+    ResolvedVerifier,
     ShadowExperimentRecord,
+    ShadowJob,
     ShadowStatus,
     ShadowWinner,
     TaskOutcome,
     TierSource,
+    VerifierTier,
+    shadow_stub_record,
 )
 from aios_daemon.contracts.run import EscalationReason, TaskState
 from aios_daemon.contracts.telemetry import ExecutionTelemetry, Lane
@@ -567,19 +574,176 @@ def test_begin_shadow_experiment_placeholder_counts_and_is_overwritten(tmp_path:
 
 
 def test_daily_cap_dropped_is_not_counted(tmp_path: Path) -> None:
-    """Başlangıçta tavan doluysa iş dropped/daily_cap (llm_calls=0) → tavana sayılmaz."""
+    """Başlangıçta tavan doluysa (ya da gölge kapalıysa) iş dropped (llm_calls=0) → sayılmaz."""
     day = datetime(2026, 12, 14, tzinfo=UTC)
     with LabStore(tmp_path / "lab.db") as store:
         for i in range(3):
             store.record_shadow_experiment(shadow(f"x{i}", created_at=T0 + timedelta(hours=i)))
-        store.record_shadow_experiment(
-            _placeholder("x9", T0 + timedelta(hours=5)).model_copy(
-                update={"status": "dropped", "status_reason": SHADOW_REASON_DAILY_CAP}
+        for eid, reason in (("x8", SHADOW_REASON_DISABLED), ("x9", SHADOW_REASON_DAILY_CAP)):
+            store.record_shadow_experiment(
+                shadow_stub_record(
+                    _job(eid),
+                    status="dropped",
+                    status_reason=reason,
+                    at=T0 + timedelta(hours=5),
+                )
             )
-        )
         usage = store.shadow_usage(day, day + timedelta(days=1))
         assert (usage.experiments, usage.llm_calls) == (3, 6)
-        assert store.query_shadow_experiments().total == 4
+        assert store.query_shadow_experiments().total == 5
+
+
+SONNET = ModelRef(provider="claude_cli", model="sonnet")
+OPUS = ModelRef(provider="claude_cli", model="opus")
+HAIKU = ModelRef(provider="claude_cli", model="haiku")
+V_LIGHT = ResolvedVerifier(profile="verifier_light", model=HAIKU, model_family="anthropic")
+V_FULL = ResolvedVerifier(profile="verifier_full", model=HAIKU, model_family="anthropic")
+
+
+def _job(eid: str, *, primary_gate: bool = True) -> ShadowJob:
+    """Birincil 1. deneme light kademede 1 blocking bulgu aldı (ya da kapıda düştü)."""
+    contract = TaskContract(
+        task_id="W1",
+        title="t",
+        objective="o",
+        context_files=[],
+        allowed_paths=["tests/**"],
+        acceptance_criteria=["ok"],
+        task_category="test",
+        assigned_profile="coder_standard",
+    )
+    if primary_gate:
+        primary = PrimaryFirstAttempt(
+            worker=SONNET,
+            model_family="anthropic",
+            model_name="claude-sonnet",
+            precheck_passed=True,
+            gate_passed=True,
+            verify_tier="light",
+            verifier=HAIKU,
+            verifier_profile="verifier_light",
+            blocking_findings=1,
+        )
+        verifiers: dict[VerifierTier, ResolvedVerifier] = {"light": V_LIGHT}
+    else:
+        primary = PrimaryFirstAttempt(
+            worker=SONNET,
+            model_family="anthropic",
+            model_name="claude-sonnet",
+            precheck_passed=True,
+            gate_passed=False,
+        )
+        verifiers = {"light": V_LIGHT, "full": V_FULL}
+    return ShadowJob(
+        experiment_id=eid,
+        run_id="r1",
+        task_id="W1",
+        project_name="demo",
+        project_path="/p",
+        project_lang="python",
+        task_category="test",
+        contract=contract,
+        base_commit="abc",
+        pinned_ref=f"refs/aios/lab/{eid}",
+        baseline_key="abc:g",
+        policy_revision="default-v1",
+        candidate=OPUS,
+        candidate_family="anthropic",
+        primary=primary,
+        verification=VerificationPolicy(require_cross_family=False),
+        critical_paths=[],
+        tier_verifiers=verifiers,
+        enqueued_at=T0,
+    )
+
+
+@pytest.mark.parametrize("source", ["primary", "candidate"])
+def test_placeholder_progression_to_completed(tmp_path: Path, source: str) -> None:
+    """MINOR 2: yer tutucu → llm_calls=1 (işçi) → llm_calls=2 (kademe alanlarıyla, denetçiden
+    önce) → completed; her adımda deney bir kez, çağrılar üst sınır olarak sayılır."""
+    day = datetime(2026, 12, 14, tzinfo=UTC)
+    start = T0 + timedelta(hours=2)
+    job = _job("x1", primary_gate=source == "primary")
+    tier: VerifyTier = "light" if source == "primary" else "full"
+    stub: dict[str, Any] = {
+        "status": "error",
+        "status_reason": SHADOW_REASON_INTERRUPTED,
+        "at": start,
+    }
+    with LabStore(tmp_path / "lab.db") as store:
+        store.begin_shadow_experiment(shadow_stub_record(job, **stub))
+        store.begin_shadow_experiment(shadow_stub_record(job, **stub, llm_calls=1))
+        assert store.shadow_usage(day, day + timedelta(days=1))[:2] == (1, 1)
+        before_verifier = shadow_stub_record(
+            job,
+            **stub,
+            llm_calls=2,
+            verify_tier=tier,
+            tier_source="primary" if source == "primary" else "candidate",
+            verifier=job.tier_verifiers[tier].model,
+            candidate_precheck_passed=True,
+            candidate_gate_passed=True,
+            candidate_tier_would_be=tier,
+        )
+        store.begin_shadow_experiment(before_verifier)
+        assert store.shadow_usage(day, day + timedelta(days=1))[:2] == (1, 2)
+        [back] = store.query_shadow_experiments().items
+        assert back == before_verifier and back.verifier_model == "haiku"
+        done_kw: dict[str, Any] = {"created_at": start}
+        if source == "candidate":
+            done_kw |= {
+                "primary_gate_passed": False,
+                "primary_blocking_findings": None,
+                "tier_source": "candidate",
+                "verify_tier": "full",
+                "candidate_tier_would_be": "full",
+            }
+        store.record_shadow_experiment(shadow("x1", **done_kw))
+        usage = store.shadow_usage(day, day + timedelta(days=1))
+        assert (usage.experiments, usage.llm_calls) == (1, 2)
+        [final] = store.query_shadow_experiments().items
+        assert final.status == "completed" and final.tier_source == source
+
+
+def test_begin_shadow_experiment_guards(tmp_path: Path) -> None:
+    """NIT: llm_calls azalamaz, created_at değişemez, terminal kaydın üzerine yazılamaz."""
+    start = T0 + timedelta(hours=1)
+    with LabStore(tmp_path / "lab.db") as store:
+        store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=1))
+        store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=1))  # idempotent
+        with pytest.raises(ValueError, match="azalamaz"):
+            store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=0))
+        with pytest.raises(ValueError, match="created_at"):
+            store.begin_shadow_experiment(
+                _placeholder("x1", start + timedelta(seconds=1), llm_calls=1)
+            )
+        [back] = store.query_shadow_experiments().items
+        assert (back.llm_calls, back.created_at) == (1, start)
+        # Bitiş kaydı (completed) sonrası yer tutucu yazılamaz.
+        store.record_shadow_experiment(shadow("x1", created_at=start))
+        with pytest.raises(ValueError, match="terminal"):
+            store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=1))
+        # error ama interrupted değil (bitişte yazılmış hata) → terminal.
+        store.record_shadow_experiment(
+            _placeholder("x2", start).model_copy(
+                update={"status_reason": "worker_failed", "finished_at": start}
+            )
+        )
+        with pytest.raises(ValueError, match="terminal"):
+            store.begin_shadow_experiment(_placeholder("x2", start))
+        # dropped satırı da terminal.
+        store.record_shadow_experiment(
+            shadow_stub_record(
+                _job("x3"), status="dropped", status_reason=SHADOW_REASON_DAILY_CAP, at=start
+            )
+        )
+        with pytest.raises(ValueError, match="terminal"):
+            store.begin_shadow_experiment(_placeholder("x3", start))
+        assert {r.status for r in store.query_shadow_experiments().items} == {
+            "completed",
+            "error",
+            "dropped",
+        }
 
 
 def test_bad_telemetry_row_is_skipped_not_fatal(tmp_path: Path, caplog: Any) -> None:

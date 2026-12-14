@@ -525,7 +525,9 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
   aday/birincil FPY + GA, medyan token oranı, p).
 - `GET /api/lab/shadow/status` → `ShadowStatusResponse{enabled, today_count, max_per_day,
   today_llm_calls, today_tokens_in, today_tokens_out, today_tokens_unknown, queue_len, running,
-  last_skip_reason}` (bugün = UTC günü; `LabStore.shadow_usage`).
+  last_skip_reason}` (bugün = UTC günü; `LabStore.shadow_usage`). Buradaki `today_count` yalnız
+  bugün **başlamış** ve tavana sayılan deneylerdir (`shadow_usage(bugün).experiments`); D5'teki
+  örnekleme `today_count`'undan (buna ek olarak kuyrukta bekleyen işler) farklıdır.
 - `POST /api/lab/advisor/analyze` → `AdvisorReport` (0 token; sonuç `advisor_reports`'a yazılır,
   aynı `report_id` idempotent).
 - `GET /api/lab/advisor/reports/{report_id}`.
@@ -821,3 +823,15 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   telemetri okumaları da satır bazında atlar; `POLICY_REVISION_UNKNOWN` `contracts/config`'e taşındı
   ve revizyon adı olarak reddedilir; CHECK ↔ `Literal` kalıcı testi; saf lab kardeş import
   biçimleri (D12).
+  **B0 cila (bağımsız denetim bulguları, geriye uyumlu):** `ShadowExperimentRecord` completed
+  dalı: aday kapıyı geçtiyse `verify_tier` zorunlu (birincil skip → `"skip"`; `None` = kademe
+  seçilmedi), aday precheck'te düştüyse `candidate_gate_passed=None`; `primary_gate_passed ∧
+  verify_tier ⇒ tier_source="primary"` mevcut kurallardan çıkar (testli). `shadow_stub_record`'a
+  isteğe bağlı kademe parametreleri (`verify_tier`, `tier_source`, `verifier`,
+  `candidate_precheck_passed`, `candidate_gate_passed`, `candidate_tier_would_be`) — S adımı
+  denetçi öncesi yer tutucuyu elle `model_validate` etmez. `LabStore.begin_shadow_experiment`
+  korumaları (tek kilit altında): `llm_calls` azalamaz, `created_at` değişemez, terminal kaydın
+  (`finished_at` dolu ya da `error`/`interrupted` dışı) üzerine yazılamaz. `SHADOW_REASON_DISABLED`
+  sabiti; `PrimaryFirstAttempt`: `verifier` verildiyse `verifier_profile` zorunlu (ShadowJob aynı
+  profil denetimi artık birebir eşitlik). D11'e `today_count` tanım notu. Testler: yer tutucu →
+  1 → 2 çağrı (primary/candidate kaynaklı) → completed akışı.

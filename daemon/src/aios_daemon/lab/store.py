@@ -518,6 +518,10 @@ class LabStore:
         ``record_shadow_experiment`` üzerine yazar. Daemon çökerse satır ``error``/``interrupted``
         olarak kalır ve deney günlük tavana sayılır (``llm_calls`` gerçek çağrı sayısının üst
         sınırıdır: çağrı başlamadan artırılır).
+
+        Korumalar (ValueError): mevcut satır terminal ise (``finished_at`` dolu ya da
+        ``error``/``interrupted`` değil) üzerine yazılmaz; ``llm_calls`` azalamaz; ``created_at``
+        (başlama anı) değişemez.
         """
         if (
             placeholder.status != "error"
@@ -527,7 +531,29 @@ class LabStore:
             raise ValueError(
                 "yer tutucu status='error', status_reason='interrupted', finished_at=None olmalı"
             )
-        self.record_shadow_experiment(placeholder)
+        values = _values(placeholder, SHADOW_COLUMNS)
+        sql = (
+            f"INSERT OR REPLACE INTO shadow_experiments ({', '.join(SHADOW_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(SHADOW_COLUMNS))})"
+        )
+        with self._lock:  # oku-denetle-yaz tek kilit altında (eşzamanlı bitiş kaydıyla yarış yok)
+            prev = self._db.execute(
+                "SELECT status, status_reason, finished_at, llm_calls, created_at "
+                "FROM shadow_experiments WHERE experiment_id = ?",
+                (placeholder.experiment_id,),
+            ).fetchone()
+            if prev is not None:
+                if (
+                    prev["finished_at"] is not None
+                    or prev["status"] != "error"
+                    or prev["status_reason"] != SHADOW_REASON_INTERRUPTED
+                ):
+                    raise ValueError("terminal deney kaydının üzerine yer tutucu yazılamaz")
+                if placeholder.llm_calls < int(prev["llm_calls"]):
+                    raise ValueError("yer tutucu llm_calls azalamaz")
+                if _iso(placeholder.created_at) != prev["created_at"]:
+                    raise ValueError("yer tutucu created_at (başlama anı) değişemez")
+            self._db.execute(sql, values)
 
     @staticmethod
     def _shadow_where(
