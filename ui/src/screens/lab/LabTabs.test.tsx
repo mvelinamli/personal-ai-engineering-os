@@ -170,13 +170,91 @@ describe("Gölge sekmesi", () => {
     const btn = await screen.findByRole("button", { name: "Gölgeyi aç" });
     await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
-    const dlg = screen.getByRole("dialog");
+    const dlg = await screen.findByRole("dialog");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
     fireEvent.click(within(dlg).getByRole("button", { name: "Aç" }));
     await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
     const post = calls.find((c) => c.method === "POST");
     expect(post?.body).toEqual({ enabled: true, base_revision: "rev2", base_sha256: "abc" });
     expect(await screen.findByText("Gölge deneyleri açıldı.")).toBeInTheDocument();
+  });
+
+  async function openShadowDialog() {
+    openTab("Gölge");
+    const btn = await screen.findByRole("button", { name: "Gölgeyi aç" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    btn.focus();
+    fireEvent.click(btn);
+    return screen.findByRole("dialog");
+  }
+  const shadowHandlers = {
+    "GET /api/lab/shadow/status": { body: status(false) },
+    "GET /api/lab/shadow?": { body: board },
+    "GET /api/lab/policy": { body: policyDoc },
+    "POST /api/lab/shadow/toggle": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+  };
+
+  it("onay kutusu açılmadan önce politika taze okunur", async () => {
+    const calls = setup(shadowHandlers);
+    openTab("Gölge");
+    const btn = await screen.findByRole("button", { name: "Gölgeyi aç" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    const before = calls.filter((c) => c.url === "/api/lab/policy").length;
+    fireEvent.click(btn);
+    await screen.findByRole("dialog");
+    expect(calls.filter((c) => c.url === "/api/lab/policy").length).toBe(before + 1);
+  });
+
+  it("Escape kutuyu kapatır, odak açılışta Vazgeç'tedir, istek gitmez", async () => {
+    const calls = setup(shadowHandlers);
+    const dlg = await openShadowDialog();
+    expect(within(dlg).getByRole("button", { name: "Vazgeç" })).toHaveFocus();
+    expect(dlg).toHaveAttribute("aria-labelledby");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Gölgeyi aç" })).toHaveFocus();
+  });
+
+  it("Vazgeç hiç yazma isteği göndermez; Tab odağı kutuda tutar", async () => {
+    const calls = setup(shadowHandlers);
+    const dlg = await openShadowDialog();
+    const cancel = within(dlg).getByRole("button", { name: "Vazgeç" });
+    const ok = within(dlg).getByRole("button", { name: "Aç" });
+    ok.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(ok).toHaveFocus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("yetersiz veri yalnız daemon bayrağından gelir; süzgeç ofseti sıfırlar", async () => {
+    const many = { ...board, total: 60 };
+    const calls = setup({
+      ...shadowHandlers,
+      "GET /api/lab/shadow?": (c: Call) => ({
+        body: {
+          ...many,
+          leaderboard: [{ ...board.leaderboard[0], n: 4, insufficient_data: false }],
+          items: c.url.includes("offset=25") ? [] : board.items,
+        },
+      }),
+    });
+    openTab("Gölge");
+    const rows = await screen.findAllByTestId("leader-row");
+    expect(rows[0]).not.toHaveTextContent("yetersiz veri");
+    fireEvent.click(await screen.findByRole("button", { name: "Sonraki" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("offset=25"))).toBe(true));
+    fireEvent.change(screen.getByLabelText("Proje adı"), { target: { value: "demo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Süz" }));
+    await waitFor(() => {
+      const last = [...calls].reverse().find((c) => c.url.startsWith("/api/lab/shadow?"));
+      expect(last?.url).toContain("project=demo");
+      expect(last?.url).not.toContain("offset=25");
+    });
   });
 
   it("409 → yenileme mesajı, kutu açık kalır", async () => {
@@ -190,7 +268,7 @@ describe("Gölge sekmesi", () => {
     const btn = await screen.findByRole("button", { name: "Gölgeyi kapat" });
     await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Kapat" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Kapat" }));
     expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("başka yerde değişti");
   });
 });

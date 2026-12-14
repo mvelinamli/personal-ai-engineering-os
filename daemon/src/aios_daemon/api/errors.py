@@ -19,6 +19,7 @@ JSONDecodeError dahil) gerçek bir hatadır, 500 döner ve `logger.exception` il
 """
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
@@ -73,6 +74,29 @@ def _message(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
+# En az iki bölümlü mutlak yol (`/a/b`, `/Users/x/.aios/p.yaml`); tarih/oran gibi tek "/" değil.
+_ABS_PATH = re.compile(r"(?<![\w./~-])/(?:[^\s/:'\"),;]+/)+[^\s/:'\"),;]*")
+
+
+def mask_paths(text: str) -> str:
+    """Mutlak dosya yollarını yalnız dosya adına indirger (`/Users/x/.aios/p.yaml` →
+    `…/p.yaml`); tam yol istemciye gitmez, ayrıntı günlüktedir."""
+
+    def repl(m: re.Match[str]) -> str:
+        name = m.group(0).rstrip("/").rsplit("/", 1)[-1]
+        return f"…/{name}" if name else "…"
+
+    return _ABS_PATH.sub(repl, text)
+
+
+def _public_message(exc: BaseException, status: int) -> str:
+    raw = _message(exc)
+    masked = mask_paths(raw)
+    if masked != raw:
+        logger.warning("hata ayrıntısı (yol maskelendi, HTTP %s): %s", status, raw)
+    return masked
+
+
 def install_error_handlers(app: FastAPI) -> None:
     async def api_exc(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, ApiException)
@@ -80,7 +104,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     def simple(status: int, code: str) -> Callable[[Request, Exception], Awaitable[JSONResponse]]:
         async def handler(_: Request, exc: Exception) -> JSONResponse:
-            return error_response(status, code, _message(exc))
+            return error_response(status, code, _public_message(exc, status))
 
         return handler
 
@@ -107,7 +131,11 @@ def install_error_handlers(app: FastAPI) -> None:
 
     async def policy_exc(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, PolicyManagerError)
-        return error_response(exc.status, exc.code, "; ".join(exc.errors) or _message(exc))
+        return error_response(
+            exc.status,
+            exc.code,
+            _public_message(Exception("; ".join(exc.errors) or _message(exc)), exc.status),
+        )
 
     app.add_exception_handler(ApiException, api_exc)
     app.add_exception_handler(PolicyManagerError, policy_exc)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OSEvent } from "../api/types";
-import { circuitReason, describeEvent, describeTriage, fmtCountdown, shortenPaths } from "./labels";
+import { circuitReason, describeEvent, describeTriage, fmtCountdown, fmtOpenDuration, fmtP, fmtRatio, shortenPaths } from "./labels";
 
 const progress = (payload: Record<string, unknown>, task_id: string | null = null): OSEvent => ({
   seq_id: 1,
@@ -124,5 +124,16 @@ describe("pool.shadow_no_fallback", () => {
     expect(describeEvent(progress({ type: "pool.shadow_no_fallback", provider: "p", reason: "timeout" }, "T1"))).toBe(
       "Görev T1: Gölge çağrısı yedek sağlayıcıya geçirilmedi · p · zaman aşımı",
     );
+  });
+});
+
+describe("lab sayı biçimleri", () => {
+  it("fmtP, fmtRatio, fmtOpenDuration", () => {
+    expect(fmtP(0.0321)).toBe("0,032");
+    expect(fmtP(0.0001)).toBe("< 0,001");
+    expect(fmtP(null)).toBe("—");
+    expect(fmtRatio(1.25)).toBe("1,25×");
+    expect(fmtOpenDuration(30)).toBe("1 dk'dan az");
+    expect(fmtOpenDuration(600)).toBe("10 dk");
   });
 });

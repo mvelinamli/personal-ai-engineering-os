@@ -621,6 +621,17 @@ DEFAULT '')` + `ix_policy_revisions_applied(applied_at)`. Satırlar silinmez/de�
   `POST /api/lab/shadow/toggle` (`{enabled, sample_rate?, max_per_day?, base_revision,
   base_sha256}`).
 - Mevcut `/models` ve `/executions`'a `lane` süzgeci (varsayılan `primary`) eklenir.
+- **Disk ↔ canlı ayrımı:** `/stats`, `/shadow` ve `/advisor/analyze` politikayı DİSKTEN okur
+  (eşikler, danışman girdisi); `/shadow/status` ve yeni koşular CANLI (bellekteki `hub.policy`)
+  politikayı kullanır. Politika dosyasının elle düzenlenmesi bir sonraki `apply`/`rollback`/
+  `toggle` ya da daemon yeniden başlatmasına kadar canlıya geçmez. `GET /policy` yanıtındaki
+  `live_revision` canlı revizyonu gösterir; `revision`'dan farklıysa ayrışma vardır. Canlıya
+  geçirme olay döngüsünde yapılır (`call_soon_threadsafe`); başarısızsa ERROR günlüğü düşer ve
+  `live_revision` eski kalır.
+- **Hata gövdelerinde yol maskeleme:** `ConfigError`/`PolicyManagerError` iletilerindeki mutlak
+  yollar yanıtta `…/dosya.yaml` olur; tam ayrıntı günlüğe (WARNING) yazılır.
+- Devre olayı yazımı (`circuit_events`) olay döngüsünü bloklamaz: tek arka plan iş parçacığı
+  kuyruğu boşaltır, kapanışta kuyruk tamamen yazılır.
 
 **Lab ekranı** (`ui/src/screens/Lab.tsx` sekmelere bölünür; bileşenler `ui/src/components/lab/`):
 1. **İstatistik:** pencere seçici (7/30/90 gün, revizyon), kırılım tablosu (oranlar + GA

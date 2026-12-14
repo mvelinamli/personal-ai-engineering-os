@@ -71,9 +71,12 @@ describe("token kapısı döngüsü", () => {
     render(<App client={client} />);
     const tab = screen.getByRole("tab", { name: "Lab" });
     fireEvent.click(tab);
-    const panel = screen.getByRole("tabpanel");
+    // Lab kendi iç sekme panelini de taşır; dıştaki panel sekmeyle ilişkili olandır.
+    const panel = screen.getAllByRole("tabpanel").find((p) => p.id === tab.getAttribute("aria-controls"));
+    expect(panel).toBeDefined();
+    if (!panel) return;
     expect(tab.getAttribute("aria-controls")).toBe(panel.id);
     expect(panel.getAttribute("aria-labelledby")).toBe(tab.id);
-    await waitFor(() => expect(screen.getByRole("tabpanel")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByRole("tabpanel").length).toBeGreaterThan(0));
   });
 });

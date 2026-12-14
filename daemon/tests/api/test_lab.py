@@ -102,3 +102,20 @@ def test_executions_limit_cap(daemon: Daemon) -> None:
         ).status_code
         == 200
     )
+
+
+def test_lane_filter_default_primary_and_shadow(daemon: Daemon) -> None:
+    daemon.state.lab_store.record_many(
+        [
+            _t(0),
+            _t(1, lane="shadow", experiment_id="x1", model_name="shadow_m"),
+        ]
+    )
+    models = daemon.client.get("/api/lab/models", headers=daemon.auth).json()["models"]
+    assert [m["model_name"] for m in models] == ["m1"]  # varsayılan: primary
+    models = daemon.client.get("/api/lab/models?lane=shadow", headers=daemon.auth).json()["models"]
+    assert [m["model_name"] for m in models] == ["shadow_m"]
+    items = daemon.client.get("/api/lab/executions", headers=daemon.auth).json()["items"]
+    assert [i["event_id"] for i in items] == ["e0"]
+    r = daemon.client.get("/api/lab/executions?lane=shadow", headers=daemon.auth).json()
+    assert [i["event_id"] for i in r["items"]] == ["e1"] and r["total"] == 1

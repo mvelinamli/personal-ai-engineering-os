@@ -375,6 +375,8 @@ export interface paths {
         /**
          * Lab Policy
          * @description Diskteki politika (revizyon, sha256, metin) — iyimser kilidin `base_*` kaynağı.
+         *     `live_revision`: bellekteki (yeni koşuların gördüğü) politika revizyonu; `revision`'dan
+         *     farklıysa elle düzenleme canlıya geçmemiştir. Bozuk dosya → 422 (yol maskeli).
          */
         get: operations["lab_policy_api_lab_policy_get"];
         put?: never;
@@ -897,7 +899,12 @@ export interface components {
             /** New Value */
             new_value?: string | null;
         };
-        /** PolicyDocument */
+        /**
+         * PolicyDocument
+         * @description Diskteki politika. `live_revision`: daemonun YENİ koşular için kullandığı (bellekteki)
+         *     politikanın revizyonu; `revision`'dan farklıysa dosya elle düzenlenmiş (ya da canlıya geçiş
+         *     başarısız olmuş) demektir — bir sonraki apply/toggle ya da yeniden başlatmada eşitlenir.
+         */
         PolicyDocument: {
             /** Revision */
             revision: string;
@@ -905,6 +912,8 @@ export interface components {
             sha256: string;
             /** Text */
             text: string;
+            /** Live Revision */
+            live_revision?: string | null;
         };
         /**
          * PolicyMutation
@@ -2466,6 +2475,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description geçersiz istek ya da politika */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
         };
     };
     lab_policy_revisions_api_lab_policy_revisions_get: {
@@ -2484,6 +2502,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PolicyRevisionList"];
+                };
+            };
+            /** @description beklenmeyen sunucu/depo hatası */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

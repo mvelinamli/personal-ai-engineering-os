@@ -32,24 +32,37 @@ export function Lab() {
   return (
     <div className="space-y-4">
       <div role="tablist" aria-label="Lab bölümleri" className="flex gap-1 border-b border-zinc-800">
-        {LAB_TABS.map((t) => (
+        {LAB_TABS.map((t, i) => (
           <button
             key={t.id}
+            id={`lab-tab-${t.id}`}
             type="button"
             role="tab"
             aria-selected={tab === t.id}
+            aria-controls={`lab-panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault();
+              const next = LAB_TABS[(i + (e.key === "ArrowRight" ? 1 : LAB_TABS.length - 1)) % LAB_TABS.length];
+              if (!next) return;
+              setTab(next.id);
+              document.getElementById(`lab-tab-${next.id}`)?.focus();
+            }}
             className={`px-3 py-1.5 text-sm ${tab === t.id ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
           >
             {t.label}
           </button>
         ))}
       </div>
-      {tab !== "general" && <FilterBar value={filter} onApply={setFilter} />}
-      {tab === "general" && <LabGeneral />}
-      {tab === "stats" && <StatsTab filter={filter} />}
-      {tab === "shadow" && <ShadowTab filter={filter} />}
-      {tab === "advisor" && <AdvisorTab filter={filter} />}
+      <div role="tabpanel" id={`lab-panel-${tab}`} aria-labelledby={`lab-tab-${tab}`} className="space-y-4">
+        {tab !== "general" && <FilterBar value={filter} onApply={setFilter} />}
+        {tab === "general" && <LabGeneral />}
+        {tab === "stats" && <StatsTab filter={filter} />}
+        {tab === "shadow" && <ShadowTab filter={filter} />}
+        {tab === "advisor" && <AdvisorTab filter={filter} />}
+      </div>
     </div>
   );
 }

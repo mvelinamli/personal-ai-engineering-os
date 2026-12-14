@@ -4,12 +4,14 @@ yükleme → reconcile → token) + güvenlik. Günlükte token maskeleme: `api/
 Katman: api/ en üsttedir; core/ ve altı api'yi import etmez.
 """
 
+import asyncio
 import contextlib
 import fcntl
 import inspect
 import logging
 import os
 import secrets
+import tempfile
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from aios_daemon.api import projects, routes_lab, routes_providers, routes_runs, ws, ws_events
 from aios_daemon.api.binary_cache import BinaryCache
+from aios_daemon.api.circuit_writer import QueuedCircuitRecorder
 from aios_daemon.api.deps import DaemonState
 from aios_daemon.api.errors import install_error_handlers
 from aios_daemon.api.hub import OrchestratorHub
@@ -126,32 +129,77 @@ def release_instance_lock(fd: int) -> None:
 
 
 def load_or_create_salt(path: Path) -> str:
-    """Kurulum tuzu: dosya varsa okunur; yoksa `secrets` ile üretilip `O_EXCL` ile 0600 yazılır
-    (iki süreç yarışsa kazananın değeri okunur). Boş/okunamayan dosya yenilenmez → hata."""
+    """Kurulum tuzu: dosya varsa okunur; yoksa `secrets` ile üretilip 0600 geçici dosyaya yazılır,
+    fsync edilir ve `os.link` ile ATOMİK olarak hedefe bağlanır (hedef ya yok ya tam dolu; iki
+    süreç yarışsa kazananın değeri okunur). Önceki sürümlerden kalan BOŞ dosya geçici dosyanın
+    `os.replace`'iyle güvenle yeniden üretilir. Hedef sembolik bağsa reddedilir (`ValueError`)."""
     path = path.expanduser()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        salt = path.read_text(encoding="utf-8").strip()
-        if not salt:
-            raise ValueError(f"{path}: boş tuz dosyası (silip yeniden başlatın)") from None
-        return salt
+    if path.is_symlink():
+        raise ValueError(f"{path.name}: tuz dosyası sembolik bağ olamaz")
     salt = secrets.token_hex(32)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(salt + "\n")
-        f.flush()
-        os.fsync(f.fileno())
-    return salt
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        os.fchmod(tmp_fd, 0o600)
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+            f.write(salt + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)
+            return salt
+        except FileExistsError:
+            pass
+        existing = _read_salt_nofollow(path)
+        if existing:
+            return existing
+        os.replace(tmp, path)  # boş/yarım kalmış eski dosya: dolu olanla atomik değiştir
+        return salt
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
-def _on_applied(hub: OrchestratorHub) -> Callable[[RoutingPolicy, PolicyRevision], None]:
+def _read_salt_nofollow(path: Path) -> str:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise ValueError(f"{path.name}: tuz dosyası okunamadı (sembolik bağ olabilir)") from exc
+    with os.fdopen(fd, "r", encoding="utf-8") as f:
+        return f.read().strip()
+
+
+def _on_applied(
+    hub: OrchestratorHub, loop: asyncio.AbstractEventLoop
+) -> Callable[[RoutingPolicy, PolicyRevision], None]:
     """Onaylanan politikayı etkinleştirir (K6): yeni koşular alır, süren koşular anlık
-    görüntüsünü korur. `PolicyManager` bunu çalışan iş parçacığından çağırır; atama atomiktir."""
+    görüntüsünü korur. `PolicyManager` bunu `asyncio.to_thread` iş parçacığından çağırır; hub
+    durumu (orkestratör sözlüğü) yalnız olay döngüsünde değişir, bu yüzden uygulama olay
+    döngüsüne taşınır (`call_soon_threadsafe`). Geri çağırma, `to_thread` sonucundan ÖNCE
+    kuyruğa girdiği için route yanıtı dönmeden etkinleşir. Hata sessiz kalmaz: ERROR günlüğü;
+    `GET /policy` `live_revision` alanı disk-canlı ayrışmasını gösterir."""
+
+    def apply_on_loop(policy: RoutingPolicy) -> None:
+        try:
+            hub.set_policy(policy)
+        except Exception:
+            log.exception(
+                "politika dosyaya yazıldı ama canlıya geçirilemedi (revizyon %s); "
+                "yeniden başlatın ya da yeniden uygulayın",
+                policy.policy_revision,
+            )
 
     def apply(policy: RoutingPolicy, revision: PolicyRevision) -> None:
         del revision
-        hub.set_policy(policy)
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            apply_on_loop(policy)
+            return
+        loop.call_soon_threadsafe(apply_on_loop, policy)  # kapalı döngü → RuntimeError (yukarı)
 
     return apply
 
@@ -266,43 +314,48 @@ def create_app(
             run_store.close()
             lab_store.close()
             raise
-        shadow: ShadowRunner | None = None
         unsubscribe_circuit: Callable[[], None] = lambda: None  # noqa: E731
+        circuit_writer: QueuedCircuitRecorder | None = None
         try:
             # Devre geçmişi (lab.db circuit_events; "son 6 saatte quota" kuralı bunu okur, D3.5):
             # havuz küresel olay aboneliği → CircuitEventRecorder; durum runs.db'den tohumlanır.
+            # Yazım olay döngüsünü bloklamaz: tek arka plan iş parçacığı kuyruğu boşaltır.
             lab_store.prune_circuit_events(now_fn() - CIRCUIT_EVENT_RETENTION)
-            unsubscribe_circuit = pool.subscribe(
+            circuit_writer = QueuedCircuitRecorder(
                 CircuitEventRecorder(
                     lab_store, now=now_fn, initial=run_store.load_provider_health()
-                )
+                ),
+                lab_store,
             )
+            unsubscribe_circuit = pool.subscribe(circuit_writer)
             salt = load_or_create_salt(aios_home / SALT_NAME)
             # `policy=` canlı politikadır: onaylı değişiklikten sonra (hub.set_policy) güncel kalır.
             shadow = ShadowRunner(pool, lab_store, policy=lambda: hub.policy, salt=salt)
+            hub = OrchestratorHub(
+                pool=pool,
+                policy=policy,
+                run_store=run_store,
+                lab_store=lab_store,
+                worktree_root=Path(settings.worktree_root),
+                context_cache_dir=default_cache_dir(str(aios_home)),
+                shadow=shadow,
+            )
+            policy_manager = PolicyManager(
+                policy_path=Path(settings.routing_policy_path).expanduser(),
+                history_dir=aios_home / POLICY_HISTORY_DIR,
+                run_store=run_store,
+                app_config=app_cfg,
+                load_report=lab_store.load_advisor_report,
+                on_applied=_on_applied(hub, asyncio.get_running_loop()),
+                now=now_fn,
+            )
         except BaseException:
             unsubscribe_circuit()
+            if circuit_writer is not None:
+                await circuit_writer.aclose()
             run_store.close()
             lab_store.close()
             raise
-        hub = OrchestratorHub(
-            pool=pool,
-            policy=policy,
-            run_store=run_store,
-            lab_store=lab_store,
-            worktree_root=Path(settings.worktree_root),
-            context_cache_dir=default_cache_dir(str(aios_home)),
-            shadow=shadow,
-        )
-        policy_manager = PolicyManager(
-            policy_path=Path(settings.routing_policy_path).expanduser(),
-            history_dir=aios_home / POLICY_HISTORY_DIR,
-            run_store=run_store,
-            app_config=app_cfg,
-            load_report=lab_store.load_advisor_report,
-            on_applied=_on_applied(hub),
-            now=now_fn,
-        )
         try:
             binaries.start()
             registry = ProjectRegistry(
@@ -348,6 +401,7 @@ def create_app(
                     # kesilen çağrıların son devre geçişleri (en iyi çaba); depo kapanmadan önce
                     ("pool.flush", pool.flush),
                     ("circuit_recorder.unsubscribe", unsubscribe_circuit),
+                    ("circuit_recorder.drain", circuit_writer.aclose),
                     ("binaries.aclose", binaries.aclose),
                     ("remove_token", lambda: remove_token(token_path, token)),
                     ("run_store.close", run_store.close),

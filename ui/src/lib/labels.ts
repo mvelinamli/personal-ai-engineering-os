@@ -360,3 +360,18 @@ export const POLICY_SOURCE_LABEL: Record<string, string> = {
 export function fmtPct(v: number): string {
   return `%${(v * 100).toFixed(0)}`;
 }
+
+/** p-değeri: 3 basamak, ondalık virgül; çok küçükse "< 0,001". */
+export function fmtP(p: number | null | undefined): string {
+  return p == null ? "—" : p < 0.001 ? "< 0,001" : p.toFixed(3).replace(".", ",");
+}
+
+/** Oran: "1,25×". */
+export function fmtRatio(r: number | null | undefined): string {
+  return r == null ? "—" : `${r.toFixed(2).replace(".", ",")}×`;
+}
+
+/** Saniyeyi dakikaya yuvarlar; 60 sn altı "1 dk'dan az". */
+export function fmtOpenDuration(seconds: number): string {
+  return seconds < 60 ? "1 dk'dan az" : `${Math.round(seconds / 60)} dk`;
+}

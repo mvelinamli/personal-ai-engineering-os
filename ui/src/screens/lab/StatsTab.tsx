@@ -9,6 +9,7 @@ import {
   CIRCUIT_REASON_LABEL,
   ESCALATION_LABEL,
   FAILURE_TAG_LABEL,
+  fmtOpenDuration,
   fmtPct,
   fmtTime,
   ROLE_LABEL,
@@ -222,7 +223,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
                   <td className={td}>{c.provider}</td>
                   <td className={`${td} text-right`}>{c.opened}</td>
                   <td className={td}>{counts(c.by_reason, CIRCUIT_REASON_LABEL)}</td>
-                  <td className={`${td} text-right`}>{Math.round(c.open_seconds / 60)} dk</td>
+                  <td className={`${td} text-right`}>{fmtOpenDuration(c.open_seconds)}</td>
                   <td className={td}>{c.open_since ? `açık (${fmtTime(c.open_since)} beri)` : "kapalı"}</td>
                 </tr>
               ))}

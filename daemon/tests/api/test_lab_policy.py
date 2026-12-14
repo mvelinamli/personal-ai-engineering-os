@@ -316,3 +316,52 @@ def test_policy_document(lab: Daemon) -> None:
     doc = lab.client.get("/api/lab/policy", headers=lab.auth).json()
     assert doc["revision"] == "e2e" and "coder_light" in doc["text"]
     assert doc["sha256"] == hashlib.sha256(doc["text"].encode()).hexdigest()
+
+
+# --- eşzamanlılık, maskeleme, canlı revizyon ----------------------------------------
+
+
+def test_concurrent_apply_one_wins_other_409(lab: Daemon) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    b = base(lab)
+    body = {"report_id": "rep1", "mutation_ids": ["m1"], **b}
+
+    def go() -> int:
+        return lab.client.post("/api/lab/policy/apply", json=body, headers=lab.auth).status_code
+
+    with ThreadPoolExecutor(2) as ex:
+        codes = sorted(f.result() for f in [ex.submit(go), ex.submit(go)])
+    assert codes == [200, 409]
+
+
+def test_broken_disk_policy_422_masks_path(lab: Daemon) -> None:
+    path = Path(lab.state.settings.routing_policy_path)
+    path.write_text("policy_revision: [unclosed\n")
+    for url in ("/api/lab/stats", "/api/lab/policy"):
+        r = lab.client.get(url, headers=lab.auth)
+        assert r.status_code == 422, (url, r.text)
+        msg = r.json()["message"]
+        assert str(path.parent) not in msg and str(path) not in msg, msg
+
+
+def test_policy_live_revision_diverges_after_manual_edit(lab: Daemon) -> None:
+    doc = lab.client.get("/api/lab/policy", headers=lab.auth).json()
+    assert doc["live_revision"] == doc["revision"] == "e2e"
+    path = Path(lab.state.settings.routing_policy_path)
+    path.write_text(path.read_text().replace("policy_revision: e2e", "policy_revision: manual"))
+    doc = lab.client.get("/api/lab/policy", headers=lab.auth).json()
+    assert doc["revision"] == "manual" and doc["live_revision"] == "e2e"
+    r = lab.client.post(
+        "/api/lab/shadow/toggle", json={"enabled": True, **base(lab)}, headers=lab.auth
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["document"]["live_revision"] == r.json()["revision"]["revision"]
+
+
+def test_openapi_policy_documents_422(lab: Daemon) -> None:
+    spec = lab.client.get("/openapi.json", headers=lab.auth)
+    if spec.status_code != 200:
+        pytest.skip("openapi kapalı")
+    paths = spec.json()["paths"]
+    assert "422" in paths["/api/lab/policy"]["get"]["responses"]

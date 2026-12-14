@@ -1,6 +1,6 @@
 // Danışman sekmesi (ADR-007 D9/D10): analiz, öneriler, tek tek / grup halinde onaylı uygulama,
 // politika geçmişi ve geri alma. "Hepsini uygula" bilerek YOKTUR (kullanıcı kararı K5).
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { LabFilter } from "../../api/client";
 import type { AdvisorReport, PolicyDocument, PolicyMutation, PolicyRevision } from "../../api/types";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -42,7 +42,10 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
   }
 
   // Onay kutusundan hemen önce diskteki politika taze okunur: iyimser kilidin taban değeri budur.
+  const preparing = useRef(false);
   async function prepare(make: (base: PolicyDocument) => Pending) {
+    if (preparing.current) return;
+    preparing.current = true;
     setPrepErr(null);
     setDialogErr(null);
     setNotice(null);
@@ -50,6 +53,8 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
       setPending(make(await api.labPolicy()));
     } catch (e) {
       setPrepErr(errText(e));
+    } finally {
+      preparing.current = false;
     }
   }
 

@@ -52,6 +52,7 @@ _ERR_409: Responses = {
     409: {"model": ApiError, "description": "iyimser kilit: eski revizyon/sha/old_value"}
 }
 _ERR_422: Responses = {422: {"model": ApiError, "description": "geçersiz istek ya da politika"}}
+_ERR_500: Responses = {500: {"model": ApiError, "description": "beklenmeyen sunucu/depo hatası"}}
 _WRITE_ERRORS: Responses = {**_ERR_404, **_ERR_409, **_ERR_422}
 
 Manager = Annotated[PolicyManager, Depends(get_policy_manager)]
@@ -260,11 +261,13 @@ async def lab_shadow_status(store: Store, state: State) -> ShadowStatusResponse:
 
 
 @router.post("/shadow/toggle", responses=_WRITE_ERRORS)
-async def lab_shadow_toggle(body: ShadowToggleRequest, manager: Manager) -> PolicyApplyResponse:
+async def lab_shadow_toggle(
+    body: ShadowToggleRequest, manager: Manager, state: State
+) -> PolicyApplyResponse:
     """Gölge deneyleri anahtarı (insan eylemi; `source="manual_toggle"`, yalnız
     `lab_experiments.shadow_*`). Yeni koşular hemen yeni politikayı alır (K6)."""
     res = await asyncio.to_thread(manager.toggle_shadow, body)
-    return PolicyApplyResponse(revision=res.revision, document=res.document)
+    return PolicyApplyResponse(revision=res.revision, document=_with_live(res.document, state))
 
 
 # --- danışman (D9; 0 token) -----------------------------------------------------------------------
@@ -305,27 +308,35 @@ async def lab_advisor_report(report_id: str, store: Store) -> AdvisorReport:
 # --- politika (D10) -------------------------------------------------------------------------------
 
 
-@router.get("/policy", responses=_ERR_404)
-async def lab_policy(manager: Manager) -> PolicyDocument:
-    """Diskteki politika (revizyon, sha256, metin) — iyimser kilidin `base_*` kaynağı."""
-    return await asyncio.to_thread(manager.current)
+def _with_live(doc: PolicyDocument, state: DaemonState) -> PolicyDocument:
+    return doc.model_copy(update={"live_revision": state.hub.policy.policy_revision})
 
 
-@router.get("/policy/revisions")
+@router.get("/policy", responses={**_ERR_404, **_ERR_422})
+async def lab_policy(manager: Manager, state: State) -> PolicyDocument:
+    """Diskteki politika (revizyon, sha256, metin) — iyimser kilidin `base_*` kaynağı.
+    `live_revision`: bellekteki (yeni koşuların gördüğü) politika revizyonu; `revision`'dan
+    farklıysa elle düzenleme canlıya geçmemiştir. Bozuk dosya → 422 (yol maskeli)."""
+    return _with_live(await asyncio.to_thread(manager.current), state)
+
+
+@router.get("/policy/revisions", responses=_ERR_500)
 async def lab_policy_revisions(manager: Manager) -> PolicyRevisionList:
     return PolicyRevisionList(items=await asyncio.to_thread(manager.revisions))
 
 
 @router.post("/policy/apply", responses=_WRITE_ERRORS)
-async def lab_policy_apply(body: PolicyApplyRequest, manager: Manager) -> PolicyApplyResponse:
+async def lab_policy_apply(
+    body: PolicyApplyRequest, manager: Manager, state: State
+) -> PolicyApplyResponse:
     """Tek bir öneriyi ya da tek bir `group_id` grubunu açık onayla uygular (K5 a)."""
     res = await asyncio.to_thread(manager.apply, body)
-    return PolicyApplyResponse(revision=res.revision, document=res.document)
+    return PolicyApplyResponse(revision=res.revision, document=_with_live(res.document, state))
 
 
 @router.post("/policy/rollback/{revision}", responses=_WRITE_ERRORS)
 async def lab_policy_rollback(
-    revision: str, body: PolicyRollbackRequest, manager: Manager
+    revision: str, body: PolicyRollbackRequest, manager: Manager, state: State
 ) -> PolicyApplyResponse:
     """`revision` içeriğini YENİ bir revizyon olarak geri yazar (geçmiş silinmez)."""
     res = await asyncio.to_thread(
@@ -334,4 +345,4 @@ async def lab_policy_rollback(
         base_revision=body.base_revision,
         base_sha256=body.base_sha256,
     )
-    return PolicyApplyResponse(revision=res.revision, document=res.document)
+    return PolicyApplyResponse(revision=res.revision, document=_with_live(res.document, state))

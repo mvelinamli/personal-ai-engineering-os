@@ -1,12 +1,14 @@
 // Gölge sekmesi: durum, aç/kapa (onaylı), liderlik tablosu ve sayfalı deney listesi (ADR-007 D3/D8/D11).
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { LabFilter } from "../../api/client";
-import type { ShadowLeaderboardRow } from "../../api/types";
+import type { PolicyDocument, ShadowLeaderboardRow } from "../../api/types";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button, Empty, ErrorNote, Panel } from "../../components/ui";
 import { useApi, useLoader } from "../../hooks";
 import {
   CATEGORY_LABEL,
+  fmtP,
+  fmtRatio,
   fmtTime,
   SHADOW_STATUS_LABEL,
   SHADOW_WINNER_LABEL,
@@ -16,21 +18,22 @@ import {
 import { Insufficient, RateCell, td, th, writeErrText } from "./shared";
 
 export const SHADOW_PAGE_SIZE = 25;
-const MIN_DISPLAY = 10;
-
-const fmtP = (p: number | null | undefined) => (p == null ? "—" : p < 0.001 ? "< 0,001" : p.toFixed(3).replace(".", ","));
-const fmtRatio = (r: number | null | undefined) => (r == null ? "—" : `${r.toFixed(2).replace(".", ",")}×`);
 
 export function ShadowTab({ filter }: { filter: LabFilter }) {
   const api = useApi();
   const status = useLoader(() => api.labShadowStatus(), [api]);
   const policy = useLoader(() => api.labPolicy(), [api]);
-  const [offset, setOffset] = useState(0);
+  // Ofset süzgeçle birlikte tutulur: süzgeç değişince (yeni nesne) ofset kendiliğinden 0 olur, fazladan istek gitmez.
+  const [pos, setPos] = useState<{ filter: LabFilter; offset: number }>({ filter, offset: 0 });
+  const offset = pos.filter === filter ? pos.offset : 0;
+  const setOffset = (o: number) => setPos({ filter, offset: o });
   const page = useLoader(
     () => api.labShadow({ ...filter, limit: SHADOW_PAGE_SIZE, offset }),
     [api, filter, offset],
   );
   const [confirming, setConfirming] = useState(false);
+  const [base, setBase] = useState<PolicyDocument | null>(null);
+  const preparing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [toggleErr, setToggleErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -40,15 +43,31 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
   const total = page.data?.total;
   const hasNext = total !== undefined && offset + SHADOW_PAGE_SIZE < total;
 
+  // Onay kutusundan hemen önce diskteki politika taze okunur: iyimser kilidin taban değeri budur.
+  async function openConfirm() {
+    if (preparing.current) return;
+    preparing.current = true;
+    setToggleErr(null);
+    setDone(null);
+    try {
+      setBase(await api.labPolicy());
+      setConfirming(true);
+    } catch (e) {
+      setToggleErr(writeErrText(e));
+    } finally {
+      preparing.current = false;
+    }
+  }
+
   async function toggle() {
-    if (!st || !policy.data) return;
+    if (!st || !base) return;
     setBusy(true);
     setToggleErr(null);
     try {
       await api.labShadowToggle({
         enabled: !st.enabled,
-        base_revision: policy.data.revision,
-        base_sha256: policy.data.sha256,
+        base_revision: base.revision,
+        base_sha256: base.sha256,
       });
       setConfirming(false);
       setDone(st.enabled ? "Gölge deneyleri kapatıldı." : "Gölge deneyleri açıldı.");
@@ -70,18 +89,14 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
             <Button
               tone={st.enabled ? "danger" : "success"}
               disabled={!policy.data || busy}
-              onClick={() => {
-                setToggleErr(null);
-                setDone(null);
-                setConfirming(true);
-              }}
+              onClick={() => void openConfirm()}
             >
               {st.enabled ? "Gölgeyi kapat" : "Gölgeyi aç"}
             </Button>
           )
         }
       >
-        <ErrorNote text={status.error ?? policy.error} />
+        <ErrorNote text={status.error ?? policy.error ?? (confirming ? null : toggleErr)} />
         {done && <p className="mb-2 text-sm text-emerald-400">{done}</p>}
         {!st && !status.error && <Empty>Yükleniyor…</Empty>}
         {st && (
@@ -172,7 +187,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
                       {e.candidate_tier_would_be && e.verify_tier && e.candidate_tier_would_be !== e.verify_tier && (
                         <span className="text-amber-400" title="Aday kendi değişikliğiyle başka bir denetim kademesi seçerdi">
                           {" "}
-                          · kademe farkı ({TIER_LABEL[e.verify_tier]} → {TIER_LABEL[e.candidate_tier_would_be]})
+                          · kademe farkı ({TIER_LABEL[e.verify_tier] ?? e.verify_tier} → {TIER_LABEL[e.candidate_tier_would_be] ?? e.candidate_tier_would_be})
                         </span>
                       )}
                     </td>
@@ -228,7 +243,7 @@ function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
         </thead>
         <tbody>
           {rows.map((r, i) => {
-            const low = r.insufficient_data || r.n < MIN_DISPLAY;
+            const low = r.insufficient_data;
             return (
               <tr key={i} className={`border-t border-zinc-800 ${low ? "opacity-60" : ""}`} data-testid="leader-row">
                 <td className={td}>

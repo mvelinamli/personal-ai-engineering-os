@@ -874,9 +874,14 @@ class ShadowExperimentPage(BaseModel):
 
 
 class PolicyDocument(BaseModel):
+    """Diskteki politika. `live_revision`: daemonun YENİ koşular için kullandığı (bellekteki)
+    politikanın revizyonu; `revision`'dan farklıysa dosya elle düzenlenmiş (ya da canlıya geçiş
+    başarısız olmuş) demektir — bir sonraki apply/toggle ya da yeniden başlatmada eşitlenir."""
+
     revision: str
     sha256: str
     text: str
+    live_revision: str | None = None
 
 
 class PolicyRevisionList(BaseModel):
