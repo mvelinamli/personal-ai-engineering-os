@@ -38,23 +38,34 @@ def _module_name(path: Path) -> str:
     return ".".join(parts)
 
 
-def _imports(path: Path) -> set[str]:
-    """Dosyanın import ettiği tüm modül adları (göreli importlar mutlaklaştırılır)."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+def _package(path: Path) -> str:
     package = _module_name(path)
     if path.name != "__init__.py":
         package = package.rpartition(".")[0]
+    return package
+
+
+def _imports(path: Path) -> set[str]:
+    """Dosyanın import ettiği tüm modül adları (göreli importlar mutlaklaştırılır)."""
+    return _imports_src(path.read_text(encoding="utf-8"), _package(path))
+
+
+def _resolve_from(node: ast.ImportFrom, package: str) -> str:
+    if node.level:
+        base = package.split(".")
+        base = base[: len(base) - (node.level - 1)]
+        return ".".join([*base, node.module] if node.module else base)
+    return node.module or ""
+
+
+def _imports_src(source: str, package: str) -> set[str]:
+    tree = ast.parse(source)
     found: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                base = package.split(".")
-                base = base[: len(base) - (node.level - 1)]
-                mod = ".".join([*base, node.module] if node.module else base)
-            else:
-                mod = node.module or ""
+            mod = _resolve_from(node, package)
             found.add(mod)
             found.update(f"{mod}.{alias.name}" for alias in node.names)
     return found
@@ -262,3 +273,158 @@ def test_circuit_never_reads_clock() -> None:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
     }
     assert calls & CLOCK_CALLS == set()
+
+
+# --- ADR-007 D12: saf lab modülleri, lab ◄ core yönü, gölge çalıştırıcı yalıtımı ----------------
+# Saf lab modülleri A/V/S adımlarında yazılır; dosya yoksa test atlanır, varsa kural zorunludur.
+LAB_PURE_MODULES = (
+    "lab/stats.py",
+    "lab/advisor.py",
+    "lab/policy_patch.py",
+    "lab/shadow_policy.py",
+)
+LAB_PURE_SIBLINGS = tuple(
+    "aios_daemon." + m.removesuffix(".py").replace("/", ".") for m in LAB_PURE_MODULES
+)
+# Saf modül kara listesi; `aios_daemon.lab` yasağı "yalnız saf lab kardeşleri" istisnasıyla
+# daraltılır (depolar ve politika yöneticisi I/O yapar).
+LAB_PURE_IMPURE = (
+    *(i for i in IMPURE_IMPORTS if i != "aios_daemon.lab"),
+    "aios_daemon.lab.store",
+    "aios_daemon.lab.run_store",
+    "aios_daemon.lab.policy_manager",
+    "aios_daemon.core",
+    "aios_daemon.config",
+    "aios_daemon.context",
+    "aios_daemon.osutil",
+)
+LAB_PURE_STDLIB = (
+    "__future__",
+    "math",
+    "statistics",
+    "hashlib",
+    "json",
+    "typing",
+    "collections",
+    "dataclasses",
+    "itertools",
+    "functools",
+    "re",
+    "enum",
+    "bisect",
+    "fractions",
+)
+
+
+def _lab_pure_imports(source: str, package: str = "aios_daemon.lab") -> set[str]:
+    """Saf lab modülünün importları; ``from aios_daemon.lab import stats`` / ``from . import
+    stats`` biçimindeki **yalnız saf kardeş** importlarında çıplak paket adı (``aios_daemon.lab``,
+    ``__init__`` yürütülür ama I/O yapmaz) düşülür. Çıplak ``import aios_daemon.lab`` ya da I/O
+    kardeşi (``from . import store``) içeren biçim çıplak adı korur → kural yakalar."""
+    imports = _imports_src(source, package)
+    bare = "aios_daemon.lab"
+    if bare not in imports:
+        return imports
+    ok = True
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import) and any(a.name == bare for a in node.names):
+            ok = False
+        elif isinstance(node, ast.ImportFrom) and _resolve_from(node, package) == bare:
+            ok = ok and all(f"{bare}.{a.name}" in LAB_PURE_SIBLINGS for a in node.names)
+    return imports - {bare} if ok else imports
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("from aios_daemon.lab import stats", True),
+        ("from . import stats, advisor", True),
+        ("from .stats import compute", True),
+        ("from aios_daemon.lab.shadow_policy import should_sample", True),
+        ("from aios_daemon.lab import store", False),
+        ("from . import stats, run_store", False),
+        ("import aios_daemon.lab", False),
+        ("from aios_daemon import lab", False),
+    ],
+)
+def test_lab_pure_sibling_import_forms(source: str, allowed: bool) -> None:
+    """NIT 6: saf kardeşler her import biçimiyle kabul, I/O kardeşleri/çıplak paket reddedilir."""
+    imports = _lab_pure_imports(source)
+    internal = _hits(imports, ("aios_daemon",))
+    bad = [i for i in internal if not _hits({i}, ("aios_daemon.contracts", *LAB_PURE_SIBLINGS))]
+    assert (bad == [] and _hits(imports, LAB_PURE_IMPURE) == []) is allowed
+
+
+@pytest.mark.parametrize("module", LAB_PURE_MODULES)
+def test_lab_pure_modules_import_nothing_impure(module: str) -> None:
+    path = PKG / module
+    if not path.is_file():
+        pytest.skip(f"{module} henüz yazılmadı (ADR-007 A/V/S)")
+    imports = _lab_pure_imports(path.read_text(encoding="utf-8"), _package(path))
+    assert _hits(imports, LAB_PURE_IMPURE) == []
+    internal = _hits(imports, ("aios_daemon",))
+    allowed = ("aios_daemon.contracts", *LAB_PURE_SIBLINGS)
+    assert [i for i in internal if not _hits({i}, allowed)] == []
+    external = [i for i in imports if not i.startswith("aios_daemon")]
+    assert [i for i in external if not _hits({i}, LAB_PURE_STDLIB)] == []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    calls = {
+        n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    assert calls & CLOCK_CALLS == set()
+
+
+# Kapalı dünya: lab/ altındaki her modül (alt paketler dahil) ya saftır ya da bu açık I/O
+# listesindedir; bilinmeyen dosya testi kırar (yeni modül bilinçli olarak sınıflandırılmalı).
+LAB_IO_MODULES = (
+    "lab/__init__.py",
+    "lab/store.py",
+    "lab/run_store.py",
+    "lab/policy_manager.py",
+)
+
+
+def test_lab_modules_closed_world() -> None:
+    known = set(LAB_PURE_MODULES) | set(LAB_IO_MODULES)
+    unknown = sorted(
+        str(f.relative_to(PKG)) for f in _files("lab") if str(f.relative_to(PKG)) not in known
+    )
+    assert unknown == [], f"lab/ altında sınıflandırılmamış modül: {unknown}"
+    assert set(LAB_PURE_MODULES).isdisjoint(LAB_IO_MODULES)
+
+
+def test_lab_pure_rules_catch_store_import() -> None:
+    assert _hits({"aios_daemon.lab.store"}, LAB_PURE_IMPURE) == ["aios_daemon.lab.store"]
+    assert _hits({"aios_daemon.lab.stats"}, LAB_PURE_IMPURE) == []
+    assert _hits({"aios_daemon.lab.stats.compute"}, LAB_PURE_SIBLINGS) != []
+
+
+def test_lab_never_imports_core() -> None:
+    """lab/ core/'un altındadır (ARCHITECTURE §10); gölge çalıştırıcı core/'dadır."""
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in _files("lab")
+        if (h := _hits(_imports(f), ("aios_daemon.core",)))
+    }
+    assert bad == {}
+
+
+def test_core_never_imports_policy_manager() -> None:
+    """Politika yazımı yalnız REST'ten (ADR-007 D12): core/ lab.policy_manager'ı import etmez."""
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in _files("core")
+        if (h := _hits(_imports(f), ("aios_daemon.lab.policy_manager",)))
+    }
+    assert bad == {}
+
+
+def test_shadow_runner_never_touches_integration() -> None:
+    """Gölge deney staging/base'e inemez (ADR-007 D2.3): entegratör import edilmez."""
+    path = PKG / "core" / "shadow_runner.py"
+    if not path.is_file():
+        pytest.skip("core/shadow_runner.py henüz yazılmadı (ADR-007 S)")
+    forbidden = ("aios_daemon.workspace.integrator", "aios_daemon.lab.policy_manager")
+    assert _hits(_imports(path), forbidden) == []

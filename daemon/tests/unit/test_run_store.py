@@ -5,10 +5,13 @@ from pathlib import Path
 import pytest
 
 from aios_daemon.contracts.health import ProviderHealth
+from aios_daemon.contracts.lab import PolicyDiffEntry, PolicyRevision
 from aios_daemon.contracts.run import RunSnapshot, RunState, TaskRecord, TaskState
 from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.lab import run_store as run_store_mod
 from aios_daemon.lab.run_store import RunStore
+
+LATEST = len(run_store_mod._MIGRATIONS)  # pyright: ignore[reportPrivateUsage]
 
 
 def snap(run_id: str = "r1", state: RunState = RunState.INTAKE) -> RunSnapshot:
@@ -65,12 +68,12 @@ def test_event_seq_and_events_since(tmp_path: Path) -> None:
 def test_migration_idempotent_and_persistent(tmp_path: Path) -> None:
     p = tmp_path / "sub" / "runs.db"
     s = RunStore(p)
-    assert s.schema_version == 3
+    assert s.schema_version == LATEST
     s.create_run(snap())
     seq = s.append_event("r1", "run.completed", {})
     s.close()
     s2 = RunStore(p)
-    assert s2.schema_version == 3
+    assert s2.schema_version == LATEST
     assert s2.load_run("r1") is not None
     assert s2.append_event("r1", "run.completed", {}) == seq + 1
     s2.close()
@@ -129,7 +132,7 @@ def _health_tables(p: Path) -> list[str]:
 def test_provider_health_migration_on_empty_db(tmp_path: Path) -> None:
     p = tmp_path / "runs.db"
     with RunStore(p) as s:
-        assert s.schema_version == 3
+        assert s.schema_version == LATEST
         assert s.load_provider_health() == []
     assert "provider_health" in _health_tables(p)
 
@@ -149,12 +152,12 @@ def test_provider_health_migration_upgrades_v2_db(tmp_path: Path) -> None:
     db.close()
     assert "provider_health" not in _health_tables(p)
     with RunStore(p) as s:
-        assert s.schema_version == 3
+        assert s.schema_version == LATEST
         assert s.load_run("eski") is not None
         assert s.load_provider_health() == []
         s.save_provider_health(ProviderHealth(provider="gemini", updated_at=T0))
     with RunStore(p) as s2:  # idempotent: yeniden açmak göçü tekrarlamaz, satır kalır
-        assert s2.schema_version == 3
+        assert s2.schema_version == LATEST
         assert [h.provider for h in s2.load_provider_health()] == ["gemini"]
 
 
@@ -239,3 +242,80 @@ def test_run_store_satisfies_health_persistence(tmp_path: Path) -> None:
         persistence: HealthPersistence = s  # yapısal uyum (pyright denetler)
         persistence.save_provider_health(ProviderHealth(provider="p", updated_at=T0))
         assert len(persistence.load_provider_health()) == 1
+
+
+# --- göç 4: policy_revisions (ADR-007 D10.6) ---------------------------------------------------
+
+SHA = "a" * 64
+
+
+def _rev(revision: str, minutes: int = 0, **kw: object) -> PolicyRevision:
+    base: dict[str, object] = {
+        "revision": revision,
+        "parent_revision": "default-v1",
+        "applied_at": T0 + timedelta(minutes=minutes),
+        "source": "advisor",
+        "report_id": "rep1",
+        "diff": [
+            PolicyDiffEntry(
+                yaml_path="routing_rules.by_category.test",
+                old_value='"coder_standard"',
+                new_value='"lab_test_opus"',
+            )
+        ],
+        "file_sha256": SHA,
+        "backup_path": "/x/routing_policy.default-v1.aaaaaaaa.yaml",
+        "summary": "R1",
+    }
+    base.update(kw)
+    return PolicyRevision.model_validate(base)
+
+
+def test_latest_schema_is_4() -> None:
+    assert LATEST == 4
+
+
+def test_policy_revisions_roundtrip_order_and_numbering(tmp_path: Path) -> None:
+    with RunStore(tmp_path / "runs.db") as s:
+        assert s.list_policy_revisions() == [] and s.max_lab_revision_number() == 0
+        r1 = _rev("lab-v1")
+        r2 = _rev("lab-v2", 5, parent_revision="lab-v1")
+        r10 = _rev(
+            "lab-v10",
+            10,
+            parent_revision="lab-v2",
+            source="rollback",
+            report_id=None,
+            diff=[],
+            backup_path=None,
+        )
+        manual = _rev("lab-vx", 11, source="manual_toggle", report_id=None)
+        for r in (r1, r2, r10, manual):
+            s.add_policy_revision(r)
+        assert [r.revision for r in s.list_policy_revisions()] == [
+            "lab-vx",
+            "lab-v10",
+            "lab-v2",
+            "lab-v1",
+        ]
+        assert s.get_policy_revision("lab-v1") == r1
+        assert s.get_policy_revision("yok") is None
+        assert s.max_lab_revision_number() == 10  # 'lab-vx' sayılmaz
+        with pytest.raises(sqlite3.IntegrityError):
+            s.add_policy_revision(r1)  # geçmiş değiştirilmez
+
+
+def test_policy_revisions_migration_upgrades_v3_db(tmp_path: Path) -> None:
+    p = tmp_path / "runs.db"
+    db = sqlite3.connect(p, isolation_level=None)
+    for i, sql in enumerate(run_store_mod._MIGRATIONS[:3], start=1):  # pyright: ignore[reportPrivateUsage]
+        db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+    db.close()
+    with RunStore(p) as s:
+        s.save_provider_health(ProviderHealth(provider="claude_cli", updated_at=T0))
+        assert s.schema_version == 4
+        s.add_policy_revision(_rev("lab-v1"))
+    with RunStore(p) as s2:
+        assert s2.schema_version == 4
+        assert [r.revision for r in s2.list_policy_revisions()] == ["lab-v1"]
+        assert [h.provider for h in s2.load_provider_health()] == ["claude_cli"]

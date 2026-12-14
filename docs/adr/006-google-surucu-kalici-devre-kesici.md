@@ -844,8 +844,9 @@ Gerçek CLI'ye bağlı **hiçbir** zorunlu test yoktur.
    `tests/api/test_providers.py` + e2e; UI: E adımı, `ProviderHealthBar` testleri).
 4. [x] Mimar profili K6 koşulunda seçilir, bütçe aşılmaz (`estimated_chars ≤ budget`)
    (`tests/integration/test_architect_planning.py`, `tests/e2e/test_e2e_architect.py`).
-5. [ ] CLAUDE.md kalite kapılarının tümü yeşil: daemon kapısı G'de yeşil; ui + `gen:types:check`
-   ve desktop kapıları E birleştikten sonra ana oturumca koşulur.
+5. [x] CLAUDE.md kalite kapılarının tümü yeşil (2190b12 sonrası, ana oturum koştu): daemon
+   1378 passed; ui 189 passed + `build` + `gen:types:check` güncel; desktop `cargo fmt --check`,
+   `clippy -D warnings`, `cargo test` (16 + 19) yeşil.
 
 ## Kararlar (kullanıcı onayı 2026-12-14)
 
@@ -1073,7 +1074,7 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
     sonda yükselir (diğerleri not), sonra kilit bırakılır.
 - **Cila turu 2 (main'e birleşti, 5b84a05 / dfd4aac):** devre/havuz, Google sürücüsü ve mimar
   profili minor/nit düzeltmeleri.
-- **E — UI (ana ağaçta, `ui/`; ana oturum commit edecek):** `ProviderHealthBar` (geri sayım
+- **E — UI (ana ağaçta, `ui/`; commit edildi: c08599b, 4f0e6a8):** `ProviderHealthBar` (geri sayım
   `server_time`'a göre, auth için "Sıfırla", "kurulu değil"), `labels.ts` `pool.*` etiketleri,
   `npm run gen:types` (`schema.gen.ts`: sağlık uçları + `/api/lab` `profile_name`).
 - **G (2026-12-14, worktree dalı):** uçtan uca DoD testleri + biriken notlar + belgeler.
@@ -1099,4 +1100,5 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
     `O_RDONLY|O_NONBLOCK` ile açıp **açılan tanımlayıcıda** `fstat`/`S_ISREG` denetler (stat →
     open arasında FIFO'ya çevirme TOCTOU'su `open`'ı bloklayamaz); D6 (a) bilinen sonuç notu.
   - Canlı smoke (`AIOS_LIVE=1`) G'de koşulmadı (ağ/gerçek CLI yasak); DOĞRULANMADI maddeleri açık.
-- **Faz 6C tamamlandı** (daemon tarafı; UI kapısı E birleşince ana oturumda koşulur).
+- **Faz 6C tamamlandı:** E (c08599b, 4f0e6a8) ve G (2190b12) main'de; DoD 1–5 [x] — tüm
+  kalite kapıları (daemon, ui + `gen:types:check`, desktop) 2190b12 sonrası yeşil.

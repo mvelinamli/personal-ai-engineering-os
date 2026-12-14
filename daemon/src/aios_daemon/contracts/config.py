@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from string import Formatter
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from aios_daemon.contracts.blackboard import TaskCategory
 from aios_daemon.contracts.control import VerificationPolicy
@@ -337,10 +337,52 @@ class RoutingRules(BaseModel):
     by_category: dict[TaskCategory, str]
 
 
+# Gölge deney sabitleri (ADR-007 D3, D4; K2 a, K4 b). Yapılandırılamaz: tavanı gevşetmek ADR ister.
+SHADOW_MAX_LLM_CALLS_PER_EXPERIMENT = 2  # gölge işçi + (kademe skip değilse) gölge denetçi
+SHADOW_QUEUE_MAX = 20  # bellekteki gölge iş kuyruğu; dolunca en eski düşer ("dropped")
+SHADOW_DEFAULT_CATEGORIES: tuple[TaskCategory, ...] = ("test", "refactor", "docs", "chore")
+# lab.db okumalarında "revizyonu bilinmeyen" (policy_revision IS NULL, göç 3 öncesi) dilimini seçen
+# işaret (ADR-007 D7). Gerçek revizyon adı olamaz: RoutingPolicy ve PolicyRevision bunu reddeder.
+POLICY_REVISION_UNKNOWN = "__unknown__"
+
+
+def reject_unknown_revision(value: str | None) -> str | None:
+    """Revizyon adı ``POLICY_REVISION_UNKNOWN`` işareti olamaz (ADR-007 D7)."""
+    if value == POLICY_REVISION_UNKNOWN:
+        raise ValueError(f"'{POLICY_REVISION_UNKNOWN}' ayrılmış işarettir; revizyon adı olamaz")
+    return value
+
+
 class LabExperiments(BaseModel):
+    """routing_policy.yaml → ``lab_experiments`` (ADR-007 D4, D5, D8; K2 a, K8 b).
+
+    Hepsi varsayılan kapalı/temkinli. Danışman bu bölümü asla değiştiremez (ADR-007 D9); yalnız
+    kullanıcının "Gölge deneyleri" anahtarı (``source="manual_toggle"``) yazar.
+    """
+
     shadow_enabled: bool = False
     shadow_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    # UTC günü başına en çok deney (K2 a). Deney başına en çok 2 LLM çağrısı (işçi + denetçi,
+    # K4 b) → günde en çok 2 × shadow_max_per_day çağrı. Kota hatasında o gün durur (D3.5).
+    shadow_max_per_day: int = Field(default=3, ge=0, le=50)
+    # Yüksek riskli feature/bugfix varsayılan dışı.
+    shadow_categories: list[TaskCategory] = Field(
+        default_factory=lambda: list(SHADOW_DEFAULT_CATEGORIES)
+    )
+    # Birincil diff'i bundan büyük görevler örneklenmez.
+    shadow_max_changed_lines: int = Field(default=200, ge=1)
+    # K8 b: n < min_samples_display → dilim "az veri" (değer yine görünür); danışman yalnız
+    # n ≥ min_samples_advise dilimlerden mutasyon üretir (kod düzeyinde).
+    min_samples_display: int = Field(default=10, ge=1)
+    min_samples_advise: int = Field(default=20, ge=1)
+    # Gölge işçi adayları; sürücüsü dosya düzenleyebilmeli (config/loader.validate_cross).
     candidates: list[ModelRef] = Field(default_factory=list[ModelRef])
+
+    @model_validator(mode="after")
+    def _advise_not_below_display(self) -> Self:
+        if self.min_samples_advise < self.min_samples_display:
+            raise ValueError("min_samples_advise, min_samples_display'den küçük olamaz")
+        return self
 
 
 class RoutingPolicy(BaseModel):
@@ -350,6 +392,12 @@ class RoutingPolicy(BaseModel):
     routing_rules: RoutingRules
     verification: VerificationPolicy = Field(default_factory=VerificationPolicy)
     lab_experiments: LabExperiments = Field(default_factory=LabExperiments)
+
+    @field_validator("policy_revision")
+    @classmethod
+    def _revision_not_marker(cls, v: str) -> str:
+        reject_unknown_revision(v)
+        return v
 
 
 # --- <proje>/.aios/project.yaml -----------------------------------------------------------------

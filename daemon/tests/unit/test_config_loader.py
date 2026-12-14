@@ -640,3 +640,41 @@ def test_google_enforced_args_forms() -> None:
         "--allowed-mcp-server-names",
         "m",
     )
+
+
+# --- ADR-007 B0: lab_experiments ---------------------------------------------------------------
+
+
+def test_template_lab_experiments_defaults() -> None:
+    lab = load_routing_policy(TEMPLATES / "routing.yaml").lab_experiments
+    assert lab.shadow_enabled is False and lab.shadow_sample_rate == 0.0
+    assert lab.shadow_max_per_day == 3
+    assert (lab.min_samples_display, lab.min_samples_advise) == (10, 20)
+    assert lab.shadow_categories == ["test", "refactor", "docs", "chore"]
+    assert lab.candidates == []
+
+
+def test_shadow_candidates_must_edit_files_and_be_unique(tmp_path: Path) -> None:
+    app_text = (TEMPLATES / "app.yaml").read_text() + (
+        '  codex_cli:\n    driver: "openai_codex_cli"\n    binary: "codex"\n'
+        '    models: { default: "gpt" }\n'
+    )
+    a = tmp_path / "a.yaml"
+    a.write_text(app_text)
+    app = load_app_config(a)
+    text = (TEMPLATES / "routing.yaml").read_text()
+    text = text.replace(
+        "  candidates: []\n",
+        "  candidates:\n"
+        '    - { provider: "claude_cli", model: "opus" }\n'
+        '    - { provider: "codex_cli", model: "default" }\n'
+        '    - { provider: "claude_cli", model: "opus" }\n'
+        '    - { provider: "ghost", model: "x" }\n',
+    )
+    r = tmp_path / "r.yaml"
+    r.write_text(text)
+    errors = validate_cross(app, load_routing_policy(r))
+    assert len(errors) == 3, errors
+    assert "candidates[1]" in errors[0] and "düzenleyemez" in errors[0]
+    assert "candidates[2]" in errors[1] and "yinelenen" in errors[1]
+    assert "candidates[3]" in errors[2] and "'ghost'" in errors[2]

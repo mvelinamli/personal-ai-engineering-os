@@ -581,7 +581,9 @@ hata yayılımı. Kararlar: [ADR-005](adr/005-dag-staging.md). DoD (elmas `W1 �
 hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
 
 **Faz 6C durumu — tamamlandı (v0.2, `docs/plan-v0.2.md` §6.3).** Kararlar:
-[ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) (ayrıntılar §8, §8b, §9).
+[ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) (ayrıntılar §8, §8b, §9). DoD 1–5 kapalı;
+E (UI, c08599b/4f0e6a8) ve G (2190b12) sonrası daemon, ui + `gen:types:check` ve desktop kapıları
+yeşil.
 * **Google (Gemini CLI) sürücüsü** (`drivers/google_cli.py`): yalnız okuma kipleri, zorunlu
   güvenlik argümanları, sabit şablon dilbilgisi, istem stdin'de, çalışma alanı yalıtımı;
   sahte ikiliyle smoke + uçtan uca (`daemon/tests/e2e/test_e2e_google.py`). Bayrak/çıktı
@@ -594,6 +596,12 @@ hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
   telemetride `profile_name` (lab.db göç 2) (`daemon/tests/e2e/test_e2e_architect.py`).
 * **Sağlık REST'i ve UI çubuğu:** `GET /api/providers/health`, `POST /api/providers/{p}/reset`,
   üst çubukta `ProviderHealthBar` (geri sayım `server_time`'a göre, auth için "Sıfırla").
+
+**Faz 7 durumu — sürüyor (v0.2, `docs/plan-v0.2.md` Faz 7).** Kararlar:
+[ADR-007](adr/007-golge-ab-istatistik-lab-danismani.md) (gölge A/B yalnız boşta ve önalımlı,
+işçi + aynı denetçiyle değerlendirme, 0 token istatistik/danışman, insan onaylı politika yazımı).
+B0 (sözleşmeler, lab.db göç 3, runs.db göç 4) yapıldı; §4/§6/§8b/§9.B/§10 içerikleri G adımında
+güncellenir.
 
 ---
 

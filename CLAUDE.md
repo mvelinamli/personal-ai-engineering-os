@@ -1,6 +1,6 @@
 # Personal AI Engineering OS — Ajan Kuralları
 
-Tek kaynak: `docs/ARCHITECTURE.md` (v0.2 planı: `docs/plan-v0.2.md`). Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`. DAG yürütücüsü ve staging: `docs/adr/005-dag-staging.md`. Google sürücüsü, kalıcı devre kesici ve mimar profili: `docs/adr/006-google-surucu-kalici-devre-kesici.md`.
+Tek kaynak: `docs/ARCHITECTURE.md` (v0.2 planı: `docs/plan-v0.2.md`). Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`. DAG yürütücüsü ve staging: `docs/adr/005-dag-staging.md`. Google sürücüsü, kalıcı devre kesici ve mimar profili: `docs/adr/006-google-surucu-kalici-devre-kesici.md`. AI Lab (gölge A/B, istatistik, danışman): `docs/adr/007-golge-ab-istatistik-lab-danismani.md`.
 
 ## Çalışma deseni (şema ile aynı)
 - Kullanıcı yalnızca Ana Ajan ile konuşur. Ana Ajan böler, yollar, raporu okur; kirli işe girmez.
@@ -14,6 +14,7 @@ Tek kaynak: `docs/ARCHITECTURE.md` (v0.2 planı: `docs/plan-v0.2.md`). Kontrol d
 - `core/` asla `api/` veya somut sürücü (`claude_cli.py` vb.) import edemez; yalnızca `ProviderAdapter` / `ProviderPool` ile konuşur.
 - `core/control_loop.py`, `core/failure_digest.py`, `core/state_machine.py`, `core/router.py` ve `core/dag.py` saf kalır: I/O yok, LLM yok, saat/rastgelelik yok (`core/dag.py`: asyncio da yok; yalnız `contracts/` + saf `workspace/scope_guard`/`globs` — ADR-005).
 - `drivers/circuit.py` (devre kesici durum geçişleri) saf kalır: I/O yok, LLM yok, saat okumaz (`now` parametre alır), rastgelelik/asyncio yok; yalnız `contracts/` (ADR-006 D5). Duvar saati yalnız `ProviderPool`'a enjekte edilen `now` ile okunur.
+- `lab/stats.py`, `lab/advisor.py`, `lab/policy_patch.py` ve `lab/shadow_policy.py` saf kalır: I/O yok, LLM yok (0 token), saat/rastgelelik yok, asyncio yok; yalnız `contracts/`, birbirleri ve stdlib `__future__`/`math`/`statistics`/`hashlib`/`json`/`typing`/`collections`/`dataclasses`/`itertools`/`functools`/`re`/`enum`/`bisect`/`fractions` (`datetime` yok; ADR-007 D12, `test_import_rules.LAB_PURE_MODULES`/`LAB_PURE_STDLIB`). `lab/` altındaki her modül ya `LAB_PURE_MODULES`'ta ya da `LAB_IO_MODULES`'ta (`__init__`, `store`, `run_store`, `policy_manager`) olmalıdır. `lab/` asla `core/` import etmez; `core/` `lab/policy_manager.py`'yi import etmez (politika yalnız REST'ten, insan onayıyla yazılır).
 - `desktop/` (Rust/Tauri) içine orkestrasyon, Git veya ajan mantığı yazılmaz.
 - Tüm `git worktree` dizinleri hedef reponun dışına (`~/.aios/worktrees/`) açılır.
 - Alt süreçlerde `stdout` ve `stderr` asla birleştirilmez; her alt süreç `start_new_session=True` ile açılır.

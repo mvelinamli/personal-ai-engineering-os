@@ -95,10 +95,22 @@ def validate_cross(
             err = _check_ref(app, ref, where)
             if err:
                 errors.append(err)
+    seen: set[tuple[str, str]] = set()
     for i, ref in enumerate(routing.lab_experiments.candidates):
-        err = _check_ref(app, ref, f"lab_experiments.candidates[{i}]")
+        where = f"lab_experiments.candidates[{i}]"
+        err = _check_ref(app, ref, where)
         if err:
             errors.append(err)
+            continue
+        # Gölge deney yalnız işçiyi karşılaştırır (ADR-007 D1): aday dosya düzenleyebilmeli.
+        if not _DRIVER_CAN_EDIT.get(app.providers[ref.provider].driver):
+            errors.append(
+                f"{where}: '{ref.provider}' sağlayıcısı dosya düzenleyemez; gölge işçi adayı "
+                "olamaz (ADR-007 D1)"
+            )
+        if (ref.provider, ref.model) in seen:
+            errors.append(f"{where}: yinelenen aday '{ref.provider}/{ref.model}'")
+        seen.add((ref.provider, ref.model))
     for category, profile_name in routing.routing_rules.by_category.items():
         if profile_name not in routing.profiles:
             errors.append(

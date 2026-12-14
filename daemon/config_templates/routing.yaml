@@ -59,7 +59,17 @@ verification:
   max_findings: 5
   diff_char_budget: 24000
 
+# AI Lab gölge A/B deneyleri (ADR-007). Varsayılan kapalı. Açıkken yalnız sistem boştayken çalışır,
+# yeni iş gelince iptal edilir. Deney = aday işçinin tek denemesi + (kademe skip değilse) birincille
+# aynı denetçi: deney başına en çok 2 çağrı, abonelik kotasından yer. Danışman bu bölümü değiştiremez.
 lab_experiments:
   shadow_enabled: false
-  shadow_sample_rate: 0.0
+  shadow_sample_rate: 0.0          # 0..1, görev başına deterministik örnekleme
+  shadow_max_per_day: 3            # UTC günü başına en çok deney; kota uyarısında o gün durur
+  shadow_categories: ["test", "refactor", "docs", "chore"]
+  shadow_max_changed_lines: 200    # birincil diff'i bundan büyük görevler örneklenmez
+  min_samples_display: 10          # altında istatistik "az veri" rozetiyle gösterilir
+  min_samples_advise: 20           # danışman yalnız bu kadar örnekten sonra öneri üretir
+  # Aday sürücüsü dosya düzenleyebilmeli (bugün yalnız claude_cli), ör.:
+  #   - { provider: "claude_cli", model: "opus" }
   candidates: []

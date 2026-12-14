@@ -382,6 +382,22 @@ export interface components {
              * @enum {string}
              */
             failure_tag: "none" | "quota_limit" | "timeout" | "schema_error" | "scope_violation" | "gate_fail" | "verifier_reject" | "no_progress" | "infra_error" | "worker_blocked";
+            /** Policy Revision */
+            policy_revision?: string | null;
+            /**
+             * Lane
+             * @default primary
+             * @enum {string}
+             */
+            lane: "primary" | "shadow";
+            /** Experiment Id */
+            experiment_id?: string | null;
+            /** Blocking Findings */
+            blocking_findings?: number | null;
+            /** Minor Findings */
+            minor_findings?: number | null;
+            /** Subject Family */
+            subject_family?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

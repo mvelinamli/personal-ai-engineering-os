@@ -9,6 +9,7 @@ Thread-safety: tek bir sqlite bağlantısı `check_same_thread=False` ile açıl
 
 import json
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Collection
@@ -20,6 +21,7 @@ from typing import Any, Self
 from aios_daemon.contracts.api import ProjectInfo
 from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.health import ProviderHealth
+from aios_daemon.contracts.lab import PolicyDiffEntry, PolicyRevision
 from aios_daemon.contracts.run import RunSnapshot, RunState, TaskRecord
 from aios_daemon.osutil.fsperm import prepare_private_db, restrict_sqlite_files
 
@@ -78,6 +80,22 @@ _MIGRATIONS: list[str] = [
         updated_at           TEXT NOT NULL
     );
     """,
+    # 4: politika revizyon geçmişi (ADR-007 D10.6). Operasyoneldir (geri alma yedek yolunu tutar):
+    # lab.db silinse de kaybolmasın diye runs.db'de. Satırlar silinmez (geri alma da yeni satır).
+    """
+    CREATE TABLE policy_revisions (
+        revision        TEXT PRIMARY KEY,
+        parent_revision TEXT,
+        applied_at      TEXT NOT NULL,
+        source          TEXT NOT NULL CHECK (source IN ('advisor','rollback','manual_toggle')),
+        report_id       TEXT,
+        diff_json       TEXT NOT NULL,
+        file_sha256     TEXT NOT NULL,
+        backup_path     TEXT,
+        summary         TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX ix_policy_revisions_applied ON policy_revisions(applied_at);
+    """,
 ]
 
 # `load_provider_health` AÇIK sütun listesi (SELECT * değil): ProviderHealth extra="forbid"'dır;
@@ -93,6 +111,20 @@ _HEALTH_COLUMNS: tuple[str, ...] = (
     "opened_at",
     "updated_at",
 )
+
+# `policy_revisions` AÇIK sütun listesi (ADR-007 D10.6); `diff` alanı `diff_json` sütunundadır.
+_POLICY_COLUMNS: tuple[str, ...] = (
+    "revision",
+    "parent_revision",
+    "applied_at",
+    "source",
+    "report_id",
+    "diff_json",
+    "file_sha256",
+    "backup_path",
+    "summary",
+)
+_LAB_REVISION_RE = re.compile(r"lab-v([0-9]+)")
 
 log = logging.getLogger(__name__)
 
@@ -351,6 +383,62 @@ class RunStore:
             except ValueError as exc:  # pydantic ValidationError ValueError'dır
                 log.warning("provider_health satırı yok sayıldı (%s): %s", r["provider"], exc)
         return out
+
+    # --- politika revizyonları (ADR-007 D10.6) ------------------------------------------------
+
+    def add_policy_revision(self, rev: PolicyRevision) -> None:
+        """Yeni revizyon; aynı ``revision`` zaten varsa ``sqlite3.IntegrityError`` (geçmiş
+        değiştirilmez)."""
+        values = (
+            rev.revision,
+            rev.parent_revision,
+            rev.applied_at.astimezone(UTC).isoformat(),
+            rev.source,
+            rev.report_id,
+            json.dumps([d.model_dump() for d in rev.diff], ensure_ascii=False),
+            rev.file_sha256,
+            rev.backup_path,
+            rev.summary,
+        )
+        with self._lock:
+            self._db.execute(
+                f"INSERT INTO policy_revisions ({', '.join(_POLICY_COLUMNS)}) "
+                f"VALUES ({', '.join('?' * len(values))})",
+                values,
+            )
+
+    @staticmethod
+    def _policy_revision(r: sqlite3.Row) -> PolicyRevision:
+        data = {c: r[c] for c in _POLICY_COLUMNS if c != "diff_json"}
+        diff: list[Any] = json.loads(r["diff_json"])
+        data["diff"] = [PolicyDiffEntry.model_validate(d) for d in diff]
+        return PolicyRevision.model_validate(data)
+
+    def list_policy_revisions(self) -> list[PolicyRevision]:
+        """En yeni önce."""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {', '.join(_POLICY_COLUMNS)} FROM policy_revisions "
+                "ORDER BY applied_at DESC, revision DESC"
+            ).fetchall()
+        return [self._policy_revision(r) for r in rows]
+
+    def get_policy_revision(self, revision: str) -> PolicyRevision | None:
+        with self._lock:
+            row = self._db.execute(
+                f"SELECT {', '.join(_POLICY_COLUMNS)} FROM policy_revisions WHERE revision = ?",
+                (revision,),
+            ).fetchone()
+        return None if row is None else self._policy_revision(row)
+
+    def max_lab_revision_number(self) -> int:
+        """``lab-v<n>`` biçimindeki revizyonların en büyük ``n``'i (yoksa 0); yeni = n + 1."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT revision FROM policy_revisions WHERE revision LIKE 'lab-v%'"
+            ).fetchall()
+        nums = [int(m.group(1)) for r in rows if (m := _LAB_REVISION_RE.fullmatch(r["revision"]))]
+        return max(nums, default=0)
 
     # --- yaşam döngüsü ------------------------------------------------------------------------
 

@@ -1,11 +1,26 @@
 """AI Lab telemetri kaydı (lab.db)."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from aios_daemon.contracts.control import Compressor, VerifyTier
+
+FailureTag = Literal[
+    "none",
+    "quota_limit",
+    "timeout",
+    "schema_error",
+    "scope_violation",
+    "gate_fail",
+    "verifier_reject",
+    "no_progress",
+    "infra_error",
+    "worker_blocked",
+]
+# Telemetri kanalı (ADR-007 D2.5): üretim çağrısı mı, gölge deney çağrısı mı.
+Lane = Literal["primary", "shadow"]
 
 
 class ExecutionTelemetry(BaseModel):
@@ -36,18 +51,27 @@ class ExecutionTelemetry(BaseModel):
     verifier_approved: bool | None = None
     verify_tier: VerifyTier | None = None
     compressor: Compressor | None = None
-    failure_tag: Literal[
-        "none",
-        "quota_limit",
-        "timeout",
-        "schema_error",
-        "scope_violation",
-        "gate_fail",
-        "verifier_reject",
-        "no_progress",
-        "infra_error",
-        "worker_blocked",
-    ] = "none"
+    failure_tag: FailureTag = "none"
+    # --- Faz 7 (ADR-007 D7; lab.db göç 3). Hepsi geriye uyumlu varsayılanlı: eski satırlar
+    # NULL/'primary' okunur.
+    # Çağrının yapıldığı politika revizyonu (RoutingPolicy.policy_revision); eski satırlarda None
+    # → istatistikte "bilinmiyor" dilimi.
+    policy_revision: str | None = None
+    # "shadow": gölge deney çağrısı (işçi ya da denetçi, ADR-007 D2.5); mevcut Lab toplamları
+    # varsayılan olarak yalnız "primary" satırlarını sayar.
+    lane: Lane = "primary"
+    experiment_id: str | None = None  # yalnız lane == "shadow"
+    # Yalnız denetçi satırı: block_on_severities'e giren (blocker/major) ve geri kalan bulgu sayısı.
+    blocking_findings: int | None = Field(default=None, ge=0)
+    minor_findings: int | None = Field(default=None, ge=0)
+    # Yalnız denetçi satırı: denetlenen işçinin model ailesi (Cross-Family Catch Rate).
+    subject_family: str | None = None
+
+    @model_validator(mode="after")
+    def _lane_matches_experiment(self) -> Self:
+        if (self.lane == "shadow") != (self.experiment_id is not None):
+            raise ValueError("experiment_id yalnız ve her zaman lane='shadow' satırında olur")
+        return self
 
 
 class ModelStat(BaseModel):
@@ -58,6 +82,8 @@ class ModelStat(BaseModel):
     provider: str
     model_name: str
     runs: int
-    first_pass_yield: float  # ilk denemede kapı geçti ve denetleyici reddetmedi
+    # İlk denemede kapı geçti ve denetleyici reddetmedi (aynı görevin 1. deneme denetçi satırı
+    # verifier_approved=0 ise ya da işçi satırı failure_tag != 'none' ise geçmedi; ADR-007).
+    first_pass_yield: float
     avg_duration_ms: float
     avg_prompt_chars: float

@@ -1,9 +1,46 @@
+import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, get_args
 
-from aios_daemon.contracts.telemetry import ExecutionTelemetry
-from aios_daemon.lab.store import _MIGRATIONS, COLUMNS, UNPERSISTED_FIELDS, LabStore  # pyright: ignore[reportPrivateUsage]
+import pytest
+
+from aios_daemon.contracts.config import POLICY_REVISION_UNKNOWN
+from aios_daemon.contracts.control import VerifyTier
+from aios_daemon.contracts.lab import (
+    SHADOW_REASON_DAILY_CAP,
+    SHADOW_REASON_INTERRUPTED,
+    AdvisorReport,
+    BlindWinner,
+    CircuitEvent,
+    ShadowExperimentRecord,
+    ShadowStatus,
+    ShadowWinner,
+    TaskOutcome,
+    TierSource,
+)
+from aios_daemon.contracts.run import EscalationReason, TaskState
+from aios_daemon.contracts.telemetry import ExecutionTelemetry, Lane
+from aios_daemon.lab.store import (  # pyright: ignore[reportPrivateUsage]
+    _MIGRATIONS,  # pyright: ignore[reportPrivateUsage]
+    CIRCUIT_COLUMNS,
+    COLUMNS,
+    OUTCOME_COLUMNS,
+    SHADOW_COLUMNS,
+    UNPERSISTED_FIELDS,
+    LabStore,
+)
+
+# Göç 3 ile gelen telemetri sütunları (ADR-007 D7).
+V3_TELEMETRY = (
+    "policy_revision",
+    "lane",
+    "experiment_id",
+    "blocking_findings",
+    "minor_findings",
+    "subject_family",
+)
 
 
 def tel(
@@ -40,7 +77,7 @@ def tel(
 def test_wal_mode_schema_and_no_drift(tmp_path: Path) -> None:
     with LabStore(tmp_path / "lab.db") as store:
         assert store.journal_mode == "wal"
-        assert store.schema_version == 2
+        assert store.schema_version == len(_MIGRATIONS) == 3
         # sözleşme ↔ tablo sapması yakalanır (sıra göçlerle değişebilir; INSERT adla yapılır)
         assert sorted(store.table_columns()) == sorted(COLUMNS)
         assert len(store.table_columns()) == len(COLUMNS)
@@ -127,7 +164,7 @@ def test_upgrades_v1_lab_db_keeping_rows(tmp_path: Path) -> None:
     conn = sqlite3.connect(db, isolation_level=None)
     conn.executescript(f"BEGIN;\n{_MIGRATIONS[0]}\nPRAGMA user_version=1;\nCOMMIT;")
     old = tel("e-old", "sonnet")
-    v1_cols = [c for c in COLUMNS if c != "profile_name"]
+    v1_cols = [c for c in COLUMNS if c != "profile_name" and c not in V3_TELEMETRY]
     data = old.model_dump()
     data["started_at"] = old.started_at.isoformat()
     conn.execute(
@@ -136,10 +173,457 @@ def test_upgrades_v1_lab_db_keeping_rows(tmp_path: Path) -> None:
     )
     conn.close()
     with LabStore(db) as store:
-        assert store.schema_version == 2
-        assert store.table_columns()[-1] == "profile_name"
+        assert store.schema_version == 3
+        assert "profile_name" in store.table_columns()
         assert store.fetch("r1") == [old]  # profile_name None
         store.record(tel("e-new", "opus", offset=5).model_copy(update={"profile_name": "p"}))
         assert [x.profile_name for x in store.fetch("r1")] == [None, "p"]
     with LabStore(db) as store:  # yeniden açılış göçü tekrar koşmaz
-        assert store.schema_version == 2
+        assert store.schema_version == 3
+
+
+# --- Faz 7 B0 (ADR-007 D7): göç 3, yeni tablolar, model_stats düzeltmesi -------------------------
+
+T0 = datetime(2026, 12, 14, 9, tzinfo=UTC)
+
+
+def outcome(task_id: str, **kw: Any) -> TaskOutcome:
+    base: dict[str, Any] = {
+        "run_id": "r1",
+        "task_id": task_id,
+        "project_name": "demo",
+        "project_lang": "python",
+        "task_category": "test",
+        "assigned_profile": "coder_standard",
+        "policy_revision": "default-v1",
+        "final_state": TaskState.APPROVED,
+        "attempts": 1,
+        "first_verify_tier": "light",
+        "first_pass": True,
+        "finished_at": T0,
+    }
+    base.update(kw)
+    return TaskOutcome.model_validate(base)
+
+
+def shadow(eid: str, **kw: Any) -> ShadowExperimentRecord:
+    base: dict[str, Any] = {
+        "experiment_id": eid,
+        "run_id": "r1",
+        "task_id": "W1",
+        "project_name": "demo",
+        "project_lang": "python",
+        "task_category": "test",
+        "policy_revision": "default-v1",
+        "status": "completed",
+        "verify_tier": "light",
+        "tier_source": "primary",
+        "candidate_tier_would_be": "light",
+        "verifier_provider": "claude_cli",
+        "verifier_model": "haiku",
+        "primary_provider": "claude_cli",
+        "primary_model": "sonnet",
+        "primary_family": "anthropic",
+        "primary_first_pass": False,
+        "primary_gate_passed": True,
+        "primary_blocking_findings": 1,
+        "candidate_provider": "claude_cli",
+        "candidate_model": "opus",
+        "candidate_family": "anthropic",
+        "candidate_first_pass": True,
+        "candidate_precheck_passed": True,
+        "candidate_gate_passed": True,
+        "candidate_blocking_findings": 0,
+        "candidate_minor_findings": 2,
+        "candidate_failure_tag": "none",
+        "candidate_tokens_in": 1200,
+        "candidate_tokens_out": None,
+        "llm_calls": 2,
+        "winner": "candidate",
+        "created_at": T0,
+        "finished_at": T0 + timedelta(minutes=3),
+    }
+    base.update(kw)
+    return ShadowExperimentRecord.model_validate(base)
+
+
+def test_v3_tables_match_contracts(tmp_path: Path) -> None:
+    """Açık sütun listeleri = sözleşme alanları = tablo sütunları (sapma yakalanır)."""
+    with LabStore(tmp_path / "lab.db") as store:
+        assert sorted(store.table_columns("task_outcomes")) == sorted(OUTCOME_COLUMNS)
+        assert sorted(store.table_columns("shadow_experiments")) == sorted(SHADOW_COLUMNS)
+        assert sorted(store.table_columns("circuit_events")) == sorted(CIRCUIT_COLUMNS)
+        assert set(store.table_columns("advisor_reports")) == {
+            "report_id",
+            "generated_at",
+            "based_on_policy_revision",
+            "snapshot_hash",
+            "report_json",
+        }
+        assert set(V3_TELEMETRY) <= set(store.table_columns())
+
+
+def test_upgrades_v2_lab_db_to_v3_keeping_rows(tmp_path: Path) -> None:
+    """Göç 2'de kalmış lab.db: satırlar korunur, lane='primary', policy_revision NULL."""
+    db = tmp_path / "lab.db"
+    conn = sqlite3.connect(db, isolation_level=None)
+    for i, sql in enumerate(_MIGRATIONS[:2], start=1):
+        conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+    old = tel("e-old", "sonnet").model_copy(update={"profile_name": "coder_standard"})
+    v2_cols = [c for c in COLUMNS if c not in V3_TELEMETRY]
+    data = old.model_dump()
+    data["started_at"] = old.started_at.isoformat()
+    conn.execute(
+        f"INSERT INTO telemetry ({', '.join(v2_cols)}) VALUES ({', '.join('?' * len(v2_cols))})",
+        [data[c] for c in v2_cols],
+    )
+    conn.close()
+    with LabStore(db) as store:
+        assert store.schema_version == 3
+        [back] = store.fetch("r1")
+        assert back == old and back.lane == "primary" and back.policy_revision is None
+        assert store.query_executions()[1] == 1  # varsayılan lane süzgeci eski satırı görür
+        store.record_task_outcome(outcome("W1"))
+    with LabStore(db) as store:
+        assert store.schema_version == 3
+        assert len(store.fetch_task_outcomes()) == 1
+
+
+def test_new_telemetry_fields_roundtrip_and_lane_filter(tmp_path: Path) -> None:
+    primary = tel("e-p", "sonnet").model_copy(update={"policy_revision": "lab-v2"})
+    verifier = tel("e-v", "haiku", offset=1).model_copy(
+        update={
+            "role": "verifier",
+            "blocking_findings": 1,
+            "minor_findings": 3,
+            "subject_family": "anthropic",
+        }
+    )
+    shadow_row = ExecutionTelemetry.model_validate(
+        {**tel("e-s", "opus", offset=2).model_dump(), "lane": "shadow", "experiment_id": "x1"}
+    )
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_many([primary, verifier, shadow_row])
+        assert {t.event_id: t for t in store.fetch("r1")} == {
+            "e-p": primary,
+            "e-v": verifier,
+            "e-s": shadow_row,
+        }
+        rows, total = store.query_executions()
+        assert total == 2 and {r.event_id for r in rows} == {"e-p", "e-v"}
+        assert store.query_executions(lane="shadow")[1] == 1
+        assert store.query_executions(lane=None)[1] == 3
+        assert sum(g["calls"] for g in store.aggregate_models()) == 2
+        assert sum(g["calls"] for g in store.aggregate_models(lane=None)) == 3
+        assert [s.runs for s in store.model_stats()] == [1]  # gölge satırı FPY'ye girmez
+
+
+def test_model_stats_counts_verifier_reject_as_failure(tmp_path: Path) -> None:
+    """Regresyon (ADR-007 eksik 7): işçi satırında verifier_approved None kalır; denetçinin
+    reddettiği 1. deneme eskiden COALESCE(verifier_approved, 1) ile "geçti" sayılıyordu."""
+    w_rejected = tel("w1", "sonnet", approved=None).model_copy(
+        update={"task_id": "A", "failure_tag": "verifier_reject"}
+    )
+    v_rejected = tel("v1", "haiku", approved=False, offset=1).model_copy(
+        update={"task_id": "A", "role": "verifier", "failure_tag": "verifier_reject"}
+    )
+    # İşçi satırı 'none' kalsa bile (eski/eksik etiket) aynı görevin 1. deneme reddi düşürür.
+    w_untagged = tel("w2", "sonnet", approved=None, offset=2).model_copy(update={"task_id": "B"})
+    v_untagged = tel("v2", "haiku", approved=False, offset=3).model_copy(
+        update={"task_id": "B", "role": "verifier"}
+    )
+    w_ok = tel("w3", "sonnet", approved=None, offset=4).model_copy(update={"task_id": "C"})
+    v_ok = tel("v3", "haiku", approved=True, offset=5).model_copy(
+        update={"task_id": "C", "role": "verifier"}
+    )
+    w_skip = tel("w4", "sonnet", approved=None, offset=6).model_copy(update={"task_id": "D"})
+    # 2. denemenin reddi 1. denemeyi etkilemez.
+    v_second = tel("v5", "haiku", attempt=2, approved=False, offset=7).model_copy(
+        update={"task_id": "D", "role": "verifier"}
+    )
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_many(
+            [w_rejected, v_rejected, w_untagged, v_untagged, w_ok, v_ok, w_skip, v_second]
+        )
+        [stat] = store.model_stats()
+        assert stat.runs == 4 and stat.first_pass_yield == 0.5  # C ve D geçti
+
+
+def test_task_outcome_upsert_and_filters(tmp_path: Path) -> None:
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_task_outcome(
+            outcome(
+                "W1",
+                final_state=TaskState.ESCALATED,
+                first_pass=False,
+                escalation_reason=EscalationReason.MAX_ATTEMPTS,
+                attempts=2,
+            )
+        )
+        store.record_task_outcome(outcome("W1", staging_failed=True))  # sonraki karar üzerine yazar
+        store.record_task_outcome(
+            outcome("W2", policy_revision="lab-v1", finished_at=T0 + timedelta(days=2))
+        )
+        all_ = store.fetch_task_outcomes()
+        assert [o.task_id for o in all_] == ["W1", "W2"]
+        assert all_[0].staging_failed is True and all_[0].final_state == TaskState.APPROVED
+        assert all_[0].finished_at == T0
+        assert [o.task_id for o in store.fetch_task_outcomes(policy_revision="lab-v1")] == ["W2"]
+        assert [o.task_id for o in store.fetch_task_outcomes(since=T0 + timedelta(days=1))] == [
+            "W2"
+        ]
+        assert [o.task_id for o in store.fetch_task_outcomes(until=T0 + timedelta(days=1))] == [
+            "W1"
+        ]
+        assert store.fetch_task_outcomes(project="baska") == []
+
+
+def test_shadow_experiments_roundtrip_page_and_daily_usage(tmp_path: Path) -> None:
+    done = shadow("x1")
+    skipped = shadow(
+        "x2",
+        status="skipped_quota",
+        status_reason="circuit_open",
+        winner="none",
+        llm_calls=0,
+        candidate_first_pass=None,
+        created_at=T0 + timedelta(hours=1),
+    )
+    preempted = shadow(
+        "x3",
+        status="preempted",
+        winner="none",
+        llm_calls=1,
+        candidate_first_pass=None,
+        created_at=T0 + timedelta(hours=2),
+    )
+    tomorrow = shadow("x4", created_at=T0 + timedelta(days=1))
+    with LabStore(tmp_path / "lab.db") as store:
+        for r in (done, skipped, preempted, tomorrow):
+            store.record_shadow_experiment(r)
+        items, total, skipped = store.query_shadow_experiments(limit=2)
+        assert total == 4 and skipped == 0 and [i.experiment_id for i in items] == ["x4", "x3"]
+        assert store.query_shadow_experiments(limit=None).items[-1] == done
+        day = datetime(2026, 12, 14, tzinfo=UTC)
+        # skipped_quota tavana sayılmaz; preempted sayılır (token harcamış olabilir).
+        usage = store.shadow_usage(day, day + timedelta(days=1))
+        assert (usage.experiments, usage.llm_calls) == (2, 3)
+        # Bilinen tokenlar toplanır; tokens_out bilinmeyen deneyler ayrıca sayılır.
+        assert (usage.tokens_in, usage.tokens_out, usage.tokens_unknown) == (2400, 0, 2)
+
+
+def test_shadow_bad_row_is_skipped_not_fatal(tmp_path: Path, caplog: Any) -> None:
+    """Bozuk satır (ör. elle düzenlenmiş, doğrulayıcıyı geçmeyen) listeyi düşürmez."""
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_shadow_experiment(shadow("x1"))
+        store.record_shadow_experiment(shadow("x2", created_at=T0 + timedelta(hours=1)))
+        # winner first_pass ile tutarsız → doğrulayıcı reddeder (CHECK'i geçer).
+        store._db.execute(  # pyright: ignore[reportPrivateUsage]
+            "UPDATE shadow_experiments SET winner = 'primary' WHERE experiment_id = 'x2'"
+        )
+        items, total, skipped = store.query_shadow_experiments()
+        assert [i.experiment_id for i in items] == ["x1"] and total == 2 and skipped == 1
+        assert len(items) + skipped == total  # limit=None değilken de bu sayfa için
+        assert "shadow_experiments satırı yok sayıldı" in caplog.text
+        assert store.fetch_stats_input().skipped_rows == 1
+
+
+def test_shadow_table_checks_reject_bad_enums(tmp_path: Path) -> None:
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_shadow_experiment(shadow("x1"))
+        for col, val in (
+            ("winner", "kimse"),
+            ("verify_tier", "ultra"),
+            ("tier_source", "hakem"),
+            ("blind_winner", "candidate"),
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                store._db.execute(  # pyright: ignore[reportPrivateUsage]
+                    f"UPDATE shadow_experiments SET {col} = ? WHERE experiment_id = 'x1'", (val,)
+                )
+        store.record(tel("e1", "sonnet"))
+        with pytest.raises(sqlite3.IntegrityError):
+            store._db.execute(  # pyright: ignore[reportPrivateUsage]
+                "UPDATE telemetry SET lane = 'gizli'"
+            )
+
+
+def test_circuit_events_append_fetch_prune(tmp_path: Path) -> None:
+    ev = CircuitEvent(
+        provider="claude_cli",
+        from_state="closed",
+        to_state="open",
+        reason="quota_limit",
+        quota_scope="window",
+        cooldown_until=T0 + timedelta(hours=5),
+        at=T0,
+    )
+    with LabStore(tmp_path / "lab.db") as store:
+        first = store.record_circuit_event(ev)
+        store.record_circuit_event(ev.model_copy(update={"at": T0 + timedelta(days=200)}))
+        back = store.fetch_circuit_events()
+        assert [e.id for e in back] == [first, first + 1]
+        assert back[0] == ev.model_copy(update={"id": first})
+        assert store.prune_circuit_events(T0 + timedelta(days=20)) == 1
+        assert len(store.fetch_circuit_events()) == 1
+
+
+def test_advisor_report_idempotent(tmp_path: Path) -> None:
+    rep = AdvisorReport(
+        report_id="abc123",
+        based_on_policy_revision="default-v1",
+        snapshot_hash="h",
+        executive_summary="Yetersiz veri.",
+    )
+    with LabStore(tmp_path / "lab.db") as store:
+        assert store.save_advisor_report(rep, T0) is True
+        assert store.save_advisor_report(rep.model_copy(update={"snapshot_hash": "x"}), T0) is False
+        assert store.load_advisor_report("abc123") == rep
+        assert store.load_advisor_report("yok") is None
+
+
+def test_fetch_stats_input_filters_window_project_revision(tmp_path: Path) -> None:
+    in_win = tel("e1", "sonnet").model_copy(
+        update={"started_at": T0, "policy_revision": "default-v1"}
+    )
+    old = tel("e2", "sonnet").model_copy(
+        update={"started_at": T0 - timedelta(days=40), "policy_revision": "default-v1"}
+    )
+    other_rev = tel("e3", "sonnet").model_copy(update={"started_at": T0, "policy_revision": "x"})
+    shadow_row = ExecutionTelemetry.model_validate(
+        {**in_win.model_dump(), "event_id": "e4", "lane": "shadow", "experiment_id": "x1"}
+    )
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_many([in_win, old, other_rev, shadow_row])
+        store.record_task_outcome(outcome("W1"))
+        store.record_shadow_experiment(shadow("x1"))
+        inp = store.fetch_stats_input(
+            since=T0 - timedelta(days=30), policy_revision="default-v1", window_days=30
+        )
+        assert [t.event_id for t in inp.telemetry] == ["e1"]  # gölge satırı yok
+        assert len(inp.outcomes) == 1 and len(inp.experiments) == 1
+        assert inp.window_days == 30 and inp.policy_revision == "default-v1"
+        assert store.fetch_stats_input(project="baska").telemetry == []
+        # Revizyonu bilinmeyen (NULL, göç 3 öncesi) dilim ayrı seçilebilir.
+        legacy = tel("e5", "sonnet").model_copy(update={"started_at": T0})
+        store.record(legacy)
+        unk = store.fetch_stats_input(policy_revision=POLICY_REVISION_UNKNOWN)
+        assert [t.event_id for t in unk.telemetry] == ["e5"]
+        assert unk.policy_revision == POLICY_REVISION_UNKNOWN
+
+
+def _placeholder(eid: str, started: datetime, llm_calls: int = 0) -> ShadowExperimentRecord:
+    return shadow(
+        eid,
+        status="error",
+        status_reason=SHADOW_REASON_INTERRUPTED,
+        verify_tier=None,
+        tier_source=None,
+        candidate_tier_would_be=None,
+        verifier_provider=None,
+        verifier_model=None,
+        candidate_first_pass=None,
+        candidate_precheck_passed=None,
+        candidate_gate_passed=None,
+        candidate_blocking_findings=None,
+        candidate_minor_findings=None,
+        candidate_failure_tag=None,
+        candidate_tokens_in=None,
+        llm_calls=llm_calls,
+        winner="none",
+        created_at=started,
+        finished_at=None,
+    )
+
+
+def test_begin_shadow_experiment_placeholder_counts_and_is_overwritten(tmp_path: Path) -> None:
+    """D3.1: başlangıçta yer tutucu → çökmede de tavana sayılır; bitiş kaydı üzerine yazar."""
+    day = datetime(2026, 12, 14, tzinfo=UTC)
+    start = T0 + timedelta(hours=3)
+    with LabStore(tmp_path / "lab.db") as store:
+        store.begin_shadow_experiment(_placeholder("x1", start))
+        usage = store.shadow_usage(day, day + timedelta(days=1))
+        assert (usage.experiments, usage.llm_calls, usage.tokens_unknown) == (1, 0, 0)
+        # Her çağrıdan önce llm_calls artırılarak yeniden upsert (çökmede üst sınır).
+        store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=1))
+        usage = store.shadow_usage(day, day + timedelta(days=1))
+        assert (usage.experiments, usage.llm_calls, usage.tokens_unknown) == (1, 1, 1)
+        # Çökme: satır yer tutucu olarak kalır ve okunabilir.
+        [back] = store.query_shadow_experiments().items
+        assert back.status == "error" and back.status_reason == SHADOW_REASON_INTERRUPTED
+        assert back.created_at == start
+        # Bitiş kaydı aynı satırın üzerine yazar (deney bir kez sayılır).
+        store.record_shadow_experiment(shadow("x1", created_at=start))
+        usage = store.shadow_usage(day, day + timedelta(days=1))
+        assert (usage.experiments, usage.llm_calls) == (1, 2)
+        assert store.query_shadow_experiments().total == 1
+        # Yer tutucu dışında bir satır begin ile yazılamaz.
+        with pytest.raises(ValueError, match="yer tutucu"):
+            store.begin_shadow_experiment(shadow("x2"))
+        with pytest.raises(ValueError, match="yer tutucu"):
+            store.begin_shadow_experiment(
+                _placeholder("x3", start).model_copy(update={"finished_at": start})
+            )
+
+
+def test_daily_cap_dropped_is_not_counted(tmp_path: Path) -> None:
+    """Başlangıçta tavan doluysa iş dropped/daily_cap (llm_calls=0) → tavana sayılmaz."""
+    day = datetime(2026, 12, 14, tzinfo=UTC)
+    with LabStore(tmp_path / "lab.db") as store:
+        for i in range(3):
+            store.record_shadow_experiment(shadow(f"x{i}", created_at=T0 + timedelta(hours=i)))
+        store.record_shadow_experiment(
+            _placeholder("x9", T0 + timedelta(hours=5)).model_copy(
+                update={"status": "dropped", "status_reason": SHADOW_REASON_DAILY_CAP}
+            )
+        )
+        usage = store.shadow_usage(day, day + timedelta(days=1))
+        assert (usage.experiments, usage.llm_calls) == (3, 6)
+        assert store.query_shadow_experiments().total == 4
+
+
+def test_bad_telemetry_row_is_skipped_not_fatal(tmp_path: Path, caplog: Any) -> None:
+    """Bozuk telemetri satırı fetch/query_executions/fetch_stats_input'u düşürmez (500 yok)."""
+    with LabStore(tmp_path / "lab.db") as store:
+        store.record_many([tel("e1", "sonnet"), tel("e2", "sonnet", offset=1)])
+        store._db.execute(  # pyright: ignore[reportPrivateUsage]
+            "UPDATE telemetry SET failure_tag = 'uydurma' WHERE event_id = 'e2'"
+        )
+        assert [t.event_id for t in store.fetch()] == ["e1"]
+        items, total = store.query_executions()
+        assert [t.event_id for t in items] == ["e1"] and total == 2
+        inp = store.fetch_stats_input()
+        assert [t.event_id for t in inp.telemetry] == ["e1"] and inp.skipped_rows == 1
+        assert "telemetry satırı yok sayıldı" in caplog.text
+
+
+def _check_values(ddl: str, column: str) -> set[str]:
+    """Göç DDL'indeki ``column ... CHECK (column IN (...))`` ya da ``= '...'`` değer kümesi."""
+    m = re.search(
+        rf"\b{column}\b[^,]*?CHECK\s*\(\s*{column}\s*(?:IN\s*\(([^)]*)\)|=\s*('[^']*'))",
+        ddl,
+        flags=re.S,
+    )
+    assert m is not None, column
+    return set(re.findall(r"'([^']*)'", m.group(1) or m.group(2)))
+
+
+@pytest.mark.parametrize(
+    ("column", "literal"),
+    [
+        ("status", ShadowStatus),
+        ("verify_tier", VerifyTier),
+        ("tier_source", TierSource),
+        ("candidate_tier_would_be", VerifyTier),
+        ("winner", ShadowWinner),
+        ("lane", Lane),
+    ],
+)
+def test_check_constraints_match_literals(column: str, literal: Any) -> None:
+    """CHECK ↔ sözleşme Literal eşliği: Literal'e değer eklenirse göç gerekir (sapma yakalanır)."""
+    assert _check_values(_MIGRATIONS[2], column) == set(get_args(literal))
+
+
+def test_blind_winner_check_is_not_judged_only() -> None:
+    assert _check_values(_MIGRATIONS[2], "blind_winner") == {"not_judged"}
+    assert "not_judged" in get_args(BlindWinner)
