@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig
 from aios_daemon.contracts.drivers import ErrorKind, InvokeRequest, InvokeResult, NormalizedEvent
 from aios_daemon.contracts.health import ProviderHealth
@@ -468,18 +470,23 @@ def test_health_none_without_record_and_reset_persists() -> None:
     assert store.saved[-1] == h
 
 
-def test_legacy_monotonic_clock_still_accepted() -> None:
-    t = [1000.0]
+def test_injected_now_drives_unavailable_cooldown() -> None:
+    t = [datetime(2026, 12, 14, 12, 0, tzinfo=UTC)]
     a = MockAdapter("a", script=[_err("unavailable")])
     pool = ProviderPool(
         {"a": a, "b": MockAdapter("b")},
         {"a": _cfg(), "b": _cfg()},
-        clock=lambda: t[0],
+        now=lambda: t[0],
     )
     _run(pool.invoke(_profile("a", "b"), _req()))
     assert pool.is_open("a")
-    t[0] += 61
+    t[0] += timedelta(seconds=61)
     assert not pool.is_open("a")
+
+
+def test_legacy_clock_parameter_removed() -> None:
+    with pytest.raises(TypeError):
+        ProviderPool({}, {}, clock=lambda: 0.0)  # type: ignore[call-arg]
 
 
 # --- düzeltme turu: half_open'da eski çağrı, flush iptali, reason, tz ------------------------

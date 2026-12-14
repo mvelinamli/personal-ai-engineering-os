@@ -1,8 +1,10 @@
 # ADR-006: Google (Gemini CLI) sürücüsü, kalıcı devre kesici ve `architect_wide_context`
 
-- **Durum:** Kabul edildi (2026-12-14). K1–K10 kullanıcı onaylı (bkz. "Kararlar (kullanıcı onayı
-  2026-12-14)"); K9 aynı gün kullanıcı kararıyla revize edildi (kişisel ayarlar açık, eklenti/MCP
-  yalnız adı yazılanlar). "DOĞRULANMADI" maddeleri G'deki canlı smoke testinde sabitlenir.
+- **Durum:** Kabul edildi ve uygulandı (2026-12-14; Faz 6C tamamlandı — bkz. "Uygulama durumu").
+  K1–K10 kullanıcı onaylı (bkz. "Kararlar (kullanıcı onayı 2026-12-14)"); K9 aynı gün kullanıcı
+  kararıyla revize edildi (kişisel ayarlar açık, eklenti/MCP yalnız adı yazılanlar).
+  "DOĞRULANMADI" maddeleri opsiyonel canlı smoke testinde (`AIOS_LIVE=1`, kullanıcı makinesinde)
+  sabitlenir; G adımı yalnız sahte ikiliyle çalıştı (ağ/gerçek CLI yok).
 - **Kapsam:** Faz 6C — `drivers/google_cli.py` (yeni), `drivers/circuit.py` (yeni, saf),
   `drivers/pool.py`, `drivers/registry.py`, `contracts/drivers.py`, `contracts/config.py`,
   `contracts/health.py` (yeni), `config/loader.py`, `lab/run_store.py`, `api/app.py`,
@@ -522,6 +524,10 @@ open(auth, cooldown_until=None) ──(POST reset)──► closed
     ardından gelen başarılı deneme açık devrede yok sayılır ve devre elle sıfırlanana dek
     gereksiz yere kilitli kalırdı. Devre `open` iken (deneme yokken) eski auth yükseltmesi aynen
     kalır. `on_failure`/`on_success`'ta `probe` zorunlu, varsayılansız keyword parametredir.
+    **Bilinen sonuç (G notu, kabul edildi):** deneme `timeout`/`crash` dönerse (→ `closed`) ya da
+    iptal olursa (→ `half_open` kalır), deneme sürerken yalnız `last_error`'a yazılan eski
+    `auth_error` bilgisi **yükseltilmeden düşer**; sonraki gerçek çağrı kimlik sorununu yeniden
+    keşfeder (bir çağrı bedeli) ve devre o zaman süresiz açılır.
   - (b) `open`/`half_open`'da eski kota sonucu yalnız `quota_resets_at` hem şimdiden hem mevcut
     `cooldown_until`'dan sonraysa devreyi o ana dek açık tutar/uzatır (sayaç ve `opened_at`
     değişmez); `quota_resets_at` olmayan ya da geçmişte kalan eski kota sonucu ve eski
@@ -673,8 +679,10 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
 - **Gizli dosyalar (cila turu, güvenlik):** 0. halka tam içerik taşıdığından izlenen gizli
   dosyalar (`.env` vb.) isteme girerdi. `git ls-files` listesi dilimleyiciye verilmeden proje
   `protected_paths` (varsayılan `.env*`, `.aios/project.yaml`) **ve** varsayılan dışlama listesi
-  `REPO_MAP_SECRET_GLOBS` (`**/.env*`, `**/*.pem`, `**/*.key`, `**/id_rsa*`, `**/.npmrc`,
-  `**/.pypirc`, `**/credentials*`) ile süzülür (`workspace/globs.matches_any`, büyük/küçük harf
+  `REPO_MAP_SECRET_GLOBS` (`**/.env*`, `**/*.pem`, `**/*.key`, `**/id_rsa*`, `**/id_ed25519*`,
+  `**/id_ecdsa*`, `**/id_dsa*`, `**/.npmrc`, `**/.pypirc`, `**/.netrc`, `**/.git-credentials`,
+  `**/credentials*`, `**/*.p12`, `**/*.pfx`, `**/*.keystore`, `**/*.jks`; G'de genişletildi) ile
+  süzülür (`workspace/globs.matches_any`, büyük/küçük harf
   duyarsız). Liste bilerek dar tutuldu (yanlış pozitif tam içeriği düşürür, model dosyayı yine
   kendi araçlarıyla okuyabilir); dilimin dışı dosya listesi (`_repo_summary`) yalnız adları içerir.
 - **Harita kaynağı:** liste ana repo index'inden (`git ls-files`), içerik ise ana **çalışma
@@ -689,10 +697,10 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   karakterlik bağlamla bu sınır dar kalabilir — G'nin canlı ölçümüyle gözden geçirilecek.
 - **Telemetri (cila turu):** `ExecutionTelemetry.profile_name: str | None = None` (geriye uyumlu)
   eklendi; `core/agents.py` doldurur → mimar (`architect_wide_context`) ve planlayıcı
-  (`planner_default`) aynı `role="planner"` altında ayırt edilir. lab.db `telemetry` tablosunda
-  henüz sütunu yoktur (`lab/store.UNPERSISTED_FIELDS`, yazılmaz); kalıcılık yeni bir
-  `_MIGRATIONS` adımı ister (ayrı iş). `/api/lab` yanıt şeması değiştiğinden `schema.gen.ts`
-  yeniden üretilmelidir (E).
+  (`planner_default`) aynı `role="planner"` altında ayırt edilir. **G:** lab.db göç 2
+  (`ALTER TABLE telemetry ADD COLUMN profile_name TEXT`) ile kalıcıdır; eski satırlar `NULL` →
+  `None` okunur, `UNPERSISTED_FIELDS` artık boştur (modül yüklenirken `⊆ model_fields` denetlenir).
+  `/api/lab` yanıt şeması değiştiğinden `schema.gen.ts` yeniden üretilmelidir (E).
 
 ## Plandan sapmalar (`docs/plan-v0.2.md` §6.3)
 1. **Tablo yeri:** `lab.db` yerine `runs.db` (D7 gerekçesi, K2). DoD'deki `lab/store.py` →
@@ -760,9 +768,9 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
     koşu akışına taşır (yeni `OSEvent` türü yok — K8). Uyarı yalnız sabit etiketleri taşır
     (`settings.json tools.allowed`, `settings.json policyPaths`, `policies/*.toml`); dosya içeriği
     döndürülmez/loglanmaz; okunamayan/bozuk dosya sessizce atlanır. Cila turu: okuma 1 MiB
-    tavanlıdır (`USER_SETTINGS_MAX_BYTES`), açmadan önce `stat` ile düzenli dosya denetlenir
-    (FIFO/aygıt/dizin ve hedefi düzenli dosya olmayan sembolik bağ atlanır — FIFO `open`'da
-    bloklanmaz), beklenmeyen her hata yutulur ve çağrıdaki uyarı adımı da korunur: uyarı mantığı
+    tavanlıdır (`USER_SETTINGS_MAX_BYTES`), dosya `O_RDONLY|O_NONBLOCK` ile açılıp açılan
+    tanımlayıcıda `fstat` + `S_ISREG` denetlenir (G; FIFO/aygıt/dizin ve hedefi düzenli dosya
+    olmayan sembolik bağ atlanır — denetimden sonra FIFO'ya çevrilen dosya da `open`'ı bloklamaz), beklenmeyen her hata yutulur ve çağrıdaki uyarı adımı da korunur: uyarı mantığı
     `invoke`'u asla düşürmez. Neden çağrıda, `health_check`'te
     değil: `health_check` yalnız `bool` döner, olay yolu yoktur; çağrı başına maliyet bir küçük
     dosya okuma + bir dizin listesidir (`asyncio.to_thread`). Kalan risk: kullanıcı ayarı
@@ -826,13 +834,18 @@ Gerçek CLI'ye bağlı **hiçbir** zorunlu test yoktur.
   (`read_only`, şemalı kısa yanıt; varsayılan şablonun canlı doğrulaması).
 
 ### DoD
-1. Sahte ikiliyle sürücü smoke: üç `parser_mode`'da başarı; RPM / günlük / belirsiz kota; auth;
-   zaman aşımı; ikili yok — her biri D4 tablosundaki `error_kind`/`quota_scope` ile.
-2. Yeniden başlatma testi: açık devre `cooldown_until` ile korunur; süre dolunca yarı açık → tek
-   deneme → kapalı.
-3. `GET /api/providers/health` ve UI üst çubuğu geri sayımı gösterir; `reset` çalışır.
-4. Mimar profili K6 koşulunda seçilir, bütçe aşılmaz (`estimated_chars ≤ budget`).
-5. CLAUDE.md kalite kapılarının tümü yeşil (daemon, ui + `gen:types:check`, desktop).
+1. [x] Sahte ikiliyle sürücü smoke: üç `parser_mode`'da başarı; RPM / günlük / belirsiz kota; auth;
+   zaman aşımı; ikili yok — her biri D4 tablosundaki `error_kind`/`quota_scope` ile
+   (`tests/unit/test_google_cli.py`; uçtan uca planlayıcı/denetçi rolü, argv/stdin, kota → yedek,
+   yalıtım reddi, `workspace_write` aday değil: `tests/e2e/test_e2e_google.py`).
+2. [x] Yeniden başlatma testi: açık devre `cooldown_until` ile korunur; süre dolunca yarı açık → tek
+   deneme → kapalı (`tests/e2e/test_e2e_provider_health.py`: `create_app` iki kez aynı runs.db).
+3. [x] `GET /api/providers/health` ve UI üst çubuğu geri sayımı gösterir; `reset` çalışır (REST:
+   `tests/api/test_providers.py` + e2e; UI: E adımı, `ProviderHealthBar` testleri).
+4. [x] Mimar profili K6 koşulunda seçilir, bütçe aşılmaz (`estimated_chars ≤ budget`)
+   (`tests/integration/test_architect_planning.py`, `tests/e2e/test_e2e_architect.py`).
+5. [ ] CLAUDE.md kalite kapılarının tümü yeşil: daemon kapısı G'de yeşil; ui + `gen:types:check`
+   ve desktop kapıları E birleştikten sonra ana oturumca koşulur.
 
 ## Kararlar (kullanıcı onayı 2026-12-14)
 
@@ -910,7 +923,10 @@ Her ikisi de `workspace/integrator.py`'dedir ve bu fazın **D** adımına (aşa�
    başarısız olursa yükselen, temizlik hatası olur ve asıl neden kaybolur. Asıl hata korunur:
    temizlik hatası asıl istisna varsa günlüğe/`add_note` ile eklenir ve asıl istisna yeniden
    yükseltilir; asıl hata yoksa temizlik hatası olduğu gibi yükselir. Testleri
-   `tests/integration/test_staging.py`'dedir (D adımına aittir).
+   `tests/integration/test_staging.py`'dedir (D adımına aittir). **G:** `_cleanup` her adımı ayrı
+   `try` içinde çalıştırır (ilk hatada durmaz: `reset --hard` başarısız olsa da `clean`, `--abort`
+   OSError verse de `reset_staging` çalışır); hatalar toplanır — asıl hata yoksa ilki yükselir,
+   diğerleri ona not olur; asıl hata varsa hepsi not olur.
 
 ## Uygulama adımları (dosya sahipliği çakışmaz)
 Yollar `daemon/` (Python) ve `ui/` altına görelidir; `src/aios_daemon/` öneki atlanmıştır.
@@ -1023,6 +1039,64 @@ Paralellik: B0 → (**A**, **C**, **F** aynı anda) → **D** (A ve C'yi bekler)
   `pool.health_persist_failed` tekilleştirme (D8); Google sürücüsü — `GEMINI_CLI_HOME` yalnız
   mutlak (D1 tablo), ham değer denetimi, `user_permissive_config` sertleştirme (Delik 1),
   eklenti/MCP seçimi notu (D1, `app.yaml`); mimar — gizli dosya süzgeci, dilimleyici süre sınırı,
-  boş harita geri düşüşü, `ExecutionTelemetry.profile_name` (D10). `ProviderPool(clock=…)` geçiş
-  parametresi D birleşene dek bilerek bırakıldı.
-- D: sürüyor (paralel ajan). E, G: başlanmadı.
+  boş harita geri düşüşü, `ExecutionTelemetry.profile_name` (D10).
+- **D (main'e birleşti, 0d0ef24 / de28d50):** runs.db göç 3 + `RunStore.{load,save}_provider_health`
+  (açık sütun listesi), `BUILDERS["google_gemini_cli"]`, `build_pool(now=…, persistence=…)`,
+  açılış bağlaması, `api/binary_cache.py`, `api/routes_providers.py`, "Ek / devralınanlar" 1–2.
+  Uygulama notları:
+  - **Açılış/kapanış bağlaması:** `PoolFactory = Callable[[AppConfig, Mapping[str, str],
+    PoolWiring], ProviderPool]`; `PoolWiring(now, persistence)` (frozen dataclass) — fabrika
+    ikisini `ProviderPool`'a geçirmelidir (geçirmeyen test fabrikası kalıcılıksız havuz kurar).
+    `create_app(now=…)` aynı saati havuza, Google sürücüsüne (`build_pool` → `build_adapter(now=…)`,
+    G) ve REST `server_time`'a verir. Sıra: kilit → yapılandırma → RunStore/LabStore → havuz →
+    `load_health` → `await flush()` → `binary_found` ilk turu arka planda → reconcile → token.
+  - **`binary_found`** (`api/binary_cache.BinaryCache`): CLI sürücülerinde `health_check()`
+    (`{binary} --version`) açılışta bir kez arka planda paralel koşar; ilk GET bu turu bekler (None
+    değil gerçek değer); sonuç 5 dk (`BINARY_CHECK_TTL_SEC`) eskiyse GET eski değeri hemen döner ve
+    arka planda tek yenileme başlatır (aynı anda en çok bir tur); denetim istisnası/zaman aşımı
+    `False`. TTL monotonik saatle ölçülür. CLI olmayan sürücülerde `None`.
+  - **Bozuk satır:** `load_provider_health` doğrulanamayan satırı (geçersiz tarih, tutarsız durum)
+    günlüğe uyarı yazıp atlar; açılış engellenmez, sağlayıcı temiz `closed` başlar ve ilk geçişte
+    satırın üzerine yazılır. Görünür iz yalnız günlük uyarısıdır (`provider_health satırı yok
+    sayıldı (<ad>)`): açılışta koşu yoktur, havuz olayı abonesiz kalırdı; REST'te ayrı alan
+    eklenmedi (K8 ruhu — maliyet/fayda düşük). Uçtan uca: `test_e2e_provider_health.py::test_g_…`.
+  - **Görünüm:** `cooldown_remaining_sec` yalnız `open` + süreli devrede doludur, yukarı
+    yuvarlanır (`ceil`; açıkken 0 göstermez); `half_open`/`closed`/süresiz auth'ta `None`.
+    `model_family` havuzdaki bağdaştırıcının yeteneğinden, yoksa (yalnız test fabrikaları) sürücü
+    adından tahmin edilir (`_DRIVER_FAMILY`). `active` = `closed` ya da deneme sürmeyen `half_open`.
+  - **Reset:** her durumdan `closed` (sayaç 0; `reason`/`last_error` UI için kalır), `flush` ile
+    kalıcılaşır, güncel görünüm döner; hiç kaydı olmayan sağlayıcıda değişiklik/satır yok
+    (`updated_at=None`); bilinmeyen sağlayıcı 404.
+  - **Kapanış:** `hub.shutdown` → `pool.flush` (kesilen çağrıların son geçişleri) →
+    `binaries.aclose` → `remove_token` → `run_store.close` → `lab_store.close`; G'de her adım
+    ayrı denenir (`api/app.run_shutdown_steps`): biri patlasa da diğerleri çalışır, ilk hata en
+    sonda yükselir (diğerleri not), sonra kilit bırakılır.
+- **Cila turu 2 (main'e birleşti, 5b84a05 / dfd4aac):** devre/havuz, Google sürücüsü ve mimar
+  profili minor/nit düzeltmeleri.
+- **E — UI (ana ağaçta, `ui/`; ana oturum commit edecek):** `ProviderHealthBar` (geri sayım
+  `server_time`'a göre, auth için "Sıfırla", "kurulu değil"), `labels.ts` `pool.*` etiketleri,
+  `npm run gen:types` (`schema.gen.ts`: sağlık uçları + `/api/lab` `profile_name`).
+- **G (2026-12-14, worktree dalı):** uçtan uca DoD testleri + biriken notlar + belgeler.
+  - Testler: `tests/e2e/test_e2e_provider_health.py` (gerçek `create_app` iki kez aynı runs.db;
+    window kotası yeniden başlatmada aynı geri sayım; yarı açık tek deneme + eşzamanlı ikinci
+    çağrı yedeğe; deneme hatasında n+1 ve geri çekilme dizileri rate 60→120→120, belirsiz
+    60→…→900→900, window 900, `quota_resets_at` alt sınırı 300/3600; auth süresiz → yeniden
+    başlatmada `half_open` (K3) → tek deneme; REST reset kalıcı; bozuk satır),
+    `tests/e2e/test_e2e_google.py` (gerçek orkestratör: Gemini planlayıcı + denetçi, argv'de
+    zorunlu argümanlar `-e none`/`__aios_none__`, istem stdin'de; günlük kota → devre açık → yedek,
+    açıkken gemini çalıştırılmaz; worktree'de `.gemini` → gemini hiç başlatılmaz, devre değişmez;
+    `workspace_write`'ta aday değil), `tests/e2e/test_e2e_architect.py` (tam koşu: complex triage
+    ve dosya > 8 → mimar profili + repo haritası, gizli dosyalar haritada yok, bütçe aşılmaz,
+    lab.db'de `profile_name`; eşik altında `planner_default`). Sahte gemini denetleyicisi:
+    `tests/e2e/fake_gemini_ctl.py` (`fake_gemini.py`'yi sarar; Google sürücüsünün ev dizini
+    `tmp_path`'e sabitlenir, kullanıcı `~/.gemini`'si okunmaz).
+  - Notlar: `registry._google` `build_pool`'un `now`'unu alır (`quota_resets_at` havuzla aynı
+    saat); `ProviderPool(clock=…)` ve `_from_monotonic` kaldırıldı; `workspace/integrator._cleanup`
+    adımları bağımsız ("Ek" 2); `api/app` kapanış adımları bağımsız; `GET /api/providers/health`
+    durum/`now`/`probe_in_flight`'ı `await` olmadan okuyup görünümleri `flush`'tan önce kurar
+    (tutarlı anlık görüntü; reset de aynı); lab.db göç 2 `profile_name` (D10);
+    `REPO_MAP_SECRET_GLOBS` genişletildi (D10); `user_permissive_config` dosyayı
+    `O_RDONLY|O_NONBLOCK` ile açıp **açılan tanımlayıcıda** `fstat`/`S_ISREG` denetler (stat →
+    open arasında FIFO'ya çevirme TOCTOU'su `open`'ı bloklayamaz); D6 (a) bilinen sonuç notu.
+  - Canlı smoke (`AIOS_LIVE=1`) G'de koşulmadı (ağ/gerçek CLI yasak); DOĞRULANMADI maddeleri açık.
+- **Faz 6C tamamlandı** (daemon tarafı; UI kapısı E birleşince ana oturumda koşulur).

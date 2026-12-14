@@ -141,6 +141,29 @@ def test_build_pool_wires_now_and_persistence() -> None:
     assert [(h.state, h.updated_at) for h in store.saved] == [("half_open", T0)]
 
 
+def test_build_pool_passes_now_to_google_adapter() -> None:
+    """Google ``quota_resets_at`` (retryDelay) havuzun devre saatiyle aynı kaynaktan üretilir."""
+    app = AppConfig.model_validate(
+        {
+            "version": 1,
+            "providers": {"g": {"driver": "google_gemini_cli", "models": {"x": "gemini-2.5-pro"}}},
+        }
+    )
+
+    def clock() -> datetime:
+        return T0
+
+    pool = build_pool(app, now=clock)
+    ad = pool._adapters["g"]  # pyright: ignore[reportPrivateUsage]
+    assert isinstance(ad, GoogleCliAdapter)
+    assert ad._now is clock  # pyright: ignore[reportPrivateUsage]
+    assert pool._now_fn is clock  # pyright: ignore[reportPrivateUsage]
+    # build_adapter tek başına: now verilmezse sürücünün kendi duvar saati.
+    solo = build_adapter("g", app.providers["g"])
+    assert isinstance(solo, GoogleCliAdapter) and solo._now is not clock  # pyright: ignore[reportPrivateUsage]
+    assert solo._now().tzinfo is not None  # pyright: ignore[reportPrivateUsage]
+
+
 def test_build_health_checks_only_cli_drivers() -> None:
     app = AppConfig.model_validate(
         {

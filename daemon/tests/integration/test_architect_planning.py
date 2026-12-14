@@ -361,6 +361,16 @@ def test_secret_files_never_reach_repo_map(tmp_path: Path, spy: _SliceSpy) -> No
         ".npmrc": "//r/:_authToken=GIZLI_NPM",
         "pkg/.pypirc": "password=GIZLI_PYPI",
         "aws/credentials": "GIZLI_AWS",
+        "home/.ssh/id_ed25519": "GIZLI_ED25519",
+        "home/.ssh/id_ed25519.pub": "GIZLI_ED25519_PUB",
+        "home/.ssh/id_ecdsa": "GIZLI_ECDSA",
+        "home/.ssh/ID_DSA": "GIZLI_DSA",
+        "home/.netrc": "machine x password GIZLI_NETRC",
+        ".git-credentials": "https://u:GIZLI_GITCRED@h",
+        "certs/client.p12": "GIZLI_P12",
+        "certs/client.PFX": "GIZLI_PFX",
+        "android/release.keystore": "GIZLI_KEYSTORE",
+        "android/release.jks": "GIZLI_JKS",
         ".aios/project.yaml": "project_name: GIZLI_PROJ",
     }
     for rel, body in secrets.items():

@@ -109,9 +109,18 @@ REPO_MAP_SECRET_GLOBS: tuple[str, ...] = (
     "**/*.pem",
     "**/*.key",
     "**/id_rsa*",
+    "**/id_ed25519*",
+    "**/id_ecdsa*",
+    "**/id_dsa*",
     "**/.npmrc",
     "**/.pypirc",
+    "**/.netrc",
+    "**/.git-credentials",
     "**/credentials*",
+    "**/*.p12",
+    "**/*.pfx",
+    "**/*.keystore",
+    "**/*.jks",
 )
 # Kapanışta yürüyen birleştirmenin bitmesi için en çok bu kadar beklenir (index.lock kalmasın).
 MERGE_GRACE_S = 30.0

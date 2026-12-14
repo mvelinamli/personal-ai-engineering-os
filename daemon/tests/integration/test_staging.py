@@ -2,7 +2,9 @@
 
 import asyncio
 import subprocess
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -913,5 +915,146 @@ def test_carry_over_cleanup_failure_without_primary_raises(
         monkeypatch.setattr(integrator_mod, "git", failing_reset_git)
         with pytest.raises(OSError, match="reset patladı"):
             await carry_over(wt, c1)
+
+    asyncio.run(scenario())
+
+
+# --- Faz 6C G: `_cleanup` adımları birbirinden bağımsız ------------------------------------------
+
+
+def _recording_git(
+    integrator_mod: ModuleType,
+    calls: list[tuple[str, ...]],
+    fail: Callable[[tuple[str, ...]], bool],
+) -> Callable[..., Awaitable[object]]:
+    real_git: Callable[..., Awaitable[object]] = integrator_mod.git
+
+    async def fake(cwd: Path, *args: str, check: bool = True) -> object:
+        calls.append(args)
+        if fail(args):
+            raise OSError(f"{' '.join(args[:2])} patladı")
+        return await real_git(cwd, *args, check=check)
+
+    return fake
+
+
+@pytest.mark.parametrize("with_primary", [False, True])
+def test_carry_over_clean_runs_even_if_reset_fails(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch, with_primary: bool
+) -> None:
+    """`reset --hard` başarısızken `clean -fdq` yine çalışır (her adım ayrı try)."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    calls: list[tuple[str, ...]] = []
+
+    async def boom(cwd: Path) -> list[str]:
+        raise RuntimeError("asıl hata")
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "a = 9\n"})
+        _, other = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "a = 7\n"})
+        wt = await mgr.create("r1", "W1b", other)
+        monkeypatch.setattr(
+            integrator_mod, "git", _recording_git(integrator_mod, calls, lambda a: a[0] == "reset")
+        )
+        if with_primary:
+            monkeypatch.setattr(integrator_mod, "_conflict_files", boom)
+            with pytest.raises(RuntimeError, match="asıl hata") as ei:
+                await carry_over(wt, c1)
+            assert any("reset --quiet patladı" in n for n in getattr(ei.value, "__notes__", []))
+        else:
+            with pytest.raises(OSError, match="reset --quiet patladı"):
+                await carry_over(wt, c1)
+        names = [a[0] for a in calls]
+        assert names.index("reset") < names.index("clean")  # reset hatasından sonra clean çalıştı
+        assert not _has_cherry_pick_head(wt.path)
+
+    asyncio.run(scenario())
+
+
+def test_cleanup_collects_all_errors_first_raised_rest_noted() -> None:
+    """Asıl hata yokken ilk temizlik hatası yükselir, sonrakiler not olur; tüm adımlar çalışır."""
+    from aios_daemon.workspace.integrator import _cleanup  # pyright: ignore[reportPrivateUsage]
+
+    ran: list[str] = []
+
+    def step(name: str, fail: bool) -> Callable[[], Awaitable[object]]:
+        async def run() -> None:
+            ran.append(name)
+            if fail:
+                raise OSError(f"{name} patladı")
+
+        return run
+
+    async def scenario() -> None:
+        with pytest.raises(OSError, match="a patladı") as ei:
+            await _cleanup(None, step("a", True), step("b", False), step("c", True))
+        assert ran == ["a", "b", "c"]
+        assert any("c patladı" in n for n in getattr(ei.value, "__notes__", []))
+        primary = RuntimeError("asıl")
+        ran.clear()
+        await _cleanup(primary, step("a", True), step("b", True))  # yutulur
+        assert ran == ["a", "b"]
+        assert sum("patladı" in n for n in primary.__notes__) == 2
+
+    asyncio.run(scenario())
+
+
+def test_apply_reset_staging_runs_even_if_abort_raises(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Geri almada `cherry-pick --abort` OSError atsa da `reset_staging` yine çalışır."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    calls: list[tuple[str, ...]] = []
+    failed: list[bool] = []
+
+    def first_abort(args: tuple[str, ...]) -> bool:
+        if args[:2] == ("cherry-pick", "--abort") and not failed:
+            failed.append(True)
+            return True
+        return False
+
+    async def scenario() -> None:
+        st, base, c1, c2 = await _conflicting_staging(mgr)
+        monkeypatch.setattr(
+            integrator_mod, "git", _recording_git(integrator_mod, calls, first_abort)
+        )
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(st, c1, base, c2)
+        assert isinstance(ei.value.__cause__, OSError)
+        assert "--abort patladı" in str(ei.value.__cause__)
+        assert failed == [True]
+        _assert_staging_clean_at(st, c1)  # reset_staging çalıştı (kendi --abort'u ile)
+
+    asyncio.run(scenario())
+
+
+def test_apply_rolls_back_when_cherry_pick_skip_fails(
+    mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Boş pick'te `cherry-pick --skip` başarısızsa geri alma (`--abort` + `reset_staging`)
+    çalışır; staging yarım cherry-pick'te kalmaz."""
+    import aios_daemon.workspace.integrator as integrator_mod
+
+    calls: list[tuple[str, ...]] = []
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        st = await open_staging(mgr, "r1", base)
+        _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "A = 10\n"})
+        _, c2 = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "A = 10\n"})
+        r1 = await apply_to_staging(st, base, base, c1)
+        monkeypatch.setattr(
+            integrator_mod,
+            "git",
+            _recording_git(integrator_mod, calls, lambda a: a[:2] == ("cherry-pick", "--skip")),
+        )
+        with pytest.raises(StagingError) as ei:
+            await apply_to_staging(st, r1.head, base, c2)
+        assert "--skip patladı" in str(ei.value.__cause__)
+        assert ("cherry-pick", "--abort") in [a[:2] for a in calls]
+        _assert_staging_clean_at(st, c1)
 
     asyncio.run(scenario())

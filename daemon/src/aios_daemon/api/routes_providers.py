@@ -80,13 +80,16 @@ async def providers_health(
     """
     pool = state.hub.pool
     found = await state.binaries.snapshot()
-    healths = pool.health_all()  # tembel tick (open → half_open)
-    await pool.flush()  # tick geçişleri kalıcılaşır (en iyi çaba; hata olay + günlük)
+    # Tutarlı anlık görüntü: durum (tembel tick: open → half_open), ``now`` ve
+    # ``probe_in_flight`` arada ``await`` OLMADAN okunur ve görünümler flush'tan ÖNCE kurulur;
+    # flush sırasında biten bir deneme ya da ilerleyen saat yanıtı karıştırmaz.
+    healths = pool.health_all()
     now = _utc(state.now())
     views = [
         _view(name, cfg, pool, healths.get(name), found.get(name), now)
         for name, cfg in state.app_config.providers.items()
     ]
+    await pool.flush()  # tick geçişleri kalıcılaşır (en iyi çaba; hata olay + günlük)
     return ProviderHealthList(server_time=now, providers=views)
 
 
@@ -101,7 +104,9 @@ async def reset_provider(
     if cfg is None:
         raise ApiException(404, "not_found", f"bilinmeyen sağlayıcı: {provider}")
     pool = state.hub.pool
-    pool.reset(provider)
-    await pool.flush()
     found = await state.binaries.snapshot()
-    return _view(provider, cfg, pool, pool.health(provider), found.get(provider), _utc(state.now()))
+    pool.reset(provider)
+    # Görünüm sıfırlamayla aynı anda (await olmadan) kurulur; sonra kalıcılaştırılır.
+    view = _view(provider, cfg, pool, pool.health(provider), found.get(provider), _utc(state.now()))
+    await pool.flush()
+    return view

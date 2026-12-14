@@ -924,6 +924,29 @@ def test_user_permissive_config_skips_non_regular(tmp_path: Path) -> None:
     assert user_permissive_config(g) == ["policies/*.toml"]
 
 
+def test_user_permissive_config_fifo_swap_after_check_does_not_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TOCTOU: denetimden sonra dosya FIFO ile değiştirilse de ``open`` bloklanmaz (O_NONBLOCK +
+    açılan tanımlayıcıda ``fstat``/``S_ISREG``)."""
+    g = _gemini_home(tmp_path)
+    settings = g / "settings.json"
+    settings.write_text('{"tools": {"allowed": ["x"]}}')
+    real_open = os.open
+    flags_seen: list[int] = []
+
+    def swapping_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(path) == settings:
+            settings.unlink()
+            os.mkfifo(settings)  # düzenli dosya → FIFO, açılıştan hemen önce
+            flags_seen.append(flags)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(google_cli.os, "open", swapping_open)
+    assert user_permissive_config(g) == []
+    assert flags_seen and flags_seen[0] & os.O_NONBLOCK
+
+
 def test_user_permissive_config_never_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

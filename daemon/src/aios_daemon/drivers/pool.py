@@ -11,7 +11,7 @@ import contextlib
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig
@@ -41,16 +41,6 @@ def _wall_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _from_monotonic(clock: Callable[[], float]) -> NowFn:
-    """Geçiş uyumu: eski ``clock`` (saniye, monotonik) → duvar saati ``now``.
-
-    Kuruluş anında duvar saatine bağlanır, sonra ``clock`` farkı kadar ilerler. Yalnız
-    ``registry.build_pool(clock=…)`` D adımında ``now=…``'a geçene dek vardır.
-    """
-    anchor = datetime.now(UTC) - timedelta(seconds=clock())
-    return lambda: anchor + timedelta(seconds=clock())
-
-
 @dataclass(frozen=True)
 class ProviderStatus:
     provider: str
@@ -72,13 +62,10 @@ class ProviderPool:
         now: NowFn | None = None,
         on_event: PoolEventCallback | None = None,
         persistence: HealthPersistence | None = None,
-        clock: Callable[[], float] | None = None,  # KULLANIMDAN KALKIYOR: yerine `now`
     ) -> None:
         self._adapters = adapters
         self._configs = provider_configs
-        if now is None:
-            now = _from_monotonic(clock) if clock is not None else _wall_now
-        self._now_fn = now
+        self._now_fn = now or _wall_now
         self._on_event = on_event
         self._persistence = persistence
         self._sems = {

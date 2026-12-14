@@ -203,13 +203,17 @@ _TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
 
 def _read_regular_file(path: Path, limit: int) -> str | None:
     """Düzenli dosyayı (sembolik bağ hedefi dahil) en çok ``limit`` bayt okur; FIFO/aygıt/dizin,
-    tavanı aşan ya da okunamayan dosya ⇒ ``None`` (FIFO'da ``open`` bloklanmasın diye önce
-    ``stat``)."""
+    tavanı aşan ya da okunamayan dosya ⇒ ``None``.
+
+    ``O_NONBLOCK`` ile açılıp AÇILAN tanımlayıcı ``fstat`` ile denetlenir (``context/slicer.
+    read_text_file`` deseni): ``stat`` → ``open`` arasında dosyanın FIFO ile değiştirilmesi
+    (TOCTOU) ``open``'ı bloklayamaz, ``S_ISREG`` denetimi okunan nesnenin kendisine uygulanır."""
     try:
-        st = path.stat()
-        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
-            return None
-        with path.open("rb") as fh:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+                return None
             data = fh.read(limit + 1)
         if len(data) > limit:
             return None

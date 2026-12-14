@@ -13,7 +13,10 @@ from aios_daemon.drivers.local_http import OpenAICompatibleHttpAdapter
 from aios_daemon.drivers.mock import MockAdapter
 from aios_daemon.drivers.pool import PoolEventCallback, ProviderPool
 
-_Builder = Callable[[str, ProviderConfig, dict[str, str] | None], ProviderAdapter]
+NowFn = Callable[[], datetime]
+# (ad, yapılandırma, ortam, duvar saati) → bağdaştırıcı. Saat yalnız `quota_resets_at` hesaplayan
+# sürücülerde kullanılır (Google: `retryDelay`); havuzla aynı saat olsun diye build_pool geçirir.
+_Builder = Callable[[str, ProviderConfig, dict[str, str] | None, NowFn | None], ProviderAdapter]
 HealthCheck = Callable[[], Awaitable[bool]]
 
 # Yerel CLI ikilisi çalıştıran sürücüler: `health_check()` = `{binary} --version` (ağ/istem yok).
@@ -27,15 +30,23 @@ class UnknownDriverError(ValueError):
     """Yapılandırmada kayıtlı olmayan bir sürücü adı."""
 
 
-def _claude(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
+def _claude(
+    name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
+) -> ProviderAdapter:
+    del now
     return ClaudeCliAdapter(name, binary=cfg.binary or "claude", models=cfg.models, env=env)
 
 
-def _codex(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
+def _codex(
+    name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
+) -> ProviderAdapter:
+    del now
     return CodexCliAdapter(name, binary=cfg.binary or "codex", models=cfg.models, env=env)
 
 
-def _google(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
+def _google(
+    name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
+) -> ProviderAdapter:
     # `home` verilmez: yalnız testler içindir (None → Path.home(); ADR-006 D1).
     return GoogleCliAdapter(
         name,
@@ -46,11 +57,15 @@ def _google(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> Provi
         parser_mode=cfg.parser_mode,
         gemini_extensions=cfg.gemini_extensions,
         gemini_mcp_servers=cfg.gemini_mcp_servers,
+        # `retryDelay` → `quota_resets_at = now + N`: havuzun devre saatiyle aynı kaynak.
+        now=now,
     )
 
 
-def _http(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
-    del env
+def _http(
+    name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
+) -> ProviderAdapter:
+    del env, now
     if not cfg.base_url:
         raise ValueError(f"sağlayıcı '{name}': openai_compatible_http için base_url zorunlu")
     return OpenAICompatibleHttpAdapter(
@@ -61,8 +76,10 @@ def _http(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> Provide
     )
 
 
-def _mock(name: str, cfg: ProviderConfig, env: dict[str, str] | None) -> ProviderAdapter:
-    del cfg, env
+def _mock(
+    name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
+) -> ProviderAdapter:
+    del cfg, env, now
     return MockAdapter(name)
 
 
@@ -76,12 +93,18 @@ BUILDERS: dict[DriverName, _Builder] = {
 
 
 def build_adapter(
-    name: str, cfg: ProviderConfig, *, env: Mapping[str, str] | None = None
+    name: str,
+    cfg: ProviderConfig,
+    *,
+    env: Mapping[str, str] | None = None,
+    now: NowFn | None = None,
 ) -> ProviderAdapter:
+    """``now``: sürücünün ``quota_resets_at`` hesabında kullandığı UTC duvar saati (``None`` →
+    sürücünün varsayılanı ``datetime.now(UTC)``)."""
     builder = BUILDERS.get(cfg.driver)
     if builder is None:
         raise UnknownDriverError(f"sağlayıcı '{name}': bilinmeyen sürücü '{cfg.driver}'")
-    return builder(name, cfg, dict(env) if env is not None else None)
+    return builder(name, cfg, dict(env) if env is not None else None, now)
 
 
 def _wall_now() -> datetime:
@@ -98,11 +121,16 @@ def build_pool(
 ) -> ProviderPool:
     """Havuz. ``now``: UTC duvar saati (varsayılan ``datetime.now(UTC)``; testlerde sahte saat);
     ``persistence``: devre durumunun yazıldığı depo (``RunStore``; ADR-006 D7)."""
-    adapters = {name: build_adapter(name, cfg, env=env) for name, cfg in app.providers.items()}
+    clock = now or _wall_now
+    # Aynı saat bağdaştırıcılara da geçer: Google `quota_resets_at` (retryDelay) havuzun devre
+    # hesabıyla aynı saatten üretilir (sahte saatte tutarlı; ADR-006 D5).
+    adapters = {
+        name: build_adapter(name, cfg, env=env, now=clock) for name, cfg in app.providers.items()
+    }
     return ProviderPool(
         adapters,
         app.providers,
-        now=now or _wall_now,
+        now=clock,
         on_event=on_event,
         persistence=persistence,
     )
