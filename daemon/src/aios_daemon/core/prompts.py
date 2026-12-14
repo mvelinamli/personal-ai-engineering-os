@@ -33,12 +33,41 @@ def triage_prompt(request: str) -> str:
     )
 
 
-def planner_prompt(request: str, triage: TriageResult, repo_summary: str) -> str:
+REPO_MAP_CLIP_MARKER = "\n... [repo map clipped to budget]"
+
+
+def clip_repo_map(text: str, budget_chars: int) -> str:
+    """Repo haritasını sert bütçeye kırpar: sonuç her zaman `len <= budget_chars`.
+
+    Dilimleyici bütçeyi zaten garanti eder (ADR-004 §5); bu ikinci, savunmacı sınırdır.
+    """
+    if len(text) <= budget_chars:
+        return text
+    if budget_chars <= len(REPO_MAP_CLIP_MARKER):
+        return text[: max(budget_chars, 0)]
+    return text[: budget_chars - len(REPO_MAP_CLIP_MARKER)] + REPO_MAP_CLIP_MARKER
+
+
+def planner_prompt(
+    request: str,
+    triage: TriageResult,
+    repo_summary: str,
+    *,
+    repo_map: str | None = None,
+) -> str:
+    """`repo_map` (mimar çağrısı, ADR-006 D10) verilirse dosya listesinin yerine geçer."""
+    if repo_map is not None:
+        context = (
+            "Repo map (AST slice: full files, then signatures, then one-line summaries; "
+            f"clipped to a fixed budget, read files yourself if needed):\n{repo_map.strip()}"
+        )
+    else:
+        context = f"Repo summary:\n{repo_summary.strip()}"
     return (
         f"Request:\n{request.strip()}\n\n"
         f"Triage: category={triage.category}, complexity={triage.complexity}, "
         f"estimated_files={triage.estimated_files}.\n\n"
-        f"Repo summary:\n{repo_summary.strip()}\n\n"
+        f"{context}\n\n"
         "Produce a PlanProposal. Each task needs a unique task_id (it becomes a git branch and "
         "directory name: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$, so it must not start "
         "with '_', which is reserved for the daemon), objective, context_files, "

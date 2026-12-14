@@ -22,8 +22,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from aios_daemon.context.ast_indexer import AstIndexer, IndexCache
+from aios_daemon.context.slicer import slice_repo
 from aios_daemon.contracts.blackboard import TaskContract
-from aios_daemon.contracts.config import ProjectConfig, RoutingPolicy
+from aios_daemon.contracts.config import ARCHITECT_PROFILE, ProjectConfig, RoutingPolicy
 from aios_daemon.contracts.control import FailureDigest
 from aios_daemon.contracts.errors import (
     BaseBranchNotFound,
@@ -57,7 +59,14 @@ from aios_daemon.core.gate_runner import (
     GateOutcome,
     run_gates,
 )
-from aios_daemon.core.router import Role, UnknownProfile, select_profile, should_fast_path
+from aios_daemon.core.prompts import clip_repo_map
+from aios_daemon.core.router import (
+    Role,
+    UnknownProfile,
+    select_planner_profile,
+    select_profile,
+    should_fast_path,
+)
 from aios_daemon.core.state_machine import (
     can_transition_run,
     can_transition_task,
@@ -136,7 +145,10 @@ class Orchestrator:
         run_store: RunStore,
         lab_store: LabStore | None,
         on_event: OSEventSink | None = None,
+        context_cache_dir: Path | None = None,
     ) -> None:
+        """`context_cache_dir`: mimar çağrısındaki AST dilimleyicinin disk önbelleği
+        (`context.ast_indexer.default_cache_dir(aios_home)`); None → önbelleksiz (yalnız bellek)."""
         self.pool = pool
         self.policy = policy
         self.project = project
@@ -144,6 +156,7 @@ class Orchestrator:
         self.run_store = run_store
         self.lab_store = lab_store
         self.on_event = on_event
+        self.context_cache_dir = context_cache_dir
         self.baselines = BaselineCache()
         self._runs: dict[str, _Run] = {}
 
@@ -411,6 +424,50 @@ class Orchestrator:
         lines = files[:_REPO_SUMMARY_FILES] + ([f"... (+{more} dosya)"] if more > 0 else [])
         return "\n".join(lines)
 
+    async def _architect_repo_map(self, ctx: _Run, profile_name: str) -> str | None:
+        """Mimar çağrısının geniş bağlamı (ADR-006 D10, K7 a): ana repo kökünde `git ls-files`
+        listesiyle `slice_repo(allowed_paths=["**"])`, bütçe = profilin `context_budget_chars`.
+
+        `IndexCache` koşu başına açılır (ADR-004 "Açık işler": her koşu bir budama denetimi
+        görür). Dilimleyici ya da `git ls-files` hatası koşuyu düşürmez: `task.progress` uyarısı
+        yayımlanır ve None döner (çağıran bugünkü dosya listesiyle planlar).
+        """
+        profile = self.policy.profiles.get(profile_name)
+        if profile is None:
+            return None
+        budget = profile.context_budget_chars
+        try:
+            out = await git_out(ctx.repo, "ls-files", "-z")
+            files = [f for f in out.split("\0") if f]
+            cache = (
+                IndexCache(self.context_cache_dir) if self.context_cache_dir is not None else None
+            )
+            sliced = await asyncio.to_thread(
+                slice_repo,
+                ctx.repo,
+                allowed_paths=["**"],
+                context_files=[],
+                indexer=AstIndexer(cache),
+                max_context_chars=budget,
+                files=files,
+            )
+        except Exception as exc:  # dilim en iyi çabadır; planlama dilimsiz sürer
+            logger.warning("koşu %s: mimar dilimi üretilemedi", ctx.snap.run_id, exc_info=exc)
+            self._emit(
+                ctx,
+                "task.progress",
+                {
+                    "kind": "warning",
+                    "role": "planner",
+                    "summary": (
+                        "mimar bağlam dilimi üretilemedi, dosya listesiyle planlanıyor: "
+                        f"{type(exc).__name__}: {exc}"
+                    )[:500],
+                },
+            )
+            return None
+        return clip_repo_map(sliced.rendered, budget)
+
     def _validate_plan(self, plan: PlanProposal) -> tuple[list[TaskContract], list[DependencyEdge]]:
         """Saf doğrulama (`dag.validate_plan`: kimlik deseni, bağımlılık, döngü, desenler) →
         profil seçimi → görünür otomatik kenarlar (`dag.with_auto_edges`, Invariant 4, D7)."""
@@ -431,11 +488,18 @@ class Orchestrator:
         self, ctx: _Run, triage: TriageResult
     ) -> list[TaskContract] | None:
         request = ctx.snap.request
-        summary = await self._repo_summary(ctx)
+        # K6: karmaşık/geniş işte planlayıcı yerine mimar profili; dilim yalnız bu çağrıda (K7).
+        profile = select_planner_profile(self.policy, triage)
+        repo_map: str | None = None
+        if profile == ARCHITECT_PROFILE:
+            repo_map = await self._architect_repo_map(ctx, profile)
+        else:
+            profile = self._role_profile("planner")
+        summary = "" if repo_map is not None else await self._repo_summary(ctx)
         while True:
             await self._set_state(ctx, RunState.PLANNING)
             call = await ctx.agents.plan(
-                request, triage, summary, profile=self._role_profile("planner"), workdir=ctx.repo
+                request, triage, summary, profile=profile, workdir=ctx.repo, repo_map=repo_map
             )
             self._record(call.telemetry)
             if call.parsed is None:

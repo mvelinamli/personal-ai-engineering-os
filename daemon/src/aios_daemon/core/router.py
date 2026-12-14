@@ -2,16 +2,20 @@
 
 from typing import Literal
 
-from aios_daemon.contracts.config import RoutingPolicy
+from aios_daemon.contracts.config import ARCHITECT_PROFILE, RoutingPolicy
 from aios_daemon.contracts.drivers import ModelFamily
 from aios_daemon.contracts.run import TriageResult
 
-Role = Literal["triage", "planner", "worker", "verifier_light", "verifier_full", "err_compressor"]
+Role = Literal[
+    "triage", "planner", "architect", "worker", "verifier_light", "verifier_full", "err_compressor"
+]
 
 # Kategoriden bağımsız rollerin sabit profil adları (routing.yaml şablonu).
 ROLE_PROFILES: dict[str, str] = {
     "triage": "triage",
     "planner": "planner_default",
+    # Geniş bağlamlı planlayıcı (ADR-006 D10): ayrı ajan türü değil, planlayıcının yerine geçer.
+    "architect": ARCHITECT_PROFILE,
     "verifier_light": "verifier_light",
     "verifier_full": "verifier_full",
     "err_compressor": "err_compressor",
@@ -40,6 +44,22 @@ def select_profile(policy: RoutingPolicy, category: str, role: Role) -> str:
     if name not in policy.profiles:
         raise UnknownProfile(f"profil tanımlı değil: {name}")
     return name
+
+
+def select_planner_profile(policy: RoutingPolicy, triage: TriageResult) -> str:
+    """Planlama adımının profili (ADR-006 D10, K6 a).
+
+    `complex` triage ya da tahmini dosya sayısı `architect_min_files`'tan **büyükse** ve
+    `architect_wide_context` profili tanımlıysa mimar profili; aksi halde `planner_default`.
+    Planlayıcı profili tanımsız olsa bile adı döner (çağrı "profil bulunamadı" ile düşer).
+    """
+    wide = (
+        triage.complexity == "complex"
+        or triage.estimated_files > policy.routing_rules.architect_min_files
+    )
+    if wide and ROLE_PROFILES["architect"] in policy.profiles:
+        return ROLE_PROFILES["architect"]
+    return ROLE_PROFILES["planner"]
 
 
 def should_fast_path(triage: TriageResult, policy: RoutingPolicy) -> bool:
