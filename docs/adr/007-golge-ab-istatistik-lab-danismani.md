@@ -120,7 +120,10 @@ Gölge deney ana koşunun **hiçbir** sonucunu, durumunu ya da dalını değişt
    görür; aktif koşu kimliği olmadığından açılış GC'si (`find_orphans`) yarım kalmış gölge
    ağaçlarını kendiliğinden temizler (`workspace/worktree.py:621-654`). İş bitince ağaç ve dal
    `remove_daemon_owned` ile (daemon'a ait olduğundan `--force` serbest; ADR-002 §6) **hemen**
-   kaldırılır — hata/iptal dahil (`try/finally`).
+   kaldırılır — hata/iptal dahil (`try/finally`). Gölge ağacı depo kancaları olmadan açılır
+   (`run_hooks=False`). `remove_lab` yalnız `root/_lab/<id>` yolu + `aios/_lab/<id>` dalı + git
+   kaydında birebir eşleşen ağaçta çalışır; git reddederse `--force` (yalnız daemon'un kendi
+   gölge ağaçları).
 2. **Taban sabitleme:** deney kuyruğa girerken görevin `TaskRecord.base_commit`'i
    `refs/aios/lab/<experiment_id>` ref'iyle sabitlenir (koşu bitip staging dalı silinse de commit
    erişilebilir kalır); deney bitince ref silinir.
@@ -171,11 +174,18 @@ gölge bitene kadar (dakikalarca) bekler; ayrıca kapı komutları CPU'yu payla�
      kademe alanlarını da taşır). Bitişte `record_shadow_experiment` aynı satırın üzerine yazar.
      Daemon deney sırasında çökerse satır `error`/`interrupted` olarak kalır ve deney günlük
      tavana sayılır.
+   `ShadowJob.baseline_key = "<run_base>:<gates_hash>"`; baseline koşunun base'inde, gerekirse
+   geçici `_lab/<exp>-bl` ağacında hesaplanır; reconciler bu ağacı da toplar
+   (`ReconcileReport.pruned_lab_refs`, `collect_orphan_worktrees(keep_experiments=)`).
 2. **Boşta koşul:** `ShadowRunner` yalnız **hiçbir koşu** `INTAKE`, `TRIAGING`, `PLANNING`,
    `FAST_PATH`, `EXECUTING_TASKS` ya da `INTEGRATING` durumunda değilken ve hiçbir koşuda
    birleştirme sürmüyorken (`_Run.merging`) bir iş başlatır (kullanıcı
    onayı bekleyen koşular — plan onayı, merge onayı, ESCALATED — boşta sayılır). Aynı anda en fazla
-   **bir** gölge iş.
+   **bir** gölge iş. Uygulanan tanım: yaşayan koşu task'ı ve (INTAKE/TRIAGING/PLANNING/FAST_PATH/
+   EXECUTING_TASKS/INTEGRATING ∨ `merging` ∨ işlenmemiş karar) meşgul sayılır. `preempt()` tek
+   seferliktir; her LLM çağrısından hemen önce boşta koşulu yeniden denetlenir (`llm_calls=0`
+   önalım mümkündür). Değerlendirme bittikten sonra gelen önalım sonucu kaybettirmez: kayıt
+   temizlikten önce yazılır ve temizlik iptalde de tamamlanır.
 3. **Önalım (preemption):** yeni üretim işi (koşu başlatma, karar sonrası devam) boşta koşulunu
    bozduğu anda çalışan gölge iş iptal edilir: sürücü alt süreç grubu `os.killpg` ile öldürülür
    (mevcut iptal yolu), kapı süreçleri de; ağaç kaldırılır, deney `status="preempted"` ile
@@ -183,7 +193,7 @@ gölge bitene kadar (dakikalarca) bekler; ayrıca kapı komutları CPU'yu payla�
 4. **Havuz önceliği (ikinci savunma hattı):** `drivers/priority.py` `PrioritySemaphore` —
    `acquire(priority)`; bekleyen birincil (`priority=0`) varken gölge (`priority=1`) yuva alamaz,
    ve gölge her sağlayıcıda en fazla `max_concurrency - 1` yuva kullanabilir (`max_concurrency=1`
-   ise gölge o sağlayıcıyı hiç kullanmaz). `ProviderPool.invoke(..., lane="shadow")` bunu seçer.
+   ise gölge o sağlayıcıyı hiç kullanmaz: gölge yuvası yoktur → `dropped`/`no_shadow_slot`). `ProviderPool.invoke(..., lane="shadow")` bunu seçer.
    Önalım kuralı yeni koşuyu zaten korur; bu katman yarış pencerelerini (iptal ile yuva bırakma
    arası) kapatır. Gölge kanalı yalnız profil zincirinin **ilk** adayını kullanır, yedeğe
    **düşmez** (D6) ve devre `closed` değilse çağrı yapılmadan atlanır (`half_open` deneme hakkını
@@ -194,7 +204,10 @@ gölge bitene kadar (dakikalarca) bekler; ayrıca kapı komutları CPU'yu payla�
    görülmüşse (circuit_events, D7) iş **başlatılmaz** (`status="skipped_quota"`, `llm_calls=0`
    — sözleşme doğrulayıcısı; tavana sayılmaz). İşçi çağrısı yapıldıktan **sonra** denetçinin devresi
    açık bulunursa deney `status="error"` (`status_reason="verifier_circuit_open"`) olur ve
-   yapılan çağrı nedeniyle tavana sayılır (yedek zinciri kullanılmaz, D6).
+   yapılan çağrı nedeniyle tavana sayılır (yedek zinciri kullanılmaz, D6). Birincil işçi devresi
+   `pool.health` ile denetlenir; 6 saatlik `quota_limit` kuralı aday, kademesi bilinen denetçi ve
+   birincil işçi sağlayıcılarını kapsar. "Bugün kotada durdu" bayrağı bellektedir; yeniden
+   başlatmadan sonra 6 saat kuralı devralır.
    Gölge çağrısı kota hatası alırsa devre normal şekilde açılır (kota gerçekten paylaşılan
    aboneliktir; bu bilgi doğrudur) ve **o gün** başka gölge iş başlatılmaz. Gölgenin
    `auth_error`/`unavailable` sonuçları da sağlayıcı devresini birincildeki gibi işler (bilgi
@@ -222,7 +235,9 @@ ADR-001'in "token minimizasyonu" ilkesiyle ancak sıkı tavanla bağdaşır.
   çok 6 gölge LLM çağrısı); deneyin işçi ve denetçi çağrılarının `tokens_in/out`'u (biliniyorsa)
   ve `prompt_chars`'ı telemetriye `lane="shadow"` ile yazılır ve deney kaydında toplanır.
   Tavana sayılan durumlar `completed`, `preempted`, `error` (çağrı yapılmış olabilir; çalışan ya
-  da çökmüş deneyin D3.1 yer tutucusu da `error`'dur ve sayılır);
+  da çökmüş deneyin D3.1 yer tutucusu da `error`'dur ve sayılır). İstisna: `llm_calls == 0` olan
+  `preempted` deney (LLM çağrısından önce önalındı, hiç token harcanmadı) sayılmaz — kullanıcının
+  "günde 3" hakkını yakmaz (`LabStore.shadow_usage`); `llm_calls ≥ 1` olan `preempted` sayılır;
   `skipped_quota`/`dropped` sayılmaz — `skipped_quota` tanım gereği hiç LLM çağrısı yapmamıştır
   (`llm_calls == 0`, sözleşmede doğrulanır); çağrıdan sonra ortaya çıkan devre engeli `error`'dur
   (D3.5). Böylece `shadow_usage` (deney, çağrı, bilinen token toplamı, tokenı bilinmeyen deney)
@@ -251,6 +266,9 @@ saklanır (aynı görev her zaman aynı kararı alır, testte sabit verilir). Re
 `SampleDecision.reason` olarak döner (gözlemlenebilirlik); örneklenmeyen görev kaydedilmez. Aday
 D1'deki tek tanımla seçilir. Varsayılan tek aileli kurulumda (`require_cross_family: false`)
 çapraz aile adımı uygulanmaz; deneyler (Claude modelleri arasında) normal çalışır.
+Uygulama: `should_sample` `run_id`'yi keyword olarak alır; denetçi çözülemezse `no_candidate`
+döner (yeni `SampleReason` yok). Değerlendirme sırası: disabled → no_candidate → cross_family →
+category → too_large → precheck_failed → daily_cap → rate.
 
 ### D6 — Değerlendirme ölçütleri ve deterministik karşılaştırma (K4 b)
 - **"İlk denemede geçti" tanımı** (`contracts/lab.is_first_pass`; birincil 1. deneme ve aday için
@@ -266,6 +284,15 @@ D1'deki tek tanımla seçilir. Varsayılan tek aileli kurulumda (`require_cross_
   (`run_gates`, baseline birincil koşunun `base_commit`'inde; önbellek anahtarı `(base_sha,
   gates_hash)` — ADR-001 K2 baseline değişmezi aynen) → **K4 gölge denetimi** → kaydet → ağacı
   kaldır.
+  İşçi hata sınıflandırması: `quota_limit`/`auth_error`/`unavailable`/`crash` → `error`
+  (`worker_<tür>`), istatistiğe girmez; `timeout`/`schema_error` → `completed` +
+  `candidate_precheck_passed=False`; kapı altyapı hatası → `error`/`gate_infra`.
+  `status_reason` etiketleri: `preempted`/`primary_work`; `dropped`: `queue_full`, `pin_failed`,
+  `no_shadow_slot`, `provider_unknown`, `disabled`, `daily_cap`; `skipped_quota`:
+  `circuit_pressure`, `recent_quota`, `quota_today`; `error`: `verifier_circuit_open`,
+  `worker_*`, `verifier_*`, `baseline`, `exception:<Tür>`. Kayıtta `verifier_provider`/
+  `verifier_model` yalnız denetçi çağrıldıysa dolar (takma ad); gölge işçi telemetrisinde
+  `profile_name="shadow_candidate"`. Kayıtta takma ad, telemetride somut model kimliği.
 - **Gölge denetimi (K4 b):** yalnız adayın kapısı geçtiyse. **Kademe kaynağı**
   (`ShadowExperimentRecord.tier_source`):
   - `"primary"` — birincilin 1. deneme kademesi varsa (`ShadowJob.primary.verify_tier`) aday için
@@ -507,6 +534,10 @@ geçmişi (D10) ise operasyoneldir → runs.db (ADR-006 K2 ile aynı gerekçe).
   14/18 (%78, %95 GA 55–91) vs 7/18; McNemar p=0.02"), `window`, `based_on_policy_revision`,
   `expected_impact`, `risk` (ör. "denetim seyrekleşir") ve `rollback_hint`.
 
+Uygulama notu (D9 öneri kaydı): öneri görev başına bir kez, ilk APPROVED ya da ESCALATED
+anında verilir; `primary_final_state` o anki durumdur (sonradan değişirse güncellenmez, bilgi
+alanıdır).
+
 ### D10 — Politika yöneticisi: insan onaylı, yedekli, atomik yazma (K5 a, K6 a, K7 a)
 Uygulanan B0 şeması (runs.db **göç 4**, `user_version` 3 → 4): `policy_revisions(revision TEXT PK,
 parent_revision TEXT, applied_at TEXT NOT NULL, source TEXT NOT NULL CHECK (...), report_id TEXT,
@@ -607,7 +638,8 @@ sözlük, OSEvent türü değildir): bir `invoke` sırasında yayınlanan her ol
 "shadow"` taşır; çağrı dışı olaylarda (`reset`, durum sorgusundaki tembel `tick`, `flush` hatası)
 `lane` alanı yoktur. Yeni yük türü `pool.shadow_no_fallback` (D3.4: gölge yedeğe düşmez).
 Devre olayları (`pool.circuit_*`, `quota.circuit_opened`) `from_state` (önceki durum) ve
-`updated_at` (geçiş anı, ISO-8601) taşır; `CircuitEventRecorder` bunları tahmin etmeden kaydeder. Dolayısıyla `events.gen.ts` değişmez; `schema.gen.ts` yeni uçlar ve
+`updated_at` (geçiş anı, ISO-8601) taşır; `CircuitEventRecorder` bunları tahmin etmeden kaydeder.
+Dolayısıyla `events.gen.ts` değişmez; `schema.gen.ts` yeni uçlar ve
 `ExecutionTelemetry` alanları için `npm run gen:types` ile yenilenir (`gen:types:check` kapısı).
 
 ### D12 — Saf modüller ve import yönü
@@ -912,3 +944,9 @@ birleştikten sonra başlar). Denetim her adımdan sonra taze alt ajanla yapıl�
   yalnız denenmiş görevler. Testler: naive/aware karışımı, aynı `started_at`'te `event_id`
   eşitlik bozma, yalnız `tokens_out=None`, tek örnekte p90. F2 (paralel): `policy_manager`
   symlink `resolve()`, havuz olaylarına `lane` (D10/D adımı notları bu ADR'de).
+- **S (gölge çalıştırıcı) uygulandı (b3d62de) ve düzeltildi:** `core/shadow_runner.py`,
+  `workspace/worktree.py` (`_lab`, ref sabitleme), `core/reconciler.py`. Düzeltme turu: sonuç
+  temizlikten önce kaydedilir ve temizlik önalımda da tamamlanır (D3.2); görev hiç çalışmadan
+  iptal edilirse sabitleme ref'i silinir; `llm_calls=0` önalım günlük tavana sayılmaz (D4);
+  önalımda gerçek alt süreç grubunun öldüğünü doğrulayan entegrasyon testi; ruamel
+  `ScalarBoolean` (çapalı bool) `to_plain`'de bool kalır (sahte tür farkı yok).

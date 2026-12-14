@@ -2,7 +2,9 @@
 ProviderPool + gerçek LabStore. Gerçek CLI'ye istem gönderilmez."""
 
 import asyncio
+import os
 import shlex
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -649,8 +651,112 @@ async def _guard(tmp_path: Path) -> None:
         rec = await env.runner.run_next()
         assert rec is not None and rec.status == "preempted" and rec.llm_calls == 0
         assert env.adapters["claude"].calls == []
+        assert env.usage() == 0  # hiç token harcanmadı: günlük tavana sayılmaz (D4)
         env.assert_no_side_effects()
     finally:
+        env.close()
+
+
+def test_preempt_during_cleanup_keeps_completed_result(tmp_path: Path) -> None:
+    run(lambda: _preempt_cleanup(tmp_path))
+
+
+async def _preempt_cleanup(tmp_path: Path) -> None:
+    env = Env(tmp_path, claude=[worker()])
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = env.wt.remove_lab
+
+    async def slow_remove(info: Any) -> None:
+        entered.set()
+        await release.wait()
+        await original(info)
+
+    env.wt.remove_lab = slow_remove  # type: ignore[method-assign]
+    try:
+        await env.runner.offer(env.offer())
+        job = asyncio.create_task(env.runner.run_next())
+        await asyncio.wait_for(entered.wait(), 30)  # değerlendirme bitti, temizlik sürüyor
+        env.runner.preempt()
+        await asyncio.sleep(0.05)
+        release.set()
+        rec = await asyncio.wait_for(job, 30)
+        assert rec is not None and rec.status == "completed"
+        [stored] = env.stored()
+        assert stored.status == "completed" and stored.status_reason != "interrupted"
+        env.assert_no_side_effects()
+    finally:
+        env.close()
+
+
+def test_cancelled_before_start_unpins_ref(tmp_path: Path) -> None:
+    run(lambda: _cancel_before_start(tmp_path))
+
+
+async def _cancel_before_start(tmp_path: Path) -> None:
+    env = Env(tmp_path, claude=[worker()])
+    try:
+        await env.runner.offer(env.offer())
+        assert sh_git(env.repo, "for-each-ref", "refs/aios/lab/") != ""
+        job = asyncio.create_task(env.runner.run_next())
+        await asyncio.sleep(0)  # görev yaratıldı ama henüz başlamadı
+        env.runner.preempt()
+        assert await asyncio.wait_for(job, 30) is None
+        assert sh_git(env.repo, "for-each-ref", "refs/aios/lab/") == ""
+        env.assert_no_side_effects()
+    finally:
+        env.close()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_preempt_kills_real_subprocess_group(tmp_path: Path) -> None:
+    run(lambda: _preempt_kills_group(tmp_path))
+
+
+async def _preempt_kills_group(tmp_path: Path) -> None:
+    pidfile = tmp_path / "gate.pid"
+    code = (
+        "import os,pathlib,time;"
+        f"pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(120)"
+    )
+    env = Env(tmp_path, claude=[worker()])
+    env.project = ProjectConfig(
+        project_name="demo",
+        primary_language="python",
+        gates=[
+            GateSpec(name="test", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}")
+        ],
+    )
+    pid = 0
+    try:
+        await env.runner.offer(env.offer())
+        job = asyncio.create_task(env.runner.run_next())
+        for _ in range(1500):  # en çok ~30 sn
+            if pidfile.exists() and pidfile.read_text():
+                pid = int(pidfile.read_text())
+                break
+            await asyncio.sleep(0.02)
+        assert pid > 0 and _alive(pid)
+        env.busy = True
+        env.runner.preempt()
+        rec = await asyncio.wait_for(job, 30)
+        assert rec is not None and rec.status == "preempted"
+        for _ in range(500):
+            if not _alive(pid):
+                break
+            await asyncio.sleep(0.02)
+        assert not _alive(pid)
+        with pytest.raises(ProcessLookupError):
+            os.killpg(pid, 0)  # süreç grubu da yok
+    finally:
+        if pid and _alive(pid):
+            os.kill(pid, signal.SIGKILL)
         env.close()
 
 

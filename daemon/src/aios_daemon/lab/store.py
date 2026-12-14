@@ -603,7 +603,8 @@ class LabStore:
         (UTC günü sınırlarını çağıran verir; ADR-007 D4). ``created_at`` deneyin BAŞLAMA anıdır
         (kuyruğa girme değil; ADR-007 D7), bu yüzden gün, deneyin başladığı gündür. Çalışan ya da
         çökmüş deneyin yer tutucusu (``error``/``interrupted``, D3.1) sayılan durumdadır; bitiş
-        kaydı aynı satırın üzerine yazdığından deney bir kez sayılır."""
+        kaydı aynı satırın üzerine yazdığından deney bir kez sayılır. ``llm_calls=0`` olan
+        ``preempted`` deney (token harcanmadı) sayılmaz (ADR-007 D4)."""
         statuses = sorted(SHADOW_COUNTED_STATUSES)
         with self._lock:
             row = self._db.execute(
@@ -613,7 +614,8 @@ class LabStore:
                 "OR candidate_tokens_out IS NULL) THEN 1 ELSE 0 END), 0) "
                 "FROM shadow_experiments "
                 f"WHERE created_at >= ? AND created_at < ? "
-                f"AND status IN ({', '.join('?' * len(statuses))})",
+                f"AND status IN ({', '.join('?' * len(statuses))}) "
+                "AND NOT (status = 'preempted' AND llm_calls = 0)",
                 [_iso(day_start), _iso(day_end), *statuses],
             ).fetchone()
         return ShadowUsage(*(int(v) for v in row))

@@ -123,6 +123,9 @@ def to_plain(value: object) -> object:
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int):
+        # ruamel, çapalı bool'u ``ScalarBoolean`` (int alt sınıfı) yükler; import etmeden adıyla.
+        if type(value).__name__ == "ScalarBoolean":
+            return bool(value)
         return int(value)
     if isinstance(value, float):
         return float(value)

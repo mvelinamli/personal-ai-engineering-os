@@ -415,6 +415,20 @@ def test_shadow_experiments_roundtrip_page_and_daily_usage(tmp_path: Path) -> No
         # skipped_quota tavana sayılmaz; preempted sayılır (token harcamış olabilir).
         usage = store.shadow_usage(day, day + timedelta(days=1))
         assert (usage.experiments, usage.llm_calls) == (2, 3)
+        # llm_calls=0 olan preempted (token harcanmadı) tavana sayılmaz (D4).
+        store.record_shadow_experiment(
+            shadow(
+                "x5",
+                status="preempted",
+                status_reason="primary_work",
+                winner="none",
+                llm_calls=0,
+                candidate_first_pass=None,
+                created_at=T0 + timedelta(hours=3),
+            )
+        )
+        again = store.shadow_usage(day, day + timedelta(days=1))
+        assert (again.experiments, again.llm_calls) == (2, 3)
         # Bilinen tokenlar toplanır; tokens_out bilinmeyen deneyler ayrıca sayılır.
         assert (usage.tokens_in, usage.tokens_out, usage.tokens_unknown) == (2400, 0, 2)
 

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -395,6 +395,22 @@ def test_rollback_with_only_type_difference_is_allowed(env: Env) -> None:
     assert [d.yaml_path for d in result.revision.diff] == ["lab_experiments.shadow_sample_rate"]
     restored = yaml.safe_load(env.path.read_text("utf-8"))["lab_experiments"]["shadow_sample_rate"]
     assert type(restored) is int and restored == 0
+
+
+def test_anchored_bool_loaded_by_ruamel_is_not_a_phantom_diff(env: Env) -> None:
+    """ruamel çapalı bool'u ``ScalarBoolean`` (int alt sınıfı) yükler; ``to_plain`` bool kalmalı."""
+    from ruamel.yaml import YAML
+
+    from aios_daemon.lab.policy_patch import diff_docs, to_plain
+
+    doc: Any = YAML().load("a: &x true\nb: *x\nc: false\n")  # pyright: ignore[reportUnknownMemberType]
+    assert type(doc["a"]).__name__ == "ScalarBoolean"
+    plain = to_plain(doc)
+    assert plain == {"a": True, "b": True, "c": False}
+    assert isinstance(plain, dict)
+    flags = cast("dict[str, object]", plain)
+    assert all(type(v) is bool for v in flags.values())
+    assert diff_docs(doc, {"a": True, "b": True, "c": False}) == []
 
 
 def test_current_document(env: Env) -> None:

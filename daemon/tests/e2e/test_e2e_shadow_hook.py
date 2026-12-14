@@ -132,11 +132,16 @@ async def _offered(tmp_path: Path) -> None:
         assert rec.candidate_model == "opus" and rec.primary_model == "m"
         assert rec.policy_revision == "e2e" and rec.llm_calls in (1, 2)
         assert len(_shadow_claude_calls(s)) == 1
-        kinds = [
-            e.payload.get("kind")
-            for e in s.events
-            if e.event_type == "task.progress" and e.run_id == run_id
-        ]
+        kinds: list[Any] = []
+        for _ in range(500):  # kayıt temizlikten önce yazılır; bitiş olayı kısa süre sonra gelir
+            kinds = [
+                e.payload.get("kind")
+                for e in s.events
+                if e.event_type == "task.progress" and e.run_id == run_id
+            ]
+            if "shadow_finished" in kinds:
+                break
+            await asyncio.sleep(0.02)
         assert "shadow_started" in kinds and "shadow_finished" in kinds
         # Birincil koşu gölgeden etkilenmez: birleştirilir, iz bırakmaz.
         await merge_and_finish(s_h(s), run_id)

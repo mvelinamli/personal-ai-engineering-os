@@ -461,6 +461,7 @@ class ShadowRunner:
         finally:
             self._current, self._current_id = None, None
         if task.cancelled():
+            await self._unpin(entry)  # görev hiç çalışmadan iptal: ref sızmasın
             return None
         if (exc := task.exception()) is not None:  # savunma: döngü ölmesin, birincil etkilenmez
             logger.error("gölge deney beklenmedik biçimde bitti", exc_info=exc)
@@ -599,8 +600,9 @@ class ShadowRunner:
         except Exception as exc:
             logger.exception("gölge deney hatası (%s)", job.experiment_id)
             rec = self._safe_error(job, prog, f"exception:{type(exc).__name__}")
-        await asyncio.shield(self._cleanup(entry, info))
+        # Sonuç temizlikten ÖNCE yazılır: temizlik sırasında önalım gelse de kayıt kaybolmaz.
         self._record_final(rec)
+        await self._cleanup_finish(entry, info)
         self._notify(
             entry,
             "shadow_finished",
@@ -620,6 +622,22 @@ class ShadowRunner:
                 "error",
                 reason,
             )
+
+    async def _cleanup_finish(self, entry: _Entry, info: WorktreeInfo) -> None:
+        """Temizlik iptal gelse de sonuna kadar çalışır; önalım iptali yutulur (sonuç kayıtlı)."""
+        job = asyncio.ensure_future(self._cleanup(entry, info))
+        cancelled = False
+        while not job.done():
+            try:
+                await asyncio.shield(job)
+            except asyncio.CancelledError:
+                if job.done() and not job.cancelled():
+                    break
+                cancelled = True
+                if (cur := asyncio.current_task()) is not None:
+                    cur.uncancel()
+        if cancelled and not self._preempt_requested:
+            raise asyncio.CancelledError  # daemon kapanışı: temizlik bitti, iptal sürer
 
     async def _cleanup(self, entry: _Entry, info: WorktreeInfo) -> None:
         """Ağaç + dal (hata/iptal dahil, D2.1) ve sabitleme ref'i (D2.2) kaldırılır."""

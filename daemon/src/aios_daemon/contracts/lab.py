@@ -66,7 +66,8 @@ SampleReason = Literal[
     "daily_cap",
     "rate",
 ]
-# Günlük tavana sayılan durumlar: LLM çağrısı yapılmış (ya da başlamış) deneyler.
+# Günlük tavana sayılan durumlar: LLM çağrısı yapılmış (ya da başlamış) deneyler. İstisna:
+# llm_calls=0 olan "preempted" deney sayılmaz (store.shadow_usage; ADR-007 D4).
 SHADOW_COUNTED_STATUSES: frozenset[str] = frozenset({"completed", "preempted", "error"})
 # Terminal görev durumları (task_outcomes.final_state; D7).
 TERMINAL_TASK_STATES: frozenset[TaskState] = frozenset(
