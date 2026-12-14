@@ -62,11 +62,16 @@ _FILE_TOOLS = frozenset({"write_file", "replace", "edit", "smart_edit", "write_t
 
 # --- yalıtım (ADR-006 D1, K9) --------------------------------------------------------------------
 # Güvenilir çalışma alanında gemini'nin cwd'den (ve .env için üst dizinlerden) yüklediği adlar
-# (0.73.0: Storage.getGeminiDir → <cwd>/.gemini; findEnvFile cwd'den köke .env ve .gemini/.env
-# arar). Herhangi biri varsa çağrı reddedilir; ``.gemini`` tümüyle (settings.json, .env,
-# policies/, agents/, commands/, skills/, extensions/) sayılır: alt kümeyi seçmek yeni sürümlerde
-# eksik kalır.
-WORKSPACE_HAZARD_NAMES: tuple[str, ...] = (".gemini", ".env")
+# (0.73.0: Storage.getGeminiDir → <cwd>/.gemini; Storage.getAgentsDir → <cwd>/.agents (skills/
+# güvenilir alanda yüklenir); findEnvFile cwd'den köke .env ve .gemini/.env arar; FileDiscovery
+# <proje>/.geminiignore'u okuma araçlarına (read_file/glob/grep) uygular). Herhangi biri varsa
+# çağrı reddedilir; ``.gemini``/``.agents`` tümüyle sayılır: alt kümeyi seçmek yeni sürümlerde eksik
+# kalır. ``.geminiignore``: incelenen dal kendi dosyalarını denetçinin okuma araçlarından
+# gizleyebilir (denetimden kaçma) → ret, havuz yedeğe geçer (ADR-006 D1).
+WORKSPACE_HAZARD_NAMES: tuple[str, ...] = (".gemini", ".agents", ".env", ".geminiignore")
+# health_check (``gemini --version``) çalışma dizini: gemini sürüm çıktısından önce cwd'den
+# .env/ayar okur; daemon cwd'si ya da ev dizini yerine sabit, root'a ait dizin (ADR-006 D1).
+HEALTH_CHECK_CWD = Path("/")
 # Kullanıcı/login ortamından KALDIRILAN gemini değişkenleri (0.73.0 paket kodunda okunur):
 # ayar/güven çözümlemesini değiştirenler, komut başlatanlar, okuma kapsamını genişletenler ve
 # istem/yanıtı dosyaya yazanlar. Kimlik doğrulama değişkenleri (GEMINI_API_KEY, GOOGLE_*,
@@ -520,13 +525,31 @@ class GoogleCliAdapter(ProviderAdapter):
         env.update(GEMINI_FORCED_ENV)
         return env
 
+    def workspace_refusal(self, workdir: Path) -> str | None:
+        """Yalıtım reddi (ADR-006 D1, D4): ``workspace_hazards`` boş değilse neden metni.
+
+        Denetlenemeyen alan (OSError) da reddedilir. Havuz bu metni görünce adayı çağırmadan atlar.
+        """
+        try:
+            hazards = workspace_hazards(workdir, self._home)
+        except OSError as exc:
+            return f"Gemini reddedildi: çalışma alanı denetlenemedi: {exc}"
+        if not hazards:
+            return None
+        listed = ", ".join(str(p) for p in hazards[:5])
+        return (
+            "Gemini reddedildi: çalışma alanında gemini'nin güvenilir alan olarak yükleyeceği "
+            f"dosya var ({listed}); --skip-trust altında ayarlar/hook/.env/skill çalışır ya da "
+            ".geminiignore dosyaları okuma araçlarından gizlerdi"
+        )
+
     def _model_id(self, req: InvokeRequest) -> str:
         return self.models.get(req.model, req.model)
 
     async def health_check(self) -> bool:
         try:
             res = await proc.run(
-                [self.binary, "--version"], Path.cwd(), timeout=15.0, env=self._environ()
+                [self.binary, "--version"], HEALTH_CHECK_CWD, timeout=15.0, env=self._environ()
             )
         except OSError:
             return False
@@ -580,19 +603,11 @@ class GoogleCliAdapter(ProviderAdapter):
         if not req.workdir.is_dir():
             # Eksik cwd de FileNotFoundError verir; ikili yok (unavailable) sanılıp devre açılmasın.
             return self._result(model, "crash", f"çalışma dizini yok: {req.workdir}")
-        try:
-            hazards = workspace_hazards(req.workdir, self._home)
-        except OSError as exc:
-            return self._result(model, "crash", f"çalışma alanı denetlenemedi: {exc}")
-        if hazards:
-            # crash: devre açmaz, havuz yedeğe geçer; gemini hiç başlatılmaz (ADR-006 D1).
-            listed = ", ".join(str(p) for p in hazards[:5])
-            return self._result(
-                model,
-                "crash",
-                "Gemini reddedildi: çalışma alanında gemini'nin güvenilir alan olarak yükleyeceği "
-                f"dosya var ({listed}); --skip-trust altında ayarlar/hook/.env çalışırdı",
-            )
+        refusal = self.workspace_refusal(req.workdir)
+        if refusal is not None:
+            # Savunma: havuz bu adayı zaten çağırmadan atlar (ProviderPool, ADR-006 D4); doğrudan
+            # çağrıda gemini hiç başlatılmaz. crash devre açmaz.
+            return self._result(model, "crash", refusal)
         try:
             return await self._invoke(req, model, on_event)
         except Exception as exc:  # sözleşme: invoke asla raise etmez
@@ -788,6 +803,7 @@ class GoogleCliAdapter(ProviderAdapter):
 __all__ = [
     "GEMINI_FORCED_ENV",
     "GEMINI_STRIPPED_ENV",
+    "HEALTH_CHECK_CWD",
     "OUTPUT_FORMATS",
     "RETRY_DELAY_MAX_SEC",
     "WORKSPACE_HAZARD_NAMES",

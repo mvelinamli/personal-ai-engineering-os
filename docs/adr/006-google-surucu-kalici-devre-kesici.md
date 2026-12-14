@@ -187,13 +187,29 @@ incelenen dal bu dosyaları yazarsa "salt okunur" Gemini denetçisi host'ta komu
   `mergeRecursively`).
 - **Uygulanan (1) — ön denetim, gemini hiç başlatılmaz:** `drivers/google_cli.workspace_hazards
   (workdir, home)` `workdir`'den üst dizinlere çıkıp ev dizininde (kullanıcının kendi
-  `~/.gemini`, `~/.env`'i) durur, ev dışındaysa köke kadar bakar; `.gemini` (her içerik:
-  settings.json, .env, policies/, agents/, commands/, skills/, extensions/) ya da `.env` girdisi
-  (kırık sembolik bağ dahil, `os.path.lexists`) varsa `invoke` `crash` döner (devre açmaz,
-  havuz yedeğe geçer). `.gemini`'nin alt kümesi seçilmez: yeni sürümlerde eksik kalır. Bedeli:
-  `.gemini/` taşıyan repolar Gemini ile incelenemez (yedek sağlayıcı çalışır).
-  `GEMINI.md`/`.geminiignore` reddedilmez (bağlam/filtre; plan kipinde model dosyaları zaten
-  okuyabilir).
+  `~/.gemini`, `~/.env`'i) durur, ev dışındaysa köke kadar bakar. Reddedilen adlar
+  (`WORKSPACE_HAZARD_NAMES`; kırık sembolik bağ dahil, `os.path.lexists`):
+  - `.gemini` (her içerik: settings.json, .env, policies/, agents/, commands/, skills/,
+    extensions/);
+  - `.agents` (her içerik; güvenilir alanda `<cwd>/.agents/skills` yüklenir:
+    `Storage.getAgentsDir`/`getProjectAgentSkillsDir`, `chunk-ZNXJHYID.js:263393`, `:263489`,
+    `:386230`);
+  - `.env` (cwd'den köke `findEnvFile`);
+  - `.geminiignore` (A ikinci düzeltme turu): `FileDiscoveryService` proje kökündeki
+    `.geminiignore`'u okuma araçlarına (`read_file`/`glob`/`grep`) uygular
+    (`chunk-ZNXJHYID.js:336044`, `:336755`); incelenen dal kendi dosyalarını denetçiden
+    gizleyebilir (denetimden kaçma). Ret ucuzdur (havuz yedeğe geçer), kaçış ise sessizdir;
+    bu yüzden risk olarak bırakılmadı, reddedilir.
+
+  Reddi havuz ön-uçta uygular: adaptörün `workspace_refusal(workdir) -> str | None` sonucu
+  `None` değilse aday **çağrılmadan** atlanır (D4 "Yalıtım reddi"). `invoke` içindeki aynı
+  denetim savunma olarak kalır (doğrudan çağrıda `crash`, gemini başlatılmaz). Alt küme
+  seçilmez: yeni sürümlerde eksik kalır. Bedeli: bu adlardan birini taşıyan repolar Gemini ile
+  incelenemez (yedek sağlayıcı çalışır). `GEMINI.md` reddedilmez (yalnız bağlam; plan kipinde
+  model dosyaları zaten okuyabilir). Kalan risk: gemini `.gitignore`'a da uyar
+  (`fileFiltering.respectGitIgnore`); izlenen (tracked) bir dosyayı `.gitignore` deseniyle
+  gizlemek mümkündür. `.gitignore` her repoda bulunduğundan reddedilemez; denetçi istemi
+  incelenen farkı zaten içerir; bu kalan risk kabul edildi.
 - **Uygulanan (2) — ortam:** `env = login ortamı + self.env`, ardından
   `GEMINI_STRIPPED_ENV` kaldırılır ve `GEMINI_FORCED_ENV` (`NO_COLOR=1`,
   `GEMINI_CLI_TRUST_WORKSPACE=true`) **en son** konur; `self.env`/login ortamı bunları ezemez
@@ -209,6 +225,13 @@ incelenen dal bu dosyaları yazarsa "salt okunur" Gemini denetçisi host'ta komu
   (`GEMINI_DEBUG_LOG_FILE`, `GEMINI_CONTEXT_TRACE_DIR`, `GEMINI_CLI_ACTIVITY_LOG_TARGET`).
   Korunanlar: kimlik (`GEMINI_API_KEY`, `GOOGLE_*`, `GEMINI_CLI_HOME`) — kullanıcının kendi gemini
   kimliğidir; `GEMINI_CLI_HOME`'u kaldırmak onu kullanan kullanıcının girişini bozar.
+  `NODE_OPTIONS`/`NODE_PATH` da korunur: login ortamından gelir, kullanıcının etkileşimli
+  `gemini`'siyle aynı güven düzeyindedir (kullanıcının kendi kabuk yapılandırması; incelenen
+  repo bunları değiştiremez). `~/.env` ve `~/.gemini/.env` ön denetimde sayılmaz (ev dizininde
+  durulur): kullanıcının kendi dosyalarıdır, aynı gerekçe.
+- **`health_check` çalışma dizini:** `gemini --version` sürüm çıktısından önce cwd'den
+  `.env`/ayar okur; çağrı daemon cwd'sinde ya da ev dizininde değil, sabit ve root'a ait
+  `HEALTH_CHECK_CWD = /` dizininde yapılır (ortam yalıtımı da uygulanır).
 - **Değerlendirilen seçenek — `GEMINI_CLI_HOME` yalıtımı (uygulanmadı):** daemon'a ait bir
   dizin (`0700`) + orada daemon'un yazdığı `.gemini/settings.json` (`0600`; kullanıcı kapsamı)
   kullanıcının `~/.gemini/settings.json`, `GEMINI.md`, uzantı ve hook'larını tümüyle keser
@@ -330,12 +353,23 @@ metin yalnız düzenli ifade araması için geçicidir). Sıra önemlidir; metin
 | Zaman aşımı (`proc` `exit_code=None`) | `timeout` | — | **açmaz** | `switch_to_fallback` (K6 ADR-001) |
 | Çıkış 0, `result`/`response` yok; çıkış 42/53 ya da diğer ≠0 | `crash` | — | açmaz | `switch_to_fallback` |
 | Şema eksik | `schema_error` | — | açmaz | `switch_to_fallback` |
+| Yalıtım reddi (D1 ön denetim; `workspace_refusal`) | — (çağrılmaz) | — | **etkisiz** | havuz atlar → yedek; aday kalmazsa `unavailable` |
 
 `retryDelay`/"retry in N s" ifadesi bulunursa **her** kota türünde (`rate`, `window`, `None`)
 `quota_resets_at = now + N` doldurulur; D6'da bu an her türde alt sınırdır (geri çekilme ya da
 pencere süresi daha uzunsa o kullanılır). **Zaman aşımı provider mı infra
 mı?** Sağlayıcı düzeyi kabul edilir ama devre açmaz: tek yavaş istem sağlayıcıyı tüm koşulara
 kapatmamalı; aynı görevde tekrar ederse ADR-001 K6 (`repeated_fingerprint`) zaten eskale eder.
+**Yalıtım reddi = havuz atlaması (A ikinci düzeltme turu):** `ProviderAdapter.workspace_refusal
+(workdir) -> str | None` (tabanda varsayılan `None`; diğer sürücüler etkilenmez). `ProviderPool`
+aday uygun bulunduktan sonra (devre/yetenek/aile denetimleri) bunu sorar; `None` değilse adayı
+**çağırmadan** atlar, `pool.fallback` olayı (`reason: "workspace_refusal"`, `detail`) yayar ve
+sonraki adaya geçer. Devre durumuna, `consecutive_failures`'a ve `half_open` deneme bayrağına
+**dokunmaz** (deneme hakkı tüketilmez; ret sağlayıcı sağlığı hakkında bilgi değildir). Uygun aday
+kalmazsa mevcut "uygun aday yok" (`unavailable`) sonucu döner; nedenler `error_detail`'dedir.
+Gerekçe: ret `crash` dönseydi `crash` yedek türü olmadığından havuz doğrudan dönerdi →
+denetçi/planlayıcı `INFRA` ile `ESCALATED` olurdu; `half_open` denemesinde ise devre sağlayıcıya
+hiç gitmeden kapanırdı. `circuit.py` değişmez (saf kalır).
 **CLI yoksa:** açılış reddedilmez (sağlayıcı opsiyoneldir); ilk çağrı `unavailable` → kısa devre
 + yedek. `health_check()` `{binary} --version` çalıştırır (ağ/istem yok); `GET /api/providers/
 health` yanıtında `binary_found` bilgisi verilir (D9), böylece UI "kurulu değil" gösterebilir.
@@ -503,7 +537,8 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   `quota.circuit_opened` / `pool.circuit_opened` yüküne `state`, `quota_scope`,
   `cooldown_until` (ISO), `consecutive_failures` eklenir; yeni havuz olay türleri
   `pool.circuit_half_open`, `pool.circuit_closed`, `pool.health_persist_failed` köprüde
-  `task.progress` olur.
+  `task.progress` olur. Mevcut `pool.fallback` olayı yalıtım reddinde de yayınlanır
+  (`reason: "workspace_refusal"`, ek `detail` alanı; D4).
 - **`OSEvent.event_type` listesi değişmez** (K8 a) → `ui/src/api/events.gen.ts` değişmez.
   Sağlayıcı sağlığı koşudan bağımsız (küresel) bir durumdur ve olay günlüğü `run_id` ister;
   küresel durum REST ile sunulur (D9).
@@ -519,10 +554,11 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   sürmeyen `half_open`). `updated_at` hiç satır yoksa `None`; `permanent` = `open` + süresiz.
 - `POST /api/providers/{provider}/reset` → devreyi `closed` yapar, kalıcılaştırır, güncel görünümü
   döner (404 bilinmeyen sağlayıcı). Token gerekir (mevcut `LocalGuardMiddleware`).
-- **Yalıtım reddi (D1 "Çalışma alanı yalıtımı"):** worktree'de `.gemini`/`.env` bulunduğu için
-  gemini'nin başlatılmadığı çağrı `crash` döner; devre durumunu değiştirmez (sağlık görünümünde
-  `state` değişmez), nedeni koşu olay akışında `error_detail` olarak görünür ve havuz yedeğe
-  geçer. Ayrı bir REST alanı/UI rozeti **yoktur**.
+- **Yalıtım reddi (D1 "Çalışma alanı yalıtımı", D4):** worktree'de `.gemini`/`.agents`/`.env`/
+  `.geminiignore` bulunduğu için havuz Gemini'yi çağırmadan atlar; devre durumu değişmez (sağlık
+  görünümünde `state` değişmez), neden koşu olay akışında `pool.fallback`
+  (`reason: "workspace_refusal"`, `detail`) olarak görünür ve havuz yedeğe geçer. Ayrı bir REST
+  alanı/UI rozeti **yoktur**.
 - Modeller `contracts/health.py`'dedir → `npm run gen:types` `schema.gen.ts`'i yeniler,
   `ui/src/api/types.ts` takma ad ekler; `gen:types:check` kapısı bunu korur.
 - **UI:** üst çubukta `ProviderHealthBar`: `open`/`half_open` sağlayıcılar için rozet + geri sayım
@@ -593,7 +629,8 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   beklemeden düzeltebilir).
 - **`--skip-trust` ⇒ workspace ayarları (paket kodundan doğrulandı, 0.73.0):** `--skip-trust`
   alanı güvenilir yapar; worktree'deki `.gemini/settings.json` (discoveryCommand, hooks, MCP,
-  plan kapatma) ve cwd'den köke `.env` dosyaları yüklenirdi. Önlem: D1 "Çalışma alanı
+  plan kapatma), `.agents/skills` ve cwd'den köke `.env` dosyaları yüklenirdi, `.geminiignore`
+  okuma araçlarını kısıtlardı. Önlem: D1 "Çalışma alanı
   yalıtımı" ön denetimi (gemini hiç başlatılmaz) + ortam temizliği. Kalan risk: denetim ile
   gemini'nin dosyayı okuması arasında aynı worktree'ye eşzamanlı yazan bir süreç (TOCTOU);
   Gemini yalnız okuma kipinde olduğundan kendisi yazamaz, aynı worktree'de paralel işçi
@@ -611,6 +648,39 @@ Satırlar silinmez; `closed` satır da tutulur (son hata/zaman UI'da görünür)
   kullanıcı tek seferlik `sudo` ile `/Library/Application Support/GeminiCli/settings.json`
   (root) yazar — ancak bu kullanıcının etkileşimli gemini kullanımını da etkiler, varsayılan
   yapılmaz.
+- **K9 revizyon talebi (2026-12-14) — BEKLEMEDE, K1 ile çelişiyor (A ikinci düzeltme turu,
+  gemini 0.73.0 paket kodundan doğrulandı):** kullanıcının "kişisel ayarlar, notlar, eklentiler
+  ve MCP açık" talebi uygulanmadı (`GOOGLE_ENFORCED_ARGS` ve ortam tablosu değişmedi; K9 (a)
+  yürürlükte), çünkü `--approval-mode plan` + başsız kip bu bileşenleri salt okunura
+  indirmiyor:
+  - **Plan kipi politikası (araç çağrıları):** `policies/plan.toml` `toolName="*"` için
+    `deny` (öncelik 40 → 1.040); MCP `readOnlyHint` kuralı yalnız `interactive=true`'da
+    `ask_user`; başsızda varsayılan karar `DENY` ve `ASK_USER` → `DENY`
+    (`chunk-ZNXJHYID.js:384395`). MCP `trust`, `mcp.allowed` ve
+    `mcp.autoAllowInHeadless` kuralları `modes: nonPlanModes` ile plan kipini dışlar
+    (`:387791`, `:387885`, `:387898`, `:387913`). Extension TOML'larındaki `allow` kuralları
+    atılır. ⇒ Varsayılan yapılandırmada MCP/eklenti **araç çağrıları** plan kipinde reddedilir.
+  - **Delik 1 — kip filtresiz kullanıcı izinleri:** `tools.allowed` (`:387855`,
+    `modes: void 0`, öncelik 4.3) ve kullanıcı politika dizini `~/.gemini/policies/*.toml`
+    (kullanıcı katmanı 4.x, `:387641`) kip belirtmeyen `allow` kurallarıyla plan
+    reddini (1.040) ezer (`ruleMatches` `:383817`: `modes` yoksa her kipte geçerli); bu yolla
+    MCP araçları, `run_shell_command` ya da `write_file` plan kipinde onaysız çalışabilir. Bu
+    delik K9 (a)'da da vardır (kullanıcı ayarı zaten yüklenir), ancak MCP/eklenti açılınca yazma
+    yetenekli araç kümesi büyür.
+  - **Delik 2 — onay kipinden bağımsız süreç başlatma:** (i) eklenti hook'ları
+    (`processHooksFromConfig` `:384740` `extension.isActive && extension.hooks`; `hooksConfig.
+    enabled` varsayılanı `true`) `executeCommandHook` ile kabukta çalışır (`:385038`), politika
+    motorundan geçmez; (ii) MCP stdio sunucuları başlangıçta süreç olarak başlatılır
+    (`:392197`) ve kendi yetkileriyle her şeyi yapabilir; (iii) uzantıların kendi MCP
+    sunucuları ve hook'ları aynı şekilde. Bunlar **yeni** (K9 (a)'da `-e none` + MCP izin
+    listesi kesiyordu).
+  - **Ayrı kategori — kullanıcının kendi kodu:** kullanıcı `settings.json` hook'ları (aynı
+    `:385038` yolu) ve `tools.discoveryCommand` (başlangıçta `spawn`, `:335730`) onay
+    kipinden bağımsız kabuk çalıştırır; K9 (a)'da da çalışıyordu (yukarıdaki "Kullanıcı
+    ayarlarının sızması"). `tools.callCommand` araçları (`discovered_tool_*`) başsızda
+    `deny`'dir (`policies/discovered.toml`), `tools.allowed` deliği hariç.
+  Karar kullanıcıya bırakıldı (K1 mi, K9 revizyonu mu; ya da MCP/eklentiyi açıp yalnız belirli
+  sunucular/hook'lar).
 - **Kabuk aracı:** `plan` kipinin kabuk/ağ araçlarını kapattığı varsayılıyor (DOĞRULANMADI);
   doğrulanana dek Gemini yalnız triage/planlayıcı/denetçi/mimar rollerindedir.
 - **Kota metinleri yerelleştirilmiş/değişken:** tür anlaşılamazsa K5 güvenli tarafta kalır.

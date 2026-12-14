@@ -27,6 +27,7 @@ from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, NormalizedE
 from aios_daemon.drivers.google_cli import (
     GEMINI_FORCED_ENV,
     GEMINI_STRIPPED_ENV,
+    HEALTH_CHECK_CWD,
     RETRY_DELAY_MAX_SEC,
     GoogleCliAdapter,
     build_command,
@@ -38,6 +39,7 @@ from aios_daemon.drivers.google_cli import (
     usage_from_stats,
     workspace_hazards,
 )
+from aios_daemon.osutil import proc
 
 FIX = Path(__file__).parent.parent / "fixtures"
 FAKE = FIX / "bin" / "fake_gemini.py"
@@ -553,6 +555,33 @@ def test_health_check(tmp_path: Path) -> None:
     assert run(GoogleCliAdapter("g", binary=str(tmp_path / "yok")).health_check()) is False
 
 
+def test_health_check_runs_in_fixed_safe_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # gemini --version öncesi cwd'den .env/ayar okur: daemon cwd'si (burada .gemini'li) kullanılmaz.
+    daemon_cwd = tmp_path / "daemon"
+    (daemon_cwd / ".gemini").mkdir(parents=True)
+    monkeypatch.chdir(daemon_cwd)
+    seen: list[Path] = []
+
+    async def fake_run(cmd: list[str], cwd: Path, **_: Any) -> proc.ProcResult:
+        seen.append(cwd)
+        return proc.ProcResult(tuple(cmd), 0, "0.73.0\n", "", 1)
+
+    monkeypatch.setattr(proc, "run", fake_run)
+    assert run(GoogleCliAdapter("g").health_check()) is True
+    assert seen == [HEALTH_CHECK_CWD] and Path("/") == HEALTH_CHECK_CWD
+
+
+def test_workspace_refusal_method(tmp_path: Path) -> None:
+    adapter = _adapter(tmp_path, "stream_success")
+    work = _work(tmp_path)
+    assert adapter.workspace_refusal(work) is None
+    (work / ".agents").mkdir()
+    refusal = adapter.workspace_refusal(work)
+    assert refusal is not None and "reddedildi" in refusal and ".agents" in refusal
+
+
 def test_invoke_huge_retry_delay_is_clamped_not_crash(tmp_path: Path) -> None:
     lines = [
         '{"type": "result", "status": "error", "error": {"message": '
@@ -611,7 +640,9 @@ def test_env_isolation_also_applies_to_health_check(
         ".gemini/.env",
         ".gemini/policies/p.toml",
         ".gemini/agents/a.md",
+        ".agents/skills/s/SKILL.md",
         ".env",
+        ".geminiignore",
     ],
 )
 def test_invoke_refuses_workspace_with_gemini_config(tmp_path: Path, rel: str) -> None:
@@ -661,7 +692,7 @@ def test_benign_workspace_files_do_not_change_argv_or_env(tmp_path: Path) -> Non
     other.mkdir()
     work = _work(other)
     (work / "GEMINI.md").write_text("bağlam\n")
-    (work / ".geminiignore").write_text("*.log\n")
+    (work / ".gitignore").write_text("*.log\n")
     res = run(_adapter(other, "stream_success").invoke(_req(work)))
     assert res.ok, res.error_detail
     first, second = _record(base), _record(other)
