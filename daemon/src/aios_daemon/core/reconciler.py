@@ -4,7 +4,9 @@ Yarım kalan koşuları INTERRUPTED yapar; worktree'leri yalnızca sahipsizse si
 ESCALATED koşuların worktree'leri sürdürülebilirlik için KORUNUR. Silinen: hiçbir kayıtlı koşuya
 ait olmayan ya da terminal (COMPLETED/ABORTED) koşulara ait worktree'ler. Daemon'a ait sahipsiz
 ağaçlar (`_staging`, `_baseline`) `remove_daemon_owned` ile (gerekirse `--force`, ADR-005 D10)
-kaldırılır; görev worktree'lerinde `--force` yoktur.
+kaldırılır; görev worktree'lerinde `--force` yoktur. Gölge deney ağaçları (`_lab/<deney>`,
+ADR-007 D2) `remove_lab` ile kaldırılır ve artık `refs/aios/lab/*` ref'leri budanır (açılışta
+çalışan deney yoktur; bellekteki gölge kuyruğu yeniden başlatmada zaten kaybolur).
 """
 
 import logging
@@ -21,7 +23,7 @@ from aios_daemon.core.state_machine import (
 )
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.workspace.git import GitError, git
-from aios_daemon.workspace.worktree import DAEMON_OWNED, WorktreeManager
+from aios_daemon.workspace.worktree import DAEMON_OWNED, LAB_RUN_ID, WorktreeManager
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ class ReconcileReport(BaseModel):
     completed_runs: list[str] = Field(default_factory=list[str])  # açılışta birleşmiş bulunan
     removed_worktrees: list[str] = Field(default_factory=list[str])  # yollar
     skipped_dirty: list[str] = Field(default_factory=list[str])  # "kirli, dokunulmadı" yolları
+    pruned_lab_refs: list[str] = Field(default_factory=list[str])  # refs/aios/lab/* (ADR-007 D2.2)
 
 
 def _needs_interrupt(state: RunState) -> bool:
@@ -139,12 +142,31 @@ async def reconcile_on_startup(store: RunStore, wt: WorktreeManager) -> Reconcil
 
 
 async def collect_orphan_worktrees(
-    store: RunStore, wt: WorktreeManager, report: ReconcileReport
+    store: RunStore,
+    wt: WorktreeManager,
+    report: ReconcileReport,
+    *,
+    keep_experiments: frozenset[str] = frozenset(),
 ) -> None:
-    """Proje başına worktree GC; sonuçlar `report`'a eklenir."""
+    """Proje başına worktree GC; sonuçlar `report`'a eklenir.
+
+    `keep_experiments`: çalışan gölge deneyleri (açılışta boş → tüm `_lab` ağaçları ve
+    `refs/aios/lab/*` ref'leri artıktır)."""
     # Terminal olmayan her kayıtlı koşunun (INTERRUPTED/ESCALATED dahil) worktree'si korunur.
     keep = {s.run_id for s in store.list_runs() if not is_terminal_run(s.state)}
+    keep.discard(LAB_RUN_ID)  # savunma: gölge ağaçları deney kimliğine göre korunur
     for orphan in await wt.find_orphans(keep):
+        if orphan.run_id == LAB_RUN_ID:
+            if orphan.task_id in keep_experiments:
+                continue
+            try:
+                await wt.remove_lab(orphan)
+            except (GitError, ValueError, OSError) as exc:
+                logger.warning("artık gölge ağacı kaldırılamadı: %s (%s)", orphan.path, exc)
+                report.skipped_dirty.append(orphan.path)
+            else:
+                report.removed_worktrees.append(orphan.path)
+            continue
         if orphan.task_id in DAEMON_OWNED:
             try:
                 await wt.remove_daemon_owned(orphan)
@@ -161,3 +183,7 @@ async def collect_orphan_worktrees(
             report.skipped_dirty.append(orphan.path)
         else:
             report.removed_worktrees.append(orphan.path)
+    try:
+        report.pruned_lab_refs.extend(await wt.prune_lab_refs(keep_experiments))
+    except (GitError, OSError) as exc:
+        logger.warning("artık gölge ref'leri budanamadı (%s)", exc)

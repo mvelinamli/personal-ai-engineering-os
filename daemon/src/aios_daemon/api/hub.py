@@ -29,6 +29,7 @@ from aios_daemon.core.reconciler import (
     interrupt_half_runs,
     settle_merged_runs,
 )
+from aios_daemon.core.shadow_runner import ShadowRunner
 from aios_daemon.core.state_machine import is_terminal_run
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.run_store import RunStore
@@ -53,15 +54,19 @@ class OrchestratorHub:
         lab_store: LabStore | None,
         worktree_root: Path,
         context_cache_dir: Path | None = None,
+        shadow: ShadowRunner | None = None,
     ) -> None:
         """`context_cache_dir`: mimar çağrısındaki AST dilimleyicinin disk önbelleği
-        (`context.ast_indexer.default_cache_dir(aios_home)`, 0700; ADR-004); None → önbelleksiz."""
+        (`context.ast_indexer.default_cache_dir(aios_home)`, 0700; ADR-004); None → önbelleksiz.
+        `shadow`: daemon düzeyi gölge çalıştırıcısı (ADR-007 D3); her orkestratöre verilir. None →
+        gölge kapalı (yaşam döngüsü ve tuz dosyası D adımında `api/app.py`'de bağlanır)."""
         self.pool = pool
         self.policy = policy
         self.run_store = run_store
         self.lab_store = lab_store
         self.worktree_root = worktree_root.expanduser()
         self.context_cache_dir = context_cache_dir
+        self.shadow = shadow
         self._orchestrators: dict[str, Orchestrator] = {}
         self._listeners: list[EventListener] = []
         self._project_locks: dict[str, asyncio.Lock] = {}
@@ -113,6 +118,7 @@ class OrchestratorHub:
             lab_store=self.lab_store,
             on_event=self._dispatch,
             context_cache_dir=self.context_cache_dir,
+            shadow=self.shadow,
         )
         self._orchestrators[project_id] = orch
         return orch
@@ -130,7 +136,9 @@ class OrchestratorHub:
 
     def forget(self, project_id: str) -> None:
         """Proje kaydı silindiğinde (etkin koşu yokken) önbellekteki orkestratörü bırakır."""
-        self._orchestrators.pop(project_id, None)
+        orch = self._orchestrators.pop(project_id, None)
+        if orch is not None:
+            orch.detach_shadow()
 
     # --- komutlar -----------------------------------------------------------------------------
 

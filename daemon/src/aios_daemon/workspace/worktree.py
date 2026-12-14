@@ -169,6 +169,13 @@ RESERVED_TASK_PREFIX = "_"
 # büyük/küçük harf duyarsız dosya sisteminde `R1`/`r1` karışıklığı kesilir (ADR-005 D10).
 _RUN_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _DIRTY_SAMPLE = 5  # hata mesajında gösterilen kirli yol sayısı
+# Gölge deney ağaçları (ADR-007 D2.1): `root/_lab/<experiment_id>`, dal `aios/_lab/<experiment_id>`.
+# `list_managed` bunları `run_id="_lab"` olarak görür; koşu kimliği `_` ile başlayamadığından
+# (`_RUN_ID_RE`) gerçek bir koşuyla çakışmaz. Deneyin tabanı `refs/aios/lab/<experiment_id>` ile
+# sabitlenir (D2.2); deney bitince ağaç, dal ve ref kaldırılır.
+LAB_RUN_ID = "_lab"
+LAB_REF_PREFIX = "refs/aios/lab/"
+_LAB_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
 async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
@@ -617,6 +624,104 @@ class WorktreeManager:
         for empty in (self.root / run_id, self.root):
             with contextlib.suppress(OSError):
                 empty.rmdir()
+
+    # --- gölge deney ağaçları (ADR-007 D2) ------------------------------------------------------
+
+    @staticmethod
+    def _check_lab_id(experiment_id: str) -> None:
+        if not _LAB_ID_RE.fullmatch(experiment_id):
+            raise ValueError(f"geçersiz deney kimliği: {experiment_id!r}")
+
+    def lab_info(self, experiment_id: str, base_commit: str = "") -> WorktreeInfo:
+        """Deney ağacının beklenen yolu/dalı (açılmış olması gerekmez)."""
+        self._check_lab_id(experiment_id)
+        return WorktreeInfo(
+            run_id=LAB_RUN_ID,
+            task_id=experiment_id,
+            path=str(self.root / LAB_RUN_ID / experiment_id),
+            branch=f"aios/{LAB_RUN_ID}/{experiment_id}",
+            base_commit=base_commit,
+        )
+
+    @staticmethod
+    def lab_ref(experiment_id: str) -> str:
+        return f"{LAB_REF_PREFIX}{experiment_id}"
+
+    async def pin_lab_ref(self, experiment_id: str, commit: str) -> str:
+        """Deneyin tabanını `refs/aios/lab/<id>` ile sabitler (D2.2); ref adını döner."""
+        self._check_lab_id(experiment_id)
+        sha = await self.resolve_commit(commit)
+        ref = self.lab_ref(experiment_id)
+        async with self._meta_lock:
+            await git(self.repo, "update-ref", ref, sha)
+        return ref
+
+    async def unpin_lab_ref(self, experiment_id: str) -> None:
+        """Ref'i siler; yoksa sessizce geçer."""
+        self._check_lab_id(experiment_id)
+        async with self._meta_lock:
+            await git(self.repo, "update-ref", "-d", self.lab_ref(experiment_id), check=False)
+
+    async def create_lab(self, experiment_id: str) -> WorktreeInfo:
+        """Sabitlenmiş ref'ten gölge ağacı açar. Depo kancaları çalışmaz (`run_hooks=False`):
+        gölge ağacı kanca yan ürünüyle kirlenmez ve kullanıcının kancaları ikinci kez koşmaz."""
+        self._check_lab_id(experiment_id)
+        return await self.create(
+            LAB_RUN_ID, experiment_id, self.lab_ref(experiment_id), run_hooks=False
+        )
+
+    async def remove_lab(self, info: WorktreeInfo) -> None:
+        """Gölge ağacını (ve dalını) kaldırır: önce `--force`'suz, reddedilirse `--force` ile —
+        ağaç daemon'a aittir, işçi işi asla birleştirilmez (ADR-007 D2.1, ADR-002 §6).
+
+        Yalnız `root/_lab/<id>` yolunda ve `aios/_lab/<id>` dalında, git'te birebir kayıtlı ağaç
+        kaldırılır; aksi hâlde `ValueError` (hiçbir yazan git komutu çalışmaz). Kayıt yoksa ve yol
+        da yoksa (yarım kalmış kaldırma) yalnız birebir adla var olan dal silinir."""
+        if info.run_id != LAB_RUN_ID:
+            raise ValueError(f"gölge ağacı değil: {info.run_id!r}")
+        expected = self.lab_info(info.task_id)
+        if Path(info.path).expanduser().resolve() != Path(expected.path):
+            raise ValueError(f"beklenmeyen gölge ağacı yolu: {info.path}")
+        if info.branch != expected.branch:
+            raise ValueError(f"beklenmeyen gölge dalı: {info.branch}")
+        registered = await self._registered_branch(Path(expected.path))
+        if registered is None:
+            if os.path.lexists(expected.path):
+                raise ValueError(f"git'te birebir kayıtlı worktree değil: {expected.path}")
+            if await self._branch_exists_exact(expected.branch):
+                async with self._meta_lock:
+                    await git(self.repo, "worktree", "prune")
+                    await git(self.repo, "branch", "-D", expected.branch)
+        else:
+            if registered != expected.branch:
+                raise ValueError(
+                    f"gölge ağacı {expected.path} beklenen dalda değil: "
+                    f"{registered or 'ayrık HEAD'} != {expected.branch}"
+                )
+            try:
+                await self.remove(expected)
+            except GitError:
+                await self.remove(expected, force=True)
+        with contextlib.suppress(OSError):
+            (self.root / LAB_RUN_ID).rmdir()  # yalnız boşsa
+
+    async def list_lab_refs(self) -> list[str]:
+        """`refs/aios/lab/*` altındaki deney kimlikleri."""
+        out = await git_out(self.repo, "for-each-ref", "--format=%(refname)", LAB_REF_PREFIX)
+        return [r.removeprefix(LAB_REF_PREFIX) for r in out.splitlines() if r]
+
+    async def prune_lab_refs(self, keep: set[str] | frozenset[str] = frozenset()) -> list[str]:
+        """Artık `refs/aios/lab/*` ref'lerini siler (açılışta: çalışan deney yokken hepsi; D2.2).
+        Silinen ref adlarını döner."""
+        removed: list[str] = []
+        for exp in await self.list_lab_refs():
+            if exp in keep:
+                continue
+            ref = f"{LAB_REF_PREFIX}{exp}"
+            async with self._meta_lock:
+                await git(self.repo, "update-ref", "-d", ref, check=False)
+            removed.append(ref)
+        return removed
 
     async def list_managed(self) -> list[WorktreeInfo]:
         """Bu projenin kökü altındaki, git'in bildiği tüm worktree'ler."""
