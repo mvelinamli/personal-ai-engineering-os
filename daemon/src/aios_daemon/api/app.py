@@ -1,5 +1,5 @@
-"""FastAPI uygulaması: lifespan (tek örnek kilidi → yapılandırma → havuz → depolar → reconcile →
-token) + güvenlik. Günlükte token maskeleme: `api/logging_redact.py`.
+"""FastAPI uygulaması: lifespan (tek örnek kilidi → yapılandırma → depolar → havuz + devre durumu
+yükleme → reconcile → token) + güvenlik. Günlükte token maskeleme: `api/logging_redact.py`.
 
 Katman: api/ en üsttedir; core/ ve altı api'yi import etmez.
 """
@@ -9,12 +9,15 @@ import fcntl
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from aios_daemon.api import projects, routes_lab, routes_runs, ws, ws_events
+from aios_daemon.api import projects, routes_lab, routes_providers, routes_runs, ws, ws_events
+from aios_daemon.api.binary_cache import BinaryCache
 from aios_daemon.api.deps import DaemonState
 from aios_daemon.api.errors import install_error_handlers
 from aios_daemon.api.hub import OrchestratorHub
@@ -30,15 +33,34 @@ from aios_daemon.api.security import (
 )
 from aios_daemon.config.env_resolver import resolve_login_env
 from aios_daemon.config.loader import load_app_config, load_routing_policy, validate_cross
+from aios_daemon.context.ast_indexer import default_cache_dir
 from aios_daemon.contracts.api import HealthResponse
 from aios_daemon.contracts.config import AppConfig, DaemonSettings
+from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.pool import ProviderPool
-from aios_daemon.drivers.registry import build_pool
+from aios_daemon.drivers.registry import HealthCheck, build_health_checks, build_pool
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
 
-PoolFactory = Callable[[AppConfig, Mapping[str, str]], ProviderPool]
+NowFn = Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class PoolWiring:
+    """Havuz fabrikasına açılışta verilen bağlamalar (ADR-006 D5, D7).
+
+    ``now``: UTC duvar saati (REST ``server_time`` ile aynı kaynak); ``persistence``: devre
+    durumunun yazıldığı depo (``RunStore``). Fabrika bunları ``ProviderPool``'a geçirmelidir;
+    geçirmeyen (test) fabrikası yalnız kalıcılıksız havuz kurar.
+    """
+
+    now: NowFn | None = None
+    persistence: HealthPersistence | None = None
+
+
+PoolFactory = Callable[[AppConfig, Mapping[str, str], PoolWiring], ProviderPool]
 EnvFactory = Callable[[], Awaitable[dict[str, str]]]
+HealthChecksFactory = Callable[[AppConfig, Mapping[str, str]], Mapping[str, HealthCheck]]
 
 DEFAULT_CONFIG_PATH = Path("~/.aios/config.yaml")
 DEFAULT_AIOS_HOME = Path("~/.aios")
@@ -91,8 +113,16 @@ def release_instance_lock(fd: int) -> None:
         os.close(fd)
 
 
-def _default_pool(app_cfg: AppConfig, env: Mapping[str, str]) -> ProviderPool:
-    return build_pool(app_cfg, env=env)
+def _default_pool(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:
+    return build_pool(app_cfg, env=env, now=wiring.now, persistence=wiring.persistence)
+
+
+def _default_health_checks(app_cfg: AppConfig, env: Mapping[str, str]) -> dict[str, HealthCheck]:
+    return build_health_checks(app_cfg, env=env)
+
+
+def _wall_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def create_app(
@@ -101,6 +131,8 @@ def create_app(
     config_path: Path = DEFAULT_CONFIG_PATH,
     pool_factory: PoolFactory | None = None,
     env_factory: EnvFactory | None = None,
+    health_checks_factory: HealthChecksFactory | None = None,
+    now: NowFn | None = None,
     aios_home: Path | None = None,
     home: Path | None = None,
 ) -> FastAPI:
@@ -108,11 +140,14 @@ def create_app(
 
     Lifespan: tek örnek kilidi (`<aios_home>/daemon.lock`; alınamazsa `DaemonAlreadyRunning`,
     runs.db ve token'a dokunulmaz) → load_app_config → load_routing_policy → validate_cross
-    (hata → açılış reddi) → login env → pool → RunStore/LabStore → yarım koşuları kes + proje
-    başına worktree GC → token yaz.
-    Kapanış: hub.shutdown (koşular durum değiştirmeden kesilir) → token sil → depoları kapat →
-    kilidi bırak.
-    `pool_factory`/`env_factory` testlerde MockAdapter havuzu ve sabit env için enjekte edilir.
+    (hata → açılış reddi) → login env → RunStore/LabStore → pool (`persistence=RunStore`) →
+    `pool.load_health(store.load_provider_health())` → `await pool.flush()` (yükleme dönüşümleri,
+    ör. open → half_open, ADR-006 D7) → `binary_found` ilk turu arka planda → yarım koşuları kes +
+    proje başına worktree GC → token yaz.
+    Kapanış: hub.shutdown (koşular durum değiştirmeden kesilir) → `pool.flush()` (son geçişler) →
+    `binary_found` turu iptal → token sil → depoları kapat → kilidi bırak.
+    `pool_factory`/`env_factory`/`health_checks_factory`/`now` testlerde MockAdapter havuzu, sabit
+    env, sahte `--version` denetimi ve sahte duvar saati için enjekte edilir.
     """
     ensure_loopback(settings.host)
     bad = [o for o in settings.allowed_origins if o in ("*", "null") or not o.strip()]
@@ -121,6 +156,8 @@ def create_app(
     aios_home = (aios_home or Path(settings.aios_home)).expanduser()
     make_pool = pool_factory or _default_pool
     get_env = env_factory or resolve_login_env
+    make_checks = health_checks_factory or _default_health_checks
+    now_fn: NowFn = now or _wall_now
     token = generate_token()
     token_path = Path(settings.token_path).expanduser()
     install_log_redaction()
@@ -141,17 +178,33 @@ def create_app(
         app_cfg = load_app_config(config_path.expanduser())
         policy = load_routing_policy(Path(settings.routing_policy_path).expanduser())
         validate_cross(app_cfg, policy, raise_on_error=True)
-        pool = make_pool(app_cfg, await get_env())
+        env = await get_env()
         run_store = RunStore(Path(settings.runs_db_path))
-        lab_store = LabStore(Path(settings.lab_db_path))
+        try:
+            lab_store = LabStore(Path(settings.lab_db_path))
+        except BaseException:
+            run_store.close()
+            raise
+        try:
+            # Havuz depodan SONRA kurulur: devre durumu runs.db'den yüklenir (ADR-006 D7).
+            pool = make_pool(app_cfg, env, PoolWiring(now=now_fn, persistence=run_store))
+            pool.load_health(run_store.load_provider_health())
+            await pool.flush()
+            binaries = BinaryCache(make_checks(app_cfg, env))
+        except BaseException:
+            run_store.close()
+            lab_store.close()
+            raise
         hub = OrchestratorHub(
             pool=pool,
             policy=policy,
             run_store=run_store,
             lab_store=lab_store,
             worktree_root=Path(settings.worktree_root),
+            context_cache_dir=default_cache_dir(str(aios_home)),
         )
         try:
+            binaries.start()
             registry = ProjectRegistry(
                 run_store,
                 forbidden_roots=[
@@ -178,11 +231,17 @@ def create_app(
                 lab_store=lab_store,
                 projects=registry,
                 hub=hub,
+                binaries=binaries,
+                now=now_fn,
             )
             yield
         finally:
             app.state.aios = None
-            await hub.shutdown()
+            try:
+                await hub.shutdown()
+                await pool.flush()  # kesilen çağrıların son devre geçişleri (en iyi çaba)
+            finally:
+                await binaries.aclose()
             remove_token(token_path, token)
             run_store.close()
             lab_store.close()
@@ -212,6 +271,7 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_lab.router)
+    app.include_router(routes_providers.router)
     app.include_router(ws.router)
     app.include_router(ws_events.router)
     return app

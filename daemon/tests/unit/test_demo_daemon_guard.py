@@ -8,6 +8,7 @@ import pytest
 
 from aios_daemon.api import __main__ as api_main
 from aios_daemon.api import app as api_app
+from aios_daemon.api.app import PoolWiring
 from aios_daemon.contracts.config import AppConfig
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "demo_daemon.py"
@@ -62,11 +63,11 @@ def test_install_replaces_hook_and_rejects_real_drivers(
             "providers": {n: {"driver": "mock", "models": {"m": "mock"}} for n in demo._FAMILIES},
         }
     )
-    pool = hook(mock_cfg, {})
+    pool = hook(mock_cfg, {}, PoolWiring())
     assert pool.family_of("claude") == "anthropic"
 
     real_cfg = AppConfig.model_validate(
         {"version": 1, "providers": {"claude": {"driver": "claude_code_cli", "models": {"m": "x"}}}}
     )
     with pytest.raises(demo.MockPoolError, match="claude"):
-        hook(real_cfg, {})
+        hook(real_cfg, {}, PoolWiring())

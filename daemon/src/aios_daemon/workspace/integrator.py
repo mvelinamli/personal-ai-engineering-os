@@ -5,12 +5,16 @@ commit cherry-pick). Staging kapısının ve son TAM kapının koşulması çeki
 (`core/orchestrator`, `core/gate_runner`); bu modül yalnızca git tarafını yönetir.
 """
 
+import logging
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from aios_daemon.contracts.workspace import MergeResult, StagingApplyResult, WorktreeInfo
 from aios_daemon.workspace.git import GitError, git, git_out
 from aios_daemon.workspace.worktree import STAGING_TASK_ID, WorktreeManager
+
+logger = logging.getLogger(__name__)
 
 # --- staging (ADR-005 D1–D3) -------------------------------------------------------------------
 
@@ -101,12 +105,28 @@ async def _apply_to_staging(
         return StagingApplyResult(
             status="picked", head=await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
         )
-    conflicts = await _conflict_files(cwd)
-    if not conflicts and await _empty_pick_in_progress(cwd):
-        await git(cwd, "cherry-pick", "--skip")
-        return StagingApplyResult(status="empty", head=head)
-    await git(cwd, "cherry-pick", "--abort", check=False)
-    await reset_staging(staging, head)
+    # Sınıflandırma (`_conflict_files`, `_empty_pick_in_progress`, `--skip`) hata atsa da geri
+    # alma (`--abort` + `reset_staging`) her yolda çalışır; staging yarım cherry-pick'te kalmaz.
+    # Sınıflandırma sonucu geri almadan SONRA döner (carry_over ile aynı desen).
+    conflicts: list[str] = []
+    primary: BaseException | None = None
+    rollback = True
+    try:
+        conflicts = await _conflict_files(cwd)
+        if not conflicts and await _empty_pick_in_progress(cwd):
+            await git(cwd, "cherry-pick", "--skip")
+            rollback = False
+            return StagingApplyResult(status="empty", head=head)
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        if rollback:
+            await _cleanup(
+                primary,
+                lambda: git(cwd, "cherry-pick", "--abort", check=False),
+                lambda: reset_staging(staging, head),
+            )
     if conflicts:
         return StagingApplyResult(status="conflict", head=head, conflict_files=conflicts)
     raise StagingError(f"cherry-pick başarısız: {res.stderr.strip()[:500]}")
@@ -132,16 +152,41 @@ async def carry_over(wt: WorktreeInfo, commit: str) -> list[str]:
     )
     if res.ok:
         return []
+    primary: BaseException | None = None
     try:
         conflicts = await _conflict_files(cwd)
+    except BaseException as exc:
+        primary = exc
+        raise
     finally:
-        # `_conflict_files` hata atsa bile ağaç yarım cherry-pick'te kalmaz (HEAD'e döner).
-        await git(cwd, "cherry-pick", "--abort", check=False)
-        await git(cwd, "reset", "--quiet", "--hard", "HEAD")
-        await git(cwd, "clean", "-fdq")
+        # `_conflict_files` hata atsa bile ağaç yarım cherry-pick'te kalmaz (HEAD'e döner);
+        # temizlik hatası asıl hatayı maskelemez (`_cleanup`).
+        await _cleanup(
+            primary,
+            lambda: git(cwd, "cherry-pick", "--abort", check=False),
+            lambda: git(cwd, "reset", "--quiet", "--hard", "HEAD"),
+            lambda: git(cwd, "clean", "-fdq"),
+        )
     if conflicts:
         return conflicts
     raise GitError(res)
+
+
+async def _cleanup(primary: BaseException | None, *steps: Callable[[], Awaitable[object]]) -> None:
+    """Geri alma adımlarını sırayla çalıştırır (ilk hatada durur).
+
+    Asıl hata (`primary`) yokken temizlik hatası olduğu gibi yükselir. Asıl hata varken temizlik
+    hatası asıl hatayı MASKELEMEZ: günlüğe yazılır, asıl istisnaya `add_note` ile eklenir ve
+    yutulur; çağıranın `raise`'i asıl hatayı yükseltmeye devam eder."""
+    try:
+        for step in steps:
+            await step()
+    except Exception as cleanup_exc:
+        if primary is None:
+            raise
+        note = f"geri alma da başarısız: {type(cleanup_exc).__name__}: {cleanup_exc}"
+        primary.add_note(note)
+        logger.warning("%s (asıl hata: %s: %s)", note, type(primary).__name__, primary)
 
 
 async def _conflict_files(cwd: Path) -> list[str]:

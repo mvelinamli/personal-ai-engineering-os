@@ -3,12 +3,15 @@
 Durum lifespan'da `app.state.aios` (`DaemonState`) içine konur.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, cast
 
 from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 
+from aios_daemon.api.binary_cache import BinaryCache
 from aios_daemon.api.hub import OrchestratorHub
 from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy
 from aios_daemon.core.orchestrator import Orchestrator
@@ -29,6 +32,8 @@ class DaemonState:
     lab_store: LabStore
     projects: "ProjectRegistry"
     hub: OrchestratorHub
+    binaries: BinaryCache  # CLI `binary_found` önbelleği (ADR-006 D9)
+    now: Callable[[], datetime]  # UTC duvar saati; havuzla AYNI kaynak (server_time)
 
 
 def get_state(conn: HTTPConnection) -> DaemonState:
