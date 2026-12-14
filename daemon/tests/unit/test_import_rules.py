@@ -227,3 +227,38 @@ def test_dag_stdlib_imports_are_allowlisted() -> None:
 def test_purity_detector_catches_forbidden_import() -> None:
     assert _hits({"os.path", "asyncio"}, IMPURE_IMPORTS) == ["asyncio", "os.path"]
     assert _hits({"osutil", "timeit"}, IMPURE_IMPORTS) == []
+
+
+# `drivers/circuit.py` (ADR-006 D5): saf devre modeli. Kara liste = saf modüllerinki eksi
+# `datetime` (tarih aritmetiği serbest, saat okuma ayrıca yasak); iç import yalnız contracts/.
+CIRCUIT = PKG / "drivers" / "circuit.py"
+CIRCUIT_IMPURE = tuple(i for i in IMPURE_IMPORTS if i != "datetime")
+CIRCUIT_STDLIB = ("datetime", "typing", "dataclasses", "math")
+CLOCK_CALLS = frozenset({"now", "utcnow", "today", "time", "monotonic", "perf_counter"})
+
+
+def test_circuit_imports_nothing_impure() -> None:
+    assert _hits(_imports(CIRCUIT), CIRCUIT_IMPURE) == []
+
+
+def test_circuit_imports_only_contracts() -> None:
+    internal = _hits(_imports(CIRCUIT), ("aios_daemon",))
+    assert internal
+    assert [i for i in internal if not i.startswith("aios_daemon.contracts")] == []
+
+
+def test_circuit_stdlib_imports_are_allowlisted() -> None:
+    external = [i for i in _imports(CIRCUIT) if not i.startswith("aios_daemon")]
+    assert external
+    assert [i for i in external if not _hits({i}, CIRCUIT_STDLIB)] == []
+
+
+def test_circuit_never_reads_clock() -> None:
+    """Saat yalnız `now` parametresiyle gelir: `datetime.now()` vb. çağrı yok."""
+    tree = ast.parse(CIRCUIT.read_text(encoding="utf-8"))
+    calls = {
+        n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    assert calls & CLOCK_CALLS == set()
