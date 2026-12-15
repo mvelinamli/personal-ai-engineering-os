@@ -2,7 +2,7 @@
 // paylaşır; yalnız EN ÜSTTEKİ katman kapanır. Sıra: önce öncelik (modal > çekmece), eşitse
 // sonradan açılan üstte. Tek bir document (capture) dinleyicisi vardır; üstteki katman olayı
 // yutar (başka dinleyiciler/üst katmanlar tetiklenmez). Yığın boşsa Esc'e dokunulmaz.
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 /** Modal katmanlar (palet, onay kutusu) çekmecenin üstündedir. */
 export const ESC_PRIORITY = { drawer: 1, modal: 2 } as const;
@@ -49,7 +49,8 @@ export function pushEscapeLayer(handler: () => void, priority: number = ESC_PRIO
 export function useEscapeLayer(active: boolean, handler: () => void, priority: number = ESC_PRIORITY.modal): void {
   const ref = useRef(handler);
   ref.current = handler;
-  useEffect(() => {
+  // Layout efekti: katman, kutunun DOM'a girdiği commit'te yığındadır (pasif efekt gecikirse Esc kaçardı).
+  useLayoutEffect(() => {
     if (!active) return;
     return pushEscapeLayer(() => ref.current(), priority);
   }, [active, priority]);

@@ -34,6 +34,11 @@ export interface ShellState {
   deleteProjectRequest: string | null;
   /** Kenar çubuğu verisi (projeler/taslaklar) yeniden yüklensin diye artan sayaç. */
   refreshSeq: number;
+  /**
+   * Lab'da kullanıcının son yaptığı Danışman analizinden türeyen bekleyen öneri sayısı (Faz 8 C3-F).
+   * Yalnız bellek içi: uygulama açılışında bayat değerle yanlış nokta yanmaz; analiz uç noktası Lab dışında çağrılmaz.
+   */
+  advisorPending: { count: number; reportId: string } | null;
 }
 
 export type ShellAction =
@@ -54,7 +59,9 @@ export type ShellAction =
   /** Çekmeceyi verilen sekmede açar (hedef verilmezse önceki hedef/aktif bağlam kalır). */
   | { type: "openInspector"; tab: InspectorTab; target?: InspectorTarget | null }
   | { type: "setInspectorTab"; tab: InspectorTab }
-  | { type: "setPalette"; open: boolean };
+  | { type: "setPalette"; open: boolean }
+  /** Lab'daki son analizin bekleyen öneri durumu (uygulanan öneriler sayılmaz). */
+  | { type: "setAdvisorPending"; value: { count: number; reportId: string } | null };
 
 export const SIDEBAR_STORAGE_KEY = "aios.shell.sidebarOpen";
 
@@ -80,6 +87,7 @@ export function initialShellState(overrides: Partial<ShellState> = {}): ShellSta
     activeRunId: null,
     deleteProjectRequest: null,
     refreshSeq: 0,
+    advisorPending: null,
     ...overrides,
   };
 }
@@ -123,6 +131,11 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, inspectorTab: a.tab };
     case "setPalette":
       return { ...s, paletteOpen: a.open };
+    case "setAdvisorPending": {
+      const p = s.advisorPending;
+      if (p === a.value || (p && a.value && p.count === a.value.count && p.reportId === a.value.reportId)) return s;
+      return { ...s, advisorPending: a.value };
+    }
   }
 }
 
@@ -150,6 +163,11 @@ export function useShell(): ShellCtx {
   const c = useContext(ShellContext);
   if (!c) throw new Error("ShellProvider yok");
   return c;
+}
+
+/** Kabuk dışında (ör. yalıtılmış ekran testleri) `null` döner. */
+export function useOptionalShell(): ShellCtx | null {
+  return useContext(ShellContext);
 }
 
 export function useShellState(): ShellState {

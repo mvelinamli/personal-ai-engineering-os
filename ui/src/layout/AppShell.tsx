@@ -14,6 +14,7 @@ import {
   type CommandContext,
 } from "../commands/registry";
 import { useApi, useLoader, usePageVisible } from "../hooks";
+import { LabNavButton } from "./LabNavButton";
 import { ProjectsContext, type ProjectsCtx } from "./projects";
 import { useShell, type ShellView } from "./shellState";
 
@@ -177,14 +178,7 @@ export function AppShell({
                   ))}
                 </section>
                 <div className="mt-auto space-y-1 border-t border-line pt-3">
-                  <button
-                    type="button"
-                    aria-current={state.view === "lab" ? "page" : undefined}
-                    onClick={() => nav("lab")}
-                    className={navCls(state.view === "lab")}
-                  >
-                    AI Lab
-                  </button>
+                  <LabNavButton className={navCls(state.view === "lab")} />
                   <button
                     type="button"
                     aria-current={state.view === "settings" ? "page" : undefined}

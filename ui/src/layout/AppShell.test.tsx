@@ -88,6 +88,17 @@ describe("AppShell", () => {
     expect(screen.getByTestId("probe")).toHaveTextContent("session|design");
   });
 
+  it("kabuk render edilirken ve görünüm değişirken Danışman analizi (Lab dışı) hiç çağrılmaz", async () => {
+    const client = makeClient();
+    const spy = vi.spyOn(client, "labAdvisorAnalyze");
+    setup(client);
+    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    fireEvent.click(within(nav).getByRole("button", { name: "AI Lab" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar / Sağlık" }));
+    await act(async () => {});
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("Cmd+I müfettiş bayrağını değiştirir; üst çubukta eylem yuvası vardır", () => {
     setup();
     expect(within(screen.getByTestId("topbar-action")).getByRole("button", { name: "Eylem" })).toBeInTheDocument();

@@ -25,7 +25,7 @@ function sliceName(s: StatsSlice): string {
 
 function counts(map: Record<string, number> | undefined, labels: Record<string, string>) {
   const entries = Object.entries(map ?? {});
-  if (entries.length === 0) return <span className="text-zinc-600">—</span>;
+  if (entries.length === 0) return <span className="text-ink-3">—</span>;
   return entries.map(([k, v]) => (
     <span key={k} className="mr-2 whitespace-nowrap">
       {labels[k] ?? k}: <b>{v}</b>
@@ -33,9 +33,9 @@ function counts(map: Record<string, number> | undefined, labels: Record<string, 
   ));
 }
 
-export function StatsTab({ filter }: { filter: LabFilter }) {
+export function StatsTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?: number }) {
   const api = useApi();
-  const stats = useLoader(() => api.labStats(filter), [api, filter]);
+  const stats = useLoader(() => api.labStats(filter), [api, filter], refresh);
   const s = stats.data;
   if (!s) {
     return (
@@ -55,7 +55,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
   return (
     <div className="space-y-4">
       <ErrorNote text={error} />
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-ink-3">
         {s.project ? `Proje: ${s.project} · ` : "Tüm projeler · "}
         {s.window_days ? `son ${s.window_days} gün` : "tüm zamanlar"}
         {s.policy_revision && ` · politika ${s.policy_revision}`} · {min} örneğin altındaki sonuçlar
@@ -84,7 +84,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
                 {slices.map((sl, i) => {
                   const low = sl.calls < min;
                   return (
-                    <tr key={i} className={`border-t border-zinc-800 ${low ? "opacity-60" : ""}`} data-testid="slice-row">
+                    <tr key={i} className={`border-t border-line ${low ? "opacity-60" : ""}`} data-testid="slice-row">
                       <td className={td}>{cat(sl.task_category)}</td>
                       <td className={td}>{sl.role ? (ROLE_LABEL[sl.role] ?? sl.role) : "—"}</td>
                       <td className={td}>{sliceName(sl)}</td>
@@ -101,7 +101,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
       </Panel>
 
       <Panel title="Denetim kademesi kaçırma oranı">
-        <p className="mb-2 text-xs text-zinc-500">
+        <p className="mb-2 text-xs text-ink-3">
           Daha az denetim seçilen görevlerden, ana dala inerken kırılanların oranı.
         </p>
         {Object.keys(s.tier_miss ?? {}).length === 0 && (s.tier_miss_by_category ?? []).length === 0 ? (
@@ -117,7 +117,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
             </thead>
             <tbody>
               {Object.entries(s.tier_miss ?? {}).map(([tier, r]) => (
-                <tr key={`t-${tier}`} className="border-t border-zinc-800">
+                <tr key={`t-${tier}`} className="border-t border-line">
                   <td className={td}>{TIER_LABEL[tier] ?? tier}</td>
                   <td className={td}>tümü</td>
                   <td className={td}>
@@ -126,7 +126,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
                 </tr>
               ))}
               {(s.tier_miss_by_category ?? []).map((r) => (
-                <tr key={`${r.tier}-${r.task_category}`} className="border-t border-zinc-800">
+                <tr key={`${r.tier}-${r.task_category}`} className="border-t border-line">
                   <td className={td}>{TIER_LABEL[r.tier] ?? r.tier}</td>
                   <td className={td}>{cat(r.task_category)}</td>
                   <td className={td}>
@@ -152,7 +152,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
             </thead>
             <tbody>
               {(s.escalation_by_category ?? []).map((c) => (
-                <tr key={c.task_category} className="border-t border-zinc-800">
+                <tr key={c.task_category} className="border-t border-line">
                   <td className={td}>{cat(c.task_category)}</td>
                   <td className={`${td} text-right`}>{c.attempted}</td>
                   <td className={td}>
@@ -185,10 +185,10 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
                   .reduce((a, [, v]) => a + v, 0);
                 const low = p.calls < min;
                 return (
-                  <tr key={i} className={`border-t border-zinc-800 ${low ? "opacity-60" : ""}`}>
+                  <tr key={i} className={`border-t border-line ${low ? "opacity-60" : ""}`}>
                     <td className={td}>
                       {p.provider}
-                      {p.profile_name && <span className="text-zinc-500"> ({p.profile_name})</span>}
+                      {p.profile_name && <span className="text-ink-3"> ({p.profile_name})</span>}
                     </td>
                     <td className={`${td} text-right`}>{p.calls}</td>
                     <td className={`${td} text-right`}>
@@ -219,7 +219,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
             </thead>
             <tbody>
               {(s.circuit ?? []).map((c) => (
-                <tr key={c.provider} className="border-t border-zinc-800">
+                <tr key={c.provider} className="border-t border-line">
                   <td className={td}>{c.provider}</td>
                   <td className={`${td} text-right`}>{c.opened}</td>
                   <td className={td}>{counts(c.by_reason, CIRCUIT_REASON_LABEL)}</td>
@@ -247,7 +247,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
             </thead>
             <tbody>
               {(s.full_verify ?? []).map((f) => (
-                <tr key={f.task_category} className="border-t border-zinc-800">
+                <tr key={f.task_category} className="border-t border-line">
                   <td className={td}>{cat(f.task_category)}</td>
                   <td className={`${td} text-right`}>{f.full_verifications}</td>
                   <td className={`${td} text-right`}>
