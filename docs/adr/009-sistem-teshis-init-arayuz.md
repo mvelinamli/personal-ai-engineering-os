@@ -244,6 +244,8 @@ alanında da çalışır); `Cmd+B` sol şeridi (220px) aç/kapa; `Cmd+I` sağ ç
 alanında (`input`/`textarea`/`contenteditable`) ya da palet açıkken **tetiklenmez** (tarayıcı/editör davranışı
 korunur). Onboarding/Kurulum Kontrolü `mode=setup` ve doctor `blocked` durumlarında açılır.
 
+> **ADR-010 ile değişti (2026-12-15):** 220px şerit + 780px akış + sağ çekmece düzeni beş bölgeli IDE ızgarasına, "sabit sağ panel kaldırılır" kalıcı ajan paneline, `Cmd+I` çekmece anlamı "etkin koşunun Değişiklikler alt sekmesi" anlamına dönüştü. Renk/CSP/modifikatör/korunan davranış kuralları geçerli kalır. Bkz. `docs/adr/010-ide-duzeni.md`.
+
 ### D12 — Açık kaynak paketi (8D; K1, K4)
 `LICENSE` (MIT), `README.md` (İngilizce ana) + `README.tr.md`, `CONTRIBUTING.md` + `CONTRIBUTING.tr.md`
 (her ikisi birbirine bağlanır), `examples/config.example.yaml`, `examples/routing_policy.example.yaml`
