@@ -1,5 +1,5 @@
 // Müfettiş çekmecesi · Diff sekmesi (eski Denetim ekranından taşındı): görev seçimi, unified diff, denetçi bulguları ve kapı özeti (olaylardan okunur).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GateCompletedPayload, OSEvent, ReviewFinding, VerifierCompletedPayload } from "../../api/types";
 import { ApiRequestError } from "../../api/client";
 import { Empty, ErrorNote, Panel } from "../ui";
@@ -10,10 +10,30 @@ import { readyToMerge, type MinorFinding } from "../../lib/runInfo";
 import { DIFF_LINE_CLASS, parseUnifiedDiff, type DiffFile } from "../../lib/diff";
 import { SEVERITY_CLASS, SEVERITY_ORDER, TASK_STATE_LABEL, fmtMs } from "../../lib/labels";
 
-export function DiffInspector({ runId, view }: { runId: string | null; view: RunView }) {
+export interface DiffFocusTarget {
+  taskId: string;
+  path: string;
+  nonce: number;
+}
+
+export function DiffInspector({
+  runId,
+  view,
+  focus = null,
+}: {
+  runId: string | null;
+  view: RunView;
+  /** Kenar çubuğundaki Değişiklikler panelinden gelen görev/dosya odağı. */
+  focus?: DiffFocusTarget | null;
+}) {
   const tx = useT();
   const tasks = view.snapshot?.tasks ?? [];
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(focus?.taskId ?? null);
+  const focusNonce = focus?.nonce;
+  const focusTask = focus?.taskId;
+  useEffect(() => {
+    if (focusTask) setPicked(focusTask);
+  }, [focusNonce, focusTask]);
   // Seçim mevcut görevlerde yoksa (koşu/görev kümesi değişti) ilk göreve düşer; var olmayan göreve istek atılmaz.
   const taskId = picked && tasks.some((t) => t.task_id === picked) ? picked : (tasks[0]?.task_id ?? null);
 
@@ -56,7 +76,7 @@ export function DiffInspector({ runId, view }: { runId: string | null; view: Run
       {taskId && (
         <div className="space-y-4">
           <TaskAudit taskId={taskId} events={view.events.filter((e) => e.task_id === taskId)} />
-          <DiffView runId={runId} taskId={taskId} />
+          <DiffView runId={runId} taskId={taskId} focus={focus && focus.taskId === taskId ? focus : null} />
         </div>
       )}
     </div>
@@ -64,7 +84,7 @@ export function DiffInspector({ runId, view }: { runId: string | null; view: Run
 }
 
 /** Merge kartında yalnız özet görünür; engellemeyen (minor/nit) bulguların ayrıntısı burada. */
-function MinorFindings({ findings }: { findings: MinorFinding[] }) {
+export function MinorFindings({ findings }: { findings: MinorFinding[] }) {
   const tx = useT();
   return (
     <Panel title={tx("build.diffView.minorTitle", { n: findings.length })}>
@@ -196,7 +216,7 @@ function GenericEvent({ ev }: { ev: OSEvent }) {
   );
 }
 
-function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
+function DiffView({ runId, taskId, focus }: { runId: string; taskId: string; focus: DiffFocusTarget | null }) {
   const api = useApi();
   const tx = useT();
   const tnx = useTn();
@@ -253,6 +273,7 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
             file={f}
             added={statOf.get(f.path)?.added ?? f.added}
             deleted={statOf.get(f.path)?.deleted ?? f.deleted}
+            focusNonce={focus && focus.path === f.path ? focus.nonce : null}
           />
         ))}
         {hidden.map((f) => (
@@ -271,14 +292,22 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
 /** Bu kadar satırı aşan dosya daraltılmış gelir; tıklanınca render edilir. */
 export const DIFF_COLLAPSE_LINES = 400;
 
-function FileDiff({ file, added, deleted }: { file: DiffFile; added: number; deleted: number }) {
+function FileDiff({ file, added, deleted, focusNonce = null }: { file: DiffFile; added: number; deleted: number; focusNonce?: number | null }) {
   const tx = useT();
   const tnx = useTn();
   const body = useMemo(() => file.lines.filter((l) => l.kind !== "file"), [file]);
   const big = body.length > DIFF_COLLAPSE_LINES;
   const [open, setOpen] = useState(!big);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusNonce !== null) rootRef.current?.scrollIntoView?.({ block: "start" });
+  }, [focusNonce]);
   return (
-    <div className="overflow-hidden rounded border border-line">
+    <div
+      ref={rootRef}
+      data-focused={focusNonce !== null ? "true" : undefined}
+      className={`overflow-hidden rounded border ${focusNonce !== null ? "border-ink-2" : "border-line"}`}
+    >
       <div className="flex items-center justify-between gap-2 bg-white/10 px-2 py-1 text-xs">
         <code className="min-w-0 break-all">{file.path}</code>
         <span className="flex shrink-0 items-center gap-2">
