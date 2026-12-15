@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button, Empty, ErrorNote, Panel } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
 import { fmtTime, POLICY_SOURCE_LABEL } from "../../lib/labels";
+import { useT, useTn } from "../../i18n";
 import { DiffLine, revisionDiffs, writeErrText } from "./shared";
 
 type Pending =
@@ -29,6 +30,8 @@ export function AdvisorTab({
   /** Analiz sonucu / uygulama sonrası bekleyen (uygulanmamış) öneri sayısı; sol şerit noktası bundan türer. */
   onPendingChange?: (value: { count: number; reportId: string } | null) => void;
 }) {
+  const t = useT();
+  const tn = useTn();
   const api = useApi();
   const revisions = useLoader(() => api.labPolicyRevisions(), [api], refresh);
   const live = useLoader(() => api.labPolicy(), [api], refresh);
@@ -114,13 +117,13 @@ export function AdvisorTab({
           base_sha256: pending.base.sha256,
         });
         setApplied((prev) => new Set([...prev, ...pending.mutations.map((m) => m.mutation_id)]));
-        setNotice(`Değişiklik uygulandı (yeni revizyon: ${res.revision.revision}). Kalan öneriler eski revizyona dayanıyor; gerekirse analizi yenileyin.`);
+        setNotice(t("lab.advisor.noticeApplied", { rev: res.revision.revision }));
       } else if (pending.kind === "rollback") {
         const res = await api.labPolicyRollback(pending.revision.revision, {
           base_revision: pending.base.revision,
           base_sha256: pending.base.sha256,
         });
-        setNotice(`${pending.revision.revision} revizyonu geri yüklendi (yeni revizyon: ${res.revision.revision}).`);
+        setNotice(t("lab.advisor.noticeRolledBack", { old: pending.revision.revision, rev: res.revision.revision }));
       }
       setPending(null);
       revisions.reload();
@@ -154,16 +157,15 @@ export function AdvisorTab({
   return (
     <div className="space-y-4">
       <Panel
-        title="Danışman"
+        title={t("lab.advisor.title")}
         actions={
           <Button tone="primary" disabled={analyzing} onClick={() => void analyze()}>
-            {analyzing ? "Analiz ediliyor…" : "Analiz et"}
+            {analyzing ? t("lab.advisor.analyzing") : t("lab.advisor.analyze")}
           </Button>
         }
       >
         <p className="text-xs text-ink-3">
-          Danışman yalnızca ölçümlere bakıp öneri üretir; hiçbir şeyi kendiliğinden değiştirmez. Her öneriyi (ya da bir
-          grubu) siz tek tek onaylarsınız.
+          {t("lab.advisor.intro")}
         </p>
         <ErrorNote text={analyzeErr ?? prepErr} />
         {notice && (
@@ -171,13 +173,13 @@ export function AdvisorTab({
             {notice}
           </p>
         )}
-        {!report && !analyzing && !analyzeErr && <Empty>Henüz analiz yapılmadı.</Empty>}
+        {!report && !analyzing && !analyzeErr && <Empty>{t("lab.advisor.notYet")}</Empty>}
         {report && (
           <div className="mt-3 space-y-3">
             <p className="text-sm text-ink">{report.executive_summary}</p>
             {report.insufficient_data_slices > 0 && (
               <p className="text-xs text-ink-3">
-                {report.insufficient_data_slices} dilimde veri yetersiz olduğu için öneri üretilmedi.
+                {t("lab.advisor.insufficientSlices", { n: report.insufficient_data_slices })}
               </p>
             )}
             {(report.warnings ?? []).map((w, i) => (
@@ -185,10 +187,10 @@ export function AdvisorTab({
                 {w.message} <span className="text-signal-amber/70">({w.metric})</span>
               </p>
             ))}
-            {mutations.length === 0 && <Empty>Değişiklik önerisi yok.</Empty>}
+            {mutations.length === 0 && <Empty>{t("lab.advisor.noMutations")}</Empty>}
             {mutations.length > 0 && pendingCount > 0 && (
               <p className="text-xs text-signal-amber" data-testid="pending-count">
-                {pendingCount} öneri onayınızı bekliyor.
+                {tn("lab.advisor.pending", pendingCount)}
               </p>
             )}
 
@@ -198,14 +200,14 @@ export function AdvisorTab({
                 <div key={gid} className={`space-y-2 rounded border p-2 ${done ? "border-line" : "border-signal-amber/40"}`} data-testid="mutation-group">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-ink-2">
-                      Birlikte uygulanması gereken öneri grubu ({ms.length} değişiklik)
+                      {t("lab.advisor.groupTitle", { n: ms.length })}
                     </span>
                     <Button
                       tone="primary"
                       disabled={done}
                       onClick={() => void prepare((base) => ({ kind: "apply", mutations: ms, groupId: gid, base }))}
                     >
-                      {done ? "Uygulandı" : "Grubu uygula"}
+                      {done ? t("lab.advisor.applied") : t("lab.advisor.applyGroup")}
                     </Button>
                   </div>
                   {ms.map((m) => (
@@ -226,7 +228,7 @@ export function AdvisorTab({
                       disabled={done}
                       onClick={() => void prepare((base) => ({ kind: "apply", mutations: [m], groupId: null, base }))}
                     >
-                      {done ? "Uygulandı" : "Uygula"}
+                      {done ? t("lab.advisor.applied") : t("lab.advisor.apply")}
                     </Button>
                   </div>
                 </div>
@@ -235,7 +237,7 @@ export function AdvisorTab({
 
             {(report.context_suggestions ?? []).length > 0 && (
               <div>
-                <h3 className="mb-1 text-xs font-semibold text-ink-2">Bağlam önerileri (yalnızca bilgi)</h3>
+                <h3 className="mb-1 text-xs font-semibold text-ink-2">{t("lab.advisor.contextTitle")}</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs text-ink">
                   {(report.context_suggestions ?? []).map((c, i) => (
                     <li key={i}>
@@ -250,9 +252,9 @@ export function AdvisorTab({
         )}
       </Panel>
 
-      <Panel title="Politika geçmişi">
+      <Panel title={t("lab.advisor.history")}>
         <ErrorNote text={revisions.error} />
-        {(revisions.data?.items ?? []).length === 0 && !revisions.error && <Empty>Henüz revizyon yok.</Empty>}
+        {(revisions.data?.items ?? []).length === 0 && !revisions.error && <Empty>{t("lab.advisor.noRevisions")}</Empty>}
         <ul className="space-y-2">
           {(revisions.data?.items ?? []).map((r) => (
             <li key={r.revision} className="rounded border border-line p-2 text-sm" data-testid="revision-row">
@@ -262,15 +264,15 @@ export function AdvisorTab({
                   <span className="text-ink-3">
                     · {fmtTime(r.applied_at)} · {POLICY_SOURCE_LABEL[r.source] ?? r.source}
                   </span>
-                  {r.revision === currentRevision && <span className="ml-2 text-xs text-ink-2">(güncel)</span>}
+                  {r.revision === currentRevision && <span className="ml-2 text-xs text-ink-2">{t("lab.advisor.current")}</span>}
                   {r.summary && <div className="text-xs text-ink-2">{r.summary}</div>}
                 </div>
                 <Button
                   disabled={r.revision === currentRevision}
-                  aria-label={`Geri al: ${r.revision}`}
+                  aria-label={t("lab.advisor.rollbackAria", { rev: r.revision })}
                   onClick={() => void prepare((base) => ({ kind: "rollback", revision: r, base }))}
                 >
-                  Geri al
+                  {t("lab.advisor.rollback")}
                 </Button>
               </div>
               {(r.diff ?? []).length > 0 && <ul className="mt-2 space-y-1">{revisionDiffs(r.diff)}</ul>}
@@ -281,14 +283,14 @@ export function AdvisorTab({
 
       {pending?.kind === "apply" && (
         <ConfirmDialog
-          title={pending.groupId ? "Öneri grubu uygulansın mı?" : "Öneri uygulansın mı?"}
-          confirmLabel="Onayla ve uygula"
+          title={pending.groupId ? t("lab.advisor.confirmGroupTitle") : t("lab.advisor.confirmTitle")}
+          confirmLabel={t("lab.advisor.confirmApply")}
           busy={busy}
           error={dialogErr}
           onConfirm={confirm}
           onCancel={() => setPending(null)}
         >
-          <p>Politika dosyasında şu değişiklikler yapılacak:</p>
+          <p>{t("lab.advisor.willChange")}</p>
           <ul className="space-y-1">
             {pending.mutations.map((m) => (
               <DiffLine key={m.mutation_id} path={m.yaml_path} oldValue={m.old_value} newValue={m.new_value} />
@@ -299,54 +301,63 @@ export function AdvisorTab({
       )}
       {pending?.kind === "rollback" && (
         <ConfirmDialog
-          title="Politika geri alınsın mı?"
-          confirmLabel="Onayla ve geri al"
+          title={t("lab.advisor.rollbackTitle")}
+          confirmLabel={t("lab.advisor.confirmRollback")}
           tone="danger"
           busy={busy}
           error={dialogErr}
           onConfirm={confirm}
           onCancel={() => setPending(null)}
         >
-          <p>
-            <code>{pending.revision.revision}</code> revizyonunun içeriği yeni bir revizyon olarak geri yazılacak. Geçmiş
-            silinmez.
-          </p>
+          <p>{rich(t("lab.advisor.rollbackBody", { rev: "\u0000" }), pending.revision.revision)}</p>
           {pending.revision.summary && <p className="text-xs text-ink-2">{pending.revision.summary}</p>}
-          <p className="text-xs text-ink-3">
-            Şu anki politika: <code>{pending.base.revision}</code>
-          </p>
+          <p className="text-xs text-ink-3">{rich(t("lab.advisor.currentPolicy", { rev: "\u0000" }), pending.base.revision)}</p>
         </ConfirmDialog>
       )}
     </div>
   );
 }
 
+/** Çevrilmiş cümlede `\u0000` yer tutucusunu <code> öğesiyle değiştirir. */
+function rich(msg: string, code: string) {
+  const [a = "", b = ""] = msg.split("\u0000");
+  return (
+    <>
+      {a}
+      <code>{code}</code>
+      {b}
+    </>
+  );
+}
+
 function RevisionNote({ pending, report }: { pending: Extract<Pending, { kind: "apply" }>; report: AdvisorReport | null }) {
+  const t = useT();
   const stale = report && report.based_on_policy_revision !== pending.base.revision;
   return (
     <p className={`text-xs ${stale ? "text-signal-amber" : "text-ink-3"}`}>
-      Şu anki politika: <code>{pending.base.revision}</code>
-      {stale && " — bu öneri başka bir revizyona dayanıyor; politika değişmişse uygulama reddedilebilir."}
+      {rich(t("lab.advisor.currentPolicy", { rev: "\u0000" }), pending.base.revision)}
+      {stale && t("lab.advisor.staleNote")}
     </p>
   );
 }
 
 function MutationCard({ m }: { m: PolicyMutation }) {
+  const t = useT();
   return (
     <div className="space-y-1 text-sm">
       <ul>
         <DiffLine path={m.yaml_path} oldValue={m.old_value} newValue={m.new_value} />
       </ul>
       <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
-        <dt className="text-ink-3">Gerekçe</dt>
+        <dt className="text-ink-3">{t("lab.advisor.rationale")}</dt>
         <dd>
           {m.supporting_metric} <span className="text-ink-3">({m.window})</span>
         </dd>
-        <dt className="text-ink-3">Beklenen etki</dt>
+        <dt className="text-ink-3">{t("lab.advisor.expectedImpact")}</dt>
         <dd>{m.expected_impact}</dd>
-        <dt className="text-ink-3">Risk</dt>
+        <dt className="text-ink-3">{t("lab.advisor.risk")}</dt>
         <dd>{m.risk}</dd>
-        <dt className="text-ink-3">Nasıl geri alınır</dt>
+        <dt className="text-ink-3">{t("lab.advisor.howToRollback")}</dt>
         <dd>{m.rollback_hint}</dd>
       </dl>
     </div>

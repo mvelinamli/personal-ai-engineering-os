@@ -13,6 +13,7 @@ import {
   type Command,
   type CommandContext,
 } from "../commands/registry";
+import { useLocale, useT, type MessageKey } from "../i18n";
 import { useApi, useLoader, usePageVisible } from "../hooks";
 import { NewProjectDialog } from "../screens/system/NewProjectDialog";
 import { LabNavButton } from "./LabNavButton";
@@ -35,12 +36,12 @@ function isEditableTarget(t: EventTarget | null): boolean {
   return t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
-const VIEW_TITLE: Record<ShellView, string> = {
-  workspace: "Çalışma Alanı",
-  session: "Oturum",
-  lab: "AI Lab",
-  settings: "Ayarlar / Sistem Sağlığı",
-};
+const VIEW_TITLE_KEY = {
+  workspace: "shell.view.workspace",
+  session: "shell.view.session",
+  lab: "shell.view.lab",
+  settings: "shell.view.settings",
+} as const satisfies Record<ShellView, MessageKey>;
 
 export function AppShell({
   children,
@@ -56,6 +57,8 @@ export function AppShell({
   isMac?: boolean;
 }) {
   const api = useApi();
+  const t = useT();
+  const { locale, setLocale } = useLocale();
   const { state, dispatch } = useShell();
   const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
   const registry = useMemo(() => injected ?? new CommandRegistry(), [injected]);
@@ -72,8 +75,8 @@ export function AppShell({
   const reloadHealth = health.reload;
   useEffect(() => {
     if (!visible) return;
-    const t = setInterval(reloadHealth, SHELL_HEALTH_POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(reloadHealth, SHELL_HEALTH_POLL_MS);
+    return () => clearInterval(timer);
   }, [visible, reloadHealth]);
 
   const projectList = useMemo(() => (Array.isArray(projects.data) ? projects.data : []), [projects.data]);
@@ -86,8 +89,8 @@ export function AppShell({
   );
 
   const ctx: CommandContext = useMemo(
-    () => ({ shell: state, dispatch, projects: projectList }),
-    [state, dispatch, projectList],
+    () => ({ shell: state, dispatch, projects: projectList, locale, setLocale }),
+    [state, dispatch, projectList, locale, setLocale],
   );
 
   // Yerleşik komutlar kayıt API'siyle eklenir (sonraki paketler aynı yolla genişletir).
@@ -135,7 +138,7 @@ export function AppShell({
           <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen || state.newProjectOpen}>
             {state.sidebarOpen && (
               <nav
-                aria-label="Ana gezinme"
+                aria-label={t("shell.nav.main")}
                 className="flex w-[220px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-surface p-3"
               >
                 <button
@@ -143,22 +146,22 @@ export function AppShell({
                   onClick={() => dispatch({ type: "openSession", mode: "design", id: null })}
                   className="rounded border border-line bg-elevated px-2 py-1.5 text-left text-sm text-ink hover:bg-white/10"
                 >
-                  + Yeni
+                  {t("shell.nav.new")}
                 </button>
-                <section aria-label="Projeler" className="min-h-0 space-y-1">
+                <section aria-label={t("shell.nav.projects")} className="min-h-0 space-y-1">
                   <div className="flex items-center justify-between">
-                    <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Projeler</h2>
+                    <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.projects")}</h2>
                     <button
                       type="button"
-                      aria-label="Yeni proje ekle"
-                      title="Yeni proje ekle"
+                      aria-label={t("shell.nav.addProject")}
+                      title={t("shell.nav.addProject")}
                       onClick={() => dispatch({ type: "setNewProject", open: true })}
                       className="rounded px-1.5 text-sm text-ink-2 hover:bg-white/10 hover:text-ink"
                     >
-                      + Proje
+                      {t("shell.nav.addProjectBtn")}
                     </button>
                   </div>
-                  {projectList.length === 0 && <p className="px-2 text-xs text-ink-3">Proje yok.</p>}
+                  {projectList.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.nav.noProjects")}</p>}
                   {projectList.map((p) => (
                     <button
                       key={p.id}
@@ -176,9 +179,9 @@ export function AppShell({
                     </button>
                   ))}
                 </section>
-                <section aria-label="Taslaklar" className="min-h-0 space-y-1">
-                  <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Taslaklar</h2>
-                  {draftList.length === 0 && <p className="px-2 text-xs text-ink-3">Taslak yok.</p>}
+                <section aria-label={t("shell.nav.drafts")} className="min-h-0 space-y-1">
+                  <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.drafts")}</h2>
+                  {draftList.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.nav.noDrafts")}</p>}
                   {draftList.map((s) => (
                     <button
                       key={s.session_id}
@@ -199,14 +202,14 @@ export function AppShell({
                     onClick={() => nav("settings")}
                     className={navCls(state.view === "settings")}
                   >
-                    Ayarlar / Sağlık
+                    {t("shell.nav.settings")}
                   </button>
                 </div>
               </nav>
             )}
             <div className="flex min-w-0 flex-1 flex-col">
               <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line px-4">
-                <h1 className="min-w-0 truncate text-sm text-ink-2">{VIEW_TITLE[state.view]}</h1>
+                <h1 className="min-w-0 truncate text-sm text-ink-2">{t(VIEW_TITLE_KEY[state.view])}</h1>
                 <div className="ml-auto flex items-center gap-3">
                   <CircuitPill providers={providers} onClick={() => nav("settings")} />
                   <div data-testid="topbar-action" ref={setSlotEl}>

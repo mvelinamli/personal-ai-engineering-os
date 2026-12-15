@@ -11,6 +11,7 @@ import {
 import type { LedgerRevisionInfo, SessionSnapshot } from "../../api/types";
 import type { ProbeResult, StreamStatus, WsLike } from "../../api/ws";
 import { errText, useApi } from "../../hooks";
+import { t } from "../../i18n";
 
 export interface SessionApi {
   state: SessionViewState;
@@ -96,7 +97,7 @@ export function useSession(
             setStatusDetail(d);
             if (s === "open" && reconnect) void fetchSnapshot().catch(() => undefined);
             if (s === "stopped" && d === "unauthorized") api.notifyUnauthorized();
-            if (s === "stopped" && d === "unknown_run") setError("Oturum bulunamadı (silinmiş olabilir).");
+            if (s === "stopped" && d === "unknown_run") setError(t("session.notFound"));
           },
         });
         stream.start();
@@ -234,6 +235,6 @@ export function useSession(
     applyFinding,
     revert,
     dismissWarning: (code) => dispatch({ kind: "dismissWarning", code }),
-    reload: () => setTick((t) => t + 1),
+    reload: () => setTick((n) => n + 1),
   };
 }

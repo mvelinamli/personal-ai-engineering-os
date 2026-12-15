@@ -1,4 +1,5 @@
 // Koşu görünümü için küçük saf türetmeler (gösterim; karar daemon'dadır). I/O, saat, rastgelelik yok.
+import { t } from "../i18n";
 import type { OSEvent, ReviewFinding, RunSnapshot, RunState, TaskState } from "../api/types";
 
 export type MinorFinding = ReviewFinding & { task_id?: string };
@@ -62,8 +63,8 @@ export const POST_PLAN_STATES: readonly RunState[] = [
 /** Saniyeyi `41s` / `3d 2s` / `1sa 4d` biçimler. */
 export function fmtElapsed(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
-  if (s < 60) return `${s}s`;
+  if (s < 60) return t("build.fmt.elapsedS", { s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}d ${s % 60}s`;
-  return `${Math.floor(m / 60)}sa ${m % 60}d`;
+  if (m < 60) return t("build.fmt.elapsedMS", { m, s: s % 60 });
+  return t("build.fmt.elapsedHM", { h: Math.floor(m / 60), m: m % 60 });
 }

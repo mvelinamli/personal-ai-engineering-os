@@ -23,7 +23,7 @@ produce decisions or code.
 ![AI Lab](docs/images/lab.png)
 *AI Lab: shadow A/B experiments and statistics.*
 
-> The UI is currently in Turkish.
+> The UI is in English by default; Turkish is selectable under Settings or with Cmd/Ctrl+K ("Dil: Türkçe").
 
 ## Why aios?
 

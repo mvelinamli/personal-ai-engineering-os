@@ -4,29 +4,51 @@ import { useState } from "react";
 import type { OSEvent } from "../../api/types";
 import { ProviderHealthBar } from "../../components/ProviderHealthBar";
 import { Button, ErrorNote } from "../../components/ui";
+import { LOCALES, LOCALE_NAME, useLocale, useT } from "../../i18n";
 import { useShellState } from "../../layout/shellState";
 import { DoctorPanel } from "./DoctorPanel";
-import { RESTART_TEXT } from "./systemText";
+import { restartText } from "./systemText";
 import { BootstrapSummary, useBootstrap } from "./useBootstrap";
 
 export function SettingsScreen({ events, runId }: { events: OSEvent[]; runId: string | null }) {
+  const t = useT();
+  const { locale, setLocale } = useLocale();
   const { doctorSeq } = useShellState();
   const { busy, result, error, run } = useBootstrap();
   // Bootstrap'ten sonra teşhis yeniden çalışsın.
   const [afterBootstrap, setAfterBootstrap] = useState(0);
   return (
-    <section aria-label="Ayarlar" className="space-y-8">
-      <h2 className="text-base font-semibold text-ink">Ayarlar / Sistem Sağlığı</h2>
+    <section aria-label={t("system.settings.aria")} className="space-y-8">
+      <h2 className="text-base font-semibold text-ink">{t("system.settings.title")}</h2>
 
-      <section aria-label="Sistem teşhisi" className="space-y-3">
-        <h3 className="text-sm font-medium text-ink">Sistem teşhisi</h3>
+      <section aria-label={t("shell.lang.label")} className="space-y-3">
+        <h3 className="text-sm font-medium text-ink">{t("shell.lang.label")}</h3>
+        <p className="text-xs text-ink-3">{t("shell.lang.hint")}</p>
+        <div role="radiogroup" aria-label={t("shell.lang.label")} className="flex gap-2">
+          {LOCALES.map((l) => (
+            <Button
+              key={l}
+              role="radio"
+              aria-checked={locale === l}
+              lang={l}
+              tone={locale === l ? "primary" : "neutral"}
+              onClick={() => setLocale(l)}
+            >
+              {LOCALE_NAME[l]}
+            </Button>
+          ))}
+        </div>
+      </section>
+
+      <section aria-label={t("system.settings.doctorAria")} className="space-y-3">
+        <h3 className="text-sm font-medium text-ink">{t("system.settings.doctor")}</h3>
         <DoctorPanel runSeq={doctorSeq * 1000 + afterBootstrap} />
       </section>
 
-      <section aria-label="Kurulum" className="space-y-3">
-        <h3 className="text-sm font-medium text-ink">Kurulum</h3>
+      <section aria-label={t("system.settings.setupAria")} className="space-y-3">
+        <h3 className="text-sm font-medium text-ink">{t("system.settings.setup")}</h3>
         <p className="text-xs text-ink-3">
-          Eksik <code className="font-mono">~/.aios</code> dosyalarını üretir. Var olan dosyalara dokunmaz; istediğiniz kadar çalıştırabilirsiniz.
+          {t("system.settings.setupHelp")}
         </p>
         <Button
           disabled={busy}
@@ -36,19 +58,19 @@ export function SettingsScreen({ events, runId }: { events: OSEvent[]; runId: st
             })
           }
         >
-          {busy ? "Çalışıyor…" : "Eksik yapıyı oluştur (bootstrap)"}
+          {busy ? t("system.settings.running") : t("system.settings.bootstrap")}
         </Button>
         <ErrorNote text={error} />
         {result?.restart_required && (
           <p role="status" className="text-sm text-signal-amber">
-            {RESTART_TEXT}
+            {restartText()}
           </p>
         )}
         {result && <BootstrapSummary result={result} />}
       </section>
 
-      <section aria-label="Sağlayıcılar" className="space-y-3">
-        <h3 className="text-sm font-medium text-ink">Sağlayıcı durumu</h3>
+      <section aria-label={t("system.settings.providersAria")} className="space-y-3">
+        <h3 className="text-sm font-medium text-ink">{t("system.settings.providers")}</h3>
         <ProviderHealthBar events={events} runId={runId} />
       </section>
     </section>

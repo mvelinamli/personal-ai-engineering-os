@@ -10,6 +10,7 @@
 //   kapanışlar üstel bekleme ile yeniden dene. `open` olmadan art arda kopuşta REST ile yoklanır.
 // Bu dosyada iki parça var: saf reducer (`sessionReducer`) ve küçük bağlantı sarmalayıcısı
 // (`SessionEventStream`).
+import { t } from "../i18n";
 import {
   backoffMs,
   CLOSE_NORMAL,
@@ -314,7 +315,7 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
               active_family: (typeof p.family === "string" ? p.family : state.session.active_family) as Session["active_family"],
             }
           : null,
-        modelNotice: `Model değişti: ${provider} / ${model}${p.family_changed === true ? " (aile değişti; defter yeniden sıkıştırılır)" : ""}`,
+        modelNotice: t(p.family_changed === true ? "system.session.modelChangedFamily" : "system.session.modelChanged", { provider, model }),
         failure: null,
       };
     }

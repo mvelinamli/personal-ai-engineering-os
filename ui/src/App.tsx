@@ -10,12 +10,13 @@ import {
   getToken,
   setToken,
   TauriTokenProvider,
-  UNVERIFIED_MESSAGE,
+  unverifiedMessage,
 } from "./api/client";
 import { DaemonBanner } from "./components/DaemonBanner";
 import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
+import { I18nProvider, t, useT } from "./i18n";
 import { ApiContext, errText, useRunView } from "./hooks";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
@@ -40,7 +41,17 @@ type DesktopAuth =
 
 const USABLE: readonly DaemonState[] = ["ready", "external"];
 
+/** Dil sağlayıcısı kabuğun ve kapıların (token / kurulum) DIŞINDA tüm ağacı sarar. */
 export function App({ client }: { client?: ApiClient }) {
+  return (
+    <I18nProvider>
+      <AppInner client={client} />
+    </I18nProvider>
+  );
+}
+
+function AppInner({ client }: { client?: ApiClient }) {
+  useT();
   const desktop = !client && isTauri();
   const [token, setTok] = useState<string | null>(() =>
     client ? client.currentToken() : desktop ? null : getToken(),
@@ -79,7 +90,7 @@ export function App({ client }: { client?: ApiClient }) {
               // Girilen token silinir ve (geliştirme) env token'ı oturum boyunca yok sayılır;
               // aksi halde kapıya girilen yeni token yerine eski env token kullanılıp döngü oluşur.
               clearToken();
-              setAuthMsg("Token geçersiz ya da daemon yeniden başladı; yeni token gerekli.");
+              setAuthMsg(t("shell.gate.tokenInvalid"));
               setTok(null);
             },
       }),
@@ -172,18 +183,19 @@ export function App({ client }: { client?: ApiClient }) {
 
 /** Tauri'de token yokken: bekleme, hata (tekrar dene) ya da Risk 7 "doğrulanamadı". */
 function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void }) {
+  const t = useT();
   return (
     <div className="mx-auto mt-24 max-w-md space-y-3 rounded-lg border border-line bg-surface p-6">
-      <h1 className="text-lg font-semibold">Daemon bağlantısı</h1>
-      {auth.kind === "waiting" && <p className="text-sm text-ink-2">Daemon'a bağlanılıyor…</p>}
+      <h1 className="text-lg font-semibold">{t("shell.gate.title")}</h1>
+      {auth.kind === "waiting" && <p className="text-sm text-ink-2">{t("shell.gate.connecting")}</p>}
       {auth.kind === "down" && (
         <p role="alert" className="text-sm text-signal-red">
-          Daemon çalışmıyor. Üstteki "Yeniden başlat" düğmesini kullanın.
+          {t("shell.gate.down")}
         </p>
       )}
       {auth.kind === "unverified" && (
         <p role="alert" className="text-sm text-signal-red">
-          {UNVERIFIED_MESSAGE}
+          {unverifiedMessage()}
         </p>
       )}
       {auth.kind === "error" && (
@@ -196,7 +208,7 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
             className="rounded bg-elevated px-3 py-1.5 text-sm"
             onClick={onRetry}
           >
-            Tekrar dene
+            {t("shell.gate.retry")}
           </button>
         </>
       )}

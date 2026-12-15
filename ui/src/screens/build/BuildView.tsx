@@ -26,6 +26,7 @@ import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import type { OSEvent, RunSnapshot } from "../../api/types";
 import { TERMINAL_RUN_STATES } from "../../api/types";
 import { errText, useApi, type RunView } from "../../hooks";
+import { t, useT, useTn } from "../../i18n";
 import { useProjects } from "../../layout/projects";
 import { useShell } from "../../layout/shellState";
 import { finalGateRed } from "../../lib/dag";
@@ -36,6 +37,7 @@ import { useRunList } from "./useRunList";
 
 export function BuildView({ view }: { view: RunView }) {
   const api = useApi();
+  const tx = useT();
   const { state, dispatch } = useShell();
   const projectId = state.activeProjectId;
   const runId = state.activeRunId;
@@ -57,18 +59,18 @@ export function BuildView({ view }: { view: RunView }) {
       (): Command[] => [
         {
           id: "build.project.add",
-          title: "Proje ekle",
-          group: "Proje",
-          keywords: ["yeni", "repo", "ekle", "project", "init"],
+          title: t("build.view.addProject"),
+          group: t("build.view.groupProject"),
+          keywords: t("build.view.kwAdd").split(", "),
           run: () => setAdding(true),
         },
         ...(project
           ? [
               {
                 id: "build.runs.refresh",
-                title: "Koşu listesini yenile",
-                group: "Koşu",
-                keywords: ["yenile", "refresh"],
+                title: t("build.view.refreshRuns"),
+                group: t("build.view.groupRun"),
+                keywords: t("build.view.kwRefresh").split(", "),
                 run: () => reloadRuns(),
               },
             ]
@@ -98,15 +100,15 @@ export function BuildView({ view }: { view: RunView }) {
       {projectId && (
         <header className="flex items-center gap-3">
           <h2 className="min-w-0 truncate text-sm font-medium text-ink" title={project?.path}>
-            {project?.name ?? "Proje"}
+            {project?.name ?? tx("build.view.project")}
           </h2>
           <select
-            aria-label="Koşu"
+            aria-label={tx("build.view.run")}
             value={runId ?? ""}
             onChange={(e) => selectRun(e.target.value || null)}
             className="ml-auto max-w-[60%] truncate rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-2"
           >
-            <option value="">{runs.items.length === 0 ? "Koşu yok" : "Koşu seç…"}</option>
+            <option value="">{runs.items.length === 0 ? tx("build.view.noRuns") : tx("build.view.pickRun")}</option>
             {runs.items.map((r) => (
               <option key={r.run_id} value={r.run_id} data-testid={`run-item-${r.run_id}`}>
                 {RUN_STATE_LABEL[r.state] ?? r.state} · {r.request}
@@ -129,7 +131,7 @@ export function BuildView({ view }: { view: RunView }) {
       )}
       {!projectId && !showAdd && (
         <div className="space-y-2">
-          <Empty>Bir proje seçin (ya da soldaki şeritten).</Empty>
+          <Empty>{tx("build.view.pickProject")}</Empty>
           <ul className="space-y-1">
             {projects.projects.map((p) => (
               <li key={p.id}>
@@ -150,7 +152,7 @@ export function BuildView({ view }: { view: RunView }) {
       {runId ? (
         <RunFlow key={runId} runId={runId} view={view} />
       ) : (
-        projectId && <Empty>Yeni bir istek yazın ya da yukarıdan bir koşu seçin.</Empty>
+        projectId && <Empty>{tx("build.view.writeRequest")}</Empty>
       )}
       <BuildComposer
         projectId={projectId}
@@ -161,15 +163,13 @@ export function BuildView({ view }: { view: RunView }) {
       />
       {confirmDelete && project && (
         <ConfirmDialog
-          title="Projeyi sil"
-          confirmLabel="Kaydı sil"
+          title={tx("build.view.deleteTitle")}
+          confirmLabel={tx("build.view.deleteConfirm")}
           tone="danger"
           onConfirm={deleteProject}
           onCancel={closeDelete}
         >
-          <p>
-            “{project.name}” proje kaydı silinsin mi? (Repo ve worktree'lere dokunulmaz.)
-          </p>
+          <p>{tx("build.view.deleteText", { name: project.name })}</p>
         </ConfirmDialog>
       )}
     </div>
@@ -180,6 +180,7 @@ export function BuildView({ view }: { view: RunView }) {
 
 function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void; onCancel: (() => void) | undefined }) {
   const api = useApi();
+  const tx = useT();
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -198,30 +199,30 @@ function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void;
     }
   };
   return (
-    <form onSubmit={(e) => void submit(e)} className="space-y-2 rounded-lg border border-line bg-surface p-4" aria-label="Proje ekle">
+    <form onSubmit={(e) => void submit(e)} className="space-y-2 rounded-lg border border-line bg-surface p-4" aria-label={tx("build.view.addProject")}>
       <ErrorNote text={err} />
       <input
         className={inputCls}
-        placeholder="/mutlak/repo/yolu"
+        placeholder={tx("build.view.pathPlaceholder")}
         value={path}
         onChange={(e) => setPath(e.target.value)}
-        aria-label="Proje yolu"
+        aria-label={tx("build.view.pathAria")}
         autoFocus
       />
       <input
         className={inputCls}
-        placeholder="ad (isteğe bağlı)"
+        placeholder={tx("build.view.namePlaceholder")}
         value={name}
         onChange={(e) => setName(e.target.value)}
-        aria-label="Proje adı"
+        aria-label={tx("build.view.nameAria")}
       />
       <div className="flex gap-2">
         <Button tone="primary" type="submit" disabled={busy || !path.trim()}>
-          Proje ekle
+          {tx("build.view.addProject")}
         </Button>
         {onCancel && (
           <Button onClick={onCancel} disabled={busy}>
-            Vazgeç
+            {tx("build.view.cancel")}
           </Button>
         )}
       </div>
@@ -233,6 +234,7 @@ function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void;
 
 function BuildComposer({ projectId, onStarted }: { projectId: string | null; onStarted: (runId: string) => void }) {
   const api = useApi();
+  const tx = useT();
   const [request, setRequest] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -258,9 +260,9 @@ function BuildComposer({ projectId, onStarted }: { projectId: string | null; onS
       value={request}
       onChange={setRequest}
       onSubmit={() => void start()}
-      placeholder={projectId ? "Ne yapılsın? (yeni istek)" : "Önce bir proje seçin"}
-      ariaLabel="Yeni istek"
-      submitLabel="İsteği gönder"
+      placeholder={projectId ? tx("build.view.requestPlaceholder") : tx("build.view.requestNoProject")}
+      ariaLabel={tx("build.view.requestAria")}
+      submitLabel={tx("build.view.send")}
       canSubmit={can}
       disabled={!projectId}
       maxLength={20000}
@@ -283,6 +285,8 @@ function worktreeRoots(snap: RunSnapshot | null): string[] {
 
 function RunFlow({ runId, view }: { runId: string; view: RunView }) {
   const api = useApi();
+  const tx = useT();
+  const tn = useTn();
   const { dispatch } = useShell();
   const act = useRunAction(api, view);
   const snap = view.snapshot;
@@ -306,12 +310,12 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
   useRegisterCommands(
     useCallback(
       (): Command[] => [
-        { id: "build.run.refresh", title: "Koşuyu yenile", group: "Koşu", keywords: ["refresh", "yenile"], run: () => viewRef.current.refresh() },
+        { id: "build.run.refresh", title: t("build.view.cmdRefreshRun"), group: t("build.view.groupRun"), keywords: t("build.view.kwRefresh").split(", "), run: () => viewRef.current.refresh() },
         ...(state && !terminal
-          ? [{ id: "build.run.abort", title: "Koşuyu iptal et", group: "Koşu", keywords: ["abort", "durdur"], run: () => setConfirm({ kind: "abort" }) }]
+          ? [{ id: "build.run.abort", title: t("build.view.cmdAbort"), group: t("build.view.groupRun"), keywords: t("build.view.kwAbort").split(", "), run: () => setConfirm({ kind: "abort" }) }]
           : []),
         ...(state === "AWAITING_PLAN_APPROVAL"
-          ? [{ id: "build.plan.reject", title: "Planı reddet", group: "Koşu", keywords: ["reject", "plan"], run: () => setConfirm({ kind: "reject" }) }]
+          ? [{ id: "build.plan.reject", title: t("build.view.cmdReject"), group: t("build.view.groupRun"), keywords: t("build.view.kwReject").split(", "), run: () => setConfirm({ kind: "reject" }) }]
           : []),
       ],
       [state, terminal],
@@ -324,32 +328,32 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
     switch (c.kind) {
       case "abort":
         return {
-          title: "Koşuyu iptal et",
-          label: "Koşuyu iptal et",
+          title: t("build.view.abortTitle"),
+          label: t("build.view.abortTitle"),
           tone: "danger" as const,
           text: abortConfirmText(runId, finalRed),
           run: () => act.run((a) => a.abort(runId)),
         };
       case "merge":
         return {
-          title: "Birleştirme onayı",
-          label: "Evet, birleştir",
+          title: t("build.view.mergeTitle"),
+          label: t("build.view.mergeYes"),
           tone: "success" as const,
-          text: "Değişiklikler ana dala birleştirilsin mi?",
+          text: t("build.view.mergeText"),
           run: () => act.run((a) => a.merge(runId)),
         };
       case "reject":
         return {
-          title: "Planı reddet",
-          label: "Planı reddet",
+          title: t("build.view.rejectTitle"),
+          label: t("build.view.rejectTitle"),
           tone: "danger" as const,
-          text: "Plan reddedilsin mi? Koşu iptal olur.",
+          text: t("build.view.rejectText"),
           run: () => act.run((a) => a.rejectPlan(runId)),
         };
       case "skip":
         return {
-          title: "Görevi atla",
-          label: "Görevi atla",
+          title: t("build.view.skipTitle"),
+          label: t("build.view.skipTitle"),
           tone: "danger" as const,
           text: skipConfirmText(c.taskId, c.affected),
           run: () => act.run((a) => a.resolveTask(runId, c.taskId, { action: "skip_task" })),
@@ -361,7 +365,7 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
     <div className="space-y-4">
       <ErrorNote text={view.error ?? act.err} />
       {!snap ? (
-        <Empty>Yükleniyor…</Empty>
+        <Empty>{tx("build.view.loading")}</Empty>
       ) : (
         <>
           <p className="whitespace-pre-wrap break-words text-sm text-ink [overflow-wrap:anywhere]" title={runId}>
@@ -369,12 +373,12 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
           </p>
           {view.status !== "open" && view.status !== "stopped" && (
             <p className="text-xs text-ink-3">
-              {view.status === "reconnecting" ? "Canlı akış yeniden bağlanıyor…" : "Canlı akışa bağlanılıyor…"}
+              {view.status === "reconnecting" ? tx("build.view.reconnecting") : tx("build.view.connecting")}
             </p>
           )}
           <EventList events={view.events} roots={worktreeRoots(snap)} />
           {snap.plan && POST_PLAN_STATES.includes(snap.state) && (
-            <FoldedLine testId="plan-folded">Plan onaylandı · {snap.plan.tasks.length} görev</FoldedLine>
+            <FoldedLine testId="plan-folded">{tn("build.card.plan.folded", snap.plan.tasks.length)}</FoldedLine>
           )}
           {snap.state === "AWAITING_PLAN_APPROVAL" && <PlanCard snap={snap} events={view.events} act={act} />}
           {snap.state === "AWAITING_MERGE_APPROVAL" && (
@@ -396,8 +400,8 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
             />
           )}
           {RUNNING_RUN_STATES.includes(snap.state) && <PulseRow snap={snap} onDetail={() => openInspector("dag")} />}
-          {snap.state === "COMPLETED" && <FoldedLine tone="green" testId="run-done">✓ Tamamlandı · birleştirildi</FoldedLine>}
-          {snap.state === "ABORTED" && <FoldedLine tone="red" testId="run-done">İptal edildi</FoldedLine>}
+          {snap.state === "COMPLETED" && <FoldedLine tone="green" testId="run-done">{tx("build.view.doneMerged")}</FoldedLine>}
+          {snap.state === "ABORTED" && <FoldedLine tone="red" testId="run-done">{tx("build.view.aborted")}</FoldedLine>}
         </>
       )}
       {confirm &&
@@ -424,6 +428,7 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
 
 /** Kronolojik (eskiden yeniye) sade olay satırları; model/süre/sıra nötr gri. */
 function EventList({ events, roots }: { events: OSEvent[]; roots: string[] }) {
+  const tx = useT();
   const rootsKey = roots.join("\n");
   const rootList = useMemo(() => (rootsKey ? rootsKey.split("\n") : []), [rootsKey]);
   const endRef = useRef<HTMLLIElement>(null);
@@ -431,9 +436,9 @@ function EventList({ events, roots }: { events: OSEvent[]; roots: string[] }) {
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [count]);
-  if (events.length === 0) return <p className="text-sm text-ink-3">Henüz olay yok.</p>;
+  if (events.length === 0) return <p className="text-sm text-ink-3">{tx("build.view.noEvents")}</p>;
   return (
-    <ol aria-label="Olaylar" className="max-h-72 space-y-0.5 overflow-auto font-mono text-xs">
+    <ol aria-label={tx("build.view.events")} className="max-h-72 space-y-0.5 overflow-auto font-mono text-xs">
       {events.map((ev) => (
         <EventRow key={ev.seq_id} ev={ev} roots={rootList} />
       ))}

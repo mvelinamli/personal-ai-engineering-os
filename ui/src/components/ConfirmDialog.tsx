@@ -1,5 +1,6 @@
 // Uygulama içi onay iletişim kutusu (yazan işlemler için; window.confirm içerik gösteremez).
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useT } from "../i18n";
 import { useEscapeLayer } from "../lib/escapeStack";
 import { Button, ErrorNote } from "./ui";
 
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function ConfirmDialog({ title, children, confirmLabel, tone = "primary", busy, error, onConfirm, onCancel }: Props) {
+  const t = useT();
   const titleId = useId();
   const boxRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
@@ -124,10 +126,10 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button data-autofocus onClick={onCancel} disabled={busy}>
-            Vazgeç
+            {t("shell.confirm.cancel")}
           </Button>
           <Button tone={tone} onClick={handleConfirm} disabled={busy}>
-            {busy ? "İşleniyor…" : confirmLabel}
+            {busy ? t("shell.confirm.busy") : confirmLabel}
           </Button>
         </div>
       </div>

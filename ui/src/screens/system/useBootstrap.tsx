@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { BootstrapResult } from "../../api/types";
 import { useApi } from "../../hooks";
+import { useT } from "../../i18n";
 import { bootstrapErrorText } from "./systemText";
 
 export function useBootstrap() {
@@ -48,11 +49,12 @@ function PathList({ title, items }: { title: string; items: readonly string[] | 
 }
 
 export function BootstrapSummary({ result }: { result: BootstrapResult }) {
+  const t = useT();
   return (
     <div data-testid="bootstrap-summary" className="space-y-2 rounded border border-line bg-canvas p-3">
-      <PathList title="Oluşturulan dosyalar" items={result.created_files} />
-      <PathList title="Zaten vardı (dokunulmadı)" items={result.skipped_files} />
-      <PathList title="Notlar" items={result.hints} />
+      <PathList title={t("system.bootstrap.created")} items={result.created_files} />
+      <PathList title={t("system.bootstrap.skipped")} items={result.skipped_files} />
+      <PathList title={t("system.bootstrap.hints")} items={result.hints} />
     </div>
   );
 }

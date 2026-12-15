@@ -1,5 +1,6 @@
 // Görev bağımlılıkları ve kapı olayları için küçük saf yardımcılar (gösterim içindir; zamanlama
 // kararı daemon'dadır, ADR-005 D7/D8). I/O, saat, rastgelelik yok.
+import { t } from "../i18n";
 import type { DependencyEdge, OSEvent, RunSnapshot } from "../api/types";
 
 function isStringArray(v: unknown): v is string[] {
@@ -75,7 +76,7 @@ export function downstreamOf(taskId: string, deps: ReadonlyMap<string, TaskDeps>
 
 /** "W2 → W3 (ortak dosya: src/**)" */
 export function describeAutoEdge(e: DependencyEdge): string {
-  const pats = e.patterns.length > 0 ? ` (ortak dosya: ${e.patterns.join(", ")})` : "";
+  const pats = e.patterns.length > 0 ? t("build.autoEdge.shared", { patterns: e.patterns.join(", ") }) : "";
   return `${e.from_task} → ${e.to_task}${pats}`;
 }
 
@@ -109,5 +110,5 @@ const SAFE_RUN_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
  *  runId güvenli biçimde değilse (kaçışsız kabuğa konamaz) `null` döner; komut gösterilmez. */
 export function stagingRecoveryCommand(runId: string): string | null {
   if (!SAFE_RUN_ID.test(runId)) return null;
-  return `git branch kurtarma/${runId} aios/${runId}/_staging`;
+  return `git branch ${t("build.recovery.branch")}/${runId} aios/${runId}/_staging`;
 }

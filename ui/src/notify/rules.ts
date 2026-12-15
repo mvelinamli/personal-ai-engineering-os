@@ -1,6 +1,7 @@
 // Olay -> bildirim eşlemesi (saf). Metne token/yol konmaz; yalnız kısa Türkçe başlık ve
 // payload'daki güvenli alanlar (plan özeti/neden) kullanılır.
 import type { OSEvent } from "../api/types";
+import { t, tn } from "../i18n";
 import { ESCALATION_LABEL } from "../lib/labels";
 
 export const NOTIFY_TYPES = [
@@ -36,7 +37,7 @@ function safe(s: string): string {
  * içindeki `plan.summary`'dir. Bu yüzden konu = kısa koşu kimliği (+ varsa plan özeti).
  */
 function subject(ev: OSEvent): string {
-  const run = `Koşu ${ev.run_id.slice(0, 8)}`;
+  const run = t("system.notify.run", { id: ev.run_id.slice(0, 8) });
   const plan = ev.payload.plan;
   const summary =
     plan && typeof plan === "object" && !Array.isArray(plan) ? safe(str(plan as Record<string, unknown>, "summary")) : "";
@@ -47,20 +48,20 @@ function subject(ev: OSEvent): string {
 export function mapEvent(ev: OSEvent): NotificationSpec | null {
   switch (ev.event_type) {
     case "plan.proposed":
-      return { title: "Plan onayınızı bekliyor", body: subject(ev) };
+      return { title: t("system.notify.planProposed"), body: subject(ev) };
     case "run.ready_to_merge":
-      return { title: "Birleştirme onayı bekleniyor", body: subject(ev) };
+      return { title: t("system.notify.readyToMerge"), body: subject(ev) };
     case "run.escalation_needed": {
       const reason = str(ev.payload, "reason");
       const label = ESCALATION_LABEL[reason as keyof typeof ESCALATION_LABEL];
-      return { title: "Koşu yardım istiyor", body: label ? `${subject(ev)} — ${label}` : subject(ev) };
+      return { title: t("system.notify.escalation"), body: label ? `${subject(ev)} — ${label}` : subject(ev) };
     }
     case "run.completed":
-      return { title: "Koşu tamamlandı", body: subject(ev) };
+      return { title: t("system.notify.completed"), body: subject(ev) };
     case "run.interrupted":
-      return { title: "Koşu yarıda kaldı", body: subject(ev) };
+      return { title: t("system.notify.interrupted"), body: subject(ev) };
     case "run.state_changed":
-      return ev.payload.to === "ABORTED" ? { title: "Koşu iptal edildi", body: subject(ev) } : null;
+      return ev.payload.to === "ABORTED" ? { title: t("system.notify.aborted"), body: subject(ev) } : null;
     default:
       return null;
   }
@@ -104,7 +105,7 @@ export function backlogSpecs(evs: readonly OSEvent[], budget: BacklogBudget = ne
   else {
     const head = items.slice(0, left - 1);
     const runs = new Set(items.slice(left - 1).map((i) => i.run));
-    out = [...head.map((i) => i.spec), { title: "Koşular güncellendi", body: `${runs.size} koşu güncellendi` }];
+    out = [...head.map((i) => i.spec), { title: t("system.notify.batchTitle"), body: tn("system.notify.batchBody", runs.size) }];
   }
   budget.used += out.length;
   return out;

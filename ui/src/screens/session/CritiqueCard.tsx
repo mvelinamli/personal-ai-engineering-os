@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { CritiqueCard } from "../../api/types";
 import { Card } from "../../components/InlineCards";
 import { Button } from "../../components/ui";
+import { useT } from "../../i18n";
 import { CRITIQUE_SEVERITY_CLASS, CRITIQUE_SEVERITY_LABEL, fmtTime } from "../../lib/labels";
 
 interface Props {
@@ -13,12 +14,13 @@ interface Props {
 }
 
 export function CritiqueCardView({ card, busy, onApply }: Props) {
+  const t = useT();
   // Sonuç iletileri: "zaten var" (added=false) ile "eklendi" ayrı gösterilir.
   const [results, setResults] = useState<Record<number, { added: boolean; message: string }>>({});
   return (
-    <Card label="Eleştiri" testId={`critique-${card.critique_id}`}>
+    <Card label={t("session.critique.title")} testId={`critique-${card.critique_id}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium text-ink">Eleştiri</h3>
+        <h3 className="text-sm font-medium text-ink">{t("session.critique.title")}</h3>
         <span className="text-xs text-ink-3">
           {card.critic_model_name} · {card.critic_model_family} · r{card.based_on_ledger_rev} · {fmtTime(card.created_at)}
         </span>
@@ -47,7 +49,7 @@ export function CritiqueCardView({ card, busy, onApply }: Props) {
                     })
                   }
                 >
-                  Karar Defterine İşle
+                  {t("session.critique.apply")}
                 </Button>
                 {r && (
                   <span
@@ -55,14 +57,14 @@ export function CritiqueCardView({ card, busy, onApply }: Props) {
                     className={`text-xs ${r.added ? "text-signal-green" : "text-signal-amber"}`}
                     data-testid={`finding-result-${i}`}
                   >
-                    {r.added ? r.message : `Zaten var: ${r.message}`}
+                    {r.added ? r.message : t("session.critique.alreadyThere", { message: r.message })}
                   </span>
                 )}
               </div>
             </li>
           );
         })}
-        {(card.findings ?? []).length === 0 && <li className="text-sm text-ink-3">Bulgu yok.</li>}
+        {(card.findings ?? []).length === 0 && <li className="text-sm text-ink-3">{t("session.critique.noFindings")}</li>}
       </ul>
     </Card>
   );

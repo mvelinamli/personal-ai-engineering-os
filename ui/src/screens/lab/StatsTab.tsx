@@ -15,6 +15,7 @@ import {
   ROLE_LABEL,
   TIER_LABEL,
 } from "../../lib/labels";
+import { useT } from "../../i18n";
 import { Insufficient, RateCell, td, th } from "./shared";
 
 const cat = (c: string | null | undefined) => (c ? (CATEGORY_LABEL[c] ?? c) : "—");
@@ -34,6 +35,7 @@ function counts(map: Record<string, number> | undefined, labels: Record<string, 
 }
 
 export function StatsTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?: number }) {
+  const t = useT();
   const api = useApi();
   const stats = useLoader(() => api.labStats(filter), [api, filter], refresh);
   const s = stats.data;
@@ -41,7 +43,7 @@ export function StatsTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?:
     return (
       <div className="space-y-2">
         <ErrorNote text={stats.error} />
-        {!stats.error && <Empty>{stats.loading ? "Yükleniyor…" : "Veri yok."}</Empty>}
+        {!stats.error && <Empty>{stats.loading ? t("lab.stats.loading") : t("lab.stats.noData")}</Empty>}
       </div>
     );
   }
@@ -49,6 +51,7 @@ export function StatsTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?:
 }
 
 function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) {
+  const t = useT();
   const min = s.params?.min_samples_display ?? 10;
   const slices = s.slices ?? [];
   const empty = slices.length === 0 && (s.provider_calls ?? []).length === 0;
@@ -56,28 +59,28 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
     <div className="space-y-4">
       <ErrorNote text={error} />
       <p className="text-xs text-ink-3">
-        {s.project ? `Proje: ${s.project} · ` : "Tüm projeler · "}
-        {s.window_days ? `son ${s.window_days} gün` : "tüm zamanlar"}
-        {s.policy_revision && ` · politika ${s.policy_revision}`} · {min} örneğin altındaki sonuçlar
-        güvenilmez sayıldığı için gösterilmez.
-        {s.skipped_rows > 0 && ` ${s.skipped_rows} bozuk kayıt atlandı.`}
+        {s.project ? t("lab.stats.project", { name: s.project }) : t("lab.stats.allProjects")}
+        {s.window_days ? t("lab.stats.lastDays", { n: s.window_days }) : t("lab.stats.allTime")}
+        {s.policy_revision && t("lab.stats.policy", { rev: s.policy_revision })}
+        {t("lab.stats.minNote", { min })}
+        {s.skipped_rows > 0 && t("lab.stats.skipped", { n: s.skipped_rows })}
       </p>
-      {empty && <Empty>Bu dönem için henüz istatistik yok.</Empty>}
+      {empty && <Empty>{t("lab.stats.empty")}</Empty>}
 
-      <Panel title="İlk seferde geçme oranı (model ve görev türüne göre)">
+      <Panel title={t("lab.stats.fpyPanel")}>
         {slices.length === 0 ? (
-          <Empty>Dilim yok.</Empty>
+          <Empty>{t("lab.stats.noSlices")}</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr>
-                  <th className={th}>Görev türü</th>
-                  <th className={th}>Rol</th>
-                  <th className={th}>Model</th>
-                  <th className={`${th} text-right`}>Çağrı</th>
-                  <th className={th}>İlk seferde geçme (%95 aralık)</th>
-                  <th className={th}>Başarı</th>
+                  <th className={th}>{t("lab.stats.col.taskType")}</th>
+                  <th className={th}>{t("lab.general.col.role")}</th>
+                  <th className={th}>{t("lab.general.col.model")}</th>
+                  <th className={`${th} text-right`}>{t("lab.general.col.calls")}</th>
+                  <th className={th}>{t("lab.stats.col.fpy")}</th>
+                  <th className={th}>{t("lab.general.col.success")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -100,26 +103,26 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
         )}
       </Panel>
 
-      <Panel title="Denetim kademesi kaçırma oranı">
+      <Panel title={t("lab.stats.tierMissPanel")}>
         <p className="mb-2 text-xs text-ink-3">
-          Daha az denetim seçilen görevlerden, ana dala inerken kırılanların oranı.
+          {t("lab.stats.tierMissNote")}
         </p>
         {Object.keys(s.tier_miss ?? {}).length === 0 && (s.tier_miss_by_category ?? []).length === 0 ? (
-          <Empty>Veri yok.</Empty>
+          <Empty>{t("lab.stats.noData")}</Empty>
         ) : (
           <table className="w-full text-xs">
             <thead>
               <tr>
-                <th className={th}>Kademe</th>
-                <th className={th}>Görev türü</th>
-                <th className={th}>Kaçırma</th>
+                <th className={th}>{t("lab.stats.col.tier")}</th>
+                <th className={th}>{t("lab.stats.col.taskType")}</th>
+                <th className={th}>{t("lab.stats.col.miss")}</th>
               </tr>
             </thead>
             <tbody>
               {Object.entries(s.tier_miss ?? {}).map(([tier, r]) => (
                 <tr key={`t-${tier}`} className="border-t border-line">
                   <td className={td}>{TIER_LABEL[tier] ?? tier}</td>
-                  <td className={td}>tümü</td>
+                  <td className={td}>{t("lab.stats.all")}</td>
                   <td className={td}>
                     <RateCell rate={r} min={min} />
                   </td>
@@ -139,15 +142,15 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
         )}
       </Panel>
 
-      <Panel title="Karar bekleyen (eskale) görevlerin nedenleri">
+      <Panel title={t("lab.stats.escPanel")}>
         <div className="text-sm">{counts(s.escalation_reasons, ESCALATION_LABEL)}</div>
         {(s.escalation_by_category ?? []).length > 0 && (
           <table className="mt-2 w-full text-xs">
             <thead>
               <tr>
-                <th className={th}>Görev türü</th>
-                <th className={`${th} text-right`}>Denenen görev</th>
-                <th className={th}>Nedenler</th>
+                <th className={th}>{t("lab.stats.col.taskType")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.attempted")}</th>
+                <th className={th}>{t("lab.stats.col.reasons")}</th>
               </tr>
             </thead>
             <tbody>
@@ -165,17 +168,17 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
         )}
       </Panel>
 
-      <Panel title="Sağlayıcı çağrıları ve hatalar">
+      <Panel title={t("lab.stats.providerPanel")}>
         {(s.provider_calls ?? []).length === 0 ? (
-          <Empty>Veri yok.</Empty>
+          <Empty>{t("lab.stats.noData")}</Empty>
         ) : (
           <table className="w-full text-xs">
             <thead>
               <tr>
-                <th className={th}>Sağlayıcı (profil)</th>
-                <th className={`${th} text-right`}>Çağrı</th>
-                <th className={`${th} text-right`}>Hata oranı</th>
-                <th className={th}>Dağılım</th>
+                <th className={th}>{t("lab.stats.col.providerProfile")}</th>
+                <th className={`${th} text-right`}>{t("lab.general.col.calls")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.errorRate")}</th>
+                <th className={th}>{t("lab.stats.col.breakdown")}</th>
               </tr>
             </thead>
             <tbody>
@@ -203,18 +206,18 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
         )}
       </Panel>
 
-      <Panel title="Sağlayıcı devresi">
+      <Panel title={t("lab.stats.circuitPanel")}>
         {(s.circuit ?? []).length === 0 ? (
-          <Empty>Bu dönemde devre açılmadı.</Empty>
+          <Empty>{t("lab.stats.noCircuit")}</Empty>
         ) : (
           <table className="w-full text-xs">
             <thead>
               <tr>
-                <th className={th}>Sağlayıcı</th>
-                <th className={`${th} text-right`}>Açılma</th>
-                <th className={th}>Nedenler</th>
-                <th className={`${th} text-right`}>Açık kalma</th>
-                <th className={th}>Şu an</th>
+                <th className={th}>{t("lab.general.col.provider")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.opened")}</th>
+                <th className={th}>{t("lab.stats.col.reasons")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.openFor")}</th>
+                <th className={th}>{t("lab.stats.col.now")}</th>
               </tr>
             </thead>
             <tbody>
@@ -224,7 +227,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
                   <td className={`${td} text-right`}>{c.opened}</td>
                   <td className={td}>{counts(c.by_reason, CIRCUIT_REASON_LABEL)}</td>
                   <td className={`${td} text-right`}>{fmtOpenDuration(c.open_seconds)}</td>
-                  <td className={td}>{c.open_since ? `açık (${fmtTime(c.open_since)} beri)` : "kapalı"}</td>
+                  <td className={td}>{c.open_since ? t("lab.stats.openSince", { time: fmtTime(c.open_since) }) : t("lab.stats.closed")}</td>
                 </tr>
               ))}
             </tbody>
@@ -232,17 +235,17 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
         )}
       </Panel>
 
-      <Panel title="Tam denetim serisi">
+      <Panel title={t("lab.stats.fullPanel")}>
         {(s.full_verify ?? []).length === 0 ? (
-          <Empty>Tam denetim kaydı yok.</Empty>
+          <Empty>{t("lab.stats.noFull")}</Empty>
         ) : (
           <table className="w-full text-xs">
             <thead>
               <tr>
-                <th className={th}>Görev türü</th>
-                <th className={`${th} text-right`}>Tam denetim</th>
-                <th className={`${th} text-right`}>Son dönemde engelleyen bulgu</th>
-                <th className={`${th} text-right`}>Üst üste bulgusuz</th>
+                <th className={th}>{t("lab.stats.col.taskType")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.fullVerif")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.recentBlocking")}</th>
+                <th className={`${th} text-right`}>{t("lab.stats.col.zeroStreak")}</th>
               </tr>
             </thead>
             <tbody>
@@ -251,7 +254,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
                   <td className={td}>{cat(f.task_category)}</td>
                   <td className={`${td} text-right`}>{f.full_verifications}</td>
                   <td className={`${td} text-right`}>
-                    {f.recent_n} denetimde {f.recent_blocking}
+                    {t("lab.stats.recent", { n: f.recent_n, blocking: f.recent_blocking })}
                   </td>
                   <td className={`${td} text-right`}>{f.zero_streak}</td>
                 </tr>
@@ -261,7 +264,7 @@ function StatsView({ s, error }: { s: LabStatsSnapshot; error: string | null }) 
         )}
       </Panel>
 
-      <Panel title="Mimar zaman aşımı">
+      <Panel title={t("lab.stats.architectTimeout")}>
         <RateCell rate={s.architect_timeout} min={min} />
       </Panel>
     </div>

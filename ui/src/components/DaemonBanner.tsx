@@ -6,6 +6,7 @@
 // gösterilir ve `onStatusError` çağrılır; böylece App "bağlanılıyor"da takılı kalmaz.
 import { useEffect, useRef, useState } from "react";
 import { daemonStatus, isTauri, onDaemonStatus, restartDaemon, type DaemonStatus } from "../desktop/bridge";
+import { t, useT } from "../i18n";
 import { Button } from "./ui";
 
 export interface DaemonBannerProps {
@@ -19,6 +20,7 @@ function errMsg(e: unknown): string {
 }
 
 export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
+  useT();
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,7 +60,7 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
       })
       .catch((e: unknown) => {
         if (dead || gotEvent) return;
-        const msg = `Daemon durumu okunamadı: ${errMsg(e)}`;
+        const msg = t("shell.daemon.statusUnreadable", { error: errMsg(e) });
         setError(msg);
         setInitFailed(true);
         errCb.current?.(msg);
@@ -75,7 +77,7 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
     setBusy(true);
     setError(null);
     restartDaemon()
-      .catch((e: unknown) => setError(`Yeniden başlatılamadı: ${errMsg(e)}`))
+      .catch((e: unknown) => setError(t("shell.daemon.restartFailed", { error: errMsg(e) })))
       .finally(() => setBusy(false));
   };
 
@@ -91,7 +93,7 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
   if (state === "external") {
     return (
       <div role="status" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1 text-xs text-zinc-400">
-        Dışarıda çalışan daemon'a bağlı.
+        {t("shell.daemon.external")}
       </div>
     );
   }
@@ -104,22 +106,22 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
         failed || error ? "border-rose-900 bg-rose-950 text-rose-200" : "border-amber-900 bg-amber-950 text-amber-200"
       }`}
     >
-      {state === "starting" && <span>Daemon başlatılıyor…</span>}
+      {state === "starting" && <span>{t("shell.daemon.starting")}</span>}
       {failed && (
         <span>
-          {state === "failed" ? "Daemon çalışmıyor" : "Daemon durduruldu"}
+          {state === "failed" ? t("shell.daemon.failed") : t("shell.daemon.stopped")}
           {status?.message ? `: ${status.message}` : "."}
         </span>
       )}
       {error && <span>{error}</span>}
       {failed && (
         <Button tone="primary" type="button" disabled={busy} onClick={restart}>
-          {busy ? "Başlatılıyor…" : "Yeniden başlat"}
+          {busy ? t("shell.daemon.restarting") : t("shell.daemon.restart")}
         </Button>
       )}
       {initFailed && !failed && (
         <Button type="button" onClick={retryInit}>
-          Tekrar dene
+          {t("shell.daemon.retry")}
         </Button>
       )}
     </div>

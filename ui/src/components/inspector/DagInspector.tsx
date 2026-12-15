@@ -6,6 +6,7 @@ import { DepsLine } from "../DepsLine";
 import { autoEdgesOf, taskDeps, type TaskDeps } from "../../lib/dag";
 import { ESCALATION_LABEL, TASK_STATE_LABEL, describeEvent, shortenPaths, stateTone } from "../../lib/labels";
 import type { RunView } from "../../hooks";
+import { useT } from "../../i18n";
 
 /** Her görevin katmanı: bağımlılığı olmayan 0; aksi halde en uzun üst zincir + 1 (döngüye karşı korumalı). */
 export function taskLevels(order: readonly string[], deps: ReadonlyMap<string, TaskDeps>): Map<string, number> {
@@ -29,6 +30,7 @@ export function taskLevels(order: readonly string[], deps: ReadonlyMap<string, T
 }
 
 export function DagInspector({ view }: { view: RunView }) {
+  const tx = useT();
   const snap = view.snapshot;
   const autoEdges = useMemo(() => autoEdgesOf(snap, view.events), [snap, view.events]);
   const deps = useMemo(
@@ -52,7 +54,7 @@ export function DagInspector({ view }: { view: RunView }) {
     return m;
   }, [view.events, roots]);
 
-  if (!snap || snap.tasks.length === 0) return <Empty>Henüz görev yok.</Empty>;
+  if (!snap || snap.tasks.length === 0) return <Empty>{tx("build.dag.empty")}</Empty>;
   const titles = new Map(snap.plan?.tasks.map((t) => [t.task_id, t.title]) ?? []);
   const order = snap.tasks.map((t) => t.task_id);
   const levels = taskLevels(order, deps);
@@ -62,7 +64,7 @@ export function DagInspector({ view }: { view: RunView }) {
   return (
     <div className="space-y-4" data-testid="dag">
       {columns.map((tasks, l) => (
-        <Panel key={l} title={columns.length > 1 ? `Katman ${l + 1}` : "Görevler"}>
+        <Panel key={l} title={columns.length > 1 ? tx("build.dag.layer", { n: l + 1 }) : tx("build.dag.tasks")}>
           <ul className="space-y-2">
             {tasks.map((t) => (
               <li key={t.task_id} className="rounded border border-line p-2 text-sm">
@@ -74,23 +76,23 @@ export function DagInspector({ view }: { view: RunView }) {
                     </span>
                   )}
                   <span className={`ml-auto shrink-0 whitespace-nowrap text-xs ${stateTone(t.state)}`}>
-                    {TASK_STATE_LABEL[t.state] ?? t.state} · deneme {t.attempt}
+                    {tx("build.dag.stateAttempt", { state: TASK_STATE_LABEL[t.state] ?? t.state, n: t.attempt })}
                   </span>
                 </div>
                 <DepsLine deps={deps.get(t.task_id)} testId={`task-deps-${t.task_id}`} />
                 {t.state === "BLOCKED_UPSTREAM" && (
                   <p className="text-xs text-ink-2" data-testid={`blocked-${t.task_id}`}>
-                    engelleyen: {(t.blocked_by ?? []).length > 0 ? (t.blocked_by ?? []).join(", ") : "—"}
+                    {tx("build.dag.blockedBy", { list: (t.blocked_by ?? []).length > 0 ? (t.blocked_by ?? []).join(", ") : "—" })}
                   </p>
                 )}
                 {t.state === "STAGING" && (
                   <p className="text-xs text-ink-2" data-testid={`staging-${t.task_id}`}>
-                    Onaylı commit staging dalına uygulanıyor; gerekirse staging kapısı koşuyor.
+                    {tx("build.dag.staging")}
                   </p>
                 )}
                 {t.staged_commit && t.state === "APPROVED" && (
                   <p className="text-xs text-ink-3">
-                    staging'e indi: <code>{t.staged_commit.slice(0, 10)}</code>
+                    {tx("build.dag.staged")}<code>{t.staged_commit.slice(0, 10)}</code>
                   </p>
                 )}
                 {t.escalation_reason && (

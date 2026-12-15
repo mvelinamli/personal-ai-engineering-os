@@ -1,4 +1,5 @@
 // REST istemcisi: Bearer token, ApiError ayrıştırma. Orkestrasyon mantığı YOK; yalnız uç çağrıları.
+import { t } from "../i18n";
 import type {
   ApiError,
   ApplyFindingResponse,
@@ -169,9 +170,7 @@ export function syncTokenProvider(fn: () => string | null = getToken): TokenProv
 
 export type TauriAuthState = "idle" | "ok" | "unverified";
 
-export const UNVERIFIED_MESSAGE =
-  "Bu sunucu doğrulanamadı: 127.0.0.1:7337'deki süreç daemon token'ını kabul etmedi. " +
-  "Token bu sunucuya yeniden gönderilmeyecek; daemon'u yeniden başlatın.";
+export const unverifiedMessage = (): string => t("system.api.unverified");
 
 export interface TauriTokenOptions {
   baseUrl?: string;
@@ -262,9 +261,9 @@ export class TauriTokenProvider implements TokenProvider {
     } catch (exc) {
       // Rust hatası (ör. health yanıt vermedi); token içermez.
       const detail = exc instanceof Error ? exc.message : String(exc);
-      throw new ApiRequestError(0, "daemon_unavailable", `Daemon token'ı alınamadı: ${detail}`);
+      throw new ApiRequestError(0, "daemon_unavailable", t("system.api.tokenFailed", { detail }));
     }
-    if (!tok) throw new ApiRequestError(0, "daemon_unavailable", "Daemon token'ı boş.");
+    if (!tok) throw new ApiRequestError(0, "daemon_unavailable", t("system.api.tokenEmpty"));
     let res: Response;
     try {
       res = await this.fetchFn(`${this.base}/api/projects`, {
@@ -273,7 +272,7 @@ export class TauriTokenProvider implements TokenProvider {
       });
     } catch (exc) {
       const detail = exc instanceof Error ? exc.message : String(exc);
-      throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
+      throw new ApiRequestError(0, "network", t("system.api.unreachable", { base: this.base, detail }));
     }
     if (epoch !== this.epoch) {
       // Doğrulama sürerken reset/reject oldu: bu sonuç bayat.
@@ -292,7 +291,7 @@ export class TauriTokenProvider implements TokenProvider {
 }
 
 function unverifiedError(): ApiRequestError {
-  return new ApiRequestError(401, "unverified", UNVERIFIED_MESSAGE);
+  return new ApiRequestError(401, "unverified", unverifiedMessage());
 }
 
 export interface ClientOptions {
@@ -379,7 +378,7 @@ export class ApiClient {
       });
     } catch (exc) {
       const detail = exc instanceof Error ? exc.message : String(exc);
-      throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
+      throw new ApiRequestError(0, "network", t("system.api.unreachable", { base: this.base, detail }));
     }
   }
 

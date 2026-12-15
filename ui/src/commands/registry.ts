@@ -1,6 +1,7 @@
 // Komut kaydı (Faz 8 B1): `Cmd+K` paleti bu kayıttan beslenir. Sonraki paketler `register` ile
 // kendi sağlayıcılarını ekler (`useRegisterCommands`). Saf mantık: React yok (bağlam hariç).
 import { createContext, useContext, useEffect, useRef } from "react";
+import { LOCALE_NAME, t, type Locale } from "../i18n";
 import type { ProjectInfo } from "../api/types";
 import type { InspectorTab, InspectorTarget, ShellAction, ShellMode, ShellState } from "../layout/shellState";
 
@@ -8,6 +9,9 @@ export interface CommandContext {
   shell: ShellState;
   dispatch: (a: ShellAction) => void;
   projects: readonly ProjectInfo[];
+  /** Etkin dil ve değiştirici (dil komutları için; kabuk sağlar). */
+  locale?: Locale;
+  setLocale?: (l: Locale) => void;
 }
 
 export interface Command {
@@ -89,11 +93,11 @@ const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?
 
 const MODE_LABEL: Record<ShellMode, string> = { ask: "Ask", design: "Design", build: "Build" };
 
-const INSPECTOR_COMMANDS: { tab: InspectorTab; title: string; keywords: string[] }[] = [
-  { tab: "diff", title: "Diff'i aç", keywords: ["diff", "denetim", "audit", "değişiklik"] },
-  { tab: "dag", title: "DAG'ı aç", keywords: ["dag", "görev", "graf"] },
-  { tab: "ledger", title: "Karar Defteri'ni aç", keywords: ["karar", "defter", "ledger"] },
-  { tab: "ast", title: "AST Dilimi'ni aç", keywords: ["ast", "bağlam", "dilim", "slice"] },
+const INSPECTOR_COMMANDS: { tab: InspectorTab; keywords: string[] }[] = [
+  { tab: "diff", keywords: ["diff", "denetim", "audit", "değişiklik"] },
+  { tab: "dag", keywords: ["dag", "görev", "graf"] },
+  { tab: "ledger", keywords: ["karar", "defter", "ledger"] },
+  { tab: "ast", keywords: ["ast", "bağlam", "dilim", "slice"] },
 ];
 
 function inspectorTargetFor(tab: InspectorTab, s: ShellState): InspectorTarget | null {
@@ -108,8 +112,8 @@ function inspectorTargetFor(tab: InspectorTab, s: ShellState): InspectorTarget |
 export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   ...projects.map<Command>((p) => ({
     id: `project.switch.${p.id}`,
-    title: `Proje değiştir: ${p.name}`,
-    group: "Proje",
+    title: t("shell.cmd.switchProject", { name: p.name }),
+    group: t("shell.cmd.group.project"),
     keywords: ["proje", "project", folderName(p.path)],
     run: ({ dispatch }) => {
       dispatch({ type: "setProject", projectId: p.id });
@@ -118,8 +122,8 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   })),
   ...projects.map<Command>((p) => ({
     id: `project.delete.${p.id}`,
-    title: `Projeyi sil: ${p.name}`,
-    group: "Proje",
+    title: t("shell.cmd.deleteProject", { name: p.name }),
+    group: t("shell.cmd.group.project"),
     keywords: ["kaydı", "kaldır", "delete", "sil", folderName(p.path)],
     run: ({ dispatch }) => {
       dispatch({ type: "setProject", projectId: p.id });
@@ -130,22 +134,22 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   })),
   {
     id: "draft.new",
-    title: "Yeni fikir taslağı",
-    group: "Oturum",
+    title: t("shell.cmd.newDraft"),
+    group: t("shell.cmd.group.session"),
     keywords: ["design", "taslak", "draft", "fikir"],
     run: ({ dispatch }) => dispatch({ type: "openSession", mode: "design", id: null }),
   },
   {
     id: "session.new.ask",
-    title: "Yeni Ask oturumu",
-    group: "Oturum",
+    title: t("shell.cmd.newAsk"),
+    group: t("shell.cmd.group.session"),
     keywords: ["ask", "soru", "oturum", "yeni", "session"],
     run: ({ dispatch }) => dispatch({ type: "openSession", mode: "ask", id: null }),
   },
   ...(Object.keys(MODE_LABEL) as ShellMode[]).map<Command>((m) => ({
     id: `mode.${m}`,
-    title: `Mod değiştir: ${MODE_LABEL[m]}`,
-    group: "Mod",
+    title: t("shell.cmd.switchMode", { mode: MODE_LABEL[m] }),
+    group: t("shell.cmd.group.mode"),
     keywords: ["mod", "mode"],
     run: ({ dispatch }) => {
       dispatch({ type: "setMode", mode: m });
@@ -154,53 +158,68 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   })),
   {
     id: "view.lab",
-    title: "AI Lab'a geç",
-    group: "Görünüm",
+    title: t("shell.cmd.openLab"),
+    group: t("shell.cmd.group.view"),
     keywords: ["lab"],
     run: ({ dispatch }) => dispatch({ type: "setView", view: "lab" }),
   },
   {
     id: "system.doctor",
-    title: "Sistem Sağlığı (Doctor) çalıştır",
-    group: "Sistem",
+    title: t("shell.cmd.doctor"),
+    group: t("shell.cmd.group.system"),
     keywords: ["doctor", "sağlık", "teşhis", "health", "kontrol"],
     run: ({ dispatch }) => dispatch({ type: "requestDoctor" }),
   },
   {
     id: "project.new",
-    title: "Yeni proje ekle",
-    group: "Proje",
+    title: t("shell.cmd.newProject"),
+    group: t("shell.cmd.group.project"),
     keywords: ["proje", "project", "init", "ekle", "yeni", "başlat"],
     run: ({ dispatch }) => dispatch({ type: "setNewProject", open: true }),
   },
   {
     id: "view.settings",
-    title: "Ayarlar / Sistem Sağlığı'na geç",
-    group: "Görünüm",
+    title: t("shell.cmd.openSettings"),
+    group: t("shell.cmd.group.view"),
     keywords: ["ayarlar", "sağlık", "health", "doctor", "settings"],
     run: ({ dispatch }) => dispatch({ type: "setView", view: "settings" }),
   },
   ...INSPECTOR_COMMANDS.map<Command>((c) => ({
     id: `inspector.open.${c.tab}`,
-    title: c.title,
-    group: "Müfettiş",
+    title: t(`shell.cmd.open.${c.tab}`),
+    group: t("shell.cmd.group.inspector"),
     keywords: c.keywords,
     // Hedef etkin bağlamdan türetilir: Diff/DAG/AST aktif koşuyu, Karar Defteri aktif oturumu gösterir.
     run: ({ dispatch }) => dispatch({ type: "openInspector", tab: c.tab, target: inspectorTargetFor(c.tab, shell) }),
   })),
   {
     id: "sidebar.toggle",
-    title: shell.sidebarOpen ? "Kenar çubuğunu kapat" : "Kenar çubuğunu aç",
-    group: "Görünüm",
+    title: shell.sidebarOpen ? t("shell.cmd.sidebarClose") : t("shell.cmd.sidebarOpen"),
+    group: t("shell.cmd.group.view"),
     keywords: ["sidebar", "kenar", "cmd+b"],
     run: ({ dispatch }) => dispatch({ type: "toggleSidebar" }),
   },
   {
     id: "inspector.toggle",
-    title: shell.inspectorOpen ? "Müfettiş çekmecesini kapat" : "Müfettiş çekmecesini aç",
-    group: "Görünüm",
+    title: shell.inspectorOpen ? t("shell.cmd.inspectorClose") : t("shell.cmd.inspectorOpen"),
+    group: t("shell.cmd.group.view"),
     keywords: ["inspector", "müfettiş", "çekmece", "diff", "dag", "cmd+i"],
     run: ({ dispatch }) => dispatch({ type: "toggleInspector" }),
+  },
+  // Dil komutları: her dil kendi adıyla görünür ("Language: English" / "Dil: Türkçe").
+  {
+    id: "language.en",
+    title: `Language: ${LOCALE_NAME.en}`,
+    group: t("shell.cmd.group.language"),
+    keywords: ["language", "dil", "english", "ingilizce", "locale"],
+    run: ({ setLocale }) => setLocale?.("en"),
+  },
+  {
+    id: "language.tr",
+    title: `Dil: ${LOCALE_NAME.tr}`,
+    group: t("shell.cmd.group.language"),
+    keywords: ["language", "dil", "turkish", "türkçe", "turkce", "locale"],
+    run: ({ setLocale }) => setLocale?.("tr"),
   },
 ];
 
