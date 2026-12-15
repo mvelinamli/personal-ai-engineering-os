@@ -69,7 +69,7 @@ describe("App (Tauri)", () => {
     const seen = stubDaemon({ token: "GIZLI_T1" });
     const readToken = tauriWith(st("ready"), ["GIZLI_T1"]);
     render(<App />);
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Token")).toBeNull();
     expect(readToken).toHaveBeenCalledOnce();
     expect(seen[0]).toEqual({ url: "http://127.0.0.1:7337/api/projects", auth: "Bearer GIZLI_T1" });
@@ -98,7 +98,7 @@ describe("App (Tauri)", () => {
     expect(screen.getByText("Daemon'a bağlanılıyor…")).toBeInTheDocument();
     expect(readToken).not.toHaveBeenCalled();
     act(() => tauri.emit(EVENT_DAEMON_STATUS, st("ready")));
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
     expect(readToken).toHaveBeenCalledOnce();
   });
 
@@ -107,7 +107,7 @@ describe("App (Tauri)", () => {
     const seen = stubDaemon(valid);
     const readToken = tauriWith(st("ready"), ["T1", "T2"]);
     render(<App />);
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
     act(() => tauri.emit(EVENT_DAEMON_STATUS, st("failed")));
     expect(await screen.findByRole("button", { name: "Yeniden başlat" })).toBeInTheDocument();
     valid.token = "T2"; // yeni daemon, yeni token
@@ -117,7 +117,7 @@ describe("App (Tauri)", () => {
     await waitFor(() =>
       expect(seen.slice(before).filter((r) => r.url.endsWith("/api/projects") && r.auth === "Bearer T2").length).toBe(2),
     ); // doğrulama + ekranın yeniden yüklemesi
-    expect(screen.getByText("demo")).toBeInTheDocument();
+    expect(screen.getAllByText("demo").length).toBeGreaterThan(0);
     expect(notifierTokens.at(-1)).toBe("T2");
   });
 
@@ -137,7 +137,7 @@ describe("App (Tauri)", () => {
     fail = false;
     // Bağlantı ekranındaki düğme (sonuncusu): banner yeniden kurulur.
     act(() => screen.getAllByRole("button", { name: "Tekrar dene" }).at(-1)!.click());
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Daemon durumu okunamadı/)).toBeNull();
   });
 
@@ -153,10 +153,10 @@ describe("App (Tauri)", () => {
     stubDaemon(valid);
     const readToken = tauriWith(st("ready"), ["T1", "T2"]);
     render(<App />);
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
     valid.token = "T2"; // daemon olay yayınlamadan token değişti
     // Lab sekmesi yeni istek atar: T1 → 401 → taze T2 → doğrulama → tekrar.
-    act(() => screen.getByRole("tab", { name: "Lab" }).click());
+    act(() => screen.getByRole("button", { name: "AI Lab" }).click());
     await waitFor(() => expect(readToken).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(notifierTokens.at(-1)).toBe("T2"));
     expect(screen.queryByLabelText("Token")).toBeNull();
@@ -213,7 +213,7 @@ describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
     vi.stubGlobal("WebSocket", FakeWs);
     tauriWith(st("ready"), ["GIZLI_T1"]);
     render(<App />);
-    await screen.findByText("demo");
+    await screen.findAllByText("demo");
     act(() => screen.getByRole("button", { name: "Ask" }).click());
     expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
     const item = await screen.findByText("Soru oturumu");
@@ -247,7 +247,7 @@ describe("App (tarayıcı yolu değişmedi)", () => {
     vi.stubEnv("VITE_AIOS_TOKEN", "ENV_T");
     const seen = stubDaemon({ token: "ENV_T" });
     render(<App />);
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
     expect(seen[0]!.auth).toBe("Bearer ENV_T");
     expect(tauri.invoke).not.toHaveBeenCalled();
   });

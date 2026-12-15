@@ -17,27 +17,24 @@ import { ProviderHealthBar } from "./components/ProviderHealthBar";
 import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
+import type { OSEvent } from "./api/types";
 import { ApiContext, errText, useRunView } from "./hooks";
 import { Audit } from "./screens/Audit";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { Workspace } from "./screens/Workspace";
 import { SessionsScreen } from "./screens/session/SessionsScreen";
+import { Button } from "./components/ui";
+import { AppShell } from "./layout/AppShell";
+import { ShellProvider, useShell, type ShellMode } from "./layout/shellState";
 
-type Tab = "workspace" | "audit" | "lab";
 /** Çalışma Alanı modu (ADR-008 D14): ASK/DESIGN oturumları ya da mevcut BUILD ekranı. */
-export type WorkMode = "ask" | "design" | "build";
+export type WorkMode = ShellMode;
 
-const MODES: { id: WorkMode; label: string }[] = [
+const MODES: { id: ShellMode; label: string }[] = [
   { id: "ask", label: "Ask" },
   { id: "design", label: "Design" },
   { id: "build", label: "Build" },
-];
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: "workspace", label: "Çalışma Alanı" },
-  { id: "audit", label: "Denetim / Diff" },
-  { id: "lab", label: "Lab" },
 ];
 
 /** Tauri'de token yokken gösterilen durum (TokenGate yerine). `source: "status"`: açılışta
@@ -156,7 +153,9 @@ export function App({ client }: { client?: ApiClient }) {
       />
       {token ? (
         <ApiContext.Provider value={api}>
-          <Shell gen={gen} />
+          <ShellProvider>
+            <Shell gen={gen} />
+          </ShellProvider>
         </ApiContext.Provider>
       ) : desktop ? (
         <DesktopGate auth={deskAuth} onRetry={retry} />
@@ -179,27 +178,27 @@ export function App({ client }: { client?: ApiClient }) {
 /** Tauri'de token yokken: bekleme, hata (tekrar dene) ya da Risk 7 "doğrulanamadı". */
 function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void }) {
   return (
-    <div className="mx-auto mt-24 max-w-md space-y-3 rounded-lg border border-zinc-800 bg-zinc-900 p-6">
+    <div className="mx-auto mt-24 max-w-md space-y-3 rounded-lg border border-line bg-surface p-6">
       <h1 className="text-lg font-semibold">Daemon bağlantısı</h1>
-      {auth.kind === "waiting" && <p className="text-sm text-zinc-400">Daemon'a bağlanılıyor…</p>}
+      {auth.kind === "waiting" && <p className="text-sm text-ink-2">Daemon'a bağlanılıyor…</p>}
       {auth.kind === "down" && (
-        <p role="alert" className="text-sm text-rose-400">
+        <p role="alert" className="text-sm text-signal-red">
           Daemon çalışmıyor. Üstteki "Yeniden başlat" düğmesini kullanın.
         </p>
       )}
       {auth.kind === "unverified" && (
-        <p role="alert" className="text-sm text-rose-400">
+        <p role="alert" className="text-sm text-signal-red">
           {UNVERIFIED_MESSAGE}
         </p>
       )}
       {auth.kind === "error" && (
         <>
-          <p role="alert" className="text-sm text-amber-400">
+          <p role="alert" className="text-sm text-signal-amber">
             {auth.message}
           </p>
           <button
             type="button"
-            className="rounded bg-zinc-700 px-3 py-1.5 text-sm"
+            className="rounded bg-elevated px-3 py-1.5 text-sm"
             onClick={onRetry}
           >
             Tekrar dene
@@ -211,15 +210,9 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
 }
 
 function Shell({ gen }: { gen: number }) {
-  const [tab, setTab] = useState<Tab>("workspace");
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const { state, dispatch } = useShell();
+  const { view: tab, mode, activeProjectId: projectId } = state;
   const [runId, setRunId] = useState<string | null>(null);
-  const [mode, setMode] = useState<WorkMode>("build");
-  // Mod başına seçili oturum (mod değişince kaybolmaz).
-  const [sessionSel, setSessionSel] = useState<{ ask: string | null; design: string | null }>({
-    ask: null,
-    design: null,
-  });
   const view = useRunView(runId);
   // Daemon yeniden hazır olunca (gen artar) ekranlar yeniden kurulur ve seçili koşu yenilenir.
   const refreshRun = useRef(view.refresh);
@@ -228,34 +221,16 @@ function Shell({ gen }: { gen: number }) {
     if (gen > 0) refreshRun.current();
   }, [gen]);
 
+  const topAction =
+    tab === "workspace" && mode === "build" ? (
+      <Button onClick={() => dispatch({ type: "setView", view: "audit" })}>Denetim / Diff</Button>
+    ) : undefined;
+
   return (
-    <div className="mx-auto max-w-7xl p-4">
-      <header className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-        <h1 className="text-lg font-semibold">AI Engineering OS</h1>
-        <nav className="flex gap-1" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              id={`tab-${t.id}`}
-              aria-selected={tab === t.id}
-              aria-controls={tab === t.id ? `panel-${t.id}` : undefined}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`rounded px-3 py-1.5 text-sm ${
-                tab === t.id ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <div className="ml-auto min-w-0">
-          <ProviderHealthBar events={view.events} runId={runId} />
-        </div>
-      </header>
-      <div key={gen} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {tab === "workspace" && (
+    <AppShell {...(topAction ? { topBarAction: topAction } : {})}>
+      <div key={gen}>
+        {(tab === "workspace" || tab === "session") && (
+          // GEÇİCİ (Faz 8 B1): eski çalışma alanı ekranları yeni tuvalin içinde; sonraki paketler yeniden yazar.
           <div className="space-y-4">
             <div role="group" aria-label="Çalışma modu" className="flex gap-1">
               {MODES.map((m) => (
@@ -263,11 +238,11 @@ function Shell({ gen }: { gen: number }) {
                   key={m.id}
                   type="button"
                   aria-pressed={mode === m.id}
-                  onClick={() => setMode(m.id)}
+                  onClick={() => dispatch({ type: "setMode", mode: m.id })}
                   className={`rounded border px-3 py-1 text-sm ${
                     mode === m.id
-                      ? "border-sky-700 bg-sky-900/50 text-sky-100"
-                      : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                      ? "border-ink-2 bg-white/10 text-ink"
+                      : "border-line text-ink-2 hover:text-ink"
                   }`}
                 >
                   {m.label}
@@ -278,7 +253,7 @@ function Shell({ gen }: { gen: number }) {
               <Workspace
                 projectId={projectId}
                 onProject={(id) => {
-                  setProjectId(id);
+                  dispatch({ type: "setProject", projectId: id });
                   setRunId(null);
                 }}
                 runId={runId}
@@ -289,13 +264,14 @@ function Shell({ gen }: { gen: number }) {
               <SessionsScreen
                 key={mode}
                 mode={mode}
-                selected={sessionSel[mode]}
-                onSelect={(id) => setSessionSel((s) => ({ ...s, [mode]: id }))}
+                selected={state.selectedSession[mode]}
+                onSelect={(id) => dispatch({ type: "selectSession", mode, id })}
                 onOpenRun={(rid, pid) => {
                   // Promote sonrası: mevcut BUILD ekranında koşuyu aç.
-                  if (pid) setProjectId(pid);
+                  if (pid) dispatch({ type: "setProject", projectId: pid });
                   setRunId(rid);
-                  setMode("build");
+                  dispatch({ type: "setMode", mode: "build" });
+                  dispatch({ type: "setView", view: "workspace" });
                 }}
               />
             )}
@@ -303,7 +279,19 @@ function Shell({ gen }: { gen: number }) {
         )}
         {tab === "audit" && <Audit key={runId ?? "none"} runId={runId} view={view} />}
         {tab === "lab" && <Lab />}
+        {tab === "settings" && <SettingsPlaceholder events={view.events} runId={runId} />}
       </div>
-    </div>
+    </AppShell>
+  );
+}
+
+/** GEÇİCİ: Ayarlar görünümü yer tutucu; sağlayıcı sağlık çubuğu burada (sonraki paket yeniden yazar). */
+function SettingsPlaceholder({ events, runId }: { events: OSEvent[]; runId: string | null }) {
+  return (
+    <section aria-label="Ayarlar" className="space-y-4">
+      <h2 className="text-base font-semibold text-ink">Ayarlar / Sistem Sağlığı</h2>
+      <p className="text-sm text-ink-2">Ayar ekranı sonraki pakette gelecek. Sağlayıcı durumu:</p>
+      <ProviderHealthBar events={events} runId={runId} />
+    </section>
   );
 }
