@@ -1,58 +1,128 @@
 # Personal AI Engineering OS
 
-Farklı sağlayıcıların modellerini (Anthropic, OpenAI, Google, yerel) abonelik CLI'ları ve yerel
-sunucularla, sıfır API maliyetiyle tek bir Orchestrator–Worker–Verifier hattında birleştiren
-açık kaynaklı yerel mühendislik işletim sistemi.
+[Türkçe](README.tr.md) | **English**
 
-- Mimari: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Kontrol döngüsü kararı: [docs/adr/001-token-optimize-kontrol-dongusu.md](docs/adr/001-token-optimize-kontrol-dongusu.md)
-- Worktree ve entegrasyon kararı: [docs/adr/002-worktree-checkpoint-entegrasyon.md](docs/adr/002-worktree-checkpoint-entegrasyon.md)
+A local engineering operating system that combines models from different providers (Anthropic,
+OpenAI, Google, local) through their **subscription CLIs and local servers** (no API billing) into a
+single Orchestrator-Worker-Verifier pipeline. You talk to one main agent; it splits the work, runs
+sub-agents in isolated git worktrees, verifies the result with a different model family, and hands
+you a merge card. Deterministic Python (0 tokens) owns the queue, worktrees, budgets and circuit
+breakers; LLMs only read their own context slice and produce decisions or code.
 
-Durum: **Faz 5 tamam** — daemon (FastAPI + WS), tarayıcı UI ve Tauri masaüstü kabuğu. Faz durumları ve bilinen sınırlamalar: [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md).
+<!-- Screenshots: add images under docs/images/ and reference them here, e.g.
+![Build view](docs/images/build.png)
+![AI Lab](docs/images/lab.png)
+-->
 
-```bash
-cd daemon && uv sync && uv run pytest -q
+## Architecture
+
+```mermaid
+flowchart TD
+    UI["UI (React) / Desktop shell (Tauri)"] -->|REST + WebSocket, loopback| API["daemon api (FastAPI)"]
+    API --> CORE["core (control loop, DAG, router)"]
+    API --> SESSION["session (ASK / DESIGN)"]
+    API --> SYSTEM["system (doctor, init, bootstrap)"]
+    CORE --> DRV["drivers (ProviderAdapter, ProviderPool, circuit breaker)"]
+    SESSION --> DRV
+    CORE --> WS["workspace (git worktrees)"]
+    CORE --> CTX["context (AST slicer)"]
+    DRV --> CLI["Provider CLIs: claude, codex, gemini"]
+    DRV --> LOCAL["Local OpenAI-compatible server"]
 ```
 
-## Masaüstü uygulaması (Faz 5, Tauri v2)
+Dependencies point one way only: `osutil/` and `contracts/` are the lowest layers;
+`contracts/ <- config, workspace, drivers, lab, context <- core <- api`, with `session/` and
+`system/` as siblings of `core/`. `desktop/` is a thin shell with no orchestration logic.
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-İnce kabuk: pencere, sistem tepsisi, OS bildirimleri ve daemon'un başlatılması/durdurulması.
-Kararlar: [docs/adr/003-tauri-ince-kabuk.md](docs/adr/003-tauri-ince-kabuk.md). Yalnız macOS arm64,
-imzasız, yalnız `--debug` derleme; daemon paketlenmez, repodan `uv` ile çalışır (`.app` bu repo
-yoluna bağlıdır, yalnız bu makinede çalışır).
+## Prerequisites
 
-Gereksinimler: Rust (stable), Node/npm, `uv`. Bir kez: `cd ui && npm ci` ve `cd desktop && npm ci`.
+- git >= 2.30
+- Python >= 3.12 and [uv](https://docs.astral.sh/uv/)
+- Node.js 20+ (the UI uses Vite 8; Node 20.19+ or 22 LTS recommended) and npm
+- Rust (stable) - **only** for the desktop app
+- At least one driver: the `claude`, `codex` or `gemini` CLI (logged in), or a local
+  OpenAI-compatible server such as Ollama
 
-```bash
-# Geliştirme (Vite dev sunucusu + Tauri penceresi, hot reload)
-cd desktop && npx tauri dev
-
-# .app derleme → desktop/src-tauri/target/debug/bundle/macos/AI Engineering OS.app
-cd desktop && npx tauri build --debug --bundles app
-```
-
-Açılışta `127.0.0.1:7337/api/health` yanıt veriyorsa uygulama o daemon'a bağlanır ve ona dokunmaz
-(`external`); vermiyorsa `uv run --project <repo>/daemon python -m aios_daemon.api` ile kendisi
-başlatır ve çıkışta temiz durdurur. Günlükler: `~/.aios/logs/daemon.{out,err}.log`.
-
-Ortam değişkenleri (geliştirme/test):
-- `AIOS_DAEMON_CMD` — başlatma komutunu tümüyle değiştirir (`$SHELL -lc '<cmd>'`).
-- `AIOS_TOKEN_PATH` — token dosyası (varsayılan `~/.aios/daemon.token`); daemon ile aynı olmalı.
-- `AIOS_DAEMON_DIR` — daemon dizini (varsayılan derleme anında gömülen `<repo>/daemon`).
-
-**Ücretsiz deneme (sıfır LLM maliyeti):** `daemon/scripts/demo_daemon.py` mock sağlayıcılarla gerçek
-API daemon'unu ayrı bir `AIOS_HOME`'da çalıştırır (gerçek `~/.aios` kullanılmaz):
+## Quick start
 
 ```bash
-export AIOS_TOKEN_PATH=/tmp/aios-demo/daemon.token
-export AIOS_DAEMON_CMD='cd <repo>/daemon && uv run python scripts/demo_daemon.py \
-  --aios-home /tmp/aios-demo --demo-repo --scenario auto --delay 0.5'
-open -n "desktop/src-tauri/target/debug/bundle/macos/AI Engineering OS.app"   # ya da: npx tauri dev
+# 1. Install the daemon and generate ~/.aios config (existing files are never overwritten)
+cd daemon && uv sync
+uv run aios bootstrap
+
+# 2. Check your environment (exit code 0 ok, 1 warnings, 2 blocking problems)
+uv run aios doctor
+
+# 3. Start the daemon, then the UI in a second terminal
+uv run aios serve
+cd ui && npm ci && npm run dev        # open http://localhost:5173
 ```
 
-(`open` ortam değişkenlerini uygulamaya geçirmeyebilir; gerekirse paket içindeki ikiliyi doğrudan
-çalıştırın: `".../AI Engineering OS.app/Contents/MacOS/aios-desktop"`.)
+Prefer the desktop app (Tauri, macOS)? It starts and stops the daemon for you:
 
-Çıkış: tepsi "Çık" ya da Cmd+Q onay ister (etkin koşu varsa uyarır). Pencereyi kapatmak yalnız gizler.
+```bash
+cd ui && npm ci && cd ../desktop && npm ci
+npx tauri dev                          # or: npx tauri build --debug --bundles app
+```
 
-**Disk:** Rust `target/` birkaç GB tutar; derleme/test sonrası `cd desktop/src-tauri && cargo clean`.
+If `~/.aios/config.yaml` does not exist yet, the daemon starts in **setup mode** and the UI shows a
+setup screen where one click runs the bootstrap. Starting from the templates by hand is also fine:
+see [examples/config.example.yaml](examples/config.example.yaml) and
+[examples/routing_policy.example.yaml](examples/routing_policy.example.yaml).
+
+The desktop app is currently macOS arm64, unsigned, debug builds only; see
+[ADR-003](docs/adr/003-tauri-ince-kabuk.md).
+
+### Add a project
+
+```bash
+cd daemon
+uv run aios init /path/to/your/repo            # writes .aios/project.yaml and .aios/context.md
+uv run aios init /path/to/your/repo --git      # also `git init` if it is not a repository yet
+```
+
+`aios init` never commits and never overwrites existing files unless you pass `--overwrite`. Add
+`--json` for machine-readable output. You can also add a project from the UI.
+
+## Usage
+
+- **Ask**: read-only questions about a registered project (code Q&A with AST context, no edits).
+- **Design**: a repository-independent design workshop; a different model family critiques the
+  design, and you can promote the result to a Build run.
+- **Build**: describe a task; review and approve the plan; sub-agents work in isolated worktrees;
+  a different model verifies; you get a **merge card** to accept or reject.
+- Shortcuts: `Cmd+K` command palette, `Cmd+B` toggle the sidebar, `Cmd+I` open the inspector
+  drawer, `Cmd+Enter` send (on non-macOS platforms `Ctrl` replaces `Cmd`).
+- **AI Lab**: optional shadow A/B experiments and a deterministic statistics advisor; policy
+  changes are written only after your approval.
+
+## Security notes
+
+- The daemon binds to **loopback** (`127.0.0.1`) only; allowed browser origins are an explicit list.
+- Every request needs a **bearer token** that is regenerated on each start and stored in
+  `~/.aios/daemon.token` (mode 0600). The browser UI keeps it in memory only.
+- Secrets are never logged. Files under `~/.aios` are created with owner-only permissions.
+- Sub-agents work in git worktrees outside your repository (`~/.aios/worktrees/`); Ask/Design
+  sessions are read-only and never open worktrees.
+- Gemini extensions and MCP servers are off unless you list them by name in the config.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) and [v0.2 plan](docs/plan-v0.2.md)
+- ADRs: [001 control loop](docs/adr/001-token-optimize-kontrol-dongusu.md),
+  [002 worktrees](docs/adr/002-worktree-checkpoint-entegrasyon.md),
+  [003 Tauri shell](docs/adr/003-tauri-ince-kabuk.md),
+  [004 AST slicer](docs/adr/004-ast-baglam-dilimleyici.md),
+  [005 DAG and staging](docs/adr/005-dag-staging.md),
+  [006 Google driver and circuit breaker](docs/adr/006-google-surucu-kalici-devre-kesici.md),
+  [007 AI Lab](docs/adr/007-golge-ab-istatistik-lab-danismani.md),
+  [008 Ask/Design sessions](docs/adr/008-ask-design-oturumlari.md),
+  [009 diagnostics, init and UI](docs/adr/009-sistem-teshis-init-arayuz.md)
+- [Contributing](CONTRIBUTING.md)
+
+The architecture documents and ADRs are written in Turkish.
+
+## License
+
+[MIT](LICENSE)

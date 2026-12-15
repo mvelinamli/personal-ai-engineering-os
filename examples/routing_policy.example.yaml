@@ -1,0 +1,113 @@
+# AI Engineering OS - routing policy (copy to ~/.aios/routing_policy.yaml).
+# Maps task roles to provider/model chains. Every `provider` must exist in config.yaml and every
+# `model` must be one of that provider's aliases. This template uses only `claude_cli`; widen the
+# fallback chains as you add Codex / Gemini / local providers.
+# In the app, policy edits are written only through the REST API after human approval.
+version: 1
+policy_revision: "default-v1"      # bump when you edit; shown in run history and the AI Lab
+
+profiles:
+  # triage / err_compressor use Claude haiku until you set up a local model.
+  triage:
+    primary: { provider: "claude_cli", model: "haiku" }
+    fallback: []
+  err_compressor:
+    primary: { provider: "claude_cli", model: "haiku" }
+    fallback: []
+  planner_default:
+    primary: { provider: "claude_cli", model: "fable" }
+    fallback: [{ provider: "claude_cli", model: "opus" }]
+  # Used instead of the planner for complex tasks (triage says "complex" or the estimated file
+  # count exceeds routing_rules.architect_min_files); ADR-006 D10. With google_cli enabled the
+  # recommended chain is:
+  #   primary: { provider: "google_cli", model: "pro" }
+  #   fallback: [{ provider: "claude_cli", model: "opus" }]
+  architect_wide_context:
+    primary: { provider: "claude_cli", model: "opus" }
+    fallback: []
+    context_budget_chars: 400000
+  coder_light:                      # docs/chore: no local model yet, so Sonnet
+    primary: { provider: "claude_cli", model: "sonnet" }
+    fallback: []
+  coder_standard:
+    primary: { provider: "claude_cli", model: "sonnet" }
+    fallback: []
+  coder_reasoning:
+    primary: { provider: "claude_cli", model: "opus" }
+    fallback: [{ provider: "claude_cli", model: "sonnet" }]
+  verifier_light:
+    candidates:
+      - { provider: "claude_cli", model: "haiku" }
+  verifier_full:
+    candidates:
+      - { provider: "claude_cli", model: "sonnet" }
+
+  # ASK / DESIGN sessions (ADR-008). When undefined, built-in defaults apply (ask_default and
+  # design_default -> claude sonnet, ledger_compressor -> the triage chain, design_critic ->
+  # google_cli/pro then claude_cli/sonnet, filtered by the active families; the critic always
+  # comes from a different model family than the session model).
+  # Example (uncomment to override):
+  #   ask_default:
+  #     primary: { provider: "claude_cli", model: "sonnet" }
+  #   design_default:
+  #     primary: { provider: "claude_cli", model: "sonnet" }
+  #   design_critic:
+  #     candidates: [{ provider: "google_cli", model: "pro" }, { provider: "claude_cli", model: "sonnet" }]
+  #   ledger_compressor:
+  #     primary: { provider: "claude_cli", model: "haiku" }
+
+routing_rules:
+  fast_path_max_files: 1            # tasks touching at most this many files take the fast path
+  architect_min_files: 8            # estimated files above this go to architect_wide_context
+  by_category:                      # task category -> worker profile
+    feature: "coder_standard"
+    bugfix: "coder_reasoning"
+    refactor: "coder_standard"
+    test: "coder_standard"
+    docs: "coder_light"
+    chore: "coder_light"
+
+verification:
+  # Cross-family verification is impossible with a single provider family; set to true once you
+  # add Codex or a local model.
+  require_cross_family: false
+  block_on_severities: ["blocker", "major"]   # only these findings restart the control loop
+  max_attempts: 2                   # including the first attempt
+  skip_categories: ["docs", "chore"]
+  skip_max_changed_lines: 40        # tiny diffs skip the LLM verifier
+  light_categories: ["test", "refactor", "docs", "chore"]
+  light_max_changed_lines: 120      # small diffs use the light verifier
+  max_findings: 5
+  diff_char_budget: 24000           # diff characters sent to the verifier
+
+# AI Lab shadow A/B experiments (ADR-007). Off by default. When on, they run only while the
+# system is idle and are cancelled when real work arrives. One experiment = a single attempt by
+# the candidate worker plus (unless the tier is skip) the same verifier as the primary: at most
+# 2 calls per experiment, taken from your subscription quota. The advisor cannot edit this block.
+lab_experiments:
+  shadow_enabled: false
+  shadow_sample_rate: 0.0           # 0..1, deterministic per-task sampling
+  shadow_max_per_day: 3             # per UTC day; stops for the day on a quota warning
+  shadow_categories: ["test", "refactor", "docs", "chore"]
+  shadow_max_changed_lines: 200     # tasks whose primary diff is larger are never sampled
+  min_samples_display: 10           # below this, statistics carry a "low data" badge
+  min_samples_advise: 20            # the advisor suggests only after this many samples
+  # Candidates must be able to edit files (today only claude_cli), e.g.:
+  #   - { provider: "claude_cli", model: "opus" }
+  candidates: []
+
+# ASK / DESIGN session limits (ADR-008 D13). All optional; the advisor cannot edit this block.
+sessions:
+  max_user_turn_chars: 8000
+  ask_context_chars: 60000
+  design_prompt_chars: 40000
+  ledger_every_n_turns: 4           # decision-ledger compression every 4 user turns (haiku)
+  raw_tail_turns: 3                 # most recent raw turns sent to the cloud prompt
+  fallback_window_turns: 6          # sliding window if compression hits quota/error
+  critique_max_findings: 8
+  max_turns_per_session: 300
+  max_session_est_tokens: 600000
+  max_calls_per_day: 200            # exceeding this only warns
+  max_concurrent_turns: 2
+  ledger_mode: "llm"                # "window": never use LLM compression
+  ask_tools_default: true           # read-only file tools in ASK (secret-looking paths are denied)

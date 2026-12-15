@@ -1,0 +1,126 @@
+# Personal AI Engineering OS
+
+**Türkçe** | [English](README.md)
+
+Farklı sağlayıcıların (Anthropic, OpenAI, Google, yerel) modellerini **abonelik CLI'ları ve yerel
+sunucular** üzerinden (API faturası olmadan) tek bir Orchestrator-Worker-Verifier hattında
+birleştiren yerel mühendislik işletim sistemi. Yalnızca Ana Ajan ile konuşursunuz; o işi böler, alt
+ajanları yalıtılmış git worktree'lerinde çalıştırır, sonucu farklı bir model ailesiyle denetler ve
+size bir merge kartı sunar. İş kuyruğu, worktree'ler, bütçeler ve devre kesiciler deterministik Python
+koduyla (0 token) yönetilir; LLM'ler yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
+
+<!-- Ekran görüntüleri: görselleri docs/images/ altına ekleyip burada bağlayın, ör.
+![Build görünümü](docs/images/build.png)
+![AI Lab](docs/images/lab.png)
+-->
+
+## Mimari
+
+```mermaid
+flowchart TD
+    UI["UI (React) / Masaüstü kabuğu (Tauri)"] -->|REST + WebSocket, loopback| API["daemon api (FastAPI)"]
+    API --> CORE["core (kontrol döngüsü, DAG, yönlendirici)"]
+    API --> SESSION["session (ASK / DESIGN)"]
+    API --> SYSTEM["system (doctor, init, bootstrap)"]
+    CORE --> DRV["drivers (ProviderAdapter, ProviderPool, devre kesici)"]
+    SESSION --> DRV
+    CORE --> WS["workspace (git worktree'leri)"]
+    CORE --> CTX["context (AST dilimleyici)"]
+    DRV --> CLI["Sağlayıcı CLI'ları: claude, codex, gemini"]
+    DRV --> LOCAL["Yerel OpenAI uyumlu sunucu"]
+```
+
+Bağımlılıklar tek yönlüdür: `osutil/` ve `contracts/` en alt katmandır;
+`contracts/ ◄ config, workspace, drivers, lab, context ◄ core ◄ api`; `session/` ve `system/`
+`core/` ile kardeştir. `desktop/` orkestrasyon mantığı içermeyen ince bir kabuktur.
+Ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ve [CONTRIBUTING.tr.md](CONTRIBUTING.tr.md).
+
+## Önkoşullar
+
+- git >= 2.30
+- Python >= 3.12 ve [uv](https://docs.astral.sh/uv/)
+- Node.js 20+ (UI, Vite 8 kullanır; Node 20.19+ ya da 22 LTS önerilir) ve npm
+- Rust (stable) - **yalnızca** masaüstü uygulaması için
+- En az bir sürücü: oturumu açık `claude`, `codex` veya `gemini` CLI'ı ya da Ollama gibi yerel
+  bir OpenAI uyumlu sunucu
+
+## Hızlı kurulum
+
+```bash
+# 1. Daemon'u kurun ve ~/.aios yapılandırmasını üretin (var olan dosyaların üzerine yazılmaz)
+cd daemon && uv sync
+uv run aios bootstrap
+
+# 2. Ortamı denetleyin (çıkış kodu 0 tamam, 1 uyarı, 2 engelleyici sorun)
+uv run aios doctor
+
+# 3. Daemon'u başlatın, ikinci terminalde UI'ı açın
+uv run aios serve
+cd ui && npm ci && npm run dev        # http://localhost:5173 adresini açın
+```
+
+Masaüstü uygulamasını (Tauri, macOS) tercih ederseniz daemon'u sizin yerinize başlatır ve durdurur:
+
+```bash
+cd ui && npm ci && cd ../desktop && npm ci
+npx tauri dev                          # ya da: npx tauri build --debug --bundles app
+```
+
+`~/.aios/config.yaml` henüz yoksa daemon **kurulum modunda** açılır; UI'daki kurulum ekranı tek
+tıkla bootstrap yapar. Şablonlardan elle başlamak da mümkündür:
+[examples/config.example.yaml](examples/config.example.yaml) ve
+[examples/routing_policy.example.yaml](examples/routing_policy.example.yaml).
+
+Masaüstü uygulaması şu an yalnız macOS arm64, imzasız ve yalnız debug derlemedir; bkz.
+[ADR-003](docs/adr/003-tauri-ince-kabuk.md).
+
+### Proje ekleme
+
+```bash
+cd daemon
+uv run aios init /depo/yolu            # .aios/project.yaml ve .aios/context.md yazar
+uv run aios init /depo/yolu --git      # depo değilse ayrıca `git init` yapar
+```
+
+`aios init` asla commit atmaz; `--overwrite` verilmedikçe var olan dosyaların üzerine yazmaz. Makine
+tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebilirsiniz.
+
+## Kullanım
+
+- **Ask**: kayıtlı bir proje hakkında salt okunur sorular (AST bağlamıyla kod soru-cevabı, düzenleme yok).
+- **Design**: depodan bağımsız tasarım atölyesi; farklı bir model ailesi tasarımı eleştirir, sonucu
+  Build koşusuna yükseltebilirsiniz.
+- **Build**: görevi tarif edin; planı inceleyip onaylayın; alt ajanlar yalıtılmış worktree'lerde
+  çalışır; farklı bir model denetler; kabul ya da reddetmeniz için bir **merge kartı** gelir.
+- Kısayollar: `Cmd+K` komut paleti, `Cmd+B` kenar çubuğunu aç/kapat, `Cmd+I` müfettiş çekmecesi,
+  `Cmd+Enter` gönder (macOS dışında `Cmd` yerine `Ctrl`).
+- **AI Lab**: isteğe bağlı gölge A/B deneyleri ve deterministik istatistik danışmanı; politika
+  değişiklikleri yalnız onayınızdan sonra yazılır.
+
+## Güvenlik notları
+
+- Daemon yalnızca **loopback**'e (`127.0.0.1`) bağlanır; izinli tarayıcı kökenleri açık bir listedir.
+- Her istek, her açılışta yeniden üretilen ve `~/.aios/daemon.token` dosyasında (mod 0600) tutulan
+  bir **bearer token** ister. Tarayıcı UI'ı onu yalnızca bellekte tutar.
+- Sırlar loglanmaz. `~/.aios` altındaki dosyalar yalnız sahibine açık izinlerle oluşturulur.
+- Alt ajanlar deponuzun dışındaki git worktree'lerinde (`~/.aios/worktrees/`) çalışır; Ask/Design
+  oturumları salt okunurdur ve worktree açmaz.
+- Gemini eklentileri ve MCP sunucuları, yapılandırmada adıyla yazmadıkça kapalıdır.
+
+## Belgeler
+
+- [Mimari](docs/ARCHITECTURE.md) ve [v0.2 planı](docs/plan-v0.2.md)
+- ADR'ler: [001 kontrol döngüsü](docs/adr/001-token-optimize-kontrol-dongusu.md),
+  [002 worktree](docs/adr/002-worktree-checkpoint-entegrasyon.md),
+  [003 Tauri kabuğu](docs/adr/003-tauri-ince-kabuk.md),
+  [004 AST dilimleyici](docs/adr/004-ast-baglam-dilimleyici.md),
+  [005 DAG ve staging](docs/adr/005-dag-staging.md),
+  [006 Google sürücüsü ve devre kesici](docs/adr/006-google-surucu-kalici-devre-kesici.md),
+  [007 AI Lab](docs/adr/007-golge-ab-istatistik-lab-danismani.md),
+  [008 Ask/Design oturumları](docs/adr/008-ask-design-oturumlari.md),
+  [009 teşhis, init ve arayüz](docs/adr/009-sistem-teshis-init-arayuz.md)
+- [Katkı rehberi](CONTRIBUTING.tr.md)
+
+## Lisans
+
+[MIT](LICENSE)
