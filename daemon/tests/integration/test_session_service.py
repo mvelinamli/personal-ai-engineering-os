@@ -1015,11 +1015,13 @@ def test_promote_binds_run_id_and_maps_errors(tmp_path: Path) -> None:
             s.session_id, PromoteConfirmRequest(plan_id="p", start_build=False)
         )
         assert env.store.get_session(s.session_id).promoted_run_id is None  # type: ignore[union-attr]
+        # proje kimliği run_id olmasa da yazılır (start_build=false)
+        assert env.store.get_session(s.session_id).promoted_project_id == "p1"  # type: ignore[union-attr]
         stub.run_id = "run-42"
         resp = await svc.promote_confirm(s.session_id, PromoteConfirmRequest(plan_id="p"))
         assert resp.run_id == "run-42"
         got = env.svc.get_session(s.session_id)
-        assert got.promoted_run_id == "run-42"
+        assert got.promoted_run_id == "run-42" and got.promoted_project_id == "p1"
         # promoter yapılandırılmamışsa 503
         with pytest.raises(SessionError) as ei3:
             await env.svc.promote_prepare(s.session_id, req)
@@ -1134,6 +1136,55 @@ def test_change_model_waits_for_background_compression(tmp_path: Path) -> None:
         assert env.brain.compress_calls == 1  # yeniden sıkıştırma yok (defter güncel)
         types = env.types(sid)
         assert types.index("session.ledger_updated") < types.index("session.model_changed")
+
+    run(body, tmp_path)
+
+
+def test_change_model_caller_cancel_cancels_tracked_compression(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        sid = await _design_with_three_turns(env)
+        gate = asyncio.Event()
+        orig = env.brain.__call__
+
+        async def slow(req: InvokeRequest) -> InvokeResult:
+            if "Karar Defteri sıkıştırıcısı" in (req.system_prompt or ""):
+                await gate.wait()
+            return await orig(req)
+
+        _set_script(env.claude, slow)
+        change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+        await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
+        change.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await change
+        await env.svc.wait_idle()
+        await asyncio.sleep(0.01)
+        assert sid not in env.svc._compressing  # pyright: ignore
+        assert sid not in env.svc._busy  # pyright: ignore
+        assert not env.svc._sess_tasks.get(sid)  # pyright: ignore
+        assert env.store.get_session(sid).active_provider == "claude_cli"  # pyright: ignore
+
+    run(body, tmp_path)
+
+
+def test_change_model_unexpected_compress_error_is_wrapped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body(env: Env) -> None:
+        import aios_daemon.session.service as mod
+
+        sid = await _design_with_three_turns(env)
+
+        async def boom(*a: Any, **k: Any) -> Any:
+            raise RuntimeError("gizli-icerik")
+
+        monkeypatch.setattr(mod, "compress_ledger", boom)
+        with caplog.at_level("ERROR"), pytest.raises(SessionError) as ei:
+            await env.svc.change_model(sid, "google_cli", "pro")
+        assert (ei.value.status, ei.value.code) == (500, "internal_error")
+        assert "gizli-icerik" not in str(ei.value)
+        assert all("gizli-icerik" not in r.getMessage() for r in caplog.records)
+        assert env.store.get_session(sid).active_provider == "claude_cli"  # pyright: ignore
 
     run(body, tmp_path)
 

@@ -49,9 +49,13 @@ _CONTENT_KEYS = (
 )
 # Başlık: `"k":` / `'k':` (JSON/dict) ya da tırnaksız `k=` (pydantic repr: `ChatTurn(content='x')`).
 # Değer (dizge ya da köşeli parantezli liste) `_mask_content_values`'te elle, doğrusal taranır.
+# Anahtar eşleşmesi büyük/küçük harf duyarsızdır (`"Content"`, `Content=`).
 _CONTENT_HEAD_RE = re.compile(
-    r"(?:([\"'])(?:" + _CONTENT_KEYS + r")\1\s*:|(?<![\w])(?:" + _CONTENT_KEYS + r")\s*=)\s*"
+    r"(?:([\"'])(?:" + _CONTENT_KEYS + r")\1\s*:|(?<![\w])(?:" + _CONTENT_KEYS + r")\s*=)\s*",
+    re.IGNORECASE,
 )
+# Dizge önekleri (`b'..'`, `f'..'`, `rb'..'`): değerin başında en fazla iki harf + tırnak.
+_STR_PREFIX_RE = re.compile(r"[bBfFrRuU]{1,2}(?=[\"'])")
 # pydantic ValidationError: `input_value='...', input_type=str` → değer maskelenir.
 _INPUT_VALUE_RE = re.compile(r"(input_value=).*?(?=, input_type=|\n|\Z)")
 # websockets hata ayıklama çerçeve günlüğü: `> TEXT '{"seq":...}' [123 bytes]`.
@@ -152,8 +156,10 @@ def _string_end(text: str, start: int) -> int:
 
 
 def _list_end(text: str, start: int) -> int:
-    """`text[start] == "["` için dengeli kapanıştan SONRAKİ konum (dizge içindeki parantezler
-    sayılmaz); dengelenmezse `len(text)`. Tek geçiş, doğrusal."""
+    """`text[start]` `[` ya da `{` ise dengeli kapanıştan SONRAKİ konum (dizge içindeki
+    parantezler sayılmaz); dengelenmezse `len(text)`. Tek geçiş, doğrusal."""
+    opener = text[start]
+    closer = "]" if opener == "[" else "}"
     depth = 0
     i = start
     n = len(text)
@@ -162,9 +168,9 @@ def _list_end(text: str, start: int) -> int:
         if ch in "\"'":
             i = _string_end(text, i)
             continue
-        if ch == "[":
+        if ch == opener:
             depth += 1
-        elif ch == "]":
+        elif ch == closer:
             depth -= 1
             if depth == 0:
                 return i + 1
@@ -183,15 +189,20 @@ def _mask_content_values(text: str) -> str:
         if m is None:
             break
         i = m.end()
-        if i >= n or text[i] not in "\"'[":
+        pm = _STR_PREFIX_RE.match(text, i)
+        vstart = pm.end() if pm is not None else i
+        if vstart >= n or text[vstart] not in "\"'[{":
             out.append(text[pos : m.end()])
             pos = m.end()
             continue
-        if text[i] == "[":
-            end = _list_end(text, i)
+        if text[vstart] == "[":
+            end = _list_end(text, vstart)
             mask = '["***"]'
+        elif text[vstart] == "{":
+            end = _list_end(text, vstart)
+            mask = '{"***"}'
         else:
-            end = _string_end(text, i)
+            end = _string_end(text, vstart)
             mask = '"***"'
         out.append(text[pos:i])
         out.append(mask)

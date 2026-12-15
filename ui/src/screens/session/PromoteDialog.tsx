@@ -35,6 +35,8 @@ export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
   const [busy, setBusy] = useState(false);
   const [forceNeeded, setNeedForce] = useState(false);
   // Aktarılmış oturum (snapshot yenilenince de) ya da sunucu hatasından sonra zorla seçeneği gerekir.
+  // Aktarımda kullanılan/kaydedilen proje (T1); eski oturumlarda yoksa oturumun kendi projesi.
+  const promotedProject = session.promoted_project_id ?? session.project_id ?? null;
   const needForce = forceNeeded || session.promoted_run_id != null;
 
   const specOk = SPEC_RE.test(spec) && !spec.startsWith(".") && !spec.includes("..");
@@ -98,11 +100,11 @@ export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
           <button
             type="button"
             className="text-sky-400 underline"
-            onClick={() => onOpenRun(session.promoted_run_id!, session.project_id ?? null)}
+            onClick={() => onOpenRun(session.promoted_run_id!, promotedProject)}
           >
             Koşuyu aç
           </button>
-          {!session.project_id && (
+          {!promotedProject && (
             <span className="mt-1 block text-xs text-zinc-500" data-testid="promoted-project-unknown">
               Proje bilinmiyor: koşu ayrıntıları açılır ama proje seçili olmadığından sol koşu listesinde
               görünmeyebilir; listeden görmek için projeyi elle seçin.

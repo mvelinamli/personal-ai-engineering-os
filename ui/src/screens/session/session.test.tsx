@@ -34,6 +34,7 @@ const session = (over: Partial<Session> = {}): Session => ({
   status: "active",
   ledger_rev: 1,
   promoted_run_id: null,
+  promoted_project_id: null,
   created_at: "2026-12-15T10:00:00Z",
   updated_at: "2026-12-15T10:00:00Z",
   ...over,
@@ -412,6 +413,16 @@ describe("PromoteDialog", () => {
     expect(screen.queryByTestId("promoted-project-unknown")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Koşuyu aç" }));
     expect(onOpenRun).toHaveBeenCalledWith("run1", "pz");
+  });
+
+  it("promoted_project_id varsa Koşuyu aç onu kullanır (project_id boş olsa da)", () => {
+    const { onOpenRun } = setup(
+      () => json(200, {}),
+      session({ promoted_run_id: "run1", promoted_project_id: "pp" }),
+    );
+    expect(screen.queryByTestId("promoted-project-unknown")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Koşuyu aç" }));
+    expect(onOpenRun).toHaveBeenCalledWith("run1", "pp");
   });
 
   it("'~' ile başlayan yol reddedilir ve açık ipucu gösterilir", () => {

@@ -1,6 +1,8 @@
 import json
 import stat
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import WebSocket
@@ -191,6 +193,40 @@ def test_websocket_requires_query_token_and_allowed_origin(tmp_path: Path) -> No
         for url, headers in bad:
             with pytest.raises(WebSocketDisconnect), client.websocket_connect(url, headers=headers):
                 pass
+
+
+def test_every_websocket_route_requires_token(tmp_path: Path) -> None:
+    """app.routes içindeki TÜM WebSocketRoute'lar (include_router ile eklenenler dahil) token
+    olmadan 1008 ile kapanır; yeni WS uçları otomatik kapsanır."""
+    import re
+
+    from fastapi.routing import APIWebSocketRoute
+    from starlette.routing import WebSocketRoute
+
+    def ws_paths(routes: Sequence[Any], prefix: str = "") -> list[str]:
+        out: list[str] = []
+        for r in routes:
+            if isinstance(r, WebSocketRoute | APIWebSocketRoute):
+                out.append(prefix + r.path)
+            elif hasattr(r, "original_router"):  # tembel include (_IncludedRouter)
+                inc = getattr(r, "include_context").prefix  # noqa: B009
+                out += ws_paths(r.original_router.routes, prefix + inc)
+        return out
+
+    app = build_app(tmp_path)
+    paths = ws_paths(app.routes)
+    assert len(paths) >= 3  # ws.router, ws_events.router, ws_sessions.router
+    with TestClient(app, base_url=BASE_URL) as client:
+        for path in paths:
+            concrete = re.sub(r"\{[^}]+\}", "abc123abc123", path)
+            for query in ("", "?token=yanlis"):
+                url = f"ws://127.0.0.1:{PORT}{concrete}{query}"
+                with (
+                    pytest.raises(WebSocketDisconnect) as ei,
+                    client.websocket_connect(url),
+                ):
+                    pass
+                assert ei.value.code == 1008, path
 
 
 # --- açılış reddi -------------------------------------------------------------------------------

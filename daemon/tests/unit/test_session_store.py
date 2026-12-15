@@ -63,7 +63,7 @@ def store(tmp_path: Path) -> Iterator[SessionStore]:
 def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
     path = tmp_path / "sub" / "sessions.db"
     with SessionStore(path) as s:
-        assert s.schema_version == 1
+        assert s.schema_version == 2
         assert s.journal_mode == "wal"
         assert {
             "sessions",
@@ -75,7 +75,7 @@ def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
         } <= set(s.table_names())
         s.create_session(_session())
     with SessionStore(path) as s2:  # v1 DB yeniden açılır: göç tekrarlanır, veri durur
-        assert s2.schema_version == 1
+        assert s2.schema_version == 2
         assert s2.get_session("aaaaaaaaaaaa") is not None
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     for suffix in ("-wal", "-shm"):  # WAL/shm de 0600 (açıkken)
@@ -84,6 +84,38 @@ def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
             if side.exists():
                 assert stat.S_IMODE(side.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_migration_v1_db_upgrades_to_v2_keeping_rows(tmp_path: Path) -> None:
+    import sqlite3
+
+    from aios_daemon.session import store as store_mod
+
+    path = tmp_path / "sessions.db"
+    # gerçek v1 DB: yalnız ilk göç uygulanmış
+    db = sqlite3.connect(path)
+    db.executescript(f"BEGIN;\n{store_mod._MIGRATIONS[0]}\nPRAGMA user_version=1;\nCOMMIT;")  # pyright: ignore
+    db.execute(
+        "INSERT INTO sessions (session_id, mode, title, project_id, active_provider, "
+        "active_model, ask_tools, ledger_rev, promoted_run_id, status, created_at, updated_at) "
+        "VALUES ('cccccccccccc','design','eski',NULL,'claude_cli','opus',1,0,'run-1','active',"
+        "'2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00')"
+    )
+    db.commit()
+    db.close()
+    with SessionStore(path) as s:
+        assert s.schema_version == 2
+        got = s.get_session("cccccccccccc")
+        assert got is not None
+        assert got.title == "eski" and got.promoted_run_id == "run-1"
+        assert got.promoted_project_id is None
+        assert s.update_session("cccccccccccc", got.updated_at, promoted_project_id="proj-1")
+        again = s.get_session("cccccccccccc")
+        assert again is not None and again.promoted_project_id == "proj-1"
+    with SessionStore(path) as s2:  # yeniden açılış: göç tekrarlanmaz
+        assert s2.schema_version == 2
+        row = s2.get_session("cccccccccccc")
+        assert row is not None and row.promoted_project_id == "proj-1"
 
 
 def test_does_not_touch_other_databases(tmp_path: Path) -> None:

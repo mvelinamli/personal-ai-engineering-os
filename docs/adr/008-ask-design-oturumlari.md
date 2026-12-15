@@ -125,6 +125,8 @@ Kurallar (CLAUDE.md'ye eklenecek metin, B0'da yazılır):
   alt komutu çağrısı yok; AST ile).
 
 ### D3 — Depo: ayrı `~/.aios/sessions.db` (SQLite WAL, 0600)
+**T1 notu:** şema göç 2 (`ALTER TABLE sessions ADD COLUMN promoted_project_id TEXT`) eklendi;
+göç 1 DEĞİŞMEZ (diskteki v1 DB `user_version` ile yükseltilir, satırlar korunur).
 Seçenekler ve gerekçe:
 - **lab.db — reddedildi:** `lab/` yalnız Lab verisidir (kapalı dünya testi); telemetri okuma yolları
   (`fetch_stats_input`) ve Lab "dışa aktarım/temizlik" semantiği oturum sohbet içeriğini (hassas
@@ -197,6 +199,10 @@ Plandaki modeller korunur; düzeltmeler:
   `routing_policy.yaml` dosyaları geçerli kalır): D13.
 
 ### D5 — Sağlayıcı/profil çözümü, model değiştirme, nötr çalışma dizini
+**T1 notu:** `change_model` aile değişiminde sıkıştırmayı beklerken çağıran iptal edilirse
+(istemci kopması) izlenen sıkıştırma görevi de iptal edilir (`_busy` erken açılmaz, D8 "önce
+sıkıştır" korunur); sıkıştırmadan sızan `SessionError` dışı istisna `500 internal_error` olur
+(günlükte yalnız tür; traceback `debug`).
 - **Profil adları** (yeni, hepsi isteğe bağlı): `ask_default`, `design_default`, `design_critic`,
   `ledger_compressor`. Politikada tanımlıysa kullanılır; değilse **kod içi varsayılan** (gerçek
   makinede dosya düzenlenmeden çalışır, U19):
@@ -364,8 +370,15 @@ istem; birim testlenir).
   **Normalize:** `_FOLD` tablosu (tam genişlik, sıfır genişlik, soft hyphen, bidi) `normalize`'da da
   uygulanır (görünmez karakterle atlatma kapalı); `casefold` sonrası U+0307 silinir, `ı`→`i`.
   Çekimli işaretçiler: `değildir/değiliz/…`, `yoktur`, `cannot`, `hiçbir`, `olmaz`.
-  *Bilinen sınır:* bileşik zaman (`almıştık`, `gidecekti`) ve -ebil/-ıver gibi türetme zincirleri
-  ayrıştırılmaz (yalnız eski sezgiler bakar). *Bilinen sınır:* mastar/isim-fiil `-mak/-ma` olumsuz
+  **T1 eki:** hikâye/rivayet/şart ekleri (`-dı/-mış/-sa` + kişi) isteğe bağlı ikinci katmandır
+  (bileşik zaman: `almıştık/almamıştık`, `gidecekti/gitmeyecekti`, `gidiyordu/gitmiyordu`,
+  `gitmişti/gitmemişti`, `gelirdi/gelmezdi`); 2-3 harfli köklerde de çevrim sayılır. Emir kipi:
+  çıplak kök ↔ kök+`-ma/-me` (`al/alma`, `ol/olma`, `yap/yapma`, `git/gitme`); `veri alma` gibi
+  isimler de bu kalıba girer (gereksiz ret kabul). Yeterlilik: kanonik kökte sondaki
+  `-abil/-ebil` atılır (`yapabilir` ↔ `yapamaz` çevrim). `_parse_verb` `functools.cache`'li
+  (değişmez `frozenset` döner).
+  *Bilinen sınır:* `-ıver/-ayaz` gibi diğer türetme zincirleri ve `-ma` ile biten isimlerin
+  (`uygulama` ↔ `uygula`) emir kalıbıyla gereksiz reti ayrıştırılmaz/kabul edilir. *Bilinen sınır:* mastar/isim-fiil `-mak/-ma` olumsuz
   sayılabilir (`Postgres kullanmak` ≠ `kullanacağız`) → gereksiz ret, sessiz kayıp değil.
   *Kapsam dışı:* zıt anlamlı sözcükler (avoid, disable/enable, stop using); yanlış-benzer riski
   vardır. *Parite sınırı:* çift olumsuzlama paritesi (`değil … yok`) çift sayıda işaretçiyi olumlu
@@ -468,6 +481,10 @@ istem; birim testlenir).
   yeniden kullanır; `acceptEvent` seq mantığı yalnız kalıcı olaylara uygulanır).
 
 ### D11 — REST ve WS uçları (`api/routes_sessions.py`, `api/ws_sessions.py`)
+**T1 notu:** tamsayı üst sınırı tek sabit (`contracts/limits.INT_MAX`); `/api/lab/*` `offset` de
+sınırlı (2**70 → 422). Günlük redaksiyonu anahtarlarda büyük/küçük harf duyarsız, `{...}` değerlerini
+dengeli tarar, `b'..'/f'..'/r'..'` önekli dizgeleri maskeler (doğrusal). Token testi `app.routes`
+içindeki (tembel include dahil) tüm WS uçlarını türetir.
 Hepsi mevcut token/Host/Origin korumasının arkasında; hata gövdeleri `api/errors.py` biçimiyle.
 - `POST /api/sessions` {mode, title?, project_id?, provider?, model?} → 201 `Session`
   (`ask` + `project_id` yok → 422; `design` repo gerektirmez; taslak dizini 0700 açılır).
@@ -504,6 +521,8 @@ oturum gövdesi/`content` ve WS delta yükleri günlüklere **yazılmaz** (mevcu
 kalıbı; testle).
 
 ### D12 — Promote to Build (`session/promoter.py` + `api/` bağları; K3, K4)
+**T1 notu:** confirm başarılı olunca `Session.promoted_project_id` (kullanılan/kaydedilen proje)
+yazılır (run_id olmasa da); "Koşuyu aç" önce bunu, yoksa `project_id`'yi, yoksa mevcut notu kullanır.
 Girdi: `PromotePrepareRequest` ve (onaydan sonra) `PromoteConfirmRequest`; kaynak oturum (mode=design,
 defterde `active_spec_markdown` dolu). **İki aşama (K4):**
 - **prepare** (`POST .../promote/prepare`): yalnız doğrular ve **hiçbir şey yazmaz/değiştirmez**;
@@ -928,3 +947,4 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   `ProjectRegistry.forbidden_roots`'a da eklendi (proje olarak kaydedilemez); `since_seq` asıl ad,
   `after_seq` takma ad; kapanış kodları D10'a yazıldı.
 - G: bekliyor.
+- **T1 — tamam (Faz 7.5 toparlama):** change_model iptal/500 sarmalama, redaksiyon sertleştirme, `INT_MAX` ve offset sınırı, WS token testi, sessions.db göç 2 (`promoted_project_id`), ledger bileşik zaman/emir kipi/-abil.

@@ -595,6 +595,46 @@ def test_session_content_redaction_hostile_32kb_is_fast() -> None:
     assert time.monotonic() - t0 < 2.0
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        f'{{"Content": "{MARK}"}}',
+        f"ChatTurn(Content='{MARK}')",
+        f"TEXT='{MARK}'",
+        f"ChatTurn(content=b'{MARK}')",
+        f"ChatTurn(content=f'{MARK}')",
+        f"ChatTurn(content=rb'{MARK}')",
+        f"ChatTurn(content=r'{MARK}')",
+        f'{{"content": {{"a": "{MARK}", "b": ["}}", {{"c": 1}}]}}, "z": 1}}',
+        f"{{'content': {{'k': '{MARK}'}}}}",
+    ],
+)
+def test_session_content_case_prefix_and_dict_masked(line: str) -> None:
+    out = redact_session_content(line)
+    assert MARK not in out
+    assert "***" in out
+
+
+def test_dict_value_tail_kept() -> None:
+    out = redact_session_content(f'{{"content": {{"a": "{MARK}"}}, "after": "ok"}}')
+    assert MARK not in out
+    assert out.endswith('"after": "ok"}')
+
+
+def test_session_content_dict_and_prefix_linear() -> None:
+    hostile = [
+        '"content": ' + "{" * 32768,
+        '"content": ' + '{"' * 16384,
+        "content=" + "rb" * 16384,
+        "Content=" * 4096,
+    ]
+    t0 = time.monotonic()
+    for text in hostile:
+        redact_session_content(text)
+        redact_token(text)
+    assert time.monotonic() - t0 < 2.0
+
+
 def test_validation_error_input_never_reaches_filtered_log(sdaemon: SessionDaemon) -> None:
     """pydantic ValidationError'ın `input_value=` kısmı (kullanıcı metni) filtreli işleyiciye
     düşmez; sohbet içeriği normal akışta da günlüğe girmez."""
