@@ -20,7 +20,7 @@ from aios_daemon.context.slicer import (
 )
 from aios_daemon.contracts.config import ModelRef, Profile, SessionLimits
 from aios_daemon.contracts.context import FileIndex, RepoMapSlice
-from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
+from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, InvokeResult
 from aios_daemon.contracts.session import (
     ChatTurn,
     Session,
@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SLICE_TIMEOUT_SEC = 30.0
 DEFAULT_ASK_TIMEOUT_SEC = 300
+GIT_LIST_TIMEOUT_SEC = 15.0
 
 
 class AskInputError(ValueError):
@@ -63,12 +64,29 @@ async def _list_files(root: Path) -> list[str]:
     """Aday dosyalar: izlenen + izlenmeyen-ignore-olmayan; ignore'a girenler çıkar."""
     try:
         out = (
-            await git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+            await git(
+                root,
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                timeout=GIT_LIST_TIMEOUT_SEC,
+            )
         ).stdout
         ign = (
-            await git(root, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard")
+            await git(
+                root,
+                "ls-files",
+                "-z",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                timeout=GIT_LIST_TIMEOUT_SEC,
+            )
         ).stdout
-    except (GitError, OSError):
+    except (GitError, OSError) as exc:
+        logger.info("git ls-files başarısız, dosya keşfine düşülüyor: %s", exc)
         return await asyncio.to_thread(discover_files, root)
     ignored = {f for f in ign.split("\0") if f}
     return sorted({f for f in out.split("\0") if f} - ignored)
@@ -162,6 +180,7 @@ async def run_ask(
         [(t.role, t.content) for t in history if t.status == "complete"],
     )
     tools = session.ask_tools
+    mode: InvokeMode
     if tools:
         workdir, mode = root, "read_only"
         deny = secret_read_deny_rules()
@@ -173,7 +192,7 @@ async def run_ask(
         prompt=prompt,
         system_prompt=ASK_SYSTEM_PROMPT,
         workdir=workdir,
-        mode=mode,  # type: ignore[arg-type]
+        mode=mode,
         timeout_sec=timeout_sec,
         deny_read_globs=deny,
         stream_text=True,
