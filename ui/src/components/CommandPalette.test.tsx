@@ -26,6 +26,22 @@ describe("CommandPalette", () => {
     expect(screen.getByRole("combobox")).toHaveFocus();
   });
 
+  it("sonuçlar grup başlıkları altında toplanır ve ok gezintisi düzleştirilmiş sırayı izler", () => {
+    const run = vi.fn();
+    const list: Command[] = [
+      { id: "x1", title: "Birinci", group: "Oturum", run },
+      { id: "x2", title: "İkinci", group: "Görünüm", run },
+      { id: "x3", title: "Üçüncü", group: "Oturum", run },
+    ];
+    render(<CommandPalette open commands={list} onClose={vi.fn()} onRun={vi.fn()} />);
+    const lb = screen.getByRole("listbox");
+    expect(within(lb).getAllByRole("presentation").map((h) => h.textContent)).toEqual(["Oturum", "Görünüm"]);
+    expect(within(lb).getAllByRole("option").map((o) => o.textContent)).toEqual(["Birinci", "Üçüncü", "İkinci"]);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+    expect(within(lb).getAllByRole("option")[2]).toHaveAttribute("aria-selected", "true");
+  });
+
   it("Esc kapatır", () => {
     const { input, onClose } = setup();
     fireEvent.keyDown(input, { key: "Escape" });

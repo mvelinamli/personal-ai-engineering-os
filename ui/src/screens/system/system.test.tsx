@@ -67,6 +67,14 @@ describe("kurulum ekranı (mode=setup)", () => {
     expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/api/system/bootstrap"))).toHaveLength(1);
   });
 
+  it("kurulum ekranı üç adımı ve kurulum modu bilgisini gösterir", async () => {
+    const { client } = makeApp((u) => (u.endsWith("/api/health") ? res(200, { status: "ok", mode: "setup" }) : undefined));
+    render(<App client={client} />);
+    const steps = await screen.findByRole("list", { name: "Kurulum neler yapar" });
+    expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText("daemon kurulum modunda")).toBeInTheDocument();
+  });
+
   it("bilgi yoksa sağlık yeniden kontrol edilir ve doğrudan kabuğa geçilir", async () => {
     let mode = "setup";
     const { client } = makeApp((u) => {
@@ -204,11 +212,11 @@ describe("Ayarlar / Sistem Sağlığı", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Ayarlar" }));
     return app;
   }
+  const openSection = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
   it("açılışta doctor çalışır; kategoriye göre kontroller, düzeltme ipuçları; Yeniden çalıştır", async () => {
     const { calls } = await openSettings((u) => (u.endsWith("/api/system/doctor") ? res(200, NORMAL_DOCTOR) : undefined));
     expect(await screen.findByTestId("doctor-overall")).toHaveTextContent("Kısmen hazır");
-    expect(screen.getByRole("heading", { name: "Sağlayıcı durumu" })).toBeInTheDocument();
     const cfg = screen.getByTestId("check-cfg");
     expect(within(cfg).getByText("Hata")).toBeInTheDocument();
     expect(within(cfg).getByText("aios bootstrap")).toBeInTheDocument();
@@ -216,6 +224,17 @@ describe("Ayarlar / Sistem Sağlığı", () => {
     expect(calls.filter((c) => c.url.endsWith("/api/system/doctor"))).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Yeniden çalıştır" }));
     await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/api/system/doctor"))).toHaveLength(2));
+  });
+
+  it("bölümler sol panelde listelenir; yalnız seçili bölüm orta alanda görünür", async () => {
+    await openSettings((u) => (u.endsWith("/api/system/doctor") ? res(200, NORMAL_DOCTOR) : undefined));
+    await screen.findByTestId("doctor-overall");
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    openSection("Sağlayıcılar");
+    expect(screen.queryByTestId("doctor-overall")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sağlayıcı durumu" })).toBeInTheDocument();
+    openSection("Dil");
+    expect(screen.getByRole("radiogroup")).toBeInTheDocument();
   });
 
   it("504 zaman aşımı sakin bir mesajla gösterilir ve yeniden denenebilir", async () => {
@@ -238,8 +257,11 @@ describe("Ayarlar / Sistem Sağlığı", () => {
       return undefined;
     });
     await screen.findByTestId("doctor-overall");
+    openSection("Kurulum (~/.aios)");
     fireEvent.click(screen.getByRole("button", { name: "Eksik yapıyı oluştur (bootstrap)" }));
     expect(await screen.findByTestId("bootstrap-summary")).toHaveTextContent("/h/.aios/config.yaml");
+    // Teşhis bölümüne dönünce yeni sonuçla yeniden çalışır.
+    openSection("Sistem sağlığı");
     await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/api/system/doctor"))).toHaveLength(2));
   });
 
@@ -250,12 +272,33 @@ describe("Ayarlar / Sistem Sağlığı", () => {
       return undefined;
     });
     await screen.findByTestId("doctor-overall");
+    openSection("Kurulum (~/.aios)");
     fireEvent.click(screen.getByRole("button", { name: "Eksik yapıyı oluştur (bootstrap)" }));
     expect(await screen.findByText(/güvenli değil/)).toBeInTheDocument();
   });
 });
 
 describe("Yeni proje ekle", () => {
+  it("ön izleme yol yazılınca görünür; seçeneklere göre güncellenir; kayıtlı klasörü uyarır", async () => {
+    const app = makeApp((u) =>
+      u.endsWith("/api/projects") ? res(200, [{ id: "p1", name: "demo", path: "/tmp/demo", added_at: "2026-12-13T10:00:00Z" }]) : undefined,
+    );
+    render(<App client={app.client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Yeni proje ekle" }));
+    const dlg = await screen.findByRole("dialog", { name: "Yeni proje ekle" });
+    expect(within(dlg).queryByTestId("init-preview")).toBeNull();
+    fireEvent.change(within(dlg).getByRole("textbox"), { target: { value: "/work/ornek-api/" } });
+    const pv = within(dlg).getByTestId("init-preview");
+    expect(pv).toHaveTextContent("Proje adı: ornek-api");
+    expect(pv).toHaveTextContent(".aios/project.yaml");
+    expect(pv).not.toHaveTextContent("git init");
+    expect(pv).not.toHaveTextContent("zaten proje olarak kayıtlı");
+    fireEvent.click(within(dlg).getByRole("checkbox", { name: /git/i }));
+    expect(pv).toHaveTextContent("git init");
+    fireEvent.change(within(dlg).getByRole("textbox"), { target: { value: "/tmp/demo" } });
+    await waitFor(() => expect(pv).toHaveTextContent("zaten proje olarak kayıtlı"));
+  });
+
   async function openDialog(handler: Handler) {
     const app = makeApp(handler);
     render(<App client={app.client} />);

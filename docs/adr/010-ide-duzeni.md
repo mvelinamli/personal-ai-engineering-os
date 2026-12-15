@@ -85,4 +85,5 @@ K-10 salt okunur · K-11 terminal yok (sekme de yok).
 ## Uygulama durumu
 - Aşama 0: tamam (2026-12-15). **Taban ölçüm:** 32 UI test dosyası / 483 test (`npm run test -- --run`); her aşama sonunda sayı ≥ 483.
 - Aşama 1 (durum modeli): tamam; UI hâlâ eski düzende.
-- Aşama 2–7: bekliyor.
+- Aşama 4 B (P5): tamam. Lab/Ayarlar bölümleri sol panelde (`labSection`/`settingsSection`, kabuk durumu), komut paleti gruplu, Yeni Proje ön izlemesi, Kurulum yeni görünüm; 900–1200px arası sol panel kaplama olarak açılır (aria-pressed gerçek görünürlüğü yansıtır). Lab süzgeci şimdilik orta alanda kalır.
+- Aşama 2–3, 4 A, 5–7: diğer paketlerde / bekliyor.

@@ -100,6 +100,7 @@ describe("dil seçimi (App)", () => {
     setFallbackLocale("en");
     render(<App client={mkClient()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Language" }));
     const radio = await screen.findByRole("radio", { name: "Türkçe" });
     expect(screen.getByRole("radio", { name: "English" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(radio);

@@ -4,6 +4,7 @@ import type { ProjectInitResult } from "../../api/types";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { useApi } from "../../hooks";
 import { useT } from "../../i18n";
+import { useProjects } from "../../layout/projects";
 import { useShell } from "../../layout/shellState";
 import { useEscapeLayer } from "../../lib/escapeStack";
 import { initErrorText } from "./systemText";
@@ -38,6 +39,9 @@ function findNewProject<T extends { id: string; name: string; path: string }>(li
   return byName.length === 1 ? byName[0] : undefined;
 }
 
+/** Yoldan klasör adı (proje adı bundan türetilir); sondaki / yok sayılır. */
+const baseName = (x: string) => x.replace(/\/+$/, "").split("/").pop() ?? "";
+
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const api = useApi();
   const t = useT();
@@ -51,6 +55,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProjectInitResult | null>(null);
   const lock = useRef(false);
+  const known = useProjects();
 
   useEffect(() => pathRef.current?.focus(), []);
   useEscapeLayer(true, () => {
@@ -152,9 +157,28 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
                 <span className="block text-xs text-ink-3">{t("system.newProject.overwriteHelp")}</span>
               </span>
             </label>
-            <p className="text-xs text-ink-3">
-              {t("system.newProject.writesNote")}
-            </p>
+            {path.trim() !== "" && (
+              <section
+                aria-label={t("system.newProject.preview")}
+                data-testid="init-preview"
+                className="space-y-1 rounded border border-line bg-canvas p-3 text-xs text-ink-2"
+              >
+                <h3 className="font-medium text-ink">{t("system.newProject.preview")}</h3>
+                {baseName(path.trim()) !== "" && (
+                  <p>{t("system.newProject.previewName", { name: baseName(path.trim()) })}</p>
+                )}
+                <p>{overwrite ? t("system.newProject.previewWriteOver") : t("system.newProject.previewWrite")}</p>
+                {initGit && <p>{t("system.newProject.previewGit")}</p>}
+                <p>{t("system.newProject.previewGates")}</p>
+                {known.projects.some((x) => normPath(x.path) === normPath(path.trim())) && (
+                  <p role="status" className="text-signal-amber">
+                    {t("system.newProject.previewKnown")}
+                  </p>
+                )}
+                <p className="text-ink-3">{t("system.newProject.writesNote")}</p>
+              </section>
+            )}
+            {path.trim() === "" && <p className="text-xs text-ink-3">{t("system.newProject.writesNote")}</p>}
             <ErrorNote text={error} />
             <div className="flex justify-end gap-2">
               <Button onClick={onClose} disabled={busy}>

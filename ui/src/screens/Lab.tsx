@@ -7,7 +7,7 @@ import { useRegisterCommands, type Command } from "../commands/registry";
 import { Button, Empty, ErrorNote, Panel } from "../components/ui";
 import { useApi, useLoader } from "../hooks";
 import { formatNumber, t as tg, useT } from "../i18n";
-import { useOptionalShell } from "../layout/shellState";
+import { useOptionalShell, type LabSection } from "../layout/shellState";
 import { fmtMs, fmtPct, fmtTime } from "../lib/labels";
 import { AdvisorTab } from "./lab/AdvisorTab";
 import { ShadowTab } from "./lab/ShadowTab";
@@ -23,7 +23,7 @@ function yesNo(v: boolean | null | undefined): string {
   return v == null ? "—" : v ? tg("lab.yes") : tg("lab.no");
 }
 
-type LabTab = "general" | "stats" | "shadow" | "advisor";
+type LabTab = LabSection;
 const LAB_TABS: { id: LabTab; labelKey: "lab.tab.general" | "lab.tab.stats" | "lab.tab.shadow" | "lab.tab.advisor" }[] = [
   { id: "general", labelKey: "lab.tab.general" },
   { id: "stats", labelKey: "lab.tab.stats" },
@@ -35,14 +35,20 @@ export const LAB_TAB_ORDER = LAB_TABS.map((x) => x.id);
 
 export function Lab() {
   const t = useT();
-  const [tab, setTab] = useState<LabTab>("general");
+  // Bölüm kabukta tutulur (sol panel aynı bölümü listeler); kabuk yoksa yerel durum kullanılır.
+  const shell = useOptionalShell();
+  const shellDispatch = shell?.dispatch;
+  const [localTab, setLocalTab] = useState<LabTab>("general");
+  const tab: LabTab = shell?.state.labSection ?? localTab;
+  const setTab = useCallback(
+    (x: LabTab) => (shellDispatch ? shellDispatch({ type: "setLabSection", section: x }) : setLocalTab(x)),
+    [shellDispatch],
+  );
   const [filter, setFilter] = useState<LabFilter>(DEFAULT_FILTER);
   // Cmd+K komutları bu sayaç/bayrakla sekmeleri yeniden yükletir / analizi çalıştırır.
   const [refresh, setRefresh] = useState(0);
   const [analyzeRequested, setAnalyzeRequested] = useState(false);
   // Sol şerit noktası: Danışman analiz/uygulama sonucu kabuğa yazılır (kabuk yoksa sessizce atlanır).
-  const shell = useOptionalShell();
-  const shellDispatch = shell?.dispatch;
   const reportPending = useCallback(
     (value: { count: number; reportId: string } | null) => shellDispatch?.({ type: "setAdvisorPending", value }),
     [shellDispatch],
@@ -52,32 +58,32 @@ export function Lab() {
   useRegisterCommands(({ shell }) => {
     if (shell.view !== "lab") return [];
     const cmds: Command[] = [
-      { id: "lab.refresh", title: t("lab.cmd.refresh"), group: "AI Lab", keywords: t("lab.cmd.refresh.kw").split(" "), run: () => setRefresh((n) => n + 1) },
+      { id: "lab.refresh", title: t("lab.cmd.refresh"), group: t("lab.cmd.group"), keywords: t("lab.cmd.refresh.kw").split(" "), run: () => setRefresh((n) => n + 1) },
       {
         id: "lab.filter.clear",
         title: t("lab.cmd.filterClear"),
-        group: "AI Lab",
+        group: t("lab.cmd.group"),
         keywords: t("lab.cmd.filterClear.kw").split(" "),
         run: () => setFilter({ ...DEFAULT_FILTER }),
       },
       ...DAY_OPTIONS.map<Command>((d) => ({
         id: `lab.days.${d}`,
         title: t("lab.cmd.days", { d }),
-        group: "AI Lab",
+        group: t("lab.cmd.group"),
         keywords: t("lab.cmd.days.kw").split(" "),
         run: () => setFilter((f) => ({ ...f, days: d })),
       })),
       ...LAB_TABS.map<Command>((x) => ({
         id: `lab.tab.${x.id}`,
         title: t("lab.cmd.tab", { label: t(x.labelKey) }),
-        group: "AI Lab",
+        group: t("lab.cmd.group"),
         keywords: [...t("lab.cmd.tab.kw").split(" "), t(x.labelKey)],
         run: () => setTab(x.id),
       })),
       {
         id: "lab.advisor.analyze",
         title: t("lab.cmd.analyze"),
-        group: "AI Lab",
+        group: t("lab.cmd.group"),
         keywords: t("lab.cmd.analyze.kw").split(" "),
         run: () => {
           setTab("advisor");

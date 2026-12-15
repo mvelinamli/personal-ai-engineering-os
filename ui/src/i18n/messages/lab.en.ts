@@ -171,4 +171,11 @@ export const labEn = {
   "lab.advisor.expectedImpact": "Expected impact",
   "lab.advisor.risk": "Risk",
   "lab.advisor.howToRollback": "How to roll back",
+  "lab.cmd.group": "AI Lab",
+  "lab.sections": "Sections",
+  "lab.section.general.hint": "Summary and recent events",
+  "lab.section.stats.hint": "Pass rates, misses",
+  "lab.section.shadow.hint": "A/B experiments",
+  "lab.section.advisor.hint": "Policy suggestions",
+  "lab.section.advisorPending": "{n} pending",
 } as const;

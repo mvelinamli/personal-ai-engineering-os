@@ -173,4 +173,11 @@ export const labTr: Record<keyof typeof labEn, string> = {
   "lab.advisor.expectedImpact": "Beklenen etki",
   "lab.advisor.risk": "Risk",
   "lab.advisor.howToRollback": "Nasıl geri alınır",
+  "lab.cmd.group": "AI Lab",
+  "lab.sections": "Bölümler",
+  "lab.section.general.hint": "Özet ve son olaylar",
+  "lab.section.stats.hint": "Geçme oranları, kaçırmalar",
+  "lab.section.shadow.hint": "A/B deneyleri",
+  "lab.section.advisor.hint": "Politika önerileri",
+  "lab.section.advisorPending": "{n} bekleyen",
 };

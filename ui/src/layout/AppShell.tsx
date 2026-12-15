@@ -134,6 +134,17 @@ export function AppShell({
   const narrowSidebar = width < BREAKPOINT_SIDEBAR;
   const narrowCenter = width < BREAKPOINT_CENTER;
   const showSidebar = state.sidebarOpen && !narrowSidebar && !narrowCenter;
+  // 900–1200px: sol panel yerleşimde yer almaz; ⌘B / başlık düğmesi / etkinlik tıklaması onu kaplama olarak açar.
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const overlayMode = narrowSidebar && !narrowCenter;
+  const showOverlay = overlayMode && overlayOpen;
+  const sidebarVisible = showSidebar || showOverlay;
+  const overlayModeRef = useRef(overlayMode);
+  overlayModeRef.current = overlayMode;
+  const toggleSidebar = useCallback(() => {
+    if (overlayModeRef.current) setOverlayOpen((o) => !o);
+    else dispatch({ type: "toggleSidebar" });
+  }, [dispatch]);
   const showAgent = state.agentOpen || narrowCenter;
   const panelMax = Math.floor((typeof window === "undefined" ? 800 : window.innerHeight) * 0.5);
   const sizes = state.sizes;
@@ -210,7 +221,7 @@ export function AppShell({
       switch (e.code) {
         case "KeyB":
           e.preventDefault();
-          dispatch({ type: "toggleSidebar" });
+          toggleSidebar();
           break;
         case "KeyJ":
           e.preventDefault();
@@ -239,7 +250,7 @@ export function AppShell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dispatch, paletteOpen, isMac]);
+  }, [dispatch, paletteOpen, isMac, toggleSidebar]);
 
   const commands: Command[] = useMemo(
     () => (paletteOpen ? registry.list(ctx) : []),
@@ -251,9 +262,29 @@ export function AppShell({
     <CommandRegistryContext.Provider value={registry}>
       <ProjectsContext.Provider value={projectsCtx}>
         <div ref={rootRef} className="flex h-full flex-col bg-canvas text-ink" inert={inert}>
-          <TitleBar title={t(VIEW_TITLE_KEY[state.view])} isMac={isMac} slotRef={setSlotEl} action={topBarAction} />
-          <div className="flex min-h-0 flex-1">
-            <ActivityBar />
+          <TitleBar
+            title={t(VIEW_TITLE_KEY[state.view])}
+            isMac={isMac}
+            slotRef={setSlotEl}
+            action={topBarAction}
+            sidebarVisible={sidebarVisible}
+            onToggleSidebar={toggleSidebar}
+          />
+          <div className="relative flex min-h-0 flex-1">
+            <div className="contents" onClick={() => overlayMode && setOverlayOpen(true)}>
+              <ActivityBar />
+            </div>
+            {showOverlay && (
+              <div
+                data-testid="sidebar-overlay"
+                className="absolute inset-y-0 left-12 z-30 flex border-r border-line shadow-xl"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setOverlayOpen(false);
+                }}
+              >
+                <Sidebar projects={projectList} drafts={draftList} />
+              </div>
+            )}
             {showSidebar && (
               <>
                 <Sidebar projects={projectList} drafts={draftList} />

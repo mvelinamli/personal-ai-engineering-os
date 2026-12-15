@@ -113,4 +113,8 @@ export const shellEn = {
   "shell.run.astSoon": "The AST slice view is coming soon.",
   "shell.lang.label": "Language",
   "shell.lang.hint": "Choose the interface language. The choice is saved on this device.",
+  "shell.palette.misc": "Other",
+  "shell.palette.hintNav": "↑↓ navigate",
+  "shell.palette.hintOpen": "↵ run",
+  "shell.palette.hintClose": "esc close",
 } as const;
