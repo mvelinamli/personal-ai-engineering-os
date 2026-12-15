@@ -224,6 +224,11 @@ class ProviderPool:
         adapter = self._adapters.get(provider)
         return adapter.capabilities.model_family if adapter is not None else None
 
+    def supports_readonly_sandbox(self, provider: str) -> bool:
+        """Sürücü ``read_only``/``text_only`` kipini destekler mi (ADR-008 D5 doğrulaması)."""
+        adapter = self._adapters.get(provider)
+        return adapter is not None and adapter.capabilities.supports_readonly_sandbox
+
     def model_id(self, ref: ModelRef) -> str | None:
         """Takma adın somut model kimliği (InvokeResult.model ile eşleştirmek için)."""
         cfg = self._configs.get(ref.provider)

@@ -1,0 +1,1265 @@
+"""Oturum hizmeti (ADR-008 D5, D7-D10, D13, D15): ASK/DESIGN tur yaşam döngüsü, olay yayını.
+
+G/Ç modülü. ``api/`` bu sınıfı sarar (REST/WS); servis ``core/``, ``lab/``, ``config/``, ``api/``
+ve somut sürücü import etmez, yalnız ``ProviderPool`` ile konuşur. Başlıca sözleşmeler:
+
+* Bir oturumda aynı anda TEK tur (``SessionError(409, "turn_in_progress")``).
+* Kalıcı olaylar ``store.append_event`` ile yazılıp yayılır; ``message_delta`` KALICI DEĞİLDİR:
+  adapter ``on_adapter_event`` geri çağrısından doğrudan alınır (``core._bridge`` kullanılmaz),
+  bellek içi halkada (``SessionLimits.delta_ring_chars``) tutulur.
+* Sessiz yedek yok: oturumun seçili modeli tek adaylı geçici profille çağrılır; kota/hata
+  ``turn_failed(error_kind)`` olur, otomatik yeniden deneme yoktur.
+* Her gerçek sağlayıcı çağrısı ``session_calls``'a yazılır; ``result.provider == ""`` ise yazılmaz.
+* Saat ``Clock`` portundan gelir.
+"""
+
+import asyncio
+import logging
+import uuid
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig, SessionLimits
+from aios_daemon.contracts.drivers import (
+    InvokeRequest,
+    InvokeResult,
+    ModelFamily,
+    NormalizedEvent,
+)
+from aios_daemon.contracts.session import (
+    ChatTurn,
+    CritiqueCard,
+    DecisionLedger,
+    InFlightTurn,
+    PromoteConfirmRequest,
+    PromotePlan,
+    PromotePrepareRequest,
+    PromoteResponse,
+    Session,
+    SessionCall,
+    SessionEvent,
+    SessionMode,
+    SessionSnapshot,
+    SessionStatus,
+    SessionTime,
+    SessionUsage,
+)
+from aios_daemon.drivers.pool import ProviderPool
+from aios_daemon.session.ask_runner import AskInputError, run_ask
+from aios_daemon.session.context_builder import build_design_prompt
+from aios_daemon.session.critique import (
+    FindingApplyError,
+    apply_finding,
+    critic_profile,
+    run_critique,
+)
+from aios_daemon.session.drafts import DraftPathError, DraftStore
+from aios_daemon.session.families import (
+    family_changed,
+    family_for,
+    pick_cross_family,
+    resolve_candidates,
+)
+from aios_daemon.session.ledger import (
+    decisions_diff,
+    empty_ledger,
+    revert_to,
+    should_compress,
+)
+from aios_daemon.session.ledger_compressor import CompressOutcome, compress_ledger
+from aios_daemon.session.ports import Clock, PolicyProvider, ProjectResolver
+from aios_daemon.session.promoter import PromoteError, Promoter
+from aios_daemon.session.store import SessionStore
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PROVIDER = "claude_cli"
+DEFAULT_MODEL = "sonnet"
+LEDGER_COMPRESSOR_PROFILE = "ledger_compressor"
+FALLBACK_COMPRESSOR_PROFILES = ("triage",)
+DEFAULT_COMPRESSOR = ModelRef(provider="claude_cli", model="haiku")
+ALLOWED_MODES = frozenset({"text_only", "read_only"})  # workspace_write yasak (D5, D15)
+SUBSCRIPTION_MAX_BUFFER = 5_000
+HISTORY_FETCH_LIMIT = 200
+PRIOR_REFERENCED_MAX = 50
+
+DESIGN_SYSTEM_PROMPT = (
+    "Sen deneyimli bir yazılım mimarı ve tasarım ortağısın. Kullanıcıyla repodan bağımsız bir "
+    "tasarım üzerinde çalışıyorsun: seçenekleri tart, ödünleşimleri açıkça söyle, kararları "
+    "kısa ve net yaz. Dosya değişikliği önerme/uygulama; yalnız metinle yanıt ver. "
+    "Yanıtı Markdown olarak yaz."
+)
+
+
+class SessionError(Exception):
+    """Servis hatası; ``api/`` ``status``/``code``'u HTTP'ye eşler (``PromoteError`` biçimi)."""
+
+    def __init__(self, status: int, code: str, message: str, *, error_kind: str = "") -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.error_kind = error_kind
+
+
+class SubscriptionOverflowError(Exception):
+    """Yavaş abone arabelleği taştı (WS katmanı 1013 ile kapatır; tur etkilenmez)."""
+
+
+@dataclass(frozen=True)
+class TurnStarted:
+    """``send_turn`` sonucu (REST 202: ``turn_id`` = asistan turu = ``in_flight.turn_id``)."""
+
+    turn_id: str  # asistan turu
+    user_turn_id: str
+    user_idx: int
+    assistant_idx: int
+
+
+@dataclass(frozen=True)
+class ApplyFindingResult:
+    ledger: DecisionLedger
+    added: bool  # False → "zaten var" (defter değişmedi, revizyon artmadı)
+    message: str
+
+
+class Subscription:
+    """``subscribe`` sonucu: önce replay (kalıcı olaylar + uçuştaki turun delta halkası), sonra
+    canlı akış. Tek tüketici; ``async for`` ile okunur, ``close()`` ile bırakılır."""
+
+    def __init__(self, svc: "SessionService", session_id: str, backlog: list[SessionEvent]) -> None:
+        self._svc = svc
+        self.session_id = session_id
+        self._buf: deque[SessionEvent] = deque(backlog)
+        self._wake = asyncio.Event()
+        self._closed = False
+        self._overflowed = False
+
+    def push(self, ev: SessionEvent) -> None:
+        if self._closed:
+            return
+        if len(self._buf) >= SUBSCRIPTION_MAX_BUFFER:
+            self._overflowed = True
+            self._buf.clear()
+        else:
+            self._buf.append(ev)
+        self._wake.set()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._svc._drop_subscription(self)  # pyright: ignore[reportPrivateUsage]
+        self._wake.set()
+
+    def __aiter__(self) -> "Subscription":
+        return self
+
+    async def __anext__(self) -> SessionEvent:
+        while True:
+            if self._overflowed:
+                raise SubscriptionOverflowError(self.session_id)
+            if self._buf:
+                return self._buf.popleft()
+            if self._closed:
+                raise StopAsyncIteration
+            self._wake.clear()
+            await self._wake.wait()
+
+    async def __aenter__(self) -> "Subscription":
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        self.close()
+
+
+@dataclass
+class _InFlight:
+    session_id: str
+    turn_id: str
+    user_turn_id: str
+    idx: int
+    kind: str  # "ask" | "design"
+    task: "asyncio.Task[None] | None" = None
+    chunks: list[str] = field(default_factory=lambda: [])
+    chars: int = 0
+    ring: deque[SessionEvent] = field(default_factory=lambda: deque())
+    ring_chars: int = 0
+    ring_limit: int = 200_000
+    cancel_reason: str | None = None
+    finalized: bool = False
+
+    @property
+    def text(self) -> str:
+        return "".join(self.chunks)
+
+
+@dataclass
+class _Outcome:
+    ok: bool
+    text: str = ""
+    error_kind: str = "none"
+    detail: str = ""
+    result: InvokeResult | None = None
+    referenced: list[str] = field(default_factory=lambda: [])
+    warnings: list[dict[str, Any]] = field(default_factory=lambda: [])
+
+
+def _single(provider: str, model: str) -> Profile:
+    """Sessiz yedeği önleyen tek adaylı geçici profil (D5)."""
+    return Profile(primary=ModelRef(provider=provider, model=model))
+
+
+def _hints_for(error_kind: str) -> list[str]:
+    if error_kind == "workspace_refusal":
+        return ["disable_ask_tools", "change_model"]
+    if error_kind in ("quota_limit", "unavailable", "auth"):
+        return ["change_model"]
+    return []
+
+
+class SessionService:
+    def __init__(
+        self,
+        store: SessionStore,
+        pool: ProviderPool,
+        *,
+        policy: PolicyProvider,
+        resolver: ProjectResolver,
+        clock: Clock,
+        drafts: DraftStore,
+        providers: Mapping[str, ProviderConfig],
+        promoter: Promoter | None = None,
+        context_cache_dir: Path | None = None,
+    ) -> None:
+        self.store = store
+        self.pool = pool
+        self._policy = policy
+        self._resolver = resolver
+        self._clock = clock
+        self._drafts = drafts
+        self._providers = providers
+        self._promoter = promoter
+        self._cache_dir = context_cache_dir
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._active: dict[str, _InFlight] = {}
+        self._busy: set[str] = set()  # model değişimi gibi tek seferde bir işlem
+        self._feeds: dict[str, set[Subscription]] = {}
+        self._bg: set[asyncio.Task[Any]] = set()
+        self._compressing: set[str] = set()
+        self._stale: set[str] = set()  # sıkıştırma başarısız → pencere modu (K1)
+        self._compress_failed_at: dict[str, int] = {}  # oturum → başarısızlıktaki kullanıcı turu
+        self._closing = False
+
+    # --- yardımcılar ---------------------------------------------------------------------------
+
+    def _limits(self) -> SessionLimits:
+        return self._policy.current().sessions
+
+    def _now(self) -> SessionTime:
+        return self._clock.now()
+
+    def _family(self, provider: str, model: str) -> ModelFamily | None:
+        return self.pool.family_of(provider) or family_for(provider, model)
+
+    def _with_family(self, s: Session) -> Session:
+        return s.model_copy(
+            update={"active_family": self._family(s.active_provider, s.active_model)}
+        )
+
+    def _require(self, session_id: str) -> Session:
+        s = self.store.get_session(session_id)
+        if s is None:
+            raise SessionError(404, "session_not_found", "oturum bulunamadı")
+        return s
+
+    def _track(self, task: "asyncio.Task[Any]") -> None:
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
+    def _spawn(self, coro: Any) -> "asyncio.Task[Any]":
+        task = asyncio.get_running_loop().create_task(coro)
+        self._track(task)
+        return task
+
+    def _drop_subscription(self, sub: Subscription) -> None:
+        subs = self._feeds.get(sub.session_id)
+        if subs is not None:
+            subs.discard(sub)
+            if not subs:
+                del self._feeds[sub.session_id]
+
+    # --- olay yayını ---------------------------------------------------------------------------
+
+    def _fan_out(self, ev: SessionEvent) -> None:
+        for sub in tuple(self._feeds.get(ev.session_id, ())):
+            sub.push(ev)
+
+    def _emit(self, session_id: str, type_: str, payload: dict[str, Any]) -> SessionEvent | None:
+        """Kalıcı olay: depoya yaz (oturum başına seq), sonra abonelere ilet."""
+        ts = self._now()
+        try:
+            seq = self.store.append_event(session_id, type_, payload, ts)
+        except KeyError:  # oturum bu sırada silindi
+            return None
+        ev = SessionEvent.model_validate(
+            {"session_id": session_id, "seq": seq, "type": type_, "payload": payload, "ts": ts}
+        )
+        self._fan_out(ev)
+        return ev
+
+    def _warn(self, session_id: str, code: str, message: str, **extra: Any) -> None:
+        self._emit(session_id, "session.limit_warning", {"code": code, "message": message, **extra})
+
+    def _on_adapter_event(self, fl: _InFlight, ev: NormalizedEvent) -> None:
+        """Adapter geri çağrısı: olay döngüsü dışı iş parçacığından da gelebilir."""
+        if ev.kind != "message_delta":
+            return
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            running: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            self._delta(fl, ev)
+        else:
+            loop.call_soon_threadsafe(self._delta, fl, ev)
+
+    def _delta(self, fl: _InFlight, ev: NormalizedEvent) -> None:
+        if fl.finalized or self._active.get(fl.session_id) is not fl or not ev.summary:
+            return
+        raw_off: Any = ev.raw_meta.get("offset")
+        offset = raw_off if isinstance(raw_off, int) and raw_off >= 0 else fl.chars
+        fl.chunks.append(ev.summary)
+        fl.chars = max(fl.chars, offset) + len(ev.summary)
+        sev = SessionEvent(
+            session_id=fl.session_id,
+            seq=None,
+            type="session.message_delta",
+            payload={"turn_id": fl.turn_id, "text": ev.summary, "offset": offset},
+            ts=self._now(),
+        )
+        fl.ring.append(sev)
+        fl.ring_chars += len(ev.summary)
+        while fl.ring and fl.ring_chars > fl.ring_limit:
+            old = fl.ring.popleft()
+            fl.ring_chars -= len(str(old.payload["text"]))
+        self._fan_out(sev)
+
+    def subscribe(
+        self, session_id: str, since_seq: int = 0, *, replay_deltas: bool = True
+    ) -> Subscription:
+        """Replay + canlı akış. ``since_seq``'ten SONRAKİ kalıcı olaylar boşluksuz/tekrarsız
+        oynatılır; ardından (varsa) uçuştaki turun delta halkası (``replay_deltas``; istemci
+        ``offset`` ile tekrarı atar) ve canlı olaylar gelir. Senkron: kayıt ile okuma arasında
+        ``await`` yoktur, olay kaçmaz. Bilinmeyen oturum → ``SessionError(404)``."""
+        self._require(session_id)
+        backlog: list[SessionEvent] = []
+        cursor = since_seq
+        while True:
+            rows = self.store.events_after(session_id, cursor, 1000)
+            for seq, type_, payload, ts in rows:
+                try:
+                    backlog.append(
+                        SessionEvent.model_validate(
+                            {
+                                "session_id": session_id,
+                                "seq": seq,
+                                "type": type_,
+                                "payload": payload,
+                                "ts": ts,
+                            }
+                        )
+                    )
+                except ValidationError:
+                    logger.warning("oturum olayı atlandı (%s #%s)", session_id, seq)
+            if len(rows) < 1000:
+                break
+            cursor = rows[-1][0]
+        fl = self._active.get(session_id)
+        if replay_deltas and fl is not None:
+            backlog.extend(fl.ring)
+        sub = Subscription(self, session_id, backlog)
+        self._feeds.setdefault(session_id, set()).add(sub)
+        return sub
+
+    def in_flight(self, session_id: str) -> InFlightTurn | None:
+        fl = self._active.get(session_id)
+        if fl is None:
+            return None
+        return InFlightTurn(turn_id=fl.turn_id, text_so_far=fl.text, offset=fl.chars)
+
+    # --- oturum yaşam döngüsü ------------------------------------------------------------------
+
+    def _default_model(self, mode: SessionMode) -> tuple[str, str]:
+        name = "ask_default" if mode == "ask" else "design_default"
+        prof = self._policy.current().profiles.get(name)
+        if prof is not None:
+            chain = prof.chain()
+            if chain:
+                return chain[0].provider, chain[0].model
+        return DEFAULT_PROVIDER, DEFAULT_MODEL
+
+    def _validate_model(self, provider: str, model: str) -> None:
+        cfg = self._providers.get(provider)
+        if cfg is None:
+            raise SessionError(422, "unknown_provider", f"bilinmeyen sağlayıcı: {provider}")
+        if model not in cfg.models:
+            raise SessionError(422, "unknown_model", f"{provider} için bilinmeyen model: {model}")
+        if not self.pool.supports_readonly_sandbox(provider):
+            raise SessionError(
+                422,
+                "provider_unsupported",
+                f"{provider} salt okunur/yalnız metin kipini desteklemiyor",
+            )
+
+    def create_session(
+        self,
+        mode: SessionMode,
+        *,
+        title: str = "",
+        project_id: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        ask_tools: bool | None = None,
+    ) -> Session:
+        if mode == "ask" and project_id is None:
+            raise SessionError(422, "project_required", "ask oturumu project_id gerektirir")
+        if project_id is not None and self._resolver.resolve(project_id) is None:
+            raise SessionError(404, "project_not_found", f"proje kayıtlı değil: {project_id}")
+        d_provider, d_model = self._default_model(mode)
+        prov = provider or d_provider
+        mod = model or (d_model if provider is None else None)
+        if mod is None:
+            raise SessionError(422, "model_required", "provider verildiğinde model de verilmeli")
+        self._validate_model(prov, mod)
+        now = self._now()
+        s = Session(
+            session_id=uuid.uuid4().hex[:12],
+            mode=mode,
+            title=title,
+            project_id=project_id,
+            active_provider=prov,
+            active_model=mod,
+            ask_tools=self._limits().ask_tools_default if ask_tools is None else ask_tools,
+            created_at=now,
+            updated_at=now,
+        )
+        self.store.create_session(s)
+        if mode == "design":
+            self._drafts.ensure(s.session_id)  # nötr çalışma dizini (0700)
+        return self._with_family(s)
+
+    def get_session(self, session_id: str) -> Session:
+        return self._with_family(self._require(session_id))
+
+    def list_sessions(
+        self,
+        *,
+        mode: SessionMode | None = None,
+        project_id: str | None = None,
+        status: SessionStatus | None = None,
+        drafts_only: bool = False,
+        limit: int = 200,
+    ) -> list[Session]:
+        rows = self.store.list_sessions(
+            mode=mode, project_id=project_id, status=status, drafts_only=drafts_only, limit=limit
+        )
+        return [self._with_family(s) for s in rows]
+
+    def list_turns(
+        self, session_id: str, *, before_idx: int | None = None, limit: int = 50
+    ) -> list[ChatTurn]:
+        self._require(session_id)
+        return self.store.list_turns(session_id, before_idx=before_idx, limit=limit)
+
+    def snapshot(self, session_id: str, *, turn_limit: int = 50) -> SessionSnapshot:
+        s = self.get_session(session_id)
+        return SessionSnapshot(
+            session=s,
+            turns=self.store.list_turns(session_id, limit=turn_limit),
+            ledger=self.store.get_ledger(session_id),
+            last_seq=self.store.last_seq(session_id),
+            in_flight=self.in_flight(session_id),
+            critiques=self.store.list_critiques(session_id),
+        )
+
+    def update_session(
+        self,
+        session_id: str,
+        *,
+        title: str | None = None,
+        status: SessionStatus | None = None,
+        ask_tools: bool | None = None,
+    ) -> Session:
+        """Başlık / kapatma (``status="archived"``) / ``ask_tools``. Uçuşta tur varken
+        ``ask_tools`` değişmez (409)."""
+        s = self._require(session_id)
+        fields: dict[str, Any] = {}
+        if title is not None:
+            fields["title"] = title[:200]
+        if status is not None:
+            fields["status"] = status
+        if ask_tools is not None:
+            if session_id in self._active:
+                raise SessionError(409, "turn_in_progress", "uçuşta tur varken ask_tools değişmez")
+            fields["ask_tools"] = ask_tools
+        if fields:
+            self.store.update_session(session_id, self._now(), **fields)
+            s = self._require(session_id)
+        return self._with_family(s)
+
+    async def delete_session(self, session_id: str) -> list[str]:
+        """Uçuştaki turu iptal eder, satırları ve taslak dizinini siler. Taslakta beklenmeyen
+        dosya kaldıysa adlarını döner (dizine dokunulmaz). Proje/koşu etkilenmez."""
+        self._require(session_id)
+        if session_id in self._active:
+            await self._interrupt_turn(self._active[session_id], "cancelled")
+        self.store.delete_session(session_id)
+        for sub in tuple(self._feeds.get(session_id, ())):
+            sub.close()
+        self._stale.discard(session_id)
+        self._compress_failed_at.pop(session_id, None)
+        try:
+            return self._drafts.remove(session_id)
+        except (DraftPathError, OSError):
+            logger.warning("taslak dizini silinemedi (%s)", session_id, exc_info=True)
+            return []
+
+    async def startup(self) -> int:
+        """Açılış temizliği (D15): ``streaming`` turlar ``interrupted`` (``daemon_restart``)."""
+        self._loop = asyncio.get_running_loop()
+        return self.store.interrupt_streaming_turns()
+
+    async def shutdown(self) -> None:
+        """Uçuştaki turları ve arka plan işlerini iptal eder, bekler; yarım turlar
+        ``interrupted`` yazılır; aboneler kapanır."""
+        self._closing = True
+        for fl in tuple(self._active.values()):
+            fl.cancel_reason = "daemon_shutdown"
+        tasks = list(self._bg)
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.wait(tasks)
+        for fl in tuple(self._active.values()):
+            self._finalize_interrupted(fl, "daemon_shutdown")
+        for subs in tuple(self._feeds.values()):
+            for sub in tuple(subs):
+                sub.close()
+
+    async def wait_idle(self, session_id: str | None = None) -> None:
+        """Arka plan işleri (tur/sıkıştırma/eleştiri) bitene dek bekler (test/kapanış)."""
+        while True:
+            pending = [t for t in self._bg if not t.done()]
+            if not pending:
+                return
+            await asyncio.wait(pending)
+
+    # --- tur yaşam döngüsü ---------------------------------------------------------------------
+
+    def send_turn(self, session_id: str, content: str) -> TurnStarted:
+        """Doğrular, kullanıcı turunu + ``streaming`` asistan turunu yazar, ``turn_started``
+        yayar ve turu arka planda başlatır (REST 202). Hatalar ``SessionError``:
+        404 session_not_found, 409 session_archived / turn_in_progress / turn_limit_reached /
+        project_dir_missing, 404 project_not_found, 413 message_too_large, 422 empty_message,
+        429 too_many_turns."""
+        if self._closing:
+            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+        self._loop = asyncio.get_running_loop()
+        session = self._require(session_id)
+        limits = self._limits()
+        if session.status != "active":
+            raise SessionError(409, "session_archived", "oturum arşivlenmiş")
+        if session_id in self._active or session_id in self._busy:
+            raise SessionError(409, "turn_in_progress", "bu oturumda bir tur zaten sürüyor")
+        if not content.strip():
+            raise SessionError(422, "empty_message", "mesaj boş")
+        if len(content) > limits.max_user_turn_chars:
+            raise SessionError(
+                413,
+                "message_too_large",
+                f"mesaj {limits.max_user_turn_chars} karakteri aşamaz ({len(content)})",
+            )
+        if len(self._active) >= limits.max_concurrent_turns:
+            raise SessionError(429, "too_many_turns", "eşzamanlı tur sınırına ulaşıldı")
+        if self.store.count_turns(session_id, "user") >= limits.max_turns_per_session:
+            raise SessionError(
+                409, "turn_limit_reached", f"oturum tur sınırı: {limits.max_turns_per_session}"
+            )
+        if session.mode == "ask":
+            assert session.project_id is not None
+            proj = self._resolver.resolve(session.project_id)
+            if proj is None:
+                raise SessionError(404, "project_not_found", "oturumun projesi kayıtlı değil")
+            if not Path(proj.path).is_dir():
+                raise SessionError(409, "project_dir_missing", f"proje dizini yok: {proj.path}")
+
+        history = self.store.list_turns(session_id, limit=HISTORY_FETCH_LIMIT)
+        now = self._now()
+        idx = self.store.next_turn_idx(session_id)
+        user = ChatTurn(
+            turn_id=uuid.uuid4().hex,
+            session_id=session_id,
+            idx=idx,
+            role="user",
+            content=content,
+            created_at=now,
+        )
+        asst = ChatTurn(
+            turn_id=uuid.uuid4().hex,
+            session_id=session_id,
+            idx=idx + 1,
+            role="assistant",
+            content="",
+            provider=session.active_provider,
+            model_name=session.active_model,
+            status="streaming",
+            created_at=now,
+        )
+        self.store.add_turn(user)
+        self.store.add_turn(asst)
+        fl = _InFlight(
+            session_id=session_id,
+            turn_id=asst.turn_id,
+            user_turn_id=user.turn_id,
+            idx=asst.idx,
+            kind=session.mode,
+            ring_limit=limits.delta_ring_chars,
+        )
+        self._active[session_id] = fl
+        self._emit(
+            session_id,
+            "session.turn_started",
+            {
+                "turn_id": asst.turn_id,
+                "user_turn_id": user.turn_id,
+                "user_idx": user.idx,
+                "idx": asst.idx,
+                "provider": session.active_provider,
+                "model": session.active_model,
+            },
+        )
+        self._usage_warnings(session_id, history, content, limits)
+        fl.task = self._spawn(self._run_turn(fl, session, content, history, limits))
+        return TurnStarted(asst.turn_id, user.turn_id, user.idx, asst.idx)
+
+    def _usage_warnings(
+        self, session_id: str, history: list[ChatTurn], content: str, limits: SessionLimits
+    ) -> None:
+        est = (sum(len(t.content) for t in history) + len(content)) // 4
+        if est > limits.max_session_est_tokens:
+            self._warn(
+                session_id,
+                "session_est_tokens",
+                "oturum tahmini token sınırını aştı; yeni tur için onay gerekir",
+                est_tokens=est,
+                limit=limits.max_session_est_tokens,
+            )
+        since = self._now() - timedelta(days=1)
+        calls = self.store.count_calls_since(since)
+        if calls >= limits.max_calls_per_day:
+            self._warn(
+                session_id,
+                "daily_calls",
+                "günlük çağrı uyarı sınırı aşıldı",
+                calls=calls,
+                limit=limits.max_calls_per_day,
+            )
+
+    async def _run_turn(
+        self,
+        fl: _InFlight,
+        session: Session,
+        content: str,
+        history: list[ChatTurn],
+        limits: SessionLimits,
+    ) -> None:
+        try:
+            if fl.kind == "ask":
+                out = await self._exec_ask(fl, session, content, history, limits)
+            else:
+                out = await self._exec_design(fl, session, content, history, limits)
+        except asyncio.CancelledError:
+            self._finalize_interrupted(fl, fl.cancel_reason or "cancelled")
+            raise
+        except Exception as exc:
+            logger.exception("oturum turu beklenmedik hata verdi (%s)", fl.session_id)
+            out = _Outcome(ok=False, error_kind="internal_error", detail=type(exc).__name__)
+        self._finalize(fl, session, out)
+
+    def _invoke_req(
+        self, session: Session, system: str, prompt: str, limits: SessionLimits
+    ) -> InvokeRequest:
+        req = InvokeRequest(
+            prompt=prompt,
+            system_prompt=system,
+            workdir=self._drafts.ensure(session.session_id),
+            mode="text_only",
+            timeout_sec=limits.ask_timeout_sec,
+            stream_text=True,
+        )
+        if req.mode not in ALLOWED_MODES:  # pragma: no cover - sabit; D15 savunması
+            raise SessionError(500, "forbidden_mode", f"oturum çağrısı için yasak kip: {req.mode}")
+        return req
+
+    async def _exec_design(
+        self,
+        fl: _InFlight,
+        session: Session,
+        content: str,
+        history: list[ChatTurn],
+        limits: SessionLimits,
+    ) -> _Outcome:
+        ledger = self.store.get_ledger(session.session_id)
+        dp = build_design_prompt(
+            system_prompt=DESIGN_SYSTEM_PROMPT,
+            ledger=ledger,
+            turns=history,
+            new_message=content,
+            limits=limits,
+            ledger_stale=session.session_id in self._stale,
+        )
+        out = _Outcome(ok=False)
+        if dp.over_budget:
+            self._warn(
+                session.session_id,
+                "prompt_over_budget",
+                "tasarım istemi bütçeyi aşıyor (defter/mesaj çok büyük)",
+                chars=dp.chars,
+                limit=limits.design_prompt_chars,
+            )
+        req = self._invoke_req(session, dp.system_prompt, dp.prompt, limits)
+        res = await self.pool.invoke(
+            _single(session.active_provider, session.active_model),
+            req,
+            on_adapter_event=lambda ev: self._on_adapter_event(fl, ev),
+        )
+        self._record_call(session.session_id, fl.turn_id, "design", res)
+        out.result = res
+        out.ok = res.ok
+        out.error_kind = res.error_kind
+        out.detail = res.error_detail
+        out.text = res.raw_output if res.ok else (fl.text or res.raw_output)
+        return out
+
+    async def _exec_ask(
+        self,
+        fl: _InFlight,
+        session: Session,
+        content: str,
+        history: list[ChatTurn],
+        limits: SessionLimits,
+    ) -> _Outcome:
+        assert session.project_id is not None
+        project = self._resolver.resolve(session.project_id)
+        if project is None:
+            return _Outcome(ok=False, error_kind="project_not_found", detail="proje kayıtlı değil")
+        neutral = (
+            self._drafts.path_for(session.session_id)
+            if session.ask_tools
+            else self._drafts.ensure(session.session_id)
+        )
+        prior: list[str] = []
+        for t in history:
+            for f in t.referenced_files:
+                if f not in prior:
+                    prior.append(f)
+        try:
+            ar = await run_ask(
+                self.pool,
+                session=session,
+                project=project,
+                question=content,
+                limits=limits,
+                neutral_dir=neutral,
+                history=history,
+                prior_referenced=prior[-PRIOR_REFERENCED_MAX:],
+                context_cache_dir=self._cache_dir,
+                timeout_sec=limits.ask_timeout_sec,
+                on_adapter_event=lambda ev: self._on_adapter_event(fl, ev),
+            )
+        except AskInputError as exc:
+            return _Outcome(ok=False, error_kind="invalid_input", detail=str(exc))
+        self._record_call(session.session_id, fl.turn_id, "ask", ar.result)
+        ok = ar.error_kind == "none" and ar.result.ok
+        return _Outcome(
+            ok=ok,
+            text=ar.result.raw_output if ok else (fl.text or ar.result.raw_output),
+            error_kind=ar.error_kind,  # "workspace_refusal" ErrorKind değildir: olduğu gibi taşınır
+            detail=ar.result.error_detail,
+            result=ar.result,
+            referenced=list(ar.referenced_files),
+        )
+
+    def _record_call(
+        self, session_id: str, turn_id: str | None, kind: Any, result: InvokeResult
+    ) -> None:
+        """``provider == ""`` (havuz hiç çağırmadı) → satır YAZILMAZ (D9 S5 notu)."""
+        if not result.provider:
+            return
+        try:
+            self.store.record_call(
+                SessionCall(
+                    call_id=uuid.uuid4().hex,
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    kind=kind,
+                    provider=result.provider,
+                    model_name=result.model or "",
+                    tokens_in=result.tokens_in,
+                    tokens_out=result.tokens_out,
+                    cached_tokens=result.cached_tokens,
+                    duration_ms=max(result.duration_ms, 0),
+                    error_kind=result.error_kind if result.error_kind != "none" else "none",
+                    created_at=self._now(),
+                )
+            )
+        except KeyError:  # oturum silindi
+            return
+
+    def _finalize(self, fl: _InFlight, session: Session, out: _Outcome) -> None:
+        if fl.finalized:
+            return
+        fl.finalized = True
+        sid = fl.session_id
+        res = out.result
+        fields: dict[str, Any] = {"content": out.text}
+        if res is not None:
+            fields.update(
+                tokens_in=res.tokens_in,
+                tokens_out=res.tokens_out,
+                provider=res.provider or session.active_provider,
+                model_name=res.model or session.active_model,
+            )
+        if out.ok:
+            fields.update(status="complete", referenced_files=out.referenced)
+            self.store.update_turn(fl.turn_id, **fields)
+            self.store.update_session(sid, self._now())
+            self._emit(
+                sid,
+                "session.turn_completed",
+                {
+                    "turn_id": fl.turn_id,
+                    "idx": fl.idx,
+                    "content": out.text,
+                    "provider": fields.get("provider", session.active_provider),
+                    "model": fields.get("model_name", session.active_model),
+                    "tokens_in": res.tokens_in if res else None,
+                    "tokens_out": res.tokens_out if res else None,
+                    "referenced_files": out.referenced,
+                },
+            )
+        else:
+            fields.update(status="failed", error_kind=out.error_kind[:64])
+            self.store.update_turn(fl.turn_id, **fields)
+            self.store.update_session(sid, self._now())
+            self._emit(
+                sid,
+                "session.turn_failed",
+                {
+                    "turn_id": fl.turn_id,
+                    "idx": fl.idx,
+                    "error_kind": out.error_kind,
+                    "detail": out.detail[:500],
+                    "partial_text": out.text,
+                    "interrupted": False,
+                    "hints": _hints_for(out.error_kind),
+                },
+            )
+        if self._active.get(sid) is fl:
+            del self._active[sid]
+        if out.ok and session.mode == "design" and not self._closing:
+            self._spawn(self._compress(sid, family_changed_=False))
+
+    def _finalize_interrupted(self, fl: _InFlight, reason: str) -> None:
+        """İptal/kapanış: yarım metin ``interrupted`` olarak saklanır. Idempotent."""
+        if fl.finalized:
+            return
+        fl.finalized = True
+        sid = fl.session_id
+        self.store.update_turn(
+            fl.turn_id, content=fl.text, status="interrupted", error_kind=reason[:64]
+        )
+        self.store.update_session(sid, self._now())
+        self._emit(
+            sid,
+            "session.turn_failed",
+            {
+                "turn_id": fl.turn_id,
+                "idx": fl.idx,
+                "error_kind": reason,
+                "detail": "tur iptal edildi",
+                "partial_text": fl.text,
+                "interrupted": True,
+                "hints": [],
+            },
+        )
+        if self._active.get(sid) is fl:
+            del self._active[sid]
+
+    async def _interrupt_turn(self, fl: _InFlight, reason: str) -> None:
+        fl.cancel_reason = reason
+        if fl.task is not None and not fl.task.done():
+            fl.task.cancel()
+            await asyncio.wait({fl.task})
+        self._finalize_interrupted(fl, reason)  # henüz başlamamış görev için de güvenli
+
+    async def cancel_turn(self, session_id: str) -> None:
+        """Uçuştaki turu iptal eder (alt süreç grubu havuz/sürücü iptalinde sonlanır); yarım metin
+        ``interrupted`` + ``error_kind="cancelled"``. Tur yoksa 409 ``no_turn_in_progress``."""
+        self._require(session_id)
+        fl = self._active.get(session_id)
+        if fl is None:
+            raise SessionError(409, "no_turn_in_progress", "iptal edilecek tur yok")
+        await self._interrupt_turn(fl, "cancelled")
+
+    # --- model değiştirme ----------------------------------------------------------------------
+
+    async def change_model(self, session_id: str, provider: str, model: str) -> Session:
+        """DESIGN'da aile değişirse ÖNCE sıkıştırma (D8), sonra model değişir. Uçuşta tur varsa
+        409; geçersiz sağlayıcı/model 422."""
+        s = self._require(session_id)
+        if session_id in self._active or session_id in self._busy:
+            raise SessionError(409, "turn_in_progress", "uçuşta tur varken model değişmez")
+        self._validate_model(provider, model)
+        if (provider, model) == (s.active_provider, s.active_model):
+            return self._with_family(s)
+        old_fam = self._family(s.active_provider, s.active_model)
+        new_fam = self._family(provider, model)
+        changed = family_changed(old_fam, new_fam)
+        self._busy.add(session_id)
+        try:
+            if s.mode == "design" and changed:
+                await self._compress(session_id, family_changed_=True)
+            self.store.update_session(
+                session_id, self._now(), active_provider=provider, active_model=model
+            )
+            self._emit(
+                session_id,
+                "session.model_changed",
+                {
+                    "provider": provider,
+                    "model": model,
+                    "family": new_fam,
+                    "previous_provider": s.active_provider,
+                    "previous_model": s.active_model,
+                    "previous_family": old_fam,
+                    "family_changed": changed,
+                },
+            )
+        finally:
+            self._busy.discard(session_id)
+        return self.get_session(session_id)
+
+    # --- Karar Defteri -------------------------------------------------------------------------
+
+    def _compressor_profile(self) -> Profile:
+        profiles = self._policy.current().profiles
+        for name in (LEDGER_COMPRESSOR_PROFILE, *FALLBACK_COMPRESSOR_PROFILES):
+            p = profiles.get(name)
+            if p is not None and p.chain():
+                return p
+        return Profile(primary=DEFAULT_COMPRESSOR)
+
+    def _persist_draft(self, session_id: str, ledger: DecisionLedger) -> None:
+        try:
+            self._drafts.write_spec(session_id, ledger.active_spec_markdown)
+            self._drafts.write_ledger(session_id, ledger.model_dump_json(indent=2))
+        except (OSError, DraftPathError):
+            logger.warning("taslak dosyaları yazılamadı (%s)", session_id, exc_info=True)
+
+    async def _compress(self, session_id: str, *, family_changed_: bool) -> CompressOutcome | None:
+        """Tetik denetimi + tek sıkıştırma denemesi. ``None`` → denenmedi. Oturum başına tek
+        sıkıştırma; başarısızlıktan sonra en az 1 yeni kullanıcı turu gelmeden yeniden denenmez."""
+        if session_id in self._compressing:
+            return None
+        session = self.store.get_session(session_id)
+        if session is None or session.mode != "design":
+            return None
+        limits = self._limits()
+        turns = self.store.list_turns(session_id, limit=10_000)
+        ledger = self.store.get_ledger(session_id)
+        if not should_compress(turns, ledger, limits, family_changed=family_changed_):
+            return None
+        users = self.store.count_turns(session_id, "user")
+        failed_at = self._compress_failed_at.get(session_id)
+        if failed_at is not None and users <= failed_at:
+            return None
+        self._compressing.add(session_id)
+        try:
+            out = await compress_ledger(
+                self.pool,
+                self._compressor_profile(),
+                limits,
+                prev=ledger,
+                turns=turns,
+                workdir=self._drafts.ensure(session_id),
+                now=self._now(),
+            )
+            if out.result is not None:
+                self._record_call(session_id, None, "ledger_compress", out.result)
+            self._handle_compress(session_id, ledger, out, users)
+            return out
+        finally:
+            self._compressing.discard(session_id)
+
+    def _handle_compress(
+        self, session_id: str, prev: DecisionLedger | None, out: CompressOutcome, users: int
+    ) -> None:
+        if out.status == "updated" and out.ledger is not None:
+            try:
+                self.store.save_ledger(session_id, out.ledger, "llm")
+            except (
+                ValueError
+            ):  # araya başka revizyon girdi (ör. bulgu işlendi): sonraki tetikte yeniden
+                logger.info("defter çakışması, sıkıştırma sonucu atıldı (%s)", session_id)
+                return
+            except KeyError:
+                return
+            self._stale.discard(session_id)
+            self._compress_failed_at.pop(session_id, None)
+            self._persist_draft(session_id, out.ledger)
+            diff = decisions_diff(prev or empty_ledger(out.ledger.updated_at), out.ledger)
+            self._emit(
+                session_id,
+                "session.ledger_updated",
+                {
+                    "revision": out.ledger.revision,
+                    "reason": "llm",
+                    "based_on_turn_idx": out.ledger.based_on_turn_idx,
+                    "added": diff.added,
+                    "removed": diff.removed,
+                    "dropped": list(out.dropped),
+                },
+            )
+        elif out.degraded:
+            self._stale.add(session_id)
+            self._compress_failed_at[session_id] = users
+            self._warn(
+                session_id,
+                "ledger_degraded",
+                "defter sıkıştırması başarısız; kayan pencereye düşüldü",
+                detail=out.detail,
+            )
+        elif out.status == "rejected":
+            self._warn(
+                session_id,
+                "ledger_update_rejected",
+                "sıkıştırma kararları sessizce düşüreceği için reddedildi; eski defter korundu",
+                dropped=list(out.dropped),
+            )
+        # invalid / skipped: eski defter korunur, olay yok (D8 bozulma koruması 1)
+
+    def get_ledger(self, session_id: str) -> DecisionLedger | None:
+        self._require(session_id)
+        return self.store.get_ledger(session_id)
+
+    def ledger_revisions(self, session_id: str) -> list[Any]:
+        self._require(session_id)
+        return list(self.store.list_ledger_revisions(session_id))
+
+    def revert_ledger(self, session_id: str, revision: int) -> DecisionLedger:
+        """Eski revizyonun içeriğiyle YENİ revizyon üretir (``reason="manual"``)."""
+        self._require(session_id)
+        current = self.store.get_ledger(session_id)
+        target = self.store.get_ledger_revision(session_id, revision)
+        if current is None or target is None:
+            raise SessionError(404, "revision_not_found", f"revizyon yok: {revision}")
+        new = revert_to(current, target, self._now())
+        self.store.save_ledger(session_id, new, "manual")
+        self._persist_draft(session_id, new)
+        self._emit(
+            session_id,
+            "session.ledger_updated",
+            {
+                "revision": new.revision,
+                "reason": "manual",
+                "based_on_turn_idx": new.based_on_turn_idx,
+                "added": [],
+                "removed": [],
+                "dropped": [],
+            },
+        )
+        return new
+
+    # --- eleştiri ------------------------------------------------------------------------------
+
+    def _preflight_critique(self, session: Session) -> DecisionLedger:
+        if session.mode != "design":
+            raise SessionError(422, "not_design_session", "eleştiri yalnız design oturumunda")
+        ledger = self.store.get_ledger(session.session_id)
+        if ledger is None:
+            raise SessionError(422, "no_ledger", "eleştirilecek Karar Defteri henüz yok")
+        profile = critic_profile(self._policy.current().profiles)
+        active = self._family(session.active_provider, session.active_model)
+        registered = [r for r in profile.chain() if self.pool.family_of(r.provider) is not None]
+        cands = resolve_candidates(registered, self.pool.family_of)
+        if pick_cross_family(active, cands) is None:
+            raise SessionError(409, "no_cross_family", "çapraz aile eleştirmeni yok")
+        return ledger
+
+    async def _do_critique(self, session: Session, ledger: DecisionLedger) -> CritiqueCard:
+        sid = session.session_id
+        limits = self._limits()
+        out = await run_critique(
+            self.pool,
+            critic_profile(self._policy.current().profiles),
+            limits,
+            session_id=sid,
+            critique_id=uuid.uuid4().hex,
+            ledger=ledger,
+            active_provider=session.active_provider,
+            active_model=session.active_model,
+            workdir=self._drafts.ensure(sid),
+            now=self._now(),
+        )
+        if out.result is not None:
+            self._record_call(sid, None, "design_critique", out.result)
+        if out.conflict:
+            raise SessionError(409, "no_cross_family", out.detail or "çapraz aile eleştirmeni yok")
+        if out.status == "schema_error":
+            raise SessionError(
+                502, "critique_schema_error", out.detail or "eleştirmen geçersiz çıktı verdi"
+            )
+        if out.status != "ok" or out.card is None:
+            raise SessionError(
+                502,
+                "critique_failed",
+                f"{out.error_kind}: {out.detail}"[:300],
+                error_kind=out.error_kind,
+            )
+        card = out.card
+        self.store.add_critique(card)
+        turn = ChatTurn(
+            turn_id=uuid.uuid4().hex,
+            session_id=sid,
+            idx=self.store.next_turn_idx(sid),
+            role="critique",
+            content=card.summary,
+            provider=card.critic_provider,
+            model_name=card.critic_model_name,
+            created_at=card.created_at,
+        )
+        self.store.add_turn(turn)
+        self._emit(
+            sid,
+            "session.critique_ready",
+            {"critique_id": card.critique_id, "card": card.model_dump(mode="json")},
+        )
+        return card
+
+    async def critique(self, session_id: str) -> CritiqueCard:
+        """Çapraz aile eleştirisi (bekler). 409 no_cross_family, 422 no_ledger/not_design_session,
+        502 critique_failed/critique_schema_error."""
+        session = self._require(session_id)
+        ledger = self._preflight_critique(session)
+        return await self._do_critique(session, ledger)
+
+    def start_critique(self, session_id: str) -> None:
+        """REST 202: ön denetimler SENKRON (409/422 hemen), eleştiri arka planda; kart
+        ``critique_ready`` ile gelir, hata ``limit_warning(code="critique_failed")`` olur."""
+        self._loop = asyncio.get_running_loop()
+        session = self._require(session_id)
+        ledger = self._preflight_critique(session)
+
+        async def _bg() -> None:
+            try:
+                await self._do_critique(session, ledger)
+            except SessionError as exc:
+                self._warn(session_id, "critique_failed", exc.message, error_code=exc.code)
+            except Exception:
+                logger.exception("eleştiri beklenmedik hata verdi (%s)", session_id)
+                self._warn(session_id, "critique_failed", "beklenmedik hata", error_code="internal")
+
+        self._spawn(_bg())
+
+    def apply_critique_finding(
+        self, session_id: str, critique_id: str, finding_index: int
+    ) -> ApplyFindingResult:
+        """Karar Defterine İşle: eklendiyse yeni revizyon (``reason="finding"``); benzeri varsa
+        defter değişmez, ``added=False`` ("zaten var")."""
+        self._require(session_id)
+        card = self.store.get_critique(session_id, critique_id)
+        if card is None:
+            raise SessionError(404, "critique_not_found", "eleştiri bulunamadı")
+        if not 0 <= finding_index < len(card.findings):
+            raise SessionError(422, "finding_index_out_of_range", "bulgu indeksi geçersiz")
+        ledger = self.store.get_ledger(session_id)
+        if ledger is None:
+            raise SessionError(422, "no_ledger", "Karar Defteri yok")
+        now = self._now()
+        try:
+            new, added = apply_finding(ledger, card.findings[finding_index], now)
+        except FindingApplyError as exc:
+            raise SessionError(409, "ledger_full", str(exc)) from exc
+        if not added:
+            return ApplyFindingResult(ledger, False, "Bu madde defterde zaten var")
+        self.store.save_ledger(session_id, new, "finding")
+        self._persist_draft(session_id, new)
+        self._emit(
+            session_id,
+            "session.ledger_updated",
+            {
+                "revision": new.revision,
+                "reason": "finding",
+                "based_on_turn_idx": new.based_on_turn_idx,
+                "added": [],
+                "removed": [],
+                "dropped": [],
+                "critique_id": critique_id,
+                "finding_index": finding_index,
+            },
+        )
+        return ApplyFindingResult(new, True, "Bulgu deftere işlendi")
+
+    # --- Promote -------------------------------------------------------------------------------
+
+    def _need_promoter(self) -> Promoter:
+        if self._promoter is None:
+            raise SessionError(503, "promote_unavailable", "Promote yapılandırılmamış")
+        return self._promoter
+
+    async def promote_prepare(self, session_id: str, req: PromotePrepareRequest) -> PromotePlan:
+        promoter = self._need_promoter()
+        session = self._require(session_id)
+        ledger = self.store.get_ledger(session_id) or empty_ledger(self._now())
+        try:
+            return await promoter.prepare(session, ledger, req)
+        except PromoteError as exc:
+            raise SessionError(exc.status, exc.code, exc.message) from exc
+
+    async def promote_confirm(self, session_id: str, req: PromoteConfirmRequest) -> PromoteResponse:
+        """Başarılıysa ve koşu başladıysa ``sessions.promoted_run_id`` yazılır."""
+        promoter = self._need_promoter()
+        session = self._require(session_id)
+        try:
+            resp = await promoter.confirm(session, req)
+        except PromoteError as exc:
+            raise SessionError(exc.status, exc.code, exc.message) from exc
+        if resp.run_id:
+            self.store.update_session(session_id, self._now(), promoted_run_id=resp.run_id)
+        return resp
+
+    # --- kullanım ------------------------------------------------------------------------------
+
+    def usage(self, days: int = 7) -> SessionUsage:
+        return self.store.usage(self._now() - timedelta(days=days))
+
+
+__all__ = [
+    "ApplyFindingResult",
+    "SessionError",
+    "SessionService",
+    "Subscription",
+    "SubscriptionOverflowError",
+    "TurnStarted",
+]
