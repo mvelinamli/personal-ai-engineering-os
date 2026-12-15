@@ -216,3 +216,55 @@ def test_stream_text_http_error_status() -> None:
         )
     )
     assert res.error_kind == "quota_limit"
+
+
+def _stream_req() -> InvokeRequest:
+    return _req().model_copy(update={"stream_text": True})
+
+
+def test_stream_options_include_usage_only_when_streaming() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, content=_sse("a"))
+
+    asyncio.run(_adapter(h).invoke(_stream_req()))
+    assert sent[0]["stream_options"] == {"include_usage": True}
+    sent.clear()
+    asyncio.run(
+        _adapter(lambda r: (sent.append(json.loads(r.content)), _ok("x")(r))[1]).invoke(_req())
+    )
+    assert "stream_options" not in sent[0]
+
+
+def test_malformed_sse_data_keeps_earlier_deltas_and_crashes() -> None:
+    body = (
+        "data: "
+        + json.dumps({"choices": [{"delta": {"content": "ab"}}]})
+        + "\n\ndata: {bozuk\n\ndata: "
+        + json.dumps({"choices": [{"delta": {"content": "zz"}}]})
+        + "\n\n"
+    ).encode()
+    seen: list[NormalizedEvent] = []
+    res = asyncio.run(
+        _adapter(lambda _: httpx.Response(200, content=body)).invoke(_stream_req(), seen.append)
+    )
+    assert [e.summary for e in seen if e.kind == "message_delta"] == ["ab"]
+    assert not res.ok and res.error_kind == "crash"
+
+
+def test_lines_after_done_are_ignored() -> None:
+    body = (
+        "data: "
+        + json.dumps({"choices": [{"delta": {"content": "ab"}}]})
+        + "\n\ndata: [DONE]\n\ndata: "
+        + json.dumps({"choices": [{"delta": {"content": "zz"}}]})
+        + "\n\ndata: {bozuk\n\n"
+    ).encode()
+    seen: list[NormalizedEvent] = []
+    res = asyncio.run(
+        _adapter(lambda _: httpx.Response(200, content=body)).invoke(_stream_req(), seen.append)
+    )
+    assert res.ok and res.raw_output == "ab"
+    assert [e.summary for e in seen if e.kind == "message_delta"] == ["ab"]
