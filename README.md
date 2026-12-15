@@ -94,6 +94,28 @@ curl http://127.0.0.1:7337/api/health              # terminal 2: {"status":"ok",
 `aios serve` has no `--port` flag; if 7337 is busy, edit `daemon.port` in the copied config. Delete
 `$AIOS_TRY_HOME` when done. The mock driver is for trying the daemon and UI only, not for real work.
 
+Trigger a first run (terminal 2, same `AIOS_TRY_HOME`; the token is read from the isolated home and
+never printed):
+
+```bash
+git init -q -b main "$AIOS_TRY_HOME/sample" && (cd "$AIOS_TRY_HOME/sample" && echo "# demo" > README.md \
+  && git add -A && git -c user.name=t -c user.email=t@t commit -qm init)
+A="Authorization: Bearer $(cat "$AIOS_TRY_HOME/.aios/daemon.token")"; B=http://127.0.0.1:7337
+curl -s -X POST $B/api/projects/init -H "$A" -H 'Content-Type: application/json' \
+  -d "{\"project_path\":\"$AIOS_TRY_HOME/sample\"}"          # writes .aios/ files and registers the project
+PID=$(curl -s $B/api/projects -H "$A" | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["id"])')
+RID=$(curl -s -X POST $B/api/runs -H "$A" -H 'Content-Type: application/json' \
+  -d "{\"project_id\":\"$PID\",\"request\":\"add a line to README\"}" \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["run_id"])')
+curl -s $B/api/runs/$RID/snapshot -H "$A"                      # poll until a terminal state
+```
+
+The mock driver only returns empty canned replies, so it cannot plan or edit code: the run ends within
+a second as `"state":"ESCALATED"` with `"escalation_reason":"infra"` and no tasks or diff. That proves
+the whole pipeline (registration, run start, orchestrator, status) works without an LLM; a run that
+actually changes code needs a real CLI driver. The same flow is covered by
+`daemon/tests/e2e/test_e2e_onboarding.py`. In the UI, the same steps are "+ Project" and the run box.
+
 ### Add a project
 
 ```bash

@@ -305,7 +305,9 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
     doctor → init → mock koşu; elle duman: gerçek CLI ile ilk koşu — **G: kısmen (D3)**: geçici `HOME`'da `uv sync` → `bootstrap` (idempotent) →
     `doctor`/`--json` (çıkış 0) → `init` (3 dosya, commit yok, yeniden çalıştırma `Atlandı`) → `serve` + `/api/health`
     (`mode: normal`, tokensiz 401, tokenli 200) doğrulandı; `examples/config.mock.example.yaml` + README "LLM olmadan deneme" bölümü (geçici `HOME`: bootstrap → config kopyala →
-    `doctor` ready/0 → `serve` → `/api/health`) uçtan uca doğrulandı (D3-F); mock *koşu* (run) tetikleme belgelenmedi;
+    `doctor` ready/0 → `serve` → `/api/health`) uçtan uca doğrulandı (D3-F); mock koşu (run) belgelendi ve uçtan uca doğrulandı (E1): README curl adımları (`POST /api/projects/init` →
+    `POST /api/runs` → snapshot) + `tests/e2e/test_e2e_onboarding.py`; varsayılan mock yalnız `{}` döner → koşu
+    `ESCALATED/infra` ile biter (kod üretmez; boru hattının çalıştığının kanıtı, bilinçli sınır);
     elle duman (gerçek CLI) bekliyor.
 11. **Dokunulmazlık:** `core/`, `workspace/`, `drivers/`, `session/`, `lab/`, `context/`, `desktop/` iş mantığı
     diff'te yok — **G: tamam (Ö+A1)**; her paket sonunda yeniden doğrulanır.
@@ -316,8 +318,8 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
 ## Riskler ve açık işler
 - D3 bulgusu (D3-F ile kapandı): belgede `mock` sağlayıcılı config yoktu → `examples/config.mock.example.yaml` eklendi
   (drift/doğrulama `test_examples.py`'de); doctor `mock` sürücüyü hazır sağlayıcı sayar. `aios serve` port bayrağı
-  bilerek eklenmedi (`api/__main__` yalnız `--config` alır; port config'ten) — README bunu belgeler. Mock ile gerçek
-  görev koşusu yalnız `tests/e2e` düzeneğiyle; `test_e2e_onboarding.py` henüz yok.
+  bilerek eklenmedi (`api/__main__` yalnız `--config` alır; port config'ten) — README bunu belgeler. Mock koşu E1 ile belgelendi
+  (varsayılan mock kod üretmez; koşu `ESCALATED/infra`); `test_e2e_onboarding.py` eklendi.
 - Süreç içi kurulum modu geçişi (D8) `create_app` yaşam döngüsünü sarmayı gerektirir; zor çıkarsa yedek
   (yeniden başlat) seçilir ve burada kayda geçer.
 - Login-shell PATH çözümü GUI'de farklı olabilir; kalem yalnız `warn` verir.
@@ -350,3 +352,4 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
   bakın); README/README.tr düzeltmeleri: UI token'ı `sessionStorage`'da tutulur ("yalnız bellek" değil),
   `Cmd+Enter` ya da `Ctrl+Enter` her platformda gönderir. Kod değişikliği yok.
 - **D3-F — tamam (2026-12-15):** mock örnek config + README/README.tr "LLM olmadan deneme" bölümü; doctor `mock` sürücüyü `pass` sayar (yalnız bu sürücü varken `ready`/0); `aios init` `base_branch`'i deponun geçerli dalından okur (`symbolic-ref`, commit yokken de; detached/okunamazsa `main`).
+- **E1 — tamam (2026-12-15):** mock sürücüyle ilk koşu belgelendi (README/README.tr curl adımları, geçici `HOME` + 47391 portunda elle doğrulandı) ve `daemon/tests/e2e/test_e2e_onboarding.py` eklendi (bootstrap → mock config → init+kayıt → koşu → `ESCALATED/infra`, depo dokunulmaz). Üretim kodu değişmedi; varsayılan mock'u koşuyu tamamlar hale getirmek bilinçli yapılmadı (`drivers/` dokunulmaz).
