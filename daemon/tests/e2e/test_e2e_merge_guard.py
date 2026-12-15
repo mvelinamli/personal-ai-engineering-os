@@ -48,14 +48,14 @@ async def _merging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         await h.orch.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
         await h.orch.resolve(run_id, APPROVE_MERGE)
         await asyncio.wait_for(started.wait(), 5)  # karar kuyruktan alındı, merge yürüyor
-        with pytest.raises(DecisionRejected, match="birleştirme sürüyor"):
+        with pytest.raises(DecisionRejected, match="merge in progress"):
             await h.orch.resolve(run_id, APPROVE_MERGE)
-        with pytest.raises(DecisionRejected, match="birleştirme sürüyor"):
+        with pytest.raises(DecisionRejected, match="merge in progress"):
             await h.orch.resolve(run_id, ABORT)
         await h.orch.wait_for_state(run_id, RunState.COMPLETED)
         await h.orch.join(run_id)
         # Terminal koşuya iptal: 409 (DecisionRejected), durum değişmez.
-        with pytest.raises(DecisionRejected, match="bitti"):
+        with pytest.raises(DecisionRejected, match="run finished"):
             await h.orch.resolve(run_id, ABORT)
         assert h.orch.snapshot(run_id).state is RunState.COMPLETED  # type: ignore[union-attr]
     finally:
@@ -115,7 +115,7 @@ async def _shutdown_merge_error(
         await asyncio.wait_for(started.wait(), 5)
         with caplog.at_level(logging.ERROR, logger=orchestrator_mod.__name__):
             await h.orch.shutdown()
-        assert any("birleştirme başarısız" in r.getMessage() for r in caplog.records)
+        assert any("merge failed" in r.getMessage() for r in caplog.records)
         assert not h.orch._runs[run_id].merging  # pyright: ignore[reportPrivateUsage]
     finally:
         h.close()
@@ -143,7 +143,7 @@ async def _late_merge(
         await asyncio.wait_for(started.wait(), 5)
         with caplog.at_level(logging.WARNING, logger=orchestrator_mod.__name__):
             await h.orch.shutdown()  # bekleme süresi merge bitmeden dolar
-        assert any("bitmedi" in r.getMessage() for r in caplog.records)
+        assert any("did not finish" in r.getMessage() for r in caplog.records)
         stored = h.run_store.load_run(run_id)
         assert stored is not None and stored.state is RunState.AWAITING_MERGE_APPROVAL
         assert stored.merge_head is not None

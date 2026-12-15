@@ -74,7 +74,7 @@ def bootstrap(
                 else:
                     result.skipped_files.append(str(target))
             except OSError as exc:
-                result.hints.append(f"{target} yazılamadı: {exc.strerror or exc}")
+                result.hints.append(f"{target} could not be written: {exc.strerror or exc}")
     if running is not None:
         _check_restart(result, root, running)
     return result
@@ -85,20 +85,21 @@ def _unsafe_root(root: Path) -> str | None:
     içine yazılmaz. ``exists``/``stat`` izin hatası ham istisna değil ipucu olur."""
     try:
         if root.is_symlink():
-            return f"{root} sembolik bağ; içine yazılmadı"
+            return f"{root} is a symlink; nothing written inside"
         if not root.exists():
             return None
         if not root.is_dir():
-            return f"{root} dizin değil; içine yazılmadı"
+            return f"{root} is not a directory; nothing written inside"
         if hasattr(os, "getuid") and root.stat().st_uid != os.getuid():
             return (
-                f"{root} başka bir kullanıcıya ait; içine yazılmadı "
-                "(aios'u root veya farklı bir kullanıcıyla çalıştırmayın)"
+                f"{root} belongs to another user; nothing written inside "
+                "(do not run aios as root or as a different user)"
             )
     except OSError as exc:
         return (
-            f"{root} denetlenemedi ({exc.strerror or type(exc).__name__}); içine yazılmadı "
-            "(izinleri denetleyin; aios'u root veya farklı bir kullanıcıyla çalıştırmayın)"
+            f"{root} could not be checked ({exc.strerror or type(exc).__name__}); "
+            "nothing written inside "
+            "(check permissions; do not run aios as root or as a different user)"
         )
     return None
 
@@ -107,9 +108,9 @@ def _check_restart(result: BootstrapResult, root: Path, running: DaemonSettings)
     try:
         loaded = load_app_config(root / "config.yaml").daemon
     except ConfigError as exc:
-        result.hints.append(f"config.yaml okunamadı: {str(exc)[:200]}")
+        result.hints.append(f"config.yaml unreadable: {str(exc)[:200]}")
         return
     if restart_required(running, loaded):
         result.restart_required = True
         result.mode = "setup"
-        result.hints.append("host/port/token_path/aios_home değişti; daemon'u yeniden başlatın")
+        result.hints.append("host/port/token_path/aios_home changed; restart the daemon")

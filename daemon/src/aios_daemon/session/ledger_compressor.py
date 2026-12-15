@@ -123,7 +123,7 @@ async def compress_ledger(
     """Tek sıkıştırma denemesi. ``workdir`` nötr dizin (proje değil)."""
     selected = select_turns(prev, turns)
     if limits.ledger_mode != "llm" or not selected:
-        return CompressOutcome("skipped", detail="sıkıştırılacak yeni tur yok / ledger_mode=window")
+        return CompressOutcome("skipped", detail="no new turns to compress / ledger_mode=window")
     based_on = max(t.idx for t in selected)
     req = InvokeRequest(
         prompt=build_compress_prompt(prev, turns),
@@ -144,11 +144,11 @@ async def compress_ledger(
         )
     parsed = res.parsed_json or extract_json(res.raw_output)
     if parsed is None:
-        return CompressOutcome("invalid", result=res, detail="JSON ayrıştırılamadı")
+        return CompressOutcome("invalid", result=res, detail="could not parse JSON")
     try:
         new = DecisionLedger.clamped({**parsed, "updated_at": now})
     except (ValidationError, ValueError, TypeError) as e:
-        return CompressOutcome("invalid", result=res, detail=f"şema: {str(e)[:200]}")
+        return CompressOutcome("invalid", result=res, detail=f"schema: {str(e)[:200]}")
     check = check_ledger_update(prev, new, limits.ledger_max_dropped_decisions)
     if not check.accepted:
         return CompressOutcome("rejected", result=res, dropped=check.dropped, detail=check.reason)

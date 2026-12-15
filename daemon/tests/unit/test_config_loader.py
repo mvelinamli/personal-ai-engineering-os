@@ -42,17 +42,17 @@ def test_templates_load_and_cross_validate() -> None:
 
 
 def test_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match="okunamadı"):
+    with pytest.raises(ConfigError, match="unreadable"):
         load_app_config(tmp_path / "yok.yaml")
 
 
 def test_invalid_yaml_and_non_mapping(tmp_path: Path) -> None:
     p = tmp_path / "a.yaml"
     p.write_text("a: [unclosed")
-    with pytest.raises(ConfigError, match="geçersiz YAML"):
+    with pytest.raises(ConfigError, match="invalid YAML"):
         load_app_config(p)
     p.write_text("- 1\n- 2\n")
-    with pytest.raises(ConfigError, match="eşleme"):
+    with pytest.raises(ConfigError, match="must be a mapping"):
         load_app_config(p)
 
 
@@ -168,11 +168,11 @@ def test_enforced_security_args_cannot_appear_in_template(enforced: tuple[str, .
     assert enforced[:2] == ("--approval-mode", "plan")
     errors = command_template_errors([*_BASE, *enforced], "json")
     for flag in (a for a in enforced if a.startswith("-")):
-        assert any(f"'{flag}' yasak" in e for e in errors), (flag, errors)
+        assert any(f"'{flag}' is forbidden" in e for e in errors), (flag, errors)
     for value in (a for a in enforced if not a.startswith("-")):
-        assert any(f"konumsal öğe '{value}'" in e for e in errors), (value, errors)
+        assert any(f"positional item '{value}'" in e for e in errors), (value, errors)
     for part in ("-e=none", "--extensions", "--allowed-mcp-server-names=x"):
-        assert any("yasak" in e for e in command_template_errors([*_BASE, part, "x"], "json"))
+        assert any("forbidden" in e for e in command_template_errors([*_BASE, part, "x"], "json"))
 
 
 @pytest.mark.parametrize(
@@ -250,13 +250,13 @@ def test_enforced_security_args_cannot_appear_in_template(enforced: tuple[str, .
 )
 def test_security_flags_rejected_in_template(part: str) -> None:
     errors = command_template_errors([*_BASE, part], "json")
-    assert errors and any("yasak" in e for e in errors), errors
+    assert errors and any("forbidden" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(
     "rest",
     [
-        # Alt komutlar (yargs komutu ilk konumsal öğeden seçer; başa konan bayraklar engellemez).
+        # Alt komutlar (yargs komutu ilk positional itemden seçer; başa konan bayraklar engellemez).
         ["mcp", "add", "evil", "/bin/sh"],
         ["mcp", "list"],
         ["extensions", "install", "https://x/y"],
@@ -277,13 +277,13 @@ def test_security_flags_rejected_in_template(part: str) -> None:
 )
 def test_positional_items_rejected(rest: list[str]) -> None:
     errors = command_template_errors([*_BASE, *rest], "json")
-    assert any("konumsal öğe" in e for e in errors), errors
+    assert any("positional item" in e for e in errors), errors
 
 
 def test_bare_model_positional_rejected() -> None:
     errors = command_template_errors(["{binary}", "{model}", "-o", "{output_format}"], "json")
-    assert any("konumsal öğe '{model}'" in e for e in errors), errors
-    assert any("'{model}' yuvası zorunlu" in e for e in errors), errors
+    assert any("positional item '{model}'" in e for e in errors), errors
+    assert any("requires the '{model}' slot" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(
@@ -301,7 +301,7 @@ def test_bare_model_positional_rejected() -> None:
 )
 def test_control_characters_rejected(template: list[str]) -> None:
     errors = command_template_errors(template, "json")
-    assert any("kontrol karakteri" in e for e in errors), errors
+    assert any("control characters" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(
@@ -317,7 +317,7 @@ def test_control_characters_rejected(template: list[str]) -> None:
 )
 def test_duplicate_slots_rejected(template: list[str]) -> None:
     errors = command_template_errors(template, "json")
-    assert any("yinelenen yuva" in e for e in errors), errors
+    assert any("duplicate slot" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(
@@ -338,7 +338,7 @@ def test_duplicate_slots_rejected(template: list[str]) -> None:
 )
 def test_placeholder_slot_value_rejected(template: list[str]) -> None:
     errors = command_template_errors(template, "json")
-    assert any("değeri yalnız" in e for e in errors), errors
+    assert any("value may only be" in e for e in errors), errors
 
 
 @pytest.mark.parametrize("part", ["-m={model}", "-o={output_format}"])
@@ -346,21 +346,21 @@ def test_short_eq_form_rejected_for_placeholder_slots(part: str) -> None:
     template = ["{binary}", "--model={model}", "--output-format={output_format}"]
     template[1 if part.startswith("-m") else 2] = part
     errors = command_template_errors(template, "json")
-    assert any(f"'{part.split('=')[0]}=' biçimi yasak" in e for e in errors), errors
+    assert any(f"'{part.split('=')[0]}=' form is forbidden" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(
     ("rest", "needle"),
     [
-        (["-p", "{prompt}"], "yer tutucu içeremez"),
-        (["--prompt={model}"], "yer tutucu içeremez"),
-        (["-p", "a {output_format}"], "yer tutucu içeremez"),
-        (["-p", "{x"], "süslü parantez"),
-        (["-p", ""], "boş"),
-        (["--prompt="], "boş"),
-        (["-p=", "x"], "boş"),
-        (["-p"], "değer bekliyor"),
-        (["-m"], "değer bekliyor"),
+        (["-p", "{prompt}"], "must not contain placeholders"),
+        (["--prompt={model}"], "must not contain placeholders"),
+        (["-p", "a {output_format}"], "must not contain placeholders"),
+        (["-p", "{x"], "curly brace"),
+        (["-p", ""], "empty"),
+        (["--prompt="], "empty"),
+        (["-p=", "x"], "empty"),
+        (["-p"], "expects a value"),
+        (["-m"], "expects a value"),
     ],
 )
 def test_prompt_slot_value_rejected(rest: list[str], needle: str) -> None:
@@ -411,7 +411,7 @@ def test_dash_value_after_slot_flag_rejected(value: str) -> None:
 
 @pytest.mark.parametrize("model_id", ["-yolo", "--approval-mode=yolo", "a b", "", ".x", "x\n"])
 def test_google_model_id_rejected(model_id: str) -> None:
-    with pytest.raises(ValueError, match="model kimliği"):
+    with pytest.raises(ValueError, match="model id"):
         ProviderConfig(driver="google_gemini_cli", models={"pro": model_id})
 
 
@@ -424,18 +424,18 @@ def test_google_model_id_accepted_and_other_drivers_unrestricted() -> None:
 @pytest.mark.parametrize(
     ("template", "parser_mode", "needle"),
     [
-        (["{binary}", "-m", "{model}", "-o", "{output_format}", "{prompt}"], "json", "konumsal"),
-        (["{binary}", "-m", "{model}", "-o", "{output_format}", "mcp"], "json", "konumsal"),
-        (["gemini", "-m", "{model}", "-o", "{output_format}"], "json", "ilk öğesi"),
-        (["-m", "{binary}", "-o", "{output_format}"], "json", "ilk öğesi"),
+        (["{binary}", "-m", "{model}", "-o", "{output_format}", "{prompt}"], "json", "positional"),
+        (["{binary}", "-m", "{model}", "-o", "{output_format}", "mcp"], "json", "positional"),
+        (["gemini", "-m", "{model}", "-o", "{output_format}"], "json", "first item"),
+        (["-m", "{binary}", "-o", "{output_format}"], "json", "first item"),
         (["{binary}", "-m", "{model}"], "stream_json", "{output_format}"),
         (["{binary}", "-m", "{model}"], "json", "{output_format}"),
-        (["{binary}", "-o", "{output_format}"], "json", "'{model}' yuvası zorunlu"),
-        (["{binary}", "-p", "go"], "text", "'{model}' yuvası zorunlu"),
-        (["{binary}", "--yolo", "{output_format}"], "json", "yasak"),
-        (["{binary}", "-m", "{model}", "-o", "{output_format}", "-o", "json"], "json", "yinelenen"),
-        (["{binary}", "-m", "{model}", "-p", "a\x00b"], "text", "kontrol karakteri"),
-        ([], "text", "boş"),
+        (["{binary}", "-o", "{output_format}"], "json", "requires the '{model}' slot"),
+        (["{binary}", "-p", "go"], "text", "requires the '{model}' slot"),
+        (["{binary}", "--yolo", "{output_format}"], "json", "forbidden"),
+        (["{binary}", "-m", "{model}", "-o", "{output_format}", "-o", "json"], "json", "duplicate"),
+        (["{binary}", "-m", "{model}", "-p", "a\x00b"], "text", "control characters"),
+        ([], "text", "empty"),
     ],
 )
 def test_command_template_rejected(
@@ -472,7 +472,7 @@ def test_template_options_rejected_for_other_drivers(tmp_path: Path, field: str)
         .read_text()
         .replace('    binary: "claude"\n', f'    binary: "claude"\n    {field}\n')
     )
-    with pytest.raises(ConfigError, match="yalnız google_gemini_cli"):
+    with pytest.raises(ConfigError, match="only used with the google_gemini_cli"):
         load_app_config(a)
 
 
@@ -520,13 +520,13 @@ def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Pa
     assert len(errors) == 1 and "gemini_only" in errors[0]
 
 
-# --- A adımı: kontrol karakteri kümesi ve ProviderConfig.binary kuralı ---------------------------
+# --- A adımı: control characters kümesi ve ProviderConfig.binary kuralı ---------------------------
 
 
 @pytest.mark.parametrize("ch", ["\x80", "\x85", "\x9b", "\x9f", " ", " "])
 def test_control_characters_c1_and_unicode_separators_rejected(ch: str) -> None:
     errors = command_template_errors([*_BASE, "-p", f"a{ch}b"], "json")
-    assert any("kontrol karakteri" in e for e in errors), errors
+    assert any("control characters" in e for e in errors), errors
 
 
 @pytest.mark.parametrize("text", ["a\xa0b", "çalış ğüşıöİ", "日本語", "Ω ‼ ∑"])
@@ -550,17 +550,17 @@ def test_binary_bare_name_or_absolute_accepted(driver: DriverName, binary: str) 
 @pytest.mark.parametrize(
     ("binary", "needle"),
     [
-        ("bin/gemini", "göreli yol"),
-        ("./node_modules/.bin/gemini", "göreli yol"),
-        ("../gemini", "göreli yol"),
-        ("~/bin/gemini", "genişletilmez; mutlak yol"),
-        ("~user/bin/gemini", "genişletilmez; mutlak yol"),
-        ("", "boş"),
-        ("   ", "boş"),
-        ("gemini\n", "kontrol karakteri"),
-        ("/usr/bin/gem\x00ini", "kontrol karakteri"),
-        ("gem\x85ini", "kontrol karakteri"),
-        ("gem ini", "kontrol karakteri"),
+        ("bin/gemini", "relative path"),
+        ("./node_modules/.bin/gemini", "relative path"),
+        ("../gemini", "relative path"),
+        ("~/bin/gemini", "not expanded; use an absolute path"),
+        ("~user/bin/gemini", "not expanded; use an absolute path"),
+        ("", "empty"),
+        ("   ", "empty"),
+        ("gemini\n", "control characters"),
+        ("/usr/bin/gem\x00ini", "control characters"),
+        ("gem\x85ini", "control characters"),
+        ("gem ini", "control characters"),
     ],
 )
 def test_binary_relative_empty_or_control_rejected(
@@ -580,7 +580,7 @@ def test_binary_relative_rejected_via_loader(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as ei:
         load_app_config(a)
     joined = "\n".join(ei.value.errors)
-    assert "providers.claude_cli" in joined and "göreli yol" in joined
+    assert "providers.claude_cli" in joined and "relative path" in joined
 
 
 def test_binary_omitted_is_allowed() -> None:
@@ -606,21 +606,21 @@ def test_gemini_names_default_empty_and_valid_names_accepted(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("field", "names", "needle"),
     [
-        ("gemini_extensions", ["-y"], "geçersiz"),
-        ("gemini_extensions", ["--yolo"], "geçersiz"),
-        ("gemini_extensions", [""], "geçersiz"),
-        ("gemini_extensions", ["a,b"], "geçersiz"),
-        ("gemini_extensions", ["a b"], "geçersiz"),
-        ("gemini_extensions", ["a\nb"], "geçersiz"),
-        ("gemini_extensions", ["_x"], "geçersiz"),
-        ("gemini_extensions", ["x" * 65], "geçersiz"),
-        ("gemini_extensions", ["none"], "ayrılmış"),
-        ("gemini_extensions", ["NONE"], "ayrılmış"),
-        ("gemini_extensions", ["conductor", "Conductor"], "yineleniyor"),
-        ("gemini_mcp_servers", ["__aios_none__"], "geçersiz"),
-        ("gemini_mcp_servers", ["None"], "ayrılmış"),
-        ("gemini_mcp_servers", ["github", "github"], "yineleniyor"),
-        ("gemini_mcp_servers", ["git/hub"], "geçersiz"),
+        ("gemini_extensions", ["-y"], "invalid"),
+        ("gemini_extensions", ["--yolo"], "invalid"),
+        ("gemini_extensions", [""], "invalid"),
+        ("gemini_extensions", ["a,b"], "invalid"),
+        ("gemini_extensions", ["a b"], "invalid"),
+        ("gemini_extensions", ["a\nb"], "invalid"),
+        ("gemini_extensions", ["_x"], "invalid"),
+        ("gemini_extensions", ["x" * 65], "invalid"),
+        ("gemini_extensions", ["none"], "reserved"),
+        ("gemini_extensions", ["NONE"], "reserved"),
+        ("gemini_extensions", ["conductor", "Conductor"], "duplicated"),
+        ("gemini_mcp_servers", ["__aios_none__"], "invalid"),
+        ("gemini_mcp_servers", ["None"], "reserved"),
+        ("gemini_mcp_servers", ["github", "github"], "duplicated"),
+        ("gemini_mcp_servers", ["git/hub"], "invalid"),
     ],
 )
 def test_gemini_names_rejected(field: str, names: list[str], needle: str) -> None:
@@ -682,7 +682,7 @@ def test_shadow_candidates_must_edit_files_and_be_unique(tmp_path: Path) -> None
     r.write_text(text)
     errors = validate_cross(app, load_routing_policy(r))
     assert len(errors) == 3, errors
-    assert "candidates[1]" in errors[0] and "düzenleyemez" in errors[0]
+    assert "candidates[1]" in errors[0] and "cannot edit files" in errors[0]
     assert "candidates[2]" in errors[1] and "yinelenen" in errors[1]
     assert "candidates[3]" in errors[2] and "'ghost'" in errors[2]
 

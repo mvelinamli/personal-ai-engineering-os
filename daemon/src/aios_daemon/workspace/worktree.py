@@ -188,17 +188,17 @@ async def baseline_tree_problem(cwd: Path, commit: str) -> str | None:
         head = await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
         want = await git_out(cwd, "rev-parse", "--verify", f"{commit}^{{commit}}")
         if head != want:
-            return f"HEAD taban commit'te değil ({head[:12]} != {want[:12]})"
+            return f"HEAD is not at the base commit ({head[:12]} != {want[:12]})"
         # Ham stdout: `git_out` baştaki boşluğu da kırpar; porcelain'in ilk satırı ` M yol`
         # olduğunda `ln[3:]` yolun ilk karakterini keserdi.
         status = (await git(cwd, "status", "--porcelain=v1", "--untracked-files=all")).stdout
     except (GitError, OSError) as exc:
-        return f"ağaç doğrulanamadı ({type(exc).__name__})"
+        return f"could not verify the tree ({type(exc).__name__})"
     lines = [ln for ln in status.splitlines() if ln.strip()]
     if lines:
         sample = ", ".join(ln[3:] for ln in lines[:_DIRTY_SAMPLE])
-        more = f" (+{len(lines) - _DIRTY_SAMPLE} daha)" if len(lines) > _DIRTY_SAMPLE else ""
-        return f"ağaç temiz değil (izlenen değişiklik ya da izlenmeyen dosya: {sample}{more})"
+        more = f" (+{len(lines) - _DIRTY_SAMPLE} more)" if len(lines) > _DIRTY_SAMPLE else ""
+        return f"tree is not clean (tracked change or untracked file: {sample}{more})"
     return None
 
 
@@ -253,7 +253,7 @@ async def snapshot_tree(cwd: Path) -> str:
     try:
         return await _scratch_tree(cwd)
     except (GitError, OSError) as exc:
-        raise TreeSnapshotError(f"anlık görüntü alınamadı: {exc}") from exc
+        raise TreeSnapshotError(f"could not take a snapshot: {exc}") from exc
 
 
 async def restore_tree_if_changed(
@@ -287,7 +287,7 @@ async def restore_tree_if_changed(
         await git(cwd, "read-tree", "-u", "--reset", snapshot)
         await git(cwd, "clean", "-fdq")
     except (GitError, OSError) as exc:
-        raise TreeSnapshotError(f"anlık görüntüye dönülemedi: {exc}") from exc
+        raise TreeSnapshotError(f"could not restore the snapshot: {exc}") from exc
     return sorted(changed)[:limit]
 
 
@@ -381,9 +381,9 @@ class _UntrackedStat:
     unreadable: bool = False
 
 
-_UNREADABLE_NOTE = "\\ aios: dosya okunamadı (izin yok); içerik ve satır sayısı gösterilmiyor"
+_UNREADABLE_NOTE = "\\ aios: file unreadable (permission denied); content and line count not shown"
 _UNREADABLE_TRACKED_NOTE = (
-    "\\ aios: dosya okunamadı; değişmiş olabilir (içerik ve satır sayısı gösterilmiyor)"
+    "\\ aios: file unreadable; it may have changed (content and line count not shown)"
 )
 
 
@@ -471,7 +471,7 @@ class WorktreeManager:
         self.repo = repo.expanduser().resolve()
         self.root = (worktree_root.expanduser().resolve() / project_id).resolve()
         if self.root.is_relative_to(self.repo):
-            raise ValueError(f"worktree kökü hedef reponun dışında olmalı: {self.root}")
+            raise ValueError(f"worktree root must be outside the target repo: {self.root}")
         # Paylaşılan .git meta verisini değiştiren komutlar (worktree add/remove, dal silme) sıralı.
         self._meta_lock = asyncio.Lock()
 
@@ -521,13 +521,13 @@ class WorktreeManager:
         büyük/küçük harf duyarsız dosya sisteminde `R1` ile `r1`'in aynı dizine/ref'e çözülmesi
         burada kesilir."""
         if info.task_id not in DAEMON_OWNED:
-            raise ValueError(f"daemon'a ait worktree değil: {info.task_id!r}")
+            raise ValueError(f"not a daemon-owned worktree: {info.task_id!r}")
         run_id = info.run_id
         if not _RUN_ID_RE.fullmatch(run_id):
-            raise ValueError(f"geçersiz run_id: {run_id!r}")
+            raise ValueError(f"invalid run_id: {run_id!r}")
         expected = self.root / run_id / info.task_id
         if Path(info.path).expanduser().resolve() != expected:
-            raise ValueError(f"beklenmeyen worktree yolu: {info.path} (beklenen {expected})")
+            raise ValueError(f"unexpected worktree path: {info.path} (expected {expected})")
         if info.branch != f"aios/{run_id}/{info.task_id}":
             raise ValueError(f"beklenmeyen dal: {info.branch}")
 
@@ -569,7 +569,7 @@ class WorktreeManager:
         registered = await self._registered_branch(expected)
         if registered is None:
             if os.path.lexists(info.path):
-                raise ValueError(f"git'te birebir kayıtlı worktree değil: {info.path}")
+                raise ValueError(f"not an exactly registered worktree in git: {info.path}")
             if delete_branch and await self._branch_exists_exact(info.branch):
                 async with self._meta_lock:
                     await git(self.repo, "worktree", "prune")
@@ -577,7 +577,8 @@ class WorktreeManager:
             return
         if registered != info.branch:
             raise ValueError(
-                f"worktree {info.path} beklenen dalda değil: {registered or 'ayrık HEAD'} "
+                f"worktree {info.path} is not on the expected branch: "
+                f"{registered or 'detached HEAD'} "
                 f"!= {info.branch}"
             )
         try:
@@ -608,7 +609,7 @@ class WorktreeManager:
                 await self.remove(info, force=True)
             except (GitError, OSError) as exc:
                 # Asıl sonucu/istisnayı örtmez; kalan ağacı açılış çöp toplaması alır.
-                logger.warning("geçici worktree kaldırılamadı (%s)", type(exc).__name__)
+                logger.warning("could not remove temporary worktree (%s)", type(exc).__name__)
 
     async def cleanup_run(self, run_id: str, worktrees: list[WorktreeInfo]) -> None:
         for wt in worktrees:
@@ -630,7 +631,7 @@ class WorktreeManager:
     @staticmethod
     def _check_lab_id(experiment_id: str) -> None:
         if not _LAB_ID_RE.fullmatch(experiment_id):
-            raise ValueError(f"geçersiz deney kimliği: {experiment_id!r}")
+            raise ValueError(f"invalid experiment id: {experiment_id!r}")
 
     def lab_info(self, experiment_id: str, base_commit: str = "") -> WorktreeInfo:
         """Deney ağacının beklenen yolu/dalı (açılmış olması gerekmez)."""
@@ -678,16 +679,16 @@ class WorktreeManager:
         kaldırılır; aksi hâlde `ValueError` (hiçbir yazan git komutu çalışmaz). Kayıt yoksa ve yol
         da yoksa (yarım kalmış kaldırma) yalnız birebir adla var olan dal silinir."""
         if info.run_id != LAB_RUN_ID:
-            raise ValueError(f"gölge ağacı değil: {info.run_id!r}")
+            raise ValueError(f"not a shadow tree: {info.run_id!r}")
         expected = self.lab_info(info.task_id)
         if Path(info.path).expanduser().resolve() != Path(expected.path):
-            raise ValueError(f"beklenmeyen gölge ağacı yolu: {info.path}")
+            raise ValueError(f"unexpected shadow tree path: {info.path}")
         if info.branch != expected.branch:
-            raise ValueError(f"beklenmeyen gölge dalı: {info.branch}")
+            raise ValueError(f"unexpected shadow branch: {info.branch}")
         registered = await self._registered_branch(Path(expected.path))
         if registered is None:
             if os.path.lexists(expected.path):
-                raise ValueError(f"git'te birebir kayıtlı worktree değil: {expected.path}")
+                raise ValueError(f"not an exactly registered worktree in git: {expected.path}")
             if await self._branch_exists_exact(expected.branch):
                 async with self._meta_lock:
                     await git(self.repo, "worktree", "prune")
@@ -695,8 +696,8 @@ class WorktreeManager:
         else:
             if registered != expected.branch:
                 raise ValueError(
-                    f"gölge ağacı {expected.path} beklenen dalda değil: "
-                    f"{registered or 'ayrık HEAD'} != {expected.branch}"
+                    f"shadow tree {expected.path} is not on the expected branch: "
+                    f"{registered or 'detached HEAD'} != {expected.branch}"
                 )
             try:
                 await self.remove(expected)
@@ -873,8 +874,8 @@ class WorktreeManager:
                     replace(
                         numstat,
                         stderr=(
-                            f"{len(excludes)} okunamayan izlenen dosya var (üst sınır "
-                            f"{_MAX_ARGV_EXCLUDES}; `git diff` pathspec dosyası desteklemiyor): "
+                            f"{len(excludes)} unreadable tracked files (limit "
+                            f"{_MAX_ARGV_EXCLUDES}; `git diff` does not support a pathspec file): "
                             f"{numstat.stderr.strip()[:200]}"
                         ),
                     )
@@ -954,15 +955,16 @@ class WorktreeManager:
         ref = (await git(cwd, "symbolic-ref", "-q", "HEAD", check=False)).stdout.strip()
         if ref != f"refs/heads/{wt.branch}":
             raise WorkCommitError(
-                f"HEAD görev dalında değil ({ref or 'ayrık HEAD'} != refs/heads/{wt.branch})"
+                f"HEAD is not on the task branch "
+                f"({ref or 'detached HEAD'} != refs/heads/{wt.branch})"
             )
         head = await git_out(cwd, "rev-parse", "--verify", "HEAD^{commit}")
         if head != base:
             anc = await git(cwd, "merge-base", "--is-ancestor", base, head, check=False)
             if anc.exit_code == 1:
                 raise WorkCommitError(
-                    f"HEAD {head[:12]} görev tabanı {base[:12]} soyundan gelmiyor "
-                    "(işçi dalı reset/rebase ile değiştirmiş); ezme yapılmadı"
+                    f"HEAD {head[:12]} does not descend from the task base {base[:12]} "
+                    "(the worker rewrote the branch via reset/rebase); squash not performed"
                 )
             if not anc.ok:
                 raise GitError(anc)

@@ -43,26 +43,27 @@ def precheck(
         return FailureDigest(
             source="blocked",
             fingerprint=fingerprint("blocked", [report.status]),
-            summary=f"İşçi '{report.status}': {report.block_reason or report.summary}"[:1500],
+            summary=f"Worker '{report.status}': {report.block_reason or report.summary}"[:1500],
         )
     if not diff.files:
         return FailureDigest(
             source="report",
             fingerprint=fingerprint("report", ["empty_diff"]),
-            summary="İşçi 'completed' bildirdi ama worktree'de hiçbir değişiklik yok.",
+            summary="Worker reported 'completed' but there are no changes in the worktree.",
         )
     if previous_diff_hash is not None and diff.diff_hash == previous_diff_hash:
         return FailureDigest(
             source="no_progress",
             fingerprint=fingerprint("no_progress", [diff.diff_hash]),
-            summary="Düzeltme denemesi önceki denemeyle birebir aynı diff'i üretti.",
+            summary="The fix attempt produced exactly the same diff as the previous attempt.",
         )
     if scope_violations:
         files = sorted(set(scope_violations))
         return FailureDigest(
             source="scope",
             fingerprint=fingerprint("scope", files),
-            summary="allowed_paths dışında / korumalı dosyalar değiştirildi:\n" + "\n".join(files),
+            summary="Files outside allowed_paths / protected files were modified:\n"
+            + "\n".join(files),
             focus_files=files,
         )
     return None
@@ -79,21 +80,24 @@ def _base_tier(
 ) -> tuple[VerifyTier, str]:
     critical = [p for p in diff.paths if matches_any(p, critical_paths, case_insensitive=True)]
     if critical:
-        return "full", f"kritik yol: {', '.join(critical[:3])}"
+        return "full", f"critical path: {', '.join(critical[:3])}"
     if diff.paths and all(p.lower().endswith(tuple(policy.doc_extensions)) for p in diff.paths):
-        return "skip", "yalnızca doküman dosyaları"
+        return "skip", "documentation files only"
     lines = diff.changed_lines
     if contract.task_category in policy.skip_categories and lines <= policy.skip_max_changed_lines:
-        return "skip", f"{contract.task_category} + {lines} satır ≤ {policy.skip_max_changed_lines}"
+        return (
+            "skip",
+            f"{contract.task_category} + {lines} lines <= {policy.skip_max_changed_lines}",
+        )
     if (
         contract.task_category in policy.light_categories
         and lines <= policy.light_max_changed_lines
     ):
         return (
             "light",
-            f"{contract.task_category} + {lines} satır ≤ {policy.light_max_changed_lines}",
+            f"{contract.task_category} + {lines} lines <= {policy.light_max_changed_lines}",
         )
-    return "full", f"{contract.task_category} + {lines} satır"
+    return "full", f"{contract.task_category} + {lines} lines"
 
 
 def choose_verification(
@@ -107,7 +111,7 @@ def choose_verification(
     """Kapıyı geçen diff için denetim kademesi. Yeniden denemede kademe asla düşmez."""
     tier, reason = _base_tier(contract, diff, policy, critical_paths)
     if prior_plan is not None and _TIER_RANK[prior_plan.tier] > _TIER_RANK[tier]:
-        tier, reason = prior_plan.tier, f"önceki kademe korunur ({reason})"
+        tier, reason = prior_plan.tier, f"previous tier kept ({reason})"
     return VerificationPlan(
         tier=tier,
         reason=reason,
@@ -135,8 +139,8 @@ def clip_diff(diff_text: str, budget: int) -> str:
     note = ""
     if omitted:
         note = (
-            f"\n# [aios] Bütçe nedeniyle {len(omitted)} dosyanın diff'i çıkarıldı; "
-            "gerekirse salt okunur olarak dosyayı oku: " + ", ".join(omitted)
+            f"\n# [aios] {len(omitted)} file diff(s) omitted due to the budget; "
+            "read the file read-only if needed: " + ", ".join(omitted)
         )
     return "".join(kept) + note
 
@@ -154,7 +158,7 @@ def decide_after_verdict(verdict: VerifierVerdict, policy: VerificationPolicy) -
     """Yalnızca blocker/major bulgular döngüyü yeniden başlatır; minor/nit merge ekranına gider."""
     blocking = blocking_findings(verdict, policy)
     if not blocking:
-        return LoopDecision(action="approve", reason=f"engelleyici bulgu yok ({verdict.verdict})")
+        return LoopDecision(action="approve", reason=f"no blocking findings ({verdict.verdict})")
     lines = [
         f"[{f.severity}] {f.file_path}:{f.line_hint or '?'} {f.issue} → {f.suggested_fix}"
         for f in blocking
@@ -162,7 +166,7 @@ def decide_after_verdict(verdict: VerifierVerdict, policy: VerificationPolicy) -
     keys = {f"{f.file_path}:{f.severity}:{' '.join(f.issue.lower().split()[:8])}" for f in blocking}
     return LoopDecision(
         action="retry",
-        reason=f"{len(blocking)} engelleyici bulgu",
+        reason=f"{len(blocking)} blocking finding(s)",
         failure=FailureDigest(
             source="verifier",
             fingerprint=fingerprint("verifier", keys),
@@ -184,18 +188,20 @@ def decide_after_failure(
     """Taze düzeltme işçisi mi, insan mı? Anlamsız denemelere token harcanmaz."""
     if failure.source in _ESCALATE_NOW:
         return LoopDecision(
-            action="escalate", reason=f"{failure.source}: model tokenı harcanmaz", failure=failure
+            action="escalate", reason=f"{failure.source}: no model tokens spent", failure=failure
         )
     if previous_failure is not None and previous_failure.fingerprint == failure.fingerprint:
         return LoopDecision(
-            action="escalate", reason="aynı hata parmak izi tekrarlandı", failure=failure
+            action="escalate", reason="same failure fingerprint repeated", failure=failure
         )
     if attempt >= max_attempts:
         return LoopDecision(
-            action="escalate", reason=f"deneme tavanı ({attempt}/{max_attempts})", failure=failure
+            action="escalate",
+            reason=f"attempt cap reached ({attempt}/{max_attempts})",
+            failure=failure,
         )
     return LoopDecision(
-        action="retry", reason=f"deneme {attempt + 1}/{max_attempts}", failure=failure
+        action="retry", reason=f"attempt {attempt + 1}/{max_attempts}", failure=failure
     )
 
 
@@ -227,11 +233,11 @@ def worker_invoke_failure(error_kind: str, detail: str = "") -> FailureDigest:
         return FailureDigest(
             source="infra",
             fingerprint=fingerprint("infra", [error_kind]),
-            summary=f"Sağlayıcı kimlik doğrulama hatası. {detail}"[:1500],
+            summary=f"Provider authentication error. {detail}"[:1500],
         )
     return FailureDigest(
         source="report",
         fingerprint=fingerprint("report", [error_kind]),
-        summary=f"İşçi çağrısı başarısız: {error_kind}. {detail}"[:1500],
+        summary=f"Worker call failed: {error_kind}. {detail}"[:1500],
         switch_to_fallback=True,
     )

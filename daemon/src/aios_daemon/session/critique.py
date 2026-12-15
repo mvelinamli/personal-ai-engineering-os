@@ -122,7 +122,8 @@ async def run_critique(
     active = pool.family_of(active_provider) or family_for(active_provider, active_model)
     if active is None:
         return CritiqueOutcome(
-            "no_cross_family", detail=f"aktif aile çözülemedi (sağlayıcı={active_provider})"
+            "no_cross_family",
+            detail=f"could not resolve active family (provider={active_provider})",
         )
     # Yalnız havuzda kayıtlı sağlayıcılar aday olabilir (ad tabanlı yedek yalnız aktif aile için)
     registered = [r for r in profile.chain() if pool.family_of(r.provider) is not None]
@@ -132,7 +133,7 @@ async def run_critique(
         return CritiqueOutcome(
             "no_cross_family",
             active_family=active,
-            detail=f"aktif aile={active}; çapraz aile adayı yok",
+            detail=f"active family={active}; no cross-family candidate",
         )
     req = InvokeRequest(
         prompt=build_critique_prompt(ledger),
@@ -148,7 +149,7 @@ async def run_critique(
             "no_cross_family",
             result=res,
             active_family=active,
-            detail=f"uygun çapraz aile adayı yok: {res.error_detail}"[:300],
+            detail=f"no suitable cross-family candidate: {res.error_detail}"[:300],
         )
     res = apply_schema_check(res, req)
     if res.error_kind == "schema_error":
@@ -166,7 +167,7 @@ async def run_critique(
     parsed = res.parsed_json or extract_json(res.raw_output)
     if parsed is None:
         return CritiqueOutcome(
-            "schema_error", result=res, active_family=active, detail="JSON ayrıştırılamadı"
+            "schema_error", result=res, active_family=active, detail="could not parse JSON"
         )
     family = pool.family_of(res.provider) or picked.family
     findings_raw: Any = parsed.get("findings")
@@ -184,7 +185,7 @@ async def run_critique(
             "schema_error",
             result=res,
             active_family=active,
-            detail=f"geçerli bulgu/özet yok ({dropped} bulgu atıldı)",
+            detail=f"no valid finding/summary ({dropped} findings dropped)",
         )
     try:
         card = CritiqueCard.clamped(
@@ -202,7 +203,7 @@ async def run_critique(
         )
     except (ValidationError, ValueError, TypeError) as e:
         return CritiqueOutcome(
-            "schema_error", result=res, active_family=active, detail=f"şema: {str(e)[:200]}"
+            "schema_error", result=res, active_family=active, detail=f"schema: {str(e)[:200]}"
         )
-    note = f"{dropped} geçersiz bulgu atıldı" if dropped else ""
+    note = f"{dropped} invalid findings dropped" if dropped else ""
     return CritiqueOutcome("ok", card=card, result=res, active_family=active, detail=note)

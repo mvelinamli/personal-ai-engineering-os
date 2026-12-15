@@ -196,16 +196,16 @@ class OrchestratorHub:
         if snap is None:
             raise RunNotFound(run_id)
         if is_terminal_run(snap.state):
-            raise DecisionRejected(f"koşu bitti ({snap.state.value})")
+            raise DecisionRejected(f"run finished ({snap.state.value})")
         if req.action is not ResolveAction.ABORT:
             raise RunNotResumable(
-                f"koşu bu süreçte yürümüyor ({snap.state.value}); yalnız iptal edilebilir"
+                f"run is not executing in this process ({snap.state.value}); can only be cancelled"
             )
         await self._abort_detached(run_id, project_id)
 
     async def _abort_detached(self, run_id: str, project_id: str) -> None:
         if run_id in self._detached_aborts:
-            raise DecisionRejected("iptal sürüyor")
+            raise DecisionRejected("cancellation in progress")
         self._detached_aborts.add(run_id)
         try:
             wt: WorktreeManager | None = None
@@ -234,7 +234,7 @@ class OrchestratorHub:
                 await collect_orphan_worktrees(self.run_store, self.worktrees(project.id), report)
             except (GitError, OSError, ValueError):
                 # bozuk bir proje daemon açılışını engellemez
-                logger.warning("worktree GC başarısız: proje %s", project.id, exc_info=True)
+                logger.warning("worktree GC failed: project %s", project.id, exc_info=True)
         for run_id in completed:  # worktree'ler yukarıdaki GC'de gitti; checkpoint ref'leri
             project_id = self.run_store.project_of_run(run_id)
             if project_id is None:
@@ -242,7 +242,7 @@ class OrchestratorHub:
             try:
                 await self.worktrees(project_id).cleanup_run(run_id, [])
             except (GitError, OSError, ValueError, ProjectNotFound):
-                logger.warning("koşu %s: checkpoint temizliği başarısız", run_id, exc_info=True)
+                logger.warning("run %s: checkpoint cleanup failed", run_id, exc_info=True)
         return report
 
     async def _settle_merged(self) -> list[str]:
@@ -261,7 +261,7 @@ class OrchestratorHub:
                 base_branch = load_project_config(wt.repo / PROJECT_CONFIG_REL).base_branch
                 settled += await settle_merged_runs(self.run_store, wt, base_branch, run_ids)
             except (ConfigError, GitError, OSError, ValueError):
-                logger.warning("birleşme uzlaştırması başarısız: %s", project_id, exc_info=True)
+                logger.warning("merge reconciliation failed: %s", project_id, exc_info=True)
         return settled
 
     async def shutdown(self) -> None:

@@ -74,16 +74,16 @@ def gemini_name_errors(field: str, names: Sequence[str], *, case_insensitive: bo
         at = f"{field}[{i}]"
         if not GEMINI_NAME_RE.fullmatch(name):
             errors.append(
-                f"{at}: ad geçersiz (desen {GEMINI_NAME_RE.pattern}; '-' ile başlayamaz, virgül/"
-                "boşluk/kontrol karakteri yok)"
+                f"{at}: invalid name (pattern {GEMINI_NAME_RE.pattern}; must not start with '-', "
+                "no commas/spaces/control characters)"
             )
             continue
         if name.lower() in _GEMINI_RESERVED_NAMES:
-            errors.append(f"{at}: '{name}' ayrılmış ad")
+            errors.append(f"{at}: '{name}' is a reserved name")
             continue
         key = name.lower() if case_insensitive else name
         if key in seen:
-            errors.append(f"{at}: '{name}' yineleniyor")
+            errors.append(f"{at}: '{name}' is duplicated")
         seen.add(key)
     return errors
 
@@ -129,32 +129,37 @@ def _slot_value_error(slot: str, value: str, separate: bool) -> str | None:
     """Yuva değerinin kuralını denetler (saf); None → geçerli."""
     if slot in _PLACEHOLDER_SLOTS:
         if value != f"{{{slot}}}":
-            return f"{slot} değeri yalnız '{{{slot}}}' yer tutucusu olabilir, '{value}' değil"
+            return f"{slot} value may only be the '{{{slot}}}' placeholder, not '{value}'"
         return None
     if not value:
-        return "istem değeri boş olamaz"
+        return "prompt value must not be empty"
     if separate and value.startswith("-"):
-        return "istem değeri ayrı öğe olarak '-' ile başlayamaz (bayrak sanılır)"
+        return (
+            "prompt value must not start with '-' as a separate item (it would be taken for a flag)"
+        )
     try:
         fields = [f for _, f, _, _ in Formatter().parse(value) if f is not None]
     except ValueError as exc:
-        return f"istem değerinde geçersiz süslü parantez: {exc}"
+        return f"invalid curly brace in prompt value: {exc}"
     if fields:
-        return "istem değeri yer tutucu içeremez (istem stdin'den gider; düz parantez '{{' '}}')"
+        return (
+            "prompt value must not contain placeholders "
+            "(the prompt goes via stdin; literal braces are '{{' '}}')"
+        )
     return None
 
 
 def command_template_errors(template: list[str], parser_mode: ParserMode) -> list[str]:
     """Şablonu sabit dilbilgisine göre tek geçişte denetler (saf); boş → geçerli. ADR-006 D1."""
     if not template:
-        return ["command_template boş olamaz"]
+        return ["command_template must not be empty"]
     errors = [
-        f"command_template[{i}]: kontrol karakteri (\\t, \\n, NUL …) içeremez"
+        f"command_template[{i}]: must not contain control characters (\\t, \\n, NUL ...)"
         for i, part in enumerate(template)
         if _CONTROL_CHARS.search(part)
     ]
     if template[0] != "{binary}":
-        errors.append("command_template ilk öğesi tam olarak '{binary}' olmalı")
+        errors.append("command_template first item must be exactly '{binary}'")
     seen: set[str] = set()
     i = 1
     while i < len(template):
@@ -162,8 +167,9 @@ def command_template_errors(template: list[str], parser_mode: ParserMode) -> lis
         at = f"command_template[{i}]"
         if not part.startswith("-"):
             errors.append(
-                f"{at}: konumsal öğe '{part}' yasak (alt komut/serbest metin/tek başına yer "
-                "tutucu); yalnız -m/--model, -o/--output-format, -p/--prompt yuvaları"
+                f"{at}: positional item '{part}' is forbidden (subcommand/free text/bare "
+                "placeholder); only the -m/--model, -o/--output-format, -p/--prompt slots "
+                "are allowed"
             )
             i += 1
             continue
@@ -171,33 +177,37 @@ def command_template_errors(template: list[str], parser_mode: ParserMode) -> lis
         slot = TEMPLATE_SLOT_FLAGS.get(name)
         if slot is None:
             errors.append(
-                f"{at}: '{name}' yasak: şablonda yalnız -m/--model, -o/--output-format, "
-                "-p/--prompt (tam eşleşme); güvenlik bayraklarını sürücü ekler"
+                f"{at}: '{name}' is forbidden: the template allows only -m/--model, "
+                "-o/--output-format, -p/--prompt (exact match); the driver adds the safety flags"
             )
             i += 1
             continue
         if eq:
             value, separate, i = inline, False, i + 1
             if slot in _PLACEHOLDER_SLOTS and not name.startswith("--"):
-                errors.append(f"{at}: '{name}=' biçimi yasak; '--…={{{slot}}}' ya da ayrı öğe")
+                errors.append(
+                    f"{at}: the '{name}=' form is forbidden; "
+                    f"use '--...={{{slot}}}' or a separate item"
+                )
                 continue
         elif i + 1 < len(template):
             value, separate, i = template[i + 1], True, i + 2
         else:
-            errors.append(f"{at}: '{name}' değer bekliyor")
+            errors.append(f"{at}: '{name}' expects a value")
             break
         if slot in seen:
-            errors.append(f"{at}: '{name}' yinelenen yuva ({slot}); her yuva en fazla bir kez")
+            errors.append(f"{at}: '{name}' is a duplicate slot ({slot}); each slot at most once")
         seen.add(slot)
         reason = _slot_value_error(slot, value, separate)
         if reason is not None:
             errors.append(f"{at}: {reason}")
     errors += [
-        f"command_template '{{{slot}}}' yuvası zorunlu" for slot in sorted(_REQUIRED_SLOTS - seen)
+        f"command_template requires the '{{{slot}}}' slot"
+        for slot in sorted(_REQUIRED_SLOTS - seen)
     ]
     if parser_mode != "text" and "output_format" not in seen:
         errors.append(
-            f"parser_mode '{parser_mode}' iken command_template '{{output_format}}' içermeli"
+            f"command_template must contain '{{output_format}}' when parser_mode is '{parser_mode}'"
         )
     return errors
 
@@ -207,18 +217,18 @@ def binary_errors(binary: str) -> list[str]:
     (PATH araması) ya da mutlak yol. Göreli yol reddedilir: alt süreç cwd'si worktree olduğundan
     ``bin/gemini`` / ``./node_modules/.bin/gemini`` incelenen reponun dosyasını çalıştırabilir."""
     if not binary.strip():
-        return ["binary boş olamaz"]
+        return ["binary must not be empty"]
     if _CONTROL_CHARS.search(binary):
-        return ["binary kontrol karakteri içeremez"]
+        return ["binary must not contain control characters"]
     if binary.startswith("~") and "/" in binary:
         return [
-            f"binary '{binary}': '~' genişletilmez; mutlak yol yazın (kabuk yok; ör. "
-            "/Users/ad/bin/gemini) ya da '/' içermeyen yalın ad (PATH)"
+            f"binary '{binary}': '~' is not expanded; use an absolute path (no shell; e.g. "
+            "/Users/name/bin/gemini) or a bare name without '/' (PATH)"
         ]
     if "/" in binary and not binary.startswith("/"):
         return [
-            f"binary '{binary}' göreli yol olamaz (cwd worktree'dir): '/' içermeyen yalın ad "
-            "(PATH) ya da mutlak yol"
+            f"binary '{binary}' must not be a relative path (cwd is the worktree): use a bare name "
+            "without '/' (PATH) or an absolute path"
         ]
     return []
 
@@ -277,7 +287,7 @@ class ProviderConfig(BaseModel):
             errors += binary_errors(self.binary)
         if self.driver not in TEMPLATED_DRIVERS:
             errors += [
-                f"{name} yalnız {', '.join(sorted(TEMPLATED_DRIVERS))} sürücüsünde kullanılır"
+                f"{name} is only used with the {', '.join(sorted(TEMPLATED_DRIVERS))} driver"
                 for name in _TEMPLATED_FIELDS
                 if name in self.model_fields_set
             ]
@@ -291,13 +301,13 @@ class ProviderConfig(BaseModel):
                 "gemini_mcp_servers", self.gemini_mcp_servers, case_insensitive=False
             )
             errors += [
-                f"models.{alias}: model kimliği '{model_id}' geçersiz "
-                f"(desen {GOOGLE_MODEL_ID_RE.pattern}; '-' ile başlayamaz)"
+                f"models.{alias}: model id '{model_id}' is invalid "
+                f"(pattern {GOOGLE_MODEL_ID_RE.pattern}; must not start with '-')"
                 for alias, model_id in self.models.items()
                 if not GOOGLE_MODEL_ID_RE.fullmatch(model_id)
             ]
         if self.rate_backoff_max_sec < self.rate_backoff_base_sec:
-            errors.append("rate_backoff_max_sec, rate_backoff_base_sec'ten küçük olamaz")
+            errors.append("rate_backoff_max_sec must not be smaller than rate_backoff_base_sec")
         if errors:
             raise ValueError("; ".join(errors))
         return self
@@ -351,7 +361,9 @@ POLICY_REVISION_UNKNOWN = "__unknown__"
 def reject_unknown_revision(value: str | None) -> str | None:
     """Revizyon adı ``POLICY_REVISION_UNKNOWN`` işareti olamaz (ADR-007 D7)."""
     if value == POLICY_REVISION_UNKNOWN:
-        raise ValueError(f"'{POLICY_REVISION_UNKNOWN}' ayrılmış işarettir; revizyon adı olamaz")
+        raise ValueError(
+            f"'{POLICY_REVISION_UNKNOWN}' is a reserved marker; it cannot be a revision name"
+        )
     return value
 
 
@@ -383,7 +395,7 @@ class LabExperiments(BaseModel):
     @model_validator(mode="after")
     def _advise_not_below_display(self) -> Self:
         if self.min_samples_advise < self.min_samples_display:
-            raise ValueError("min_samples_advise, min_samples_display'den küçük olamaz")
+            raise ValueError("min_samples_advise must not be smaller than min_samples_display")
         return self
 
 
@@ -412,7 +424,7 @@ class SessionLimits(BaseModel):
     @model_validator(mode="after")
     def _window_covers_tail(self) -> Self:
         if self.fallback_window_turns < self.raw_tail_turns:
-            raise ValueError("fallback_window_turns, raw_tail_turns'ten küçük olamaz")
+            raise ValueError("fallback_window_turns must not be smaller than raw_tail_turns")
         return self
 
 

@@ -223,13 +223,13 @@ class Orchestrator:
         """Koşuyu kaydeder ve arka planda başlatır; `run_id` döner."""
         repo = repo.expanduser().resolve()
         if repo != self.wt.repo:
-            raise ValueError(f"repo WorktreeManager ile uyuşmuyor: {repo} != {self.wt.repo}")
+            raise ValueError(f"repo does not match WorktreeManager: {repo} != {self.wt.repo}")
         branch = self.project.base_branch
         try:
             base = await self.wt.resolve_commit(f"refs/heads/{branch}")
         except GitError as exc:
             # Birleştirme yalnız yerel dala yapılır (merge_into_base): yoksa koşu başlamaz.
-            raise BaseBranchNotFound(f"base dal repoda bulunamadı: {branch}") from exc
+            raise BaseBranchNotFound(f"base branch not found in repo: {branch}") from exc
         run_id = uuid4().hex[:12]
         now = datetime.now(UTC)
         snap = RunSnapshot(
@@ -302,27 +302,29 @@ class Orchestrator:
             raise RunNotFound(run_id)
         state = ctx.snap.state
         if is_terminal_run(state):
-            raise DecisionRejected(f"koşu bitti ({state.value})")
+            raise DecisionRejected(f"run finished ({state.value})")
         live = ctx.task is not None and not ctx.task.done()
         if ctx.merging and live:
             # Bayrak yalnız akış yaşarken anlamlıdır; akış bitince (_drive finally) temizlenir.
-            raise DecisionRejected("birleştirme sürüyor")
+            raise DecisionRejected("merge in progress")
         if req.action is ResolveAction.ABORT:
             await self._abort(ctx)
             return
         if not live:
-            raise RunNotResumable(f"koşu karar beklemiyor ({state.value}); yalnız iptal edilebilir")
+            raise RunNotResumable(
+                f"run is not awaiting a decision ({state.value}); it can only be aborted"
+            )
         if not ctx.decisions.empty():
             # Önceki karar henüz işlenmedi: aynı/bayat karar koşuyu bozmasın, çağırana dönsün.
-            raise DecisionRejected("önceki karar henüz işlenmedi")
+            raise DecisionRejected("previous decision not yet processed")
         if req.action not in _ACCEPTS.get(state, frozenset()):
-            raise DecisionRejected(f"{state.value} durumunda '{req.action.value}' beklenmiyor")
+            raise DecisionRejected(f"'{req.action.value}' is not expected in state {state.value}")
         if req.profile_override is not None and req.profile_override not in ctx.policy.profiles:
-            raise DecisionRejected(f"profil tanımlı değil: {req.profile_override}")
+            raise DecisionRejected(f"profile not defined: {req.profile_override}")
         if req.action in _TASK_ACTIONS:
             runner = ctx.runners.get(req.task_id or "")
             if runner is None or runner.record.state is not TaskState.ESCALATED:
-                raise DecisionRejected(f"ESCALATED görev bulunamadı: {req.task_id}")
+                raise DecisionRejected(f"ESCALATED task not found: {req.task_id}")
         if req.action is ResolveAction.APPROVE_MERGE:
             ctx.merging = True  # ikinci merge/iptal birleştirme sonuçlanana dek 409
         await ctx.decisions.put(req)
@@ -350,7 +352,7 @@ class Orchestrator:
             run_id, lambda s: s.state in targets or is_terminal_run(s.state), timeout
         )
         if snap.state not in targets:
-            raise RuntimeError(f"koşu {snap.state.value} durumunda bitti")
+            raise RuntimeError(f"run ended in state {snap.state.value}")
         return snap
 
     async def join(self, run_id: str) -> None:
@@ -436,7 +438,7 @@ class Orchestrator:
                 self._emit(ctx, "run.escalation_needed", {"reason": "infra", "detail": str(exc)})
         finally:
             # Akış hangi yoldan biterse bitsin (istisna, iptal, kapanış) birleştirme bayrağı ve
-            # işlenmemiş kararlar sızmaz: aksi hâlde koşu kalıcı 409 "birleştirme sürüyor" verir.
+            # işlenmemiş kararlar sızmaz: aksi hâlde koşu kalıcı 409 "merge in progress" verir.
             ctx.merging = False
             while not ctx.decisions.empty():
                 ctx.decisions.get_nowait()
@@ -449,7 +451,7 @@ class Orchestrator:
         triage = await self._triage(ctx)
         if should_fast_path(triage, ctx.policy):
             contract = self._fast_path_contract(ctx, triage)
-            ctx.snap.plan = PlanProposal(summary="Fast Path: tek görev", tasks=[contract])
+            ctx.snap.plan = PlanProposal(summary="Fast Path: single task", tasks=[contract])
             await self._set_state(ctx, RunState.FAST_PATH)
             tasks = [contract]
         else:
@@ -484,7 +486,7 @@ class Orchestrator:
             complexity="moderate",
             fast_path_eligible=False,
             estimated_files=0,
-            rationale=f"triage başarısız: {call.result.error_kind}"[:400],
+            rationale=f"triage failed: {call.result.error_kind}"[:400],
         )
 
     @staticmethod
@@ -516,7 +518,7 @@ class Orchestrator:
         except GitError:
             return ""
         more = len(files) - _REPO_SUMMARY_FILES
-        lines = files[:_REPO_SUMMARY_FILES] + ([f"... (+{more} dosya)"] if more > 0 else [])
+        lines = files[:_REPO_SUMMARY_FILES] + ([f"... (+{more} files)"] if more > 0 else [])
         return "\n".join(lines)
 
     async def _architect_repo_map(self, ctx: _Run, profile_name: str) -> str | None:
@@ -559,7 +561,9 @@ class Orchestrator:
                 timeout=self.architect_slice_timeout_sec,
             )
         except Exception as exc:  # en iyi çaba (TimeoutError dahil); planlama dilimsiz sürer
-            logger.warning("koşu %s: mimar dilimi üretilemedi", ctx.snap.run_id, exc_info=exc)
+            logger.warning(
+                "run %s: could not produce architect slice", ctx.snap.run_id, exc_info=exc
+            )
             self._emit(
                 ctx,
                 "task.progress",
@@ -567,7 +571,7 @@ class Orchestrator:
                     "kind": "warning",
                     "role": "planner",
                     "summary": (
-                        "mimar bağlam dilimi üretilemedi, dosya listesiyle planlanıyor: "
+                        "could not produce architect context slice; planning with the file list: "
                         f"{type(exc).__name__}: {exc}"
                     )[:500],
                 },
@@ -616,13 +620,13 @@ class Orchestrator:
             self._record(call.telemetry)
             if call.parsed is None:
                 await self._escalate(
-                    ctx, EscalationReason.INFRA, f"planlayıcı başarısız: {call.result.error_kind}"
+                    ctx, EscalationReason.INFRA, f"planner failed: {call.result.error_kind}"
                 )
                 return None
             try:
                 tasks, edges = self._validate_plan(ctx, call.parsed)
             except PlanError as exc:
-                await self._escalate(ctx, EscalationReason.PLAN_INVALID, f"plan geçersiz: {exc}")
+                await self._escalate(ctx, EscalationReason.PLAN_INVALID, f"plan invalid: {exc}")
                 return None
             ctx.snap.plan = call.parsed.model_copy(update={"tasks": tasks})
             ctx.snap.auto_edges = edges
@@ -648,7 +652,7 @@ class Orchestrator:
                     ctx.snap.plan = ctx.snap.plan.model_copy(update={"tasks": tasks})
                 return tasks
             if decision.action is ResolveAction.REJECT_PLAN:
-                await self._set_state(ctx, RunState.ABORTED, reason="plan reddedildi")
+                await self._set_state(ctx, RunState.ABORTED, reason="plan rejected")
                 return None
             # REVISE_PLAN: ana ajana geri bildirimle yeniden planlat (Ölü İşçi: taze çağrı).
             request = f"{ctx.snap.request}\n\nRevision feedback:\n{decision.feedback or ''}"
@@ -726,8 +730,8 @@ class Orchestrator:
             try:
                 await self.wt.remove_daemon_owned(expected)
             except (GitError, ValueError, OSError) as cleanup_exc:
-                logger.warning("koşu %s: yarım staging kaldırılamadı (%s)", run_id, cleanup_exc)
-            detail = f"staging worktree'si açılamadı: {exc}"
+                logger.warning("run %s: could not remove partial staging (%s)", run_id, cleanup_exc)
+            detail = f"could not open staging worktree: {exc}"
             await self._escalate(ctx, EscalationReason.INFRA, detail)
             return False
         ctx.snap.staging_branch = ctx.staging.branch
@@ -752,7 +756,7 @@ class Orchestrator:
         try:
             await reset_staging(ctx.staging, ctx.snap.staging_head)
         except (GitError, OSError) as exc:
-            logger.warning("koşu %s: staging geri alınamadı (%s)", ctx.snap.run_id, exc)
+            logger.warning("run %s: could not reset staging (%s)", ctx.snap.run_id, exc)
 
     def _emit_staging_gate(
         self, ctx: _Run, gate: GateOutcome, task_id: str | None, attempt: int | None
@@ -800,7 +804,7 @@ class Orchestrator:
                 res = await apply_to_staging(staging, head, task_base, commit)
             except (StagingError, GitError, OSError) as exc:
                 await self._reset_staging(ctx)
-                return _stage_infra(tid, f"staging'e uygulanamadı: {exc}")
+                return _stage_infra(tid, f"could not apply to staging: {exc}")
             if res.status == "ff":
                 self._advance_staging(ctx, res.head)
                 return StageResult(approved=True, staged_commit=res.head)
@@ -811,7 +815,7 @@ class Orchestrator:
                     {
                         "task_id": tid,
                         "tasks": [tid],
-                        "summary": "staging'e uygulanacak değişiklik yok (boş pick)",
+                        "summary": "nothing to apply to staging (empty pick)",
                     },
                 )
                 return StageResult(approved=True)
@@ -824,7 +828,9 @@ class Orchestrator:
                     failure=FailureDigest(
                         source="gate",
                         fingerprint=fingerprint("gate", ["integration_conflict", *files]),
-                        summary=("Staging'e uygulanırken çakışma: " + ", ".join(files[:10]))[:1500],
+                        summary=("Conflict while applying to staging: " + ", ".join(files[:10]))[
+                            :1500
+                        ],
                         focus_files=files[:10],
                     ),
                 )
@@ -833,7 +839,7 @@ class Orchestrator:
                 gate = await self._staging_gate(ctx)
             except (BaselineTreeError, GitError, OSError) as exc:
                 await self._reset_staging(ctx)
-                return _stage_infra(tid, f"staging kapısı koşulamadı: {exc}")
+                return _stage_infra(tid, f"could not run staging gate: {exc}")
             self._emit_staging_gate(ctx, gate, tid, record.attempt)
             if gate.passed:
                 self._advance_staging(ctx, res.head)
@@ -845,9 +851,9 @@ class Orchestrator:
             digest = gate.digest or FailureDigest(
                 source="gate",
                 fingerprint=fingerprint("gate", ["staging", gate.failed_gate or ""]),
-                summary=f"staging kapısı kırmızı: {gate.failed_gate}",
+                summary=f"staging gate red: {gate.failed_gate}",
             )
-            summary = f"Staging kapısı (birleşik hâl) kırmızı:\n{digest.summary}"[:1500]
+            summary = f"Staging gate (combined state) red:\n{digest.summary}"[:1500]
             return StageResult(
                 approved=False,
                 reason=reason,
@@ -898,7 +904,7 @@ class Orchestrator:
                 await self._escalate(
                     ctx,
                     first.escalation_reason or EscalationReason.INFRA,
-                    f"görev {first.task_id} ESCALATED",
+                    f"task {first.task_id} ESCALATED",
                     tasks=escalated,
                 )
                 decision = await ctx.decisions.get()
@@ -914,7 +920,7 @@ class Orchestrator:
                         "task.progress",
                         {
                             "kind": "warning",
-                            "summary": f"bayat karar yok sayıldı: {decision.action}",
+                            "summary": f"stale decision ignored: {decision.action}",
                         },
                     )
                     decision = await ctx.decisions.get()
@@ -944,11 +950,11 @@ class Orchestrator:
         if unsettled := [
             t for t in graph.order if not is_terminal_task(ctx.runners[t].record.state)
         ]:
-            raise RuntimeError(f"zamanlayıcı sakinleşti ama görevler bitmedi: {unsettled}")
+            raise RuntimeError(f"scheduler settled but tasks are unfinished: {unsettled}")
         outcomes = {t: ctx.runners[t].outcome() for t in graph.order}
         if not any(o.record.state is TaskState.APPROVED for o in outcomes.values()):
             await self._escalate(
-                ctx, EscalationReason.NO_APPROVED_TASKS, "onaylanan görev yok (hepsi atlandı)"
+                ctx, EscalationReason.NO_APPROVED_TASKS, "no approved tasks (all were skipped)"
             )
             return None
         return outcomes
@@ -998,7 +1004,7 @@ class Orchestrator:
             for tid in step.start:
                 ctx.started.add(tid)
                 running[asyncio.create_task(self._start_task(ctx, tid))] = tid
-        raise RuntimeError("zamanlayıcı adımı sakinleşmedi")
+        raise RuntimeError("scheduler step did not settle")
 
     async def _start_task(self, ctx: _Run, tid: str) -> TaskOutcome:
         """D2: görev, staging kilidi altında okunan doğrulanmış `staging_head`'den açılır."""
@@ -1030,14 +1036,14 @@ class Orchestrator:
             await reset_staging(ctx.staging, head)
             gate = await self._staging_gate(ctx)
         except (BaselineTreeError, GitError, OSError) as exc:
-            await self._escalate(ctx, EscalationReason.INFRA, f"son kapı koşulamadı: {exc}")
+            await self._escalate(ctx, EscalationReason.INFRA, f"could not run final gate: {exc}")
             return False
         self._emit_staging_gate(ctx, gate, None, None)
         if not gate.passed:
             reason = (
                 EscalationReason.INFRA if gate.infra else EscalationReason.INTEGRATION_GATE_FAILED
             )
-            await self._escalate(ctx, reason, f"son kapı (staging) kırmızı: {gate.failed_gate}")
+            await self._escalate(ctx, reason, f"final gate (staging) red: {gate.failed_gate}")
             return False
         ctx.merge_head = head
         # runs.db'ye birleştirmeden ÖNCE yazılır: kesilen birleştirme açılışta uzlaştırılabilsin.
@@ -1100,13 +1106,13 @@ class Orchestrator:
             await _wait_ignoring_cancel(merge, MERGE_GRACE_S)
             if not merge.done():
                 # Süre doldu: sonuç açılıştaki uzlaştırmada (merge_head ⊂ base?) kaydedilir.
-                logger.warning("koşu %s: birleştirme kapanışta bitmedi", ctx.snap.run_id)
+                logger.warning("run %s: merge did not finish at shutdown", ctx.snap.run_id)
                 merge.add_done_callback(_log_late_merge_error)
             elif merge.cancelled():
-                logger.warning("koşu %s: birleştirme iptal edildi", ctx.snap.run_id)
+                logger.warning("run %s: merge was cancelled", ctx.snap.run_id)
             elif (exc := merge.exception()) is not None:
                 logger.error(
-                    "koşu %s: kapanış sırasında birleştirme başarısız",
+                    "run %s: merge failed during shutdown",
                     ctx.snap.run_id,
                     exc_info=exc,
                 )
@@ -1136,7 +1142,7 @@ class Orchestrator:
             if not is_terminal_task(runner.record.state):
                 runner.mark(TaskState.INTERRUPTED)
         if not is_terminal_run(ctx.snap.state):
-            await self._set_state(ctx, RunState.ABORTED, reason="kullanıcı iptali")
+            await self._set_state(ctx, RunState.ABORTED, reason="aborted by user")
         await self._cleanup(ctx)
 
     async def _cleanup(self, ctx: _Run) -> None:
@@ -1212,7 +1218,7 @@ async def abort_detached(
     if snap is None:
         raise RunNotFound(run_id)
     if is_terminal_run(snap.state):
-        raise DecisionRejected(f"koşu bitti ({snap.state.value})")
+        raise DecisionRejected(f"run finished ({snap.state.value})")
     tasks = {t.task_id: t for t in snap.tasks}
     tasks.update({t.task_id: t for t in run_store.load_tasks(run_id)})
     for t in tasks.values():
@@ -1231,16 +1237,16 @@ async def abort_detached(
 
     emit(
         "run.state_changed",
-        {"from": source.value, "to": RunState.ABORTED.value, "reason": "kullanıcı iptali"},
+        {"from": source.value, "to": RunState.ABORTED.value, "reason": "aborted by user"},
     )
     warning: dict[str, Any] | None
     if wt is None:
-        warning = {"kind": "warning", "summary": "proje kaydı yok: worktree temizlenmedi"}
+        warning = {"kind": "warning", "summary": "no project record: worktrees not cleaned up"}
     else:
         try:
             infos = [w for w in await wt.list_managed() if w.run_id == run_id]
         except (GitError, OSError) as exc:
-            warning = {"kind": "warning", "summary": f"temizlik hatası: {exc}"}
+            warning = {"kind": "warning", "summary": f"cleanup error: {exc}"}
         else:
             warning = await _cleanup_worktrees(wt, run_id, infos)
     if warning is not None:
@@ -1287,7 +1293,7 @@ async def _cleanup_worktrees(
             try:
                 await wt.remove_daemon_owned(info)
             except (GitError, ValueError, OSError) as exc:
-                logger.warning("koşu %s: %s kaldırılamadı (%s)", run_id, info.task_id, exc)
+                logger.warning("run %s: could not remove %s (%s)", run_id, info.task_id, exc)
             continue
         try:
             await wt.remove(info, force=False)
@@ -1299,7 +1305,7 @@ async def _cleanup_worktrees(
         await wt.cleanup_run(run_id, [])
     except GitError as exc:
         # Temizlik hatası koşu sonucunu değiştirmez; olay olarak raporlanır (force yok).
-        return {"kind": "warning", "summary": f"temizlik hatası: {exc}"}
+        return {"kind": "warning", "summary": f"cleanup error: {exc}"}
     return None
 
 
@@ -1349,7 +1355,7 @@ class CircuitEventRecorder:
             if rec is not None:
                 self._store.record_circuit_event(rec)
         except Exception as exc:
-            logger.warning("circuit_events yazılamadı: %s", exc)
+            logger.warning("could not write circuit_events: %s", exc)
 
     def to_event(self, event: dict[str, Any]) -> CircuitEvent | None:
         """Olayı `CircuitEvent`'e çevirir ve izlenen durumu günceller; devre olayı değilse None."""
@@ -1383,7 +1389,7 @@ class CircuitEventRecorder:
 
 def _log_late_merge_error(fut: asyncio.Future[MergeResult]) -> None:
     if not fut.cancelled() and (exc := fut.exception()) is not None:
-        logger.error("geç biten birleştirme başarısız", exc_info=exc)
+        logger.error("late-finishing merge failed", exc_info=exc)
 
 
 def _stage_infra(task_id: str, detail: str) -> StageResult:

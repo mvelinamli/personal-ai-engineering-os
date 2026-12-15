@@ -254,8 +254,8 @@ class CodexCliAdapter(ProviderAdapter):
                 None,
                 0,
                 "crash",
-                "Codex workspace_write modunda kullanılamaz: sandbox kabuk komutu "
-                "çalıştırabilir (kabuksuz mod doğrulanana dek yalnız read_only/text_only)",
+                "Codex cannot be used in workspace_write mode: the sandbox can "
+                "run shell commands (read_only/text_only only until a shell-less mode is verified)",
             )
         tmp = Path(tempfile.mkdtemp(prefix="aios-codex-"))
         try:
@@ -319,7 +319,7 @@ class CodexCliAdapter(ProviderAdapter):
                 on_stdout_line=on_line,
             )
         except (FileNotFoundError, PermissionError) as exc:
-            return self._result(req, model, None, 0, "unavailable", f"codex başlatılamadı: {exc}")
+            return self._result(req, model, None, 0, "unavailable", f"could not start codex: {exc}")
 
         raw = state.last_message
         if last_path.is_file():  # DOĞRULANMADI: -o dosyası son mesajın tek doğru kaynağı
@@ -331,12 +331,12 @@ class CodexCliAdapter(ProviderAdapter):
             )
 
         if res.timed_out:
-            return fail("timeout", f"{req.timeout_sec}s içinde bitmedi")
+            return fail("timeout", f"did not finish within {req.timeout_sec}s")
         if state.failed or (state.error and not state.completed):
             kind = classify_error_text(state.error) or "crash"
             return fail(kind, state.error)
         if not state.completed:
-            detail = res.stderr.strip() or "başarılı turn yok"
+            detail = res.stderr.strip() or "no successful turn"
             if res.exit_code != 0:
                 return fail(classify_error_text(detail) or "crash", detail)
             return fail("crash", detail)

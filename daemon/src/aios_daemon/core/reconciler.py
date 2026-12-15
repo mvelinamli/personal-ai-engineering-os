@@ -90,7 +90,7 @@ def _complete(store: RunStore, snap: RunSnapshot, head: str) -> None:
                 "from": previous.value,
                 "to": RunState.COMPLETED.value,
                 "head": head,
-                "reason": "açılışta uzlaştırıldı: base dal entegrasyon commit'ini içeriyor",
+                "reason": "reconciled at startup: base branch contains the integration commit",
             },
         ),
         ("run.completed", {"head": head, "reconciled": True}),
@@ -162,7 +162,7 @@ async def collect_orphan_worktrees(
             try:
                 await wt.remove_lab(orphan)
             except (GitError, ValueError, OSError) as exc:
-                logger.warning("artık gölge ağacı kaldırılamadı: %s (%s)", orphan.path, exc)
+                logger.warning("could not remove leftover shadow tree: %s (%s)", orphan.path, exc)
                 report.skipped_dirty.append(orphan.path)
             else:
                 report.removed_worktrees.append(orphan.path)
@@ -172,7 +172,7 @@ async def collect_orphan_worktrees(
                 await wt.remove_daemon_owned(orphan)
             except (GitError, ValueError, OSError) as exc:
                 # Ör. run_id daemon desenine uymuyor ya da yol/dal birebir eşleşmiyor: dokunulmaz.
-                logger.warning("sahipsiz daemon ağacı kaldırılamadı: %s (%s)", orphan.path, exc)
+                logger.warning("could not remove orphaned daemon tree: %s (%s)", orphan.path, exc)
                 report.skipped_dirty.append(orphan.path)
             else:
                 report.removed_worktrees.append(orphan.path)
@@ -186,4 +186,4 @@ async def collect_orphan_worktrees(
     try:
         report.pruned_lab_refs.extend(await wt.prune_lab_refs(keep_experiments))
     except (GitError, OSError) as exc:
-        logger.warning("artık gölge ref'leri budanamadı (%s)", exc)
+        logger.warning("could not prune leftover shadow refs (%s)", exc)

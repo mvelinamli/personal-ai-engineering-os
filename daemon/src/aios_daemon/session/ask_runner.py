@@ -86,7 +86,7 @@ async def _list_files(root: Path) -> list[str]:
             )
         ).stdout
     except (GitError, OSError) as exc:
-        logger.info("git ls-files başarısız, dosya keşfine düşülüyor: %s", exc)
+        logger.info("git ls-files failed, falling back to file discovery: %s", exc)
         return await asyncio.to_thread(discover_files, root)
     ignored = {f for f in ign.split("\0") if f}
     return sorted({f for f in out.split("\0") if f} - ignored)
@@ -147,10 +147,10 @@ async def run_ask(
 
     Çağrı ``lane="primary"``; yedek zincir yok (oturumun seçili modeli; kota → ``error_kind``)."""
     if session.mode != "ask" or session.project_id != project.project_id:
-        raise AskInputError("oturum bu projeye ait bir ASK oturumu değil")
+        raise AskInputError("session is not an ASK session of this project")
     root = Path(project.path)
     if not root.is_dir():
-        raise AskInputError(f"proje dizini yok: {project.path}")
+        raise AskInputError(f"project directory missing: {project.path}")
 
     files = await _list_files(root)
     files = filter_secret_paths(filter_protected(files, project.protected_paths))
@@ -170,7 +170,7 @@ async def run_ask(
             timeout=slice_timeout_sec,
         )
     except Exception as exc:  # dilim en iyi çaba: bağlamsız sürer, araçlar yine var
-        logger.warning("ASK dilimi üretilemedi", exc_info=exc)
+        logger.warning("could not build ASK slice", exc_info=exc)
         sliced, hints = None, []
 
     rendered = sliced.rendered if sliced is not None else ""

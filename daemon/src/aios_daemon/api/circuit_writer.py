@@ -36,12 +36,12 @@ class QueuedCircuitRecorder:
         try:
             rec = self._recorder.to_event(event)
         except Exception as exc:
-            logger.warning("circuit_events çevrilemedi: %s", exc)
+            logger.warning("circuit_events could not be converted: %s", exc)
             return
         if rec is None:
             return
         if self._closed:
-            logger.warning("circuit_events kuyruğu kapalı; olay atıldı (%s)", rec.provider)
+            logger.warning("circuit_events queue closed; event dropped (%s)", rec.provider)
             return
         self._queue.put(rec)
 
@@ -54,7 +54,7 @@ class QueuedCircuitRecorder:
             try:
                 self._store.record_circuit_event(item)
             except Exception as exc:
-                logger.warning("circuit_events yazılamadı: %s", exc)
+                logger.warning("circuit_events could not be written: %s", exc)
 
     async def aclose(self) -> None:
         """Yeni olayı reddeder, kuyruğu boşaltır, yazıcı iş parçacığını bekler."""

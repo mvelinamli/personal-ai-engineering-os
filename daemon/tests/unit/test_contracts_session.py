@@ -214,7 +214,7 @@ def test_ledger_clamped_accepts_nulls_and_counts_dropped(caplog: pytest.LogCaptu
     )
     assert led.decided_items == [] and led.revised_decisions == []
     assert led.rejected_ideas == ["a"] and led.active_spec_markdown == ""
-    assert any("3 str-olmayan" in r.message for r in caplog.records)
+    assert any("3 non-str" in r.message for r in caplog.records)
 
 
 def test_critique_clamped_accepts_nulls() -> None:

@@ -67,7 +67,7 @@ def _http(
 ) -> ProviderAdapter:
     del env, now
     if not cfg.base_url:
-        raise ValueError(f"sağlayıcı '{name}': openai_compatible_http için base_url zorunlu")
+        raise ValueError(f"provider '{name}': base_url is required for openai_compatible_http")
     return OpenAICompatibleHttpAdapter(
         name,
         base_url=cfg.base_url,
@@ -103,7 +103,7 @@ def build_adapter(
     sürücünün varsayılanı ``datetime.now(UTC)``)."""
     builder = BUILDERS.get(cfg.driver)
     if builder is None:
-        raise UnknownDriverError(f"sağlayıcı '{name}': bilinmeyen sürücü '{cfg.driver}'")
+        raise UnknownDriverError(f"provider '{name}': unknown driver '{cfg.driver}'")
     return builder(name, cfg, dict(env) if env is not None else None, now)
 
 

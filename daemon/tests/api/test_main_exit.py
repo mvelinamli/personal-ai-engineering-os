@@ -64,7 +64,7 @@ def test_second_daemon_exits_3_in_subprocess(tmp_path: Path) -> None:
     finally:
         release_instance_lock(fd)
     assert proc.returncode == 3, (proc.stdout, proc.stderr)
-    assert "zaten çalışıyor" in proc.stderr
+    assert "already running" in proc.stderr
     assert len(proc.stderr.strip().splitlines()) == 1  # kısa
     assert _FAKE_TOKEN not in proc.stderr and _FAKE_TOKEN not in proc.stdout
     assert (aios / "daemon.token").read_text() == _FAKE_TOKEN  # dokunulmadı
@@ -100,7 +100,7 @@ def test_lifespan_race_exits_3(
     finally:
         for fd in held:
             release_instance_lock(fd)
-    assert "zaten çalışıyor" in capsys.readouterr().err
+    assert "already running" in capsys.readouterr().err
 
 
 def test_other_uvicorn_startup_failure_exits_2(
@@ -134,7 +134,7 @@ def test_missing_config_starts_setup_mode_not_exit(
     assert isinstance(served["app"], AppRuntime)
     assert served["host"] == "127.0.0.1" and served["port"] == 7337
     assert served["health"] == {"status": "ok", "mode": "setup"}
-    assert "kurulum modunda" in capsys.readouterr().err
+    assert "setup mode" in capsys.readouterr().err
     assert not (tmp_path / ".aios" / "daemon.token").exists()  # kapanışta silindi
 
 

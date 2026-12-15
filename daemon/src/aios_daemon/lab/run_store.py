@@ -389,7 +389,7 @@ class RunStore:
             try:
                 out.append(ProviderHealth.model_validate({c: r[c] for c in _HEALTH_COLUMNS}))
             except ValueError as exc:  # pydantic ValidationError ValueError'dır
-                log.warning("provider_health satırı yok sayıldı (%s): %s", r["provider"], exc)
+                log.warning("provider_health row ignored (%s): %s", r["provider"], exc)
         return out
 
     # --- politika revizyonları (ADR-007 D10.6) ------------------------------------------------

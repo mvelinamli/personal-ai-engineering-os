@@ -50,7 +50,7 @@ def test_baseline_failures_are_subtracted() -> None:
     assert digest_gate_failure("test", PYTEST, exit_code=1, baseline_keys=baseline) is None
     only_one = {next(iter(sorted(baseline)))}
     d = digest_gate_failure("test", PYTEST, exit_code=1, baseline_keys=only_one)
-    assert d is not None and d.summary.startswith("[test] 1 yeni hata")
+    assert d is not None and d.summary.startswith("[test] 1 new error(s)")
 
 
 def test_infra_failure_detected() -> None:

@@ -34,10 +34,10 @@ class DraftStore:
     def path_for(self, session_id: str) -> Path:
         """Doğrulanmış taslak dizini yolu (oluşturmaz)."""
         if not SESSION_ID_RE.fullmatch(session_id):
-            raise DraftPathError("geçersiz oturum kimliği")
+            raise DraftPathError("invalid session id")
         path = self.root / session_id
         if path.is_symlink() or not path.resolve().is_relative_to(self.root):
-            raise DraftPathError("taslak dizini drafts_dir dışına çıkıyor")
+            raise DraftPathError("draft directory escapes drafts_dir")
         return path
 
     def ensure(self, session_id: str) -> Path:

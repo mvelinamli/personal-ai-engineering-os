@@ -131,8 +131,8 @@ def acquire_instance_lock(aios_home: Path) -> int:
         os.close(fd)
         pid = f" (pid {holder})" if holder else ""
         raise DaemonAlreadyRunning(
-            f"aios-daemon zaten çalışıyor{pid}: {path} kilitli. "
-            "İkinci örnek açılmadı; koşulara ve token dosyasına dokunulmadı."
+            f"aios-daemon is already running{pid}: {path} is locked. "
+            "Second instance not started; runs and the token file were left untouched."
         ) from None
     except BaseException:
         os.close(fd)
@@ -163,7 +163,7 @@ def load_or_create_salt(path: Path) -> str:
     path = path.expanduser()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.is_symlink():
-        raise ValueError(f"{path.name}: tuz dosyası sembolik bağ olamaz")
+        raise ValueError(f"{path.name}: salt file must not be a symlink")
     salt = secrets.token_hex(32)
     tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     tmp = Path(tmp_name)
@@ -197,7 +197,7 @@ def _read_salt_nofollow(path: Path) -> str:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as exc:
-        raise ValueError(f"{path.name}: tuz dosyası okunamadı (sembolik bağ olabilir)") from exc
+        raise ValueError(f"{path.name}: salt file unreadable (may be a symlink)") from exc
     with os.fdopen(fd, "r", encoding="utf-8") as f:
         return f.read().strip()
 
@@ -217,8 +217,8 @@ def _on_applied(
             hub.set_policy(policy)
         except Exception:
             log.exception(
-                "politika dosyaya yazıldı ama canlıya geçirilemedi (revizyon %s); "
-                "yeniden başlatın ya da yeniden uygulayın",
+                "policy written to file but could not be applied live (revision %s); "
+                "restart or re-apply",
                 policy.policy_revision,
             )
 
@@ -270,11 +270,11 @@ async def run_shutdown_steps(steps: Sequence[ShutdownStep]) -> None:
             if inspect.isawaitable(res):
                 await res
         except BaseException as exc:
-            log.error("kapanış adımı başarısız (%s): %s: %s", name, type(exc).__name__, exc)
+            log.error("shutdown step failed (%s): %s: %s", name, type(exc).__name__, exc)
             if first is None:
                 first = exc
             else:
-                first.add_note(f"kapanış adımı da başarısız ({name}): {type(exc).__name__}: {exc}")
+                first.add_note(f"shutdown step also failed ({name}): {type(exc).__name__}: {exc}")
     if first is not None:
         raise first
 
@@ -313,7 +313,7 @@ def create_app(
     ensure_loopback(settings.host)
     bad = [o for o in settings.allowed_origins if o in ("*", "null") or not o.strip()]
     if bad:
-        raise ValueError(f"izinli origin listesinde joker/boş değer olamaz: {bad}")
+        raise ValueError(f"allowed origin list must not contain wildcard/empty values: {bad}")
     aios_home = (aios_home or Path(settings.aios_home)).expanduser()
     make_pool = pool_factory or _default_pool
     get_env = env_factory or resolve_login_env
@@ -397,20 +397,20 @@ def create_app(
             try:
                 unsubscribe_circuit()
             except Exception:
-                log.exception("açılış temizliği: devre aboneliği kaldırılamadı")
+                log.exception("startup cleanup: could not remove circuit subscription")
             if circuit_writer is not None:
                 try:
                     await circuit_writer.aclose()
                 except Exception:
-                    log.exception("açılış temizliği: devre yazıcısı kapatılamadı")
+                    log.exception("startup cleanup: could not close circuit writer")
             try:
                 run_store.close()
             except Exception:
-                log.exception("açılış temizliği: run_store kapatılamadı")
+                log.exception("startup cleanup: could not close run_store")
             try:
                 lab_store.close()
             except Exception:
-                log.exception("açılış temizliği: lab_store kapatılamadı")
+                log.exception("startup cleanup: could not close lab_store")
             raise
         session_store: SessionStore | None = None
         sessions: SessionService | None = None

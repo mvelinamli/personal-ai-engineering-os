@@ -187,7 +187,7 @@ def test_verify_excludes_worker_family_and_clips_diff() -> None:
     call = _run(r.verify(TASK, Path("."), diff, "ok", tier="full", worker_family="anthropic"))
     assert call.parsed is not None and call.parsed.verdict == "approve"
     assert not same.calls and other.calls[0].mode == "read_only"
-    assert "çıkarıldı" in other.calls[0].prompt
+    assert "omitted" in other.calls[0].prompt
     assert call.telemetry.verify_tier == "full" and call.telemetry.role == "verifier"
 
 

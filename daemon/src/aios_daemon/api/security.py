@@ -37,9 +37,9 @@ def ensure_loopback(host: str) -> str:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError as exc:
-        raise InsecureBindError(f"daemon yalnız loopback'e bağlanabilir, host={host!r}") from exc
+        raise InsecureBindError(f"daemon may only bind to loopback, host={host!r}") from exc
     if not ip.is_loopback:
-        raise InsecureBindError(f"daemon yalnız loopback'e bağlanabilir, host={host!r}")
+        raise InsecureBindError(f"daemon may only bind to loopback, host={host!r}")
     return str(ip)
 
 
@@ -138,10 +138,10 @@ class LocalGuardMiddleware:
         host = (headers.get("host") or "").lower()
         origin = headers.get("origin")
         if host not in self.hosts:
-            await _deny(scope, send, 400, "bad_host", "Host başlığı izinli değil")
+            await _deny(scope, send, 400, "bad_host", "Host header not allowed")
             return
         if origin is not None and origin not in self.origins:
-            await _deny(scope, send, 403, "forbidden_origin", "Origin izinli değil")
+            await _deny(scope, send, 403, "forbidden_origin", "Origin not allowed")
             return
         if scope["path"] not in PUBLIC_PATHS:
             given = (
@@ -150,7 +150,7 @@ class LocalGuardMiddleware:
                 else ws_query_token(scope.get("query_string", b""))
             )
             if not token_matches(self.token, given):
-                await _deny(scope, send, 401, "unauthorized", "geçerli token gerekli")
+                await _deny(scope, send, 401, "unauthorized", "valid token required")
                 return
         await self.app(scope, receive, send)
 

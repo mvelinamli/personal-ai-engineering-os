@@ -65,26 +65,26 @@ class ProjectRegistry:
     def validate_location(self, raw: str) -> Path:
         """`validate_path`'in git dışı kısmı (mutlak/var/dizin/yasak yol); gerçek yolu döner."""
         if "\x00" in raw:
-            raise _invalid("invalid_project", "yol NUL karakteri içeremez")
+            raise _invalid("invalid_project", "path must not contain a NUL character")
         candidate = Path(raw).expanduser()
         if not candidate.is_absolute():
-            raise _invalid("invalid_project", f"yol mutlak olmalı: {raw}")
+            raise _invalid("invalid_project", f"path must be absolute: {raw}")
         try:
             path = candidate.resolve(strict=True)
         except (OSError, RuntimeError, ValueError) as exc:
-            raise _invalid("invalid_project", f"yol bulunamadı: {raw}") from exc
+            raise _invalid("invalid_project", f"path not found: {raw}") from exc
         if not path.is_dir():
-            raise _invalid("invalid_project", f"dizin değil: {path}")
+            raise _invalid("invalid_project", f"not a directory: {path}")
         if ".git" in path.parts:
             raise _invalid(
                 "not_git_repo",
-                f"git dizininin içi proje olamaz; çalışma ağacı kökünü seçin: {path}",
+                f"a project cannot live inside a .git directory; select the worktree root: {path}",
             )
         if path == Path(path.anchor) or path == self.home:
-            raise _invalid("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
+            raise _invalid("forbidden_path", f"root or home directory cannot be a project: {path}")
         for root in self.forbidden:
             if path.is_relative_to(root) or root.is_relative_to(path):
-                raise _invalid("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+                raise _invalid("forbidden_path", f"overlaps with aios directories: {path}")
         return path
 
     async def require_git_root(self, path: Path) -> None:
@@ -92,9 +92,9 @@ class ProjectRegistry:
         try:
             top = await git_out(path, "rev-parse", "--show-toplevel")
         except (GitError, OSError) as exc:
-            raise _invalid("not_git_repo", f"git reposu değil: {path}") from exc
+            raise _invalid("not_git_repo", f"not a git repository: {path}") from exc
         if not top or Path(top).resolve() != path:
-            raise _invalid("not_git_repo", f"git reposunun kök dizini olmalı: {path}")
+            raise _invalid("not_git_repo", f"must be the root of a git repository: {path}")
 
     async def add(self, body: ProjectCreate) -> ProjectInfo:
         path = await self.validate_path(body.path)
@@ -107,7 +107,9 @@ class ProjectRegistry:
         try:
             self.store.add_project(project)
         except sqlite3.IntegrityError as exc:
-            raise ApiException(409, "project_exists", f"proje zaten kayıtlı: {path}") from exc
+            raise ApiException(
+                409, "project_exists", f"project already registered: {path}"
+            ) from exc
         return project
 
     def active_runs(self, project_id: str) -> list[str]:
@@ -130,9 +132,7 @@ class ProjectRegistry:
         """Kaydı siler (repo ve worktree'lere dokunmaz). Etkin koşu varsa 409."""
         self.get(project_id)
         if active := self.active_runs(project_id):
-            raise ApiException(
-                409, "project_busy", f"projenin etkin koşuları var: {', '.join(active)}"
-            )
+            raise ApiException(409, "project_busy", f"project has active runs: {', '.join(active)}")
         self.store.delete_project(project_id)
 
 

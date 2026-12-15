@@ -62,7 +62,7 @@ async def apply_to_staging(
     try:
         return await _apply_to_staging(staging, staging_head, task_base, commit)
     except (GitError, OSError) as exc:
-        raise StagingError(f"staging uygulaması başarısız: {exc}") from exc
+        raise StagingError(f"staging apply failed: {exc}") from exc
 
 
 async def _apply_to_staging(
@@ -80,8 +80,8 @@ async def _apply_to_staging(
         # Pick yolunda bu denetim olmasaydı yalnız son commit'in farkı inerdi: işçinin önceki
         # commit'lerindeki dosyalar sessizce kaybolurdu (ff yolu ile asimetri).
         raise StagingError(
-            f"{sha[:12]} commit'inin ebeveyni görev tabanı {base[:12]} değil "
-            f"(ebeveynler: {', '.join(p[:12] for p in parents) or 'yok'})"
+            f"parent of commit {sha[:12]} is not the task base {base[:12]} "
+            f"(parents: {', '.join(p[:12] for p in parents) or 'none'})"
         )
     if head == base:
         # `merge --ff-only` `post-merge` kancasını çalıştırırdı; `reset --hard` kanca çalıştırmaz.
@@ -129,7 +129,7 @@ async def _apply_to_staging(
             )
     if conflicts:
         return StagingApplyResult(status="conflict", head=head, conflict_files=conflicts)
-    raise StagingError(f"cherry-pick başarısız: {res.stderr.strip()[:500]}")
+    raise StagingError(f"cherry-pick failed: {res.stderr.strip()[:500]}")
 
 
 async def carry_over(wt: WorktreeInfo, commit: str) -> list[str]:
@@ -189,7 +189,7 @@ async def _cleanup(primary: BaseException | None, *steps: Callable[[], Awaitable
             errors.append(exc)
     if not errors:
         return
-    notes = [f"geri alma da başarısız: {type(e).__name__}: {e}" for e in errors]
+    notes = [f"rollback also failed: {type(e).__name__}: {e}" for e in errors]
     if primary is None:
         first = errors[0]
         for note in notes[1:]:
@@ -197,7 +197,7 @@ async def _cleanup(primary: BaseException | None, *steps: Callable[[], Awaitable
         raise first
     for note in notes:
         primary.add_note(note)
-        logger.warning("%s (asıl hata: %s: %s)", note, type(primary).__name__, primary)
+        logger.warning("%s (original error: %s: %s)", note, type(primary).__name__, primary)
 
 
 async def _conflict_files(cwd: Path) -> list[str]:

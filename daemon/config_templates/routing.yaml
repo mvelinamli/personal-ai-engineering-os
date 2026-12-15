@@ -1,7 +1,7 @@
 version: 1
 policy_revision: "default-v1"
-# triage/err_compressor yerel model kurulana dek Claude (haiku) kullanır; yerel sağlayıcı opsiyoneldir.
-# Varsayılan şablon yalnızca claude_cli kullanır; codex/local ekledikçe fallback zincirlerini genişletin.
+# triage/err_compressor use Claude (haiku) until a local model is set up; the local provider is optional.
+# The default template uses only claude_cli; extend the fallback chains as you add codex/local.
 profiles:
   triage:
     primary: { provider: "claude_cli", model: "haiku" }
@@ -12,15 +12,15 @@ profiles:
   planner_default:
     primary: { provider: "claude_cli", model: "fable" }
     fallback: [{ provider: "claude_cli", model: "opus" }]
-  # Karmaşık işlerde (triage "complex" ya da tahmini dosya > architect_min_files) planlayıcının
-  # yerine geniş bağlamla çağrılır (ADR-006 D10). google_cli açıksa önerilen zincir:
+  # For complex tasks (triage "complex" or estimated files > architect_min_files), called with wide
+  # context in place of the planner (ADR-006 D10). Recommended chain when google_cli is enabled:
   #   primary: { provider: "google_cli", model: "pro" }
   #   fallback: [{ provider: "claude_cli", model: "opus" }]
   architect_wide_context:
     primary: { provider: "claude_cli", model: "opus" }
     fallback: []
     context_budget_chars: 400000
-  coder_light:  # docs/chore: yerel model yok, Sonnet
+  coder_light:  # docs/chore: no local model, Sonnet
     primary: { provider: "claude_cli", model: "sonnet" }
     fallback: []
   coder_standard:
@@ -36,11 +36,11 @@ profiles:
     candidates:
       - { provider: "claude_cli", model: "sonnet" }
 
-  # ASK / DESIGN oturumları (ADR-008). Tanımlı değilse kod içi varsayılanlar kullanılır
-  # (ask_default/design_default → claude sonnet, ledger_compressor → triage zinciri, design_critic →
-  # google_cli/pro → claude_cli/sonnet, aktif aileye göre süzülür; oturum modeli kullanıcı seçer,
-  # eleştirmen daima farklı aile).
-  # Örnek (yorumdan çıkarın):
+  # ASK / DESIGN sessions (ADR-008). If not defined, in-code defaults are used
+  # (ask_default/design_default → claude sonnet, ledger_compressor → triage chain, design_critic →
+  # google_cli/pro → claude_cli/sonnet, filtered by the active family; the user picks the session model,
+  # the critic is always a different family).
+  # Example (uncomment):
   #   ask_default:
   #     primary: { provider: "claude_cli", model: "sonnet" }
   #   design_default:
@@ -62,7 +62,7 @@ routing_rules:
     chore: "coder_light"
 
 verification:
-  # Tek sağlayıcı ailesiyle çapraz aile denetimi mümkün değil; codex/local eklenince true yapın.
+  # Cross-family verification is impossible with a single provider family; set true once codex/local is added.
   require_cross_family: false
   block_on_severities: ["blocker", "major"]
   max_attempts: 2
@@ -73,33 +73,33 @@ verification:
   max_findings: 5
   diff_char_budget: 24000
 
-# AI Lab gölge A/B deneyleri (ADR-007). Varsayılan kapalı. Açıkken yalnız sistem boştayken çalışır,
-# yeni iş gelince iptal edilir. Deney = aday işçinin tek denemesi + (kademe skip değilse) birincille
-# aynı denetçi: deney başına en çok 2 çağrı, abonelik kotasından yer. Danışman bu bölümü değiştiremez.
+# AI Lab shadow A/B experiments (ADR-007). Off by default. When on, runs only while the system is idle
+# and is cancelled when new work arrives. Experiment = one attempt by the candidate worker + (unless the tier is skip) the same
+# verifier as the primary: at most 2 calls per experiment, consumed from the subscription quota. The advisor cannot change this section.
 lab_experiments:
   shadow_enabled: false
-  shadow_sample_rate: 0.0          # 0..1, görev başına deterministik örnekleme
-  shadow_max_per_day: 3            # UTC günü başına en çok deney; kota uyarısında o gün durur
+  shadow_sample_rate: 0.0          # 0..1, deterministic sampling per task
+  shadow_max_per_day: 3            # max experiments per UTC day; stops for the day on a quota warning
   shadow_categories: ["test", "refactor", "docs", "chore"]
-  shadow_max_changed_lines: 200    # birincil diff'i bundan büyük görevler örneklenmez
-  min_samples_display: 10          # altında istatistik "az veri" rozetiyle gösterilir
-  min_samples_advise: 20           # danışman yalnız bu kadar örnekten sonra öneri üretir
-  # Aday sürücüsü dosya düzenleyebilmeli (bugün yalnız claude_cli), ör.:
+  shadow_max_changed_lines: 200    # tasks whose primary diff is larger than this are not sampled
+  min_samples_display: 10          # below this, stats are shown with a "low data" badge
+  min_samples_advise: 20           # the advisor only makes suggestions after this many samples
+  # The candidate driver must be able to edit files (today only claude_cli), e.g.:
   #   - { provider: "claude_cli", model: "opus" }
   candidates: []
 
-# ASK / DESIGN oturum sınırları (ADR-008 D13). Hepsi isteğe bağlı; danışman bu bölümü değiştiremez.
+# ASK / DESIGN session limits (ADR-008 D13). All optional; the advisor cannot change this section.
 sessions:
   max_user_turn_chars: 8000
   ask_context_chars: 60000
   design_prompt_chars: 40000
-  ledger_every_n_turns: 4          # K1: her 4 kullanıcı turunda bir defter sıkıştırması (haiku)
-  raw_tail_turns: 3                # bulut istemine giden son ham tur sayısı
-  fallback_window_turns: 6         # sıkıştırma kota/hata verirse kayan pencere
+  ledger_every_n_turns: 4          # K1: ledger compression every 4 user turns (haiku)
+  raw_tail_turns: 3                # number of last raw turns sent in the cloud prompt
+  fallback_window_turns: 6         # sliding window if compression hits quota/error
   critique_max_findings: 8
   max_turns_per_session: 300
   max_session_est_tokens: 600000
-  max_calls_per_day: 200           # aşılırsa yalnız uyarı
+  max_calls_per_day: 200           # warning only if exceeded
   max_concurrent_turns: 2
-  ledger_mode: "llm"               # "window": hiç LLM sıkıştırması yapma
-  ask_tools_default: true          # K2: ASK'te salt okunur dosya araçları (gizli desenler deny)
+  ledger_mode: "llm"               # "window": no LLM compression at all
+  ask_tools_default: true          # K2: read-only file tools in ASK (secret patterns denied)

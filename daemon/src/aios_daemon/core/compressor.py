@@ -26,7 +26,7 @@ def _fallback(outcome: GateOutcome) -> FailureDigest:
     if outcome.digest is not None:
         return outcome.digest
     return FailureDigest(
-        source="gate", fingerprint="none", summary="Kapılar geçti", compressor="deterministic"
+        source="gate", fingerprint="none", summary="Gates passed", compressor="deterministic"
     )
 
 
@@ -75,7 +75,7 @@ async def compress_failure(
             exit_code=None,
             duration_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
             error_kind="timeout" if isinstance(exc, TimeoutError) else "crash",
-            error_detail=f"sıkıştırıcı istisnası: {exc!r}"[:500],
+            error_detail=f"compressor exception: {exc!r}"[:500],
         )
     tel = _telemetry(telemetry_factory, req, res, started)
     text = res.raw_output.strip()

@@ -76,7 +76,7 @@ def test_write_errors_are_swallowed(tmp_path: Path, caplog: pytest.LogCaptureFix
     rec = CircuitEventRecorder(lab, now=lambda: T0)
     rec({"type": "pool.circuit_opened", "provider": "p", "reason": "unavailable"})
     rec({"type": "pool.circuit_opened", "provider": "p", "reason": "bilinmeyen-tür"})
-    assert "circuit_events yazılamadı" in caplog.text
+    assert "could not write circuit_events" in caplog.text
 
 
 def test_real_pool_events_feed_recorder(tmp_path: Path) -> None:

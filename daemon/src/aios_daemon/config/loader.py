@@ -28,19 +28,19 @@ def _load[M: BaseModel](path: Path | str, model: type[M]) -> M:
     try:
         text = p.read_text(encoding="utf-8")
     except OSError as exc:
-        raise ConfigError([f"{p}: dosya okunamadı: {exc.strerror or exc}"]) from exc
+        raise ConfigError([f"{p}: file unreadable: {exc.strerror or exc}"]) from exc
     try:
         data: Any = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ConfigError([f"{p}: geçersiz YAML: {exc}"]) from exc
+        raise ConfigError([f"{p}: invalid YAML: {exc}"]) from exc
     if not isinstance(data, dict):
-        raise ConfigError([f"{p}: kök öğe bir eşleme (mapping) olmalı"])
+        raise ConfigError([f"{p}: root element must be a mapping"])
     try:
         return model.model_validate(cast("dict[str, Any]", data))
     except ValidationError as exc:
         raise ConfigError(
             [
-                f"{p}: {'.'.join(str(x) for x in e['loc']) or '<kök>'}: {e['msg']}"
+                f"{p}: {'.'.join(str(x) for x in e['loc']) or '<root>'}: {e['msg']}"
                 for e in exc.errors()
             ]
         ) from exc
@@ -72,9 +72,9 @@ _DRIVER_CAN_EDIT: dict[DriverName, bool] = {
 def _check_ref(app: AppConfig, ref: ModelRef, where: str) -> str | None:
     provider = app.providers.get(ref.provider)
     if provider is None:
-        return f"{where}: bilinmeyen sağlayıcı '{ref.provider}'"
+        return f"{where}: unknown provider '{ref.provider}'"
     if ref.model not in provider.models:
-        return f"{where}: '{ref.provider}' sağlayıcısında '{ref.model}' takma adı yok"
+        return f"{where}: '{ref.provider}' provider has no alias '{ref.model}'"
     return None
 
 
@@ -90,7 +90,7 @@ def validate_cross(
         refs += [(f"profiles.{pname}.fallback[{i}]", r) for i, r in enumerate(profile.fallback)]
         refs += [(f"profiles.{pname}.candidates[{i}]", r) for i, r in enumerate(profile.candidates)]
         if not refs:
-            errors.append(f"profiles.{pname}: boş profil (primary/candidates yok)")
+            errors.append(f"profiles.{pname}: empty profile (no primary/candidates)")
         for where, ref in refs:
             err = _check_ref(app, ref, where)
             if err:
@@ -105,8 +105,8 @@ def validate_cross(
         # Gölge deney yalnız işçiyi karşılaştırır (ADR-007 D1): aday dosya düzenleyebilmeli.
         if not _DRIVER_CAN_EDIT.get(app.providers[ref.provider].driver):
             errors.append(
-                f"{where}: '{ref.provider}' sağlayıcısı dosya düzenleyemez; gölge işçi adayı "
-                "olamaz (ADR-007 D1)"
+                f"{where}: '{ref.provider}' provider cannot edit files; "
+                "cannot be a shadow worker candidate (ADR-007 D1)"
             )
         if (ref.provider, ref.model) in seen:
             errors.append(f"{where}: yinelenen aday '{ref.provider}/{ref.model}'")
@@ -126,8 +126,8 @@ def validate_cross(
         )
         if not can_edit:
             errors.append(
-                f"routing_rules.by_category.{category}: profil '{profile_name}' zincirinde "
-                "dosya düzenleyebilen (claude_code_cli) sağlayıcı yok"
+                f"routing_rules.by_category.{category}: profile '{profile_name}' chain "
+                "has no provider that can edit files (claude_code_cli)"
             )
     if errors and raise_on_error:
         raise ConfigError(errors)

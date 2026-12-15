@@ -201,7 +201,7 @@ def test_no_candidates_unavailable_with_reasons() -> None:
     events: list[dict[str, Any]] = []
     pool = _pool({"a": a}, events=events)
     r = _run(pool.invoke(_profile("a"), _req(), exclude_families={"anthropic"}))
-    assert r.error_kind == "unavailable" and "aile dışlandı" in r.error_detail
+    assert r.error_kind == "unavailable" and "family excluded" in r.error_detail
     assert any(e["type"] == "pool.skipped" for e in events)
     r2 = _run(pool.invoke(Profile(), _req()))
     assert r2.error_kind == "unavailable"
@@ -976,7 +976,7 @@ def test_shadow_rechecks_circuit_after_slot_wait() -> None:
         a.finish("s1", _err("quota_limit"))
         r1, r2 = await asyncio.gather(s1, s2)
         assert r1.error_kind == "quota_limit"
-        assert r2.error_kind == "unavailable" and "devre açık" in r2.error_detail
+        assert r2.error_kind == "unavailable" and "circuit open" in r2.error_detail
         assert a.started() == []
 
     _run(go())
@@ -984,7 +984,7 @@ def test_shadow_rechecks_circuit_after_slot_wait() -> None:
 
 def test_shadow_block_reason_unknown_provider() -> None:
     pool = _pool({"a": MockAdapter("a")}, conc=2)
-    assert pool.shadow_block_reason("zz") == "sağlayıcı tanımlı değil"
+    assert pool.shadow_block_reason("zz") == "provider not defined"
     assert pool.shadow_block_reason("a") is None
 
 

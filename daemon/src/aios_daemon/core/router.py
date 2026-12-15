@@ -42,7 +42,7 @@ def select_profile(policy: RoutingPolicy, category: str, role: Role) -> str:
     else:
         name = ROLE_PROFILES[role]
     if name not in policy.profiles:
-        raise UnknownProfile(f"profil tanımlı değil: {name}")
+        raise UnknownProfile(f"profile not defined: {name}")
     return name
 
 

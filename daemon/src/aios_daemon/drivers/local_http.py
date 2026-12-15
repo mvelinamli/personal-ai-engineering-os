@@ -45,7 +45,7 @@ class _SseState:
             return
         chunk: Any = json.loads(data)
         if not isinstance(chunk, dict):
-            raise ValueError("SSE verisi nesne değil")
+            raise ValueError("SSE data is not an object")
         chunk = cast("dict[str, Any]", chunk)
         u = chunk.get("usage")
         if isinstance(u, dict):
@@ -144,7 +144,7 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         model = self._models.get(req.model, req.model)
         if req.mode == "workspace_write":
             # Yetenek reddi görev/yönlendirme hatasıdır; "unavailable" olsaydı havuz devreyi açardı.
-            return self._fail(model, start, "crash", "yerel model dosya düzenleyemez")
+            return self._fail(model, start, "crash", "local model cannot edit files")
 
         messages: list[dict[str, str]] = []
         if req.system_prompt:
@@ -190,13 +190,13 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
                         f"{self._base_url}/chat/completions", json=payload, headers=self._headers()
                     )
         except httpx.ConnectError as e:
-            return self._fail(model, start, "unavailable", f"bağlantı kurulamadı: {e}")
+            return self._fail(model, start, "unavailable", f"could not connect: {e}")
         except httpx.ConnectTimeout as e:
-            return self._fail(model, start, "unavailable", f"bağlantı zaman aşımı: {e}")
+            return self._fail(model, start, "unavailable", f"connection timed out: {e}")
         except httpx.TimeoutException as e:
-            return self._fail(model, start, "timeout", f"zaman aşımı: {e}", exit_code=None)
+            return self._fail(model, start, "timeout", f"timed out: {e}", exit_code=None)
         except httpx.HTTPError as e:
-            return self._fail(model, start, "crash", f"HTTP hatası: {e}")
+            return self._fail(model, start, "crash", f"HTTP error: {e}")
 
         code = resp.status_code
         if code == 429:
@@ -216,7 +216,7 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         try:
             if req.stream_text:
                 if sse_error:
-                    raise ValueError("bozuk SSE satırı")
+                    raise ValueError("malformed SSE line")
                 content, usage = "".join(sse.parts), sse.usage
             else:
                 body = cast("dict[str, Any]", resp.json())
@@ -227,9 +227,9 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
             tokens_in = tin if isinstance(tin, int) else None
             tokens_out = tout if isinstance(tout, int) else None
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            return self._fail(model, start, "crash", "bozuk yanıt gövdesi")
+            return self._fail(model, start, "crash", "malformed response body")
         if not isinstance(content, str):
-            return self._fail(model, start, "crash", "bozuk yanıt gövdesi")
+            return self._fail(model, start, "crash", "malformed response body")
 
         if on_event is not None:
             with contextlib.suppress(Exception):  # callback hatası sonucu bozmaz

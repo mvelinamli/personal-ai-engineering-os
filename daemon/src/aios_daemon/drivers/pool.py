@@ -51,9 +51,9 @@ log = logging.getLogger(__name__)
 
 UNAVAILABLE_COOLDOWN_SEC = circuit.UNAVAILABLE_COOLDOWN.total_seconds()
 _FALLBACK_KINDS: frozenset[ErrorKind] = frozenset({"quota_limit", "auth_error", "unavailable"})
-HALF_OPEN_BUSY = "devre yarı açık (deneme sürüyor)"
-SHADOW_NO_SLOT = "gölge yuvası yok (max_concurrency=1)"
-SHADOW_CIRCUIT_PRESSURE = "gölge: devre baskısı"
+HALF_OPEN_BUSY = "circuit half-open (probe in progress)"
+SHADOW_NO_SLOT = "no shadow slot (max_concurrency=1)"
+SHADOW_CIRCUIT_PRESSURE = "shadow: circuit pressure"
 SHADOW_NO_FALLBACK_EVENT = "pool.shadow_no_fallback"
 
 _LANE_PRIORITY: dict[Lane, Priority] = {"primary": PRIMARY, "shadow": SHADOW}
@@ -122,7 +122,7 @@ class ProviderPool:
             try:
                 sub(event)
             except Exception:  # abone hatası havuzu/koşuyu etkilemez
-                log.exception("havuz olay abonesi hata verdi (%s)", event.get("type"))
+                log.exception("pool event subscriber raised an error (%s)", event.get("type"))
         if extra is not None:
             extra(event)
 
@@ -316,7 +316,7 @@ class ProviderPool:
             if self._persist_errors.get(provider) == detail:
                 return  # aynı hata zaten bildirildi (her invoke'ta tekrar olay/uyarı yok)
             self._persist_errors[provider] = detail
-            log.warning("sağlayıcı sağlığı yazılamadı (%s): %s", provider, exc)
+            log.warning("could not persist provider health (%s): %s", provider, exc)
             self._emit(
                 {"type": "pool.health_persist_failed", "provider": provider, "detail": detail},
                 extra,
@@ -334,7 +334,7 @@ class ProviderPool:
         Yan etkisi yalnız tembel ``tick`` (open → half_open) geçişidir."""
         sem = self._sems.get(provider)
         if sem is None or provider not in self._adapters:
-            return "sağlayıcı tanımlı değil"
+            return "provider not defined"
         if not sem.admits(SHADOW):
             return SHADOW_NO_SLOT
         h = self._refresh(provider)
@@ -378,7 +378,7 @@ class ProviderPool:
     ) -> str | None:
         h = self._refresh(provider, extra, lane)
         if h.state == "open":
-            return f"devre açık ({h.reason})"
+            return f"circuit open ({h.reason})"
         if lane == "shadow" and h.state != "closed":
             # Gölge half_open deneme hakkını tüketmez (D3.5: devre baskısında gölge yok).
             return f"{SHADOW_CIRCUIT_PRESSURE} ({h.state}, {h.reason})"
@@ -397,17 +397,17 @@ class ProviderPool:
         adapter = self._adapters.get(ref.provider)
         cfg = self._configs.get(ref.provider)
         if adapter is None or cfg is None:
-            return "sağlayıcı tanımlı değil"
+            return "provider not defined"
         if ref.model not in cfg.models:
-            return f"bilinmeyen model takma adı '{ref.model}'"
+            return f"unknown model alias '{ref.model}'"
         if lane == "shadow" and not self._sems[ref.provider].admits(SHADOW):
             return SHADOW_NO_SLOT
         if (busy := self._circuit_skip(ref.provider, extra, lane)) is not None:
             return busy
         if require_edit and not adapter.capabilities.can_edit_files:
-            return "dosya düzenleyemiyor"
+            return "cannot edit files"
         if adapter.capabilities.model_family in exclude_families:
-            return f"aile dışlandı ({adapter.capabilities.model_family})"
+            return f"family excluded ({adapter.capabilities.model_family})"
         return None
 
     def _record(
@@ -541,7 +541,7 @@ class ProviderPool:
         await self.flush(on_event)  # atlama sırasındaki tembel geçişler (open → half_open)
         if last is not None:
             return last
-        detail = "uygun aday yok: " + ("; ".join(skipped) if skipped else "zincir boş")
+        detail = "no eligible candidate: " + ("; ".join(skipped) if skipped else "chain is empty")
         return InvokeResult(
             provider="",
             model=req.model,

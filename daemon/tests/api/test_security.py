@@ -260,7 +260,7 @@ def test_invalid_routing_refuses_startup(tmp_path: Path) -> None:
     policy_path.write_text(json.dumps(data))
     app = build_app(tmp_path, settings)
     with (
-        pytest.raises(ConfigError, match="bilinmeyen sağlayıcı"),
+        pytest.raises(ConfigError, match="unknown provider"),
         TestClient(app, base_url=BASE_URL),
     ):
         pass

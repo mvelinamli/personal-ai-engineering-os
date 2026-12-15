@@ -134,7 +134,7 @@ def test_prepare_writes_nothing(env: Env) -> None:
     assert plan.will_init_git and plan.will_register_project and plan.will_write_project_yaml
     assert plan.spec_path == ".aios/specs/tasarim.md" and not plan.spec_truncated
     assert plan.request_chars <= PROMOTE_REQUEST_MAX_CHARS
-    assert any("Kapı yok" in w for w in plan.warnings)
+    assert any("No gates" in w for w in plan.warnings)
     assert env.registrar.calls == [] and env.starter.calls == []
 
     # mevcut repoda da yazmaz

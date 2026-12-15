@@ -445,7 +445,7 @@ def test_shadow_bad_row_is_skipped_not_fatal(tmp_path: Path, caplog: Any) -> Non
         items, total, skipped = store.query_shadow_experiments()
         assert [i.experiment_id for i in items] == ["x1"] and total == 2 and skipped == 1
         assert len(items) + skipped == total  # limit=None değilken de bu sayfa için
-        assert "shadow_experiments satırı yok sayıldı" in caplog.text
+        assert "shadow_experiments row ignored" in caplog.text
         assert store.fetch_stats_input().skipped_rows == 1
 
 
@@ -579,9 +579,9 @@ def test_begin_shadow_experiment_placeholder_counts_and_is_overwritten(tmp_path:
         assert (usage.experiments, usage.llm_calls) == (1, 2)
         assert store.query_shadow_experiments().total == 1
         # Yer tutucu dışında bir satır begin ile yazılamaz.
-        with pytest.raises(ValueError, match="yer tutucu"):
+        with pytest.raises(ValueError, match="placeholder"):
             store.begin_shadow_experiment(shadow("x2"))
-        with pytest.raises(ValueError, match="yer tutucu"):
+        with pytest.raises(ValueError, match="placeholder"):
             store.begin_shadow_experiment(
                 _placeholder("x3", start).model_copy(update={"finished_at": start})
             )
@@ -725,7 +725,7 @@ def test_begin_shadow_experiment_guards(tmp_path: Path) -> None:
     with LabStore(tmp_path / "lab.db") as store:
         store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=1))
         store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=1))  # idempotent
-        with pytest.raises(ValueError, match="azalamaz"):
+        with pytest.raises(ValueError, match="cannot decrease"):
             store.begin_shadow_experiment(_placeholder("x1", start, llm_calls=0))
         with pytest.raises(ValueError, match="created_at"):
             store.begin_shadow_experiment(
@@ -772,7 +772,7 @@ def test_bad_telemetry_row_is_skipped_not_fatal(tmp_path: Path, caplog: Any) -> 
         assert [t.event_id for t in items] == ["e1"] and total == 2
         inp = store.fetch_stats_input()
         assert [t.event_id for t in inp.telemetry] == ["e1"] and inp.skipped_rows == 1
-        assert "telemetry satırı yok sayıldı" in caplog.text
+        assert "telemetry row ignored" in caplog.text
 
 
 def _check_values(ddl: str, column: str) -> set[str]:

@@ -134,7 +134,7 @@ def test_workspace_write_rejected_without_network() -> None:
 
     res = asyncio.run(_adapter(h).invoke(_req(mode="workspace_write")))
     assert res.error_kind == "crash"  # devre açmayan yetenek reddi
-    assert "dosya düzenleyemez" in res.error_detail
+    assert "cannot edit files" in res.error_detail
 
 
 def test_on_event_exception_does_not_break_invoke() -> None:

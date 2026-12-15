@@ -278,7 +278,7 @@ def test_provider_version_failure_and_timeout(home: Path) -> None:
     r = FakeRunner({"claude": CommandResult(1, "", "boom"), "codex": CommandResult(None, "", "")})
     ids = by_id(doctor(home, runner=r))
     assert ids["provider.claude_cli"].status == "warn"
-    assert ids["provider.codex_cli"].status == "warn" and "yanıt vermedi" in (
+    assert ids["provider.codex_cli"].status == "warn" and "did not respond" in (
         ids["provider.codex_cli"].detail
     )
 
@@ -437,7 +437,7 @@ def test_daemon_foreign_service_warns(home: Path) -> None:
     for body in ("<html>nginx</html>", json.dumps({"hello": "x"}), json.dumps([1])):
         routes = {**ROUTES, url: HttpResponse(200, body)}
         item = by_id(doctor(home, http=FakeHttp(dict(routes))))["daemon.health"]
-        assert item.status == "warn" and "başka bir servis" in item.detail
+        assert item.status == "warn" and "another service" in item.detail
 
 
 def test_local_llm_ollama_native_format(home: Path) -> None:

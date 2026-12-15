@@ -121,7 +121,7 @@ def _public_message(exc: BaseException, status: int) -> str:
     raw = _message(exc)
     masked = mask_paths(raw)
     if masked != raw:
-        logger.warning("hata ayrıntısı (yol maskelendi, HTTP %s): %s", status, raw)
+        logger.warning("error detail (path masked, HTTP %s): %s", status, raw)
     return masked
 
 
@@ -142,7 +142,7 @@ def install_error_handlers(app: FastAPI) -> None:
             f"{'.'.join(str(x) for x in e.get('loc', ()))}: {e.get('msg', '')}"
             for e in exc.errors()
         ]
-        return error_response(422, "validation_error", "; ".join(parts) or "geçersiz istek")
+        return error_response(422, "validation_error", "; ".join(parts) or "invalid request")
 
     async def http_exc(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, HTTPException)
@@ -154,8 +154,8 @@ def install_error_handlers(app: FastAPI) -> None:
 
     async def internal(request: Request, exc: Exception) -> JSONResponse:
         # Ayrıntı istemciye sızmaz; iz günlüğe.
-        logger.exception("beklenmeyen hata: %s %s", request.method, request.url.path, exc_info=exc)
-        return error_response(500, "internal_error", "beklenmeyen sunucu hatası")
+        logger.exception("unexpected error: %s %s", request.method, request.url.path, exc_info=exc)
+        return error_response(500, "internal_error", "unexpected server error")
 
     async def policy_exc(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, PolicyManagerError)

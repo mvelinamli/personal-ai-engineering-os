@@ -186,7 +186,7 @@ class AgentRunner:
                 exit_code=None,
                 duration_ms=0,
                 error_kind="unavailable",
-                error_detail=f"profil bulunamadı: {profile_name}",
+                error_detail=f"profile not found: {profile_name}",
             )
         else:
             try:
@@ -207,7 +207,7 @@ class AgentRunner:
                     exit_code=None,
                     duration_ms=0,
                     error_kind="crash",
-                    error_detail=f"havuz istisnası: {exc!r}",
+                    error_detail=f"pool exception: {exc!r}",
                 )
 
         parsed: T | None = None
@@ -224,7 +224,7 @@ class AgentRunner:
                 result = result.model_copy(
                     update={
                         "error_kind": "schema_error",
-                        "error_detail": "çıktıdan geçerli JSON ayrıştırılamadı",
+                        "error_detail": "could not parse valid JSON from the output",
                     }
                 )
         blocking: int | None = None

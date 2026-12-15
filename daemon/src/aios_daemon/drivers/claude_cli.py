@@ -342,13 +342,13 @@ class ClaudeCliAdapter(ProviderAdapter):
 
         if res.timed_out:
             return self._fail(
-                req, "timeout", f"{req.timeout_sec}s içinde bitmedi", None, res.duration_ms
+                req, "timeout", f"did not finish within {req.timeout_sec}s", None, res.duration_ms
             )
         result = state.result
         stderr = res.stderr.strip()
         if result is None:
             kind = classify_error_text(stderr) or "crash"
-            detail = stderr or f"result olayı yok (exit={res.exit_code})"
+            detail = stderr or f"no result event (exit={res.exit_code})"
             return self._fail(req, kind, _clip(detail, 2000), res.exit_code, res.duration_ms)
 
         text = str(result.get("result") or "")

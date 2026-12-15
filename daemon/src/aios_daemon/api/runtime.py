@@ -178,10 +178,10 @@ class AppRuntime:
         def refusal() -> ApiException:
             if self.failure is not None:
                 return ApiException(
-                    503, "setup_failed", f"kurulum modundan çıkılamadı: {self.failure}"
+                    503, "setup_failed", f"could not leave setup mode: {self.failure}"
                 )
             return ApiException(
-                503, "setup_required", "kurulum gerekli: POST /api/system/bootstrap çağırın"
+                503, "setup_required", "setup required: call POST /api/system/bootstrap"
             )
 
         @app.api_route("/{full_path:path}", methods=_ALL_METHODS)
@@ -215,7 +215,7 @@ class AppRuntime:
             await asyncio.shield(asyncio.ensure_future(self.activate()))
         except SetupTransitionError as exc:
             result.mode = "setup"
-            result.hints.append(f"kurulum modundan çıkılamadı: {exc}")
+            result.hints.append(f"could not leave setup mode: {exc}")
             return result
         result.mode = "normal"
         return result
@@ -236,7 +236,7 @@ class AppRuntime:
                 raise
             except Exception as exc:
                 self.failure = _detail(exc)
-                log.exception("kurulum modundan tam uygulamaya geçiş başarısız")
+                log.exception("transition from setup mode to full app failed")
                 raise SetupTransitionError(self.failure) from exc
             self.failure = None
 
@@ -246,9 +246,7 @@ class AppRuntime:
         except ConfigError as exc:
             raise SetupTransitionError(_detail(exc)) from exc
         if restart_required(self.settings, loaded):
-            raise SetupTransitionError(
-                "host/port/token_path/aios_home değişti; daemon'u yeniden başlatın"
-            )
+            raise SetupTransitionError("host/port/token_path/aios_home changed; restart the daemon")
         app = self._factory(loaded, self.token)
         loop = asyncio.get_running_loop()
         started: asyncio.Future[None] = loop.create_future()
@@ -277,7 +275,7 @@ class AppRuntime:
                     exc if isinstance(exc, Exception) else RuntimeError(repr(exc))
                 )
                 return
-            log.exception("tam uygulama kapanışında hata")
+            log.exception("error during full app shutdown")
             if not isinstance(exc, Exception):
                 raise
 

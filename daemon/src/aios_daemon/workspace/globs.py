@@ -37,10 +37,10 @@ def normalize_pattern(p: str) -> str:
     `*` ve `?` glob olarak korunur; `[` düz metin işlenir (karakter sınıfı desteklenmez).
     """
     if not p or p.startswith("/") or "\\" in p or "\0" in p:
-        raise ValueError(f"geçersiz yol/desen: {p!r}")
+        raise ValueError(f"invalid path/pattern: {p!r}")
     n = posixpath.normpath(p)
     if n in (".", "..") or n.startswith(("../", "/")):
-        raise ValueError(f"geçersiz yol/desen: {p!r}")
+        raise ValueError(f"invalid path/pattern: {p!r}")
     return n
 
 

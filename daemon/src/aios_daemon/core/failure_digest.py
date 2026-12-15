@@ -99,7 +99,9 @@ def digest_gate_failure(
         return FailureDigest(
             source="infra",
             fingerprint=fingerprint("infra", [check_name, str(exit_code)]),
-            summary=f"[{check_name}] altyapı hatası (exit={exit_code})\n{tail}"[-_SUMMARY_CHARS:],
+            summary=f"[{check_name}] infrastructure error (exit={exit_code})\n{tail}"[
+                -_SUMMARY_CHARS:
+            ],
             compressor="tail",
         )
 
@@ -109,9 +111,9 @@ def digest_gate_failure(
         if not new:
             return None
         shown = new[: MAX_SUMMARY_LINES - 1]
-        lines = [f"[{check_name}] {len(new)} yeni hata"] + [e.display for e in shown]
+        lines = [f"[{check_name}] {len(new)} new error(s)"] + [e.display for e in shown]
         if len(new) > len(shown):
-            lines.append(f"... (+{len(new) - len(shown)} hata daha)")
+            lines.append(f"... (+{len(new) - len(shown)} more error(s))")
         return FailureDigest(
             source="gate",
             fingerprint=fingerprint("gate", {e.key for e in new}),
@@ -124,7 +126,7 @@ def digest_gate_failure(
     return FailureDigest(
         source="gate",
         fingerprint=fingerprint("gate", [check_name, *(_normalize(x) for x in tail_lines[-5:])]),
-        summary=(f"[{check_name}] ayrıştırılamayan çıktı (son satırlar)\n" + "\n".join(tail_lines))[
+        summary=(f"[{check_name}] unparseable output (last lines)\n" + "\n".join(tail_lines))[
             -_SUMMARY_CHARS:
         ],
         compressor="tail",

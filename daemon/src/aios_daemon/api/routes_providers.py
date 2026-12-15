@@ -102,7 +102,7 @@ async def reset_provider(
     ve güncel görünümü döner. Bilinmeyen sağlayıcı → 404."""
     cfg = state.app_config.providers.get(provider)
     if cfg is None:
-        raise ApiException(404, "not_found", f"bilinmeyen sağlayıcı: {provider}")
+        raise ApiException(404, "not_found", f"unknown provider: {provider}")
     pool = state.hub.pool
     found = await state.binaries.snapshot()
     pool.reset(provider)

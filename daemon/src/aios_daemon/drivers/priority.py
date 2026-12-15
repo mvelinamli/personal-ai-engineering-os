@@ -40,10 +40,10 @@ class _Waiter:
 class PrioritySemaphore:
     def __init__(self, capacity: int, *, shadow_limit: int | None = None) -> None:
         if capacity < 1:
-            raise ValueError("capacity >= 1 olmalı")
+            raise ValueError("capacity must be >= 1")
         limit = capacity - 1 if shadow_limit is None else shadow_limit
         if not 0 <= limit <= capacity - 1:
-            raise ValueError("shadow_limit 0..capacity-1 aralığında olmalı")
+            raise ValueError("shadow_limit must be in the range 0..capacity-1")
         self._capacity = capacity
         self._shadow_limit = limit
         self._in_use: dict[int, int] = {PRIMARY: 0, SHADOW: 0}
@@ -106,9 +106,9 @@ class PrioritySemaphore:
     async def acquire(self, priority: Priority = PRIMARY) -> None:
         """Düşük düzey edinme; doğrudan kullanmayın — ``slot()`` (modül belgesi: sözleşme)."""
         if priority not in (PRIMARY, SHADOW):
-            raise ValueError(f"bilinmeyen öncelik: {priority!r}")
+            raise ValueError(f"unknown priority: {priority!r}")
         if not self.admits(priority):
-            raise ValueError("gölge bu semaforu kullanamaz (shadow_limit=0)")
+            raise ValueError("shadow cannot use this semaphore (shadow_limit=0)")
         # Hızlı yol: önünde (aynı ya da daha yüksek öncelikli) bekleyen yoksa ve yuva boşsa.
         ahead = any(w.priority <= priority and not w.fut.done() for w in self._waiters)
         if not ahead and self._slot_free(priority):
@@ -136,7 +136,7 @@ class PrioritySemaphore:
         """Düşük düzey bırakma; yalnız ``slot()`` (ve ``acquire``'ın iptal yolu) çağırır.
         Aynı ``priority`` ile ve edinme başına tam bir kez çağrılmalıdır."""
         if self._in_use[priority] <= 0:
-            raise ValueError(f"tutulmayan yuva bırakılamaz (öncelik {priority})")
+            raise ValueError(f"cannot release a slot that is not held (priority {priority})")
         self._in_use[priority] -= 1
         self._wake()
 

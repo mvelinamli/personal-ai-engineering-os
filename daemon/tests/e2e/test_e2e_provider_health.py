@@ -366,7 +366,7 @@ def test_g_corrupt_row_does_not_block_startup(
         r = d.client.get("/api/providers/health", headers=d.auth)
         (claude,) = [p for p in r.json()["providers"] if p["provider"] == "claude"]
         assert claude["state"] == "open"  # geçerli satır yüklendi
-        assert any("provider_health satırı yok sayıldı (gem)" in m for m in caplog.messages)
+        assert any("provider_health row ignored (gem)" in m for m in caplog.messages)
         env.gemini.queue(stream_quota(RATE))
         d.invoke()  # ilk geçiş bozuk satırın üzerine yazar
     stored = env.db_row()

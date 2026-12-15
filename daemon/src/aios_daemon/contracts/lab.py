@@ -121,12 +121,12 @@ class PrimaryFirstAttempt(BaseModel):
     def _verifier_iff_tier(self) -> Self:
         needs = self.verify_tier in ("light", "full")
         if needs != (self.verifier is not None):
-            raise ValueError("verifier yalnız ve her zaman light/full kademesinde verilir")
+            raise ValueError("verifier is given if and only if the tier is light/full")
         if self.verifier is not None and not self.verifier_profile:
-            raise ValueError("verifier verildiyse verifier_profile zorunlu")
+            raise ValueError("verifier_profile is required when verifier is given")
         gate_ok = self.precheck_passed and self.gate_passed is True
         if gate_ok != (self.verify_tier is not None):
-            raise ValueError("verify_tier yalnız ve her zaman precheck ∧ kapı geçtiyse seçilir")
+            raise ValueError("verify_tier is chosen if and only if precheck and gate both passed")
         return self
 
 
@@ -199,7 +199,9 @@ class ShadowJob(BaseModel):
     def _candidate_differs(self) -> Self:
         p = self.primary.worker
         if (p.provider, p.model) == (self.candidate.provider, self.candidate.model):
-            raise ValueError("aday birincil işçiyle aynı (sağlayıcı, model) olamaz")
+            raise ValueError(
+                "candidate must not be the same (provider, model) as the primary worker"
+            )
         return self
 
     @model_validator(mode="after")
@@ -207,19 +209,23 @@ class ShadowJob(BaseModel):
         needed = self.required_verifier_tiers
         missing = [t for t in needed if t not in self.tier_verifiers]
         if missing:
-            raise ValueError(f"tier_verifiers eksik (kuyruğa girişte dondurulur): {missing}")
+            raise ValueError(f"tier_verifiers missing (frozen at enqueue): {missing}")
         tier = self.primary.verify_tier
         if tier in ("light", "full"):
             tv = self.tier_verifiers[tier]
             if tv.model != self.primary.verifier or self.primary.verifier_profile != tv.profile:
-                raise ValueError("gölge denetçisi birincilin 1. deneme denetçisiyle aynı olmalı")
+                raise ValueError("shadow verifier must match the primary's first-attempt verifier")
         if self.verification.require_cross_family:
             for t in needed:
                 fam = self.tier_verifiers[t].model_family
                 if fam == self.candidate_family:
-                    raise ValueError(f"çapraz aile: {t} denetçisi adayla aynı ailede")
+                    raise ValueError(
+                        f"cross-family: {t} verifier is in the same family as the candidate"
+                    )
                 if fam == self.primary.model_family:
-                    raise ValueError(f"çapraz aile: {t} denetçisi birincil işçiyle aynı ailede")
+                    raise ValueError(
+                        f"cross-family: {t} verifier is in the same family as the primary worker"
+                    )
         return self
 
 
@@ -235,9 +241,9 @@ class SampleDecision(BaseModel):
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         if self.sample != (self.reason == "sampled"):
-            raise ValueError("sample=True yalnız reason='sampled' ile")
+            raise ValueError("sample=True only with reason='sampled'")
         if self.sample and self.candidate is None:
-            raise ValueError("örneklenen deneyin adayı olmalı")
+            raise ValueError("a sampled experiment must have a candidate")
         return self
 
 
@@ -323,47 +329,56 @@ class ShadowExperimentRecord(BaseModel):
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         if self.blind_winner != "not_judged":
-            raise ValueError("kör hakem yok (ADR-007 K4 b); blind_winner='not_judged'")
+            raise ValueError("no blind judge (ADR-007 K4 b); blind_winner='not_judged'")
         if self.verify_tier in (None, "skip") and self.llm_calls > 1:
-            raise ValueError("denetçisiz (skip/kademesiz) deneyde en çok 1 gölge çağrısı")
+            raise ValueError(
+                "a verifier-less (skip/no-tier) experiment makes at most 1 shadow call"
+            )
         if self.status in ("skipped_quota", "dropped") and self.llm_calls != 0:
-            raise ValueError(f"{self.status} deney LLM çağrısı yapmamıştır (llm_calls=0)")
+            raise ValueError(f"a {self.status} experiment made no LLM calls (llm_calls=0)")
         if self.tier_source == "primary" and self.primary_gate_passed is not True:
-            raise ValueError("tier_source='primary' yalnız birincil kapıyı geçtiyse")
+            raise ValueError("tier_source='primary' only if the primary gate passed")
         if (self.verify_tier is None) != (self.tier_source is None):
-            raise ValueError("verify_tier ile tier_source birlikte verilir")
+            raise ValueError("verify_tier and tier_source are given together")
         if self.candidate_tier_would_be is not None and self.candidate_gate_passed is not True:
-            raise ValueError("candidate_tier_would_be yalnız aday kapıyı geçtiyse")
+            raise ValueError("candidate_tier_would_be only if the candidate gate passed")
         if self.tier_source == "candidate":
             if self.primary_gate_passed is True or self.primary_first_pass:
-                raise ValueError("tier_source='candidate' yalnız birincil kapıda düştüyse")
+                raise ValueError("tier_source='candidate' only if the primary failed the gate")
             if self.verify_tier != self.candidate_tier_would_be:
-                raise ValueError("tier_source='candidate' ise verify_tier adayın kademesidir")
+                raise ValueError(
+                    "when tier_source='candidate', verify_tier is the candidate's tier"
+                )
         if self.status != "completed":
             if self.winner != "none":
-                raise ValueError("tamamlanmamış deneyin kazananı olmaz (winner='none')")
+                raise ValueError("an incomplete experiment has no winner (winner='none')")
             return self
         if self.candidate_precheck_passed is None or self.candidate_first_pass is None:
-            raise ValueError("tamamlanan deneyde aday sonucu zorunlu")
+            raise ValueError("a completed experiment requires the candidate result")
         # Kademe temsili: "skip" seçilmiş kademedir (denetçisiz); None = hiç kademe seçilmedi
         # (iki taraf da kapıda düştü / aday kapıya ulaşmadı).
         if self.candidate_precheck_passed is False and self.candidate_gate_passed is not None:
-            raise ValueError("aday precheck'te düştüyse kapı koşmaz (candidate_gate_passed=None)")
+            raise ValueError(
+                "if the candidate failed precheck the gate does not run "
+                "(candidate_gate_passed=None)"
+            )
         if self.candidate_gate_passed is True and self.verify_tier is None:
             raise ValueError(
-                "kapıyı geçen aday bir kademede değerlendirilir; birincil skip → 'skip'"
+                "a candidate that passed the gate is evaluated at a tier; primary skip -> 'skip'"
             )
         # primary_gate_passed ∧ verify_tier ⇒ tier_source="primary": yukarıdaki iki kuraldan çıkar
         # (verify_tier ⇔ tier_source; "candidate" yalnız birincil kapıda düştüyse) — testli.
         if self.llm_calls < 1:
-            raise ValueError("tamamlanan deney en az bir (işçi) çağrısı yapmıştır")
+            raise ValueError("a completed experiment made at least one (worker) call")
         if self.candidate_gate_passed is True and self.verify_tier in ("light", "full"):
             if self.candidate_blocking_findings is None:
-                raise ValueError("denetlenen tamamlanmış deneyde denetçi sonucu zorunlu")
+                raise ValueError("a completed verified experiment requires the verifier result")
             if self.llm_calls != SHADOW_MAX_LLM_CALLS_PER_EXPERIMENT:
-                raise ValueError("denetlenen tamamlanmış deney 2 çağrıdır (işçi + denetçi)")
+                raise ValueError(
+                    "a completed verified experiment makes 2 calls (worker + verifier)"
+                )
         if self.candidate_gate_passed is True and self.candidate_tier_would_be is None:
-            raise ValueError("kapıyı geçen adayın choose_verification kademesi kaydedilir")
+            raise ValueError("the choose_verification tier of a gate-passing candidate is recorded")
         expected = is_first_pass(
             precheck_passed=self.candidate_precheck_passed,
             gate_passed=self.candidate_gate_passed,
@@ -371,9 +386,11 @@ class ShadowExperimentRecord(BaseModel):
             blocking_findings=self.candidate_blocking_findings,
         )
         if self.candidate_first_pass != expected:
-            raise ValueError("candidate_first_pass is_first_pass tanımıyla tutarsız")
+            raise ValueError(
+                "candidate_first_pass is inconsistent with the is_first_pass definition"
+            )
         if self.winner != compare_first_pass(self.primary_first_pass, self.candidate_first_pass):
-            raise ValueError("winner first_pass karşılaştırmasıyla tutarsız")
+            raise ValueError("winner is inconsistent with the first_pass comparison")
         return self
 
 
@@ -485,7 +502,7 @@ class TaskOutcome(BaseModel):
     @model_validator(mode="after")
     def _terminal(self) -> Self:
         if self.final_state not in TERMINAL_TASK_STATES:
-            raise ValueError("final_state terminal olmalı (APPROVED/ESCALATED/SKIPPED)")
+            raise ValueError("final_state must be terminal (APPROVED/ESCALATED/SKIPPED)")
         return self
 
 
@@ -522,9 +539,9 @@ class Rate(BaseModel):
     @model_validator(mode="after")
     def _k_le_n(self) -> Self:
         if self.k > self.n:
-            raise ValueError("k > n olamaz")
+            raise ValueError("k must not exceed n")
         if self.n == 0 and self.value is not None:
-            raise ValueError("n == 0 iken değer yok")
+            raise ValueError("there is no value when n == 0")
         return self
 
 
@@ -540,7 +557,7 @@ class StatsParams(BaseModel):
     @model_validator(mode="after")
     def _advise_ge_display(self) -> Self:
         if self.min_samples_advise < self.min_samples_display:
-            raise ValueError("min_samples_advise >= min_samples_display olmalı (K8 b)")
+            raise ValueError("min_samples_advise must be >= min_samples_display (K8 b)")
         return self
 
 
@@ -629,7 +646,7 @@ class ShadowLeaderboardRow(BaseModel):
     @model_validator(mode="after")
     def _counts_le_n(self) -> Self:
         if self.token_ratio_n > self.n or self.tier_mismatch > self.n:
-            raise ValueError("token_ratio_n ve tier_mismatch n'yi aşamaz")
+            raise ValueError("token_ratio_n and tier_mismatch must not exceed n")
         return self
 
 
@@ -844,7 +861,9 @@ class PolicyRevision(BaseModel):
     @model_validator(mode="after")
     def _report_only_for_advisor(self) -> Self:
         if (self.source == "advisor") != (self.report_id is not None):
-            raise ValueError("report_id yalnız ve her zaman source='advisor' revizyonunda olur")
+            raise ValueError(
+                "report_id is present if and only if the revision has source='advisor'"
+            )
         return self
 
 
@@ -906,9 +925,11 @@ class PolicyApplyRequest(BaseModel):
     @model_validator(mode="after")
     def _single_unit(self) -> Self:
         if len(set(self.mutation_ids)) != len(self.mutation_ids):
-            raise ValueError("mutation_ids yinelenemez")
+            raise ValueError("mutation_ids must not repeat")
         if self.group_id is None and len(self.mutation_ids) != 1:
-            raise ValueError("grup dışı uygulamada tam olarak bir mutasyon (K5 a: tek tek onay)")
+            raise ValueError(
+                "an ungrouped apply takes exactly one mutation (K5 a: approve one by one)"
+            )
         return self
 
 

@@ -115,14 +115,14 @@ def test_critical_path_forces_full() -> None:
     plan = choose_verification(
         contract("docs"), diff(("src/auth/x.py", 2)), POLICY, critical_paths=["src/**/auth/**"]
     )
-    assert plan.tier == "full" and "kritik" in plan.reason
+    assert plan.tier == "full" and "critical path" in plan.reason
 
 
 def test_critical_path_case_insensitive() -> None:
     plan = choose_verification(
         contract("docs"), diff(("SRC/Auth/x.py", 2)), POLICY, critical_paths=["src/**/auth/**"]
     )
-    assert plan.tier == "full" and "kritik" in plan.reason
+    assert plan.tier == "full" and "critical path" in plan.reason
 
 
 def test_retry_never_downgrades_tier_and_uses_delta() -> None:
@@ -196,7 +196,7 @@ def test_same_fingerprint_escalates_early() -> None:
     d = decide_after_failure(
         gate_fail("a"), attempt=2, max_attempts=5, previous_failure=gate_fail("a")
     )
-    assert d.action == "escalate" and "parmak izi" in d.reason
+    assert d.action == "escalate" and "fingerprint" in d.reason
 
 
 def test_infra_escalates_immediately() -> None:

@@ -228,7 +228,7 @@ def test_gemini_plans_and_verifies_with_enforced_args_and_stdin_prompt(tmp_path:
         assert Path(verifier_call["cwd"]).resolve() != h.repo.resolve()  # görev worktree'si
 
         # İşçi: workspace_write'ta Gemini aday değil (yetenek reddi, devre açmaz).
-        assert _skips(h, run_id, "dosya düzenleyemiyor")
+        assert _skips(h, run_id, "cannot edit files")
         assert [c.mode for c in h.claude.calls] == ["workspace_write"]
         assert h.codex.calls == []  # denetçi Gemini oldu, yedek çağrılmadı
         assert h.pool.health("gem") is None  # hiç geçiş yok
@@ -275,7 +275,7 @@ def test_quota_opens_circuit_and_falls_back_to_backup(tmp_path: Path) -> None:
             run_id, lambda p: p.get("type") == "pool.fallback" and p.get("provider") == "gem"
         )
         assert [p["reason"] for p in fallback] == ["quota_limit"]
-        assert _skips(h, run_id, "devre açık (quota_limit)")  # denetçi turu
+        assert _skips(h, run_id, "circuit open (quota_limit)")  # denetçi turu
         assert {t.role: t.provider for t in h.lab.fetch(run_id)}["planner"] == "claude"
     finally:
         h.close()

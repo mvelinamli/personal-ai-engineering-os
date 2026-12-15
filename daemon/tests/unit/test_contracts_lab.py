@@ -109,15 +109,15 @@ def test_shadow_record_consistency_rules() -> None:
     assert SHADOW_MAX_LLM_CALLS_PER_EXPERIMENT == 2
     with pytest.raises(ValidationError, match="less than or equal to 2"):
         _record(llm_calls=3)
-    with pytest.raises(ValidationError, match="denetçisiz"):
+    with pytest.raises(ValidationError, match="verifier-less"):
         _record(verify_tier="skip", candidate_blocking_findings=None, llm_calls=2)
     with pytest.raises(ValidationError, match="is_first_pass"):
         _record(candidate_blocking_findings=1)  # major bulgu varken first_pass=True olamaz
     with pytest.raises(ValidationError, match="winner"):
         _record(winner="candidate")
-    with pytest.raises(ValidationError, match="kör hakem"):
+    with pytest.raises(ValidationError, match="no blind judge"):
         _record(blind_winner="candidate")
-    with pytest.raises(ValidationError, match="kazananı olmaz"):
+    with pytest.raises(ValidationError, match="has no winner"):
         _record(status="preempted")  # winner tie kalmış
     pre = _record(status="preempted", winner="none", candidate_first_pass=None, llm_calls=1)
     assert pre.winner == "none"
@@ -125,11 +125,11 @@ def test_shadow_record_consistency_rules() -> None:
         _record(status="skipped_quota", winner="none", candidate_first_pass=None, llm_calls=1)
     quota = _record(status="skipped_quota", winner="none", candidate_first_pass=None, llm_calls=0)
     assert quota.llm_calls == 0
-    with pytest.raises(ValidationError, match="kaydedilir"):
+    with pytest.raises(ValidationError, match="is recorded"):
         _record(candidate_tier_would_be=None)
-    with pytest.raises(ValidationError, match="birlikte"):
+    with pytest.raises(ValidationError, match="given together"):
         _record(tier_source=None)
-    with pytest.raises(ValidationError, match="aday sonucu zorunlu"):
+    with pytest.raises(ValidationError, match="requires the candidate result"):
         _record(candidate_first_pass=None)
     with pytest.raises(ValidationError, match="Extra inputs"):
         _record(judge_rationale="içerik saklanmaz")
@@ -182,9 +182,9 @@ def test_candidate_tier_source_when_primary_failed_gate() -> None:
         winner="tie",
     )
     assert both_fail.winner == "tie"
-    with pytest.raises(ValidationError, match="yalnız birincil kapıda düştüyse"):
+    with pytest.raises(ValidationError, match="only if the primary failed the gate"):
         _record(tier_source="candidate")  # birincil kapıyı geçmişti
-    with pytest.raises(ValidationError, match="adayın kademesidir"):
+    with pytest.raises(ValidationError, match="the candidate's tier"):
         _record(
             primary_first_pass=False,
             primary_gate_passed=False,
@@ -192,7 +192,7 @@ def test_candidate_tier_source_when_primary_failed_gate() -> None:
             verify_tier="full",
             candidate_tier_would_be="light",
         )
-    with pytest.raises(ValidationError, match="denetçisiz"):
+    with pytest.raises(ValidationError, match="verifier-less"):
         _record(verify_tier=None, tier_source=None, llm_calls=2)
 
 
@@ -215,21 +215,21 @@ def _primary(**kw: Any) -> PrimaryFirstAttempt:
 def test_primary_first_attempt_verifier_iff_tier() -> None:
     assert _primary().first_pass is False
     assert _primary(verify_tier="skip", verifier=None, blocking_findings=None).first_pass is True
-    with pytest.raises(ValidationError, match="verifier yalnız"):
+    with pytest.raises(ValidationError, match="verifier is given"):
         _primary(verify_tier="skip")
-    with pytest.raises(ValidationError, match="verifier yalnız"):
+    with pytest.raises(ValidationError, match="verifier is given"):
         _primary(verifier=None)
     # Kapıda düşen 1. deneme: kademe yok (gölge kademeyi adaydan seçer, M1).
     failed = _primary(gate_passed=False, verify_tier=None, verifier=None, blocking_findings=None)
     assert failed.first_pass is False
-    with pytest.raises(ValidationError, match="kapı geçtiyse"):
+    with pytest.raises(ValidationError, match="gate both passed"):
         _primary(gate_passed=False)
-    with pytest.raises(ValidationError, match="kapı geçtiyse"):
+    with pytest.raises(ValidationError, match="gate both passed"):
         _primary(verify_tier=None, verifier=None)
     # Denetçi verildiyse profili de verilir (gölge aynı profil/modelle denetler).
-    with pytest.raises(ValidationError, match="verifier_profile zorunlu"):
+    with pytest.raises(ValidationError, match="verifier_profile is required"):
         _primary(verifier_profile=None)
-    with pytest.raises(ValidationError, match="verifier_profile zorunlu"):
+    with pytest.raises(ValidationError, match="verifier_profile is required"):
         _primary(verifier_profile="")
 
 
@@ -276,7 +276,7 @@ def _job(**kw: Any) -> ShadowJob:
 
 def test_shadow_job_candidate_must_differ() -> None:
     assert _job().candidate == OPUS
-    with pytest.raises(ValidationError, match="aynı"):
+    with pytest.raises(ValidationError, match="same"):
         _job(candidate=SONNET)
 
 
@@ -290,15 +290,15 @@ def test_shadow_job_freezes_policy_snapshot() -> None:
     with pytest.raises(ValidationError, match="critical_paths"):
         _job(critical_paths=None)
     # Birincil kademesi var → en az o kademenin denetçisi ve birincilinkiyle aynı.
-    with pytest.raises(ValidationError, match="tier_verifiers eksik"):
+    with pytest.raises(ValidationError, match="tier_verifiers missing"):
         _job(tier_verifiers={"light": V_LIGHT})
-    with pytest.raises(ValidationError, match="aynı olmalı"):
+    with pytest.raises(ValidationError, match="must match"):
         _job(tier_verifiers={"full": V_FULL.model_copy(update={"model": OPUS})})
-    with pytest.raises(ValidationError, match="aynı olmalı"):
+    with pytest.raises(ValidationError, match="must match"):
         _job(tier_verifiers={"full": V_FULL.model_copy(update={"profile": "baska"})})
     # Birincil kapıda düştü (kademe yok) → iki kademe denetçisi de zorunlu.
     failed = _primary(gate_passed=False, verify_tier=None, verifier=None, blocking_findings=None)
-    with pytest.raises(ValidationError, match="tier_verifiers eksik"):
+    with pytest.raises(ValidationError, match="tier_verifiers missing"):
         _job(primary=failed)
     both = _job(primary=failed, tier_verifiers={"light": V_LIGHT, "full": V_FULL})
     assert both.required_verifier_tiers == ("light", "full")
@@ -314,7 +314,7 @@ def test_shadow_job_cross_family_guarantee_is_frozen() -> None:
     primary = _primary(verifier=CODEX)
     ok = _job(verification=cross, primary=primary, tier_verifiers={"full": v_codex})
     assert ok.tier_verifiers["full"].model_family == "openai"
-    with pytest.raises(ValidationError, match="adayla aynı ailede"):
+    with pytest.raises(ValidationError, match="same family as the candidate"):
         _job(
             verification=cross,
             primary=primary,
@@ -322,7 +322,7 @@ def test_shadow_job_cross_family_guarantee_is_frozen() -> None:
             candidate=ModelRef(provider="codex_cli", model="o3"),
             candidate_family="openai",
         )
-    with pytest.raises(ValidationError, match="birincil işçiyle aynı ailede"):
+    with pytest.raises(ValidationError, match="same family as the primary worker"):
         _job(  # aday openai; Haiku denetçi ↔ Sonnet birincil ikisi de anthropic
             verification=cross,
             candidate=ModelRef(provider="codex_cli", model="o3"),
@@ -349,7 +349,7 @@ def test_shadow_stub_records_placeholder_and_dropped() -> None:
         shadow_stub_record(
             job, status="dropped", status_reason=SHADOW_REASON_DAILY_CAP, at=T0, llm_calls=1
         )
-    with pytest.raises(ValidationError, match="denetçisiz"):
+    with pytest.raises(ValidationError, match="verifier-less"):
         shadow_stub_record(
             job, status="error", status_reason=SHADOW_REASON_INTERRUPTED, at=T0, llm_calls=2
         )
@@ -357,15 +357,15 @@ def test_shadow_stub_records_placeholder_and_dropped() -> None:
 
 def test_shadow_record_call_count_rules() -> None:
     """MINOR 3: tamamlanan/denetlenen/düşürülen deneyde çağrı sayısı ve kademe kaynağı tutarlı."""
-    with pytest.raises(ValidationError, match="en az bir"):
+    with pytest.raises(ValidationError, match="at least one"):
         _record(verify_tier="skip", candidate_blocking_findings=None, llm_calls=0)
-    with pytest.raises(ValidationError, match="2 çağrı"):
+    with pytest.raises(ValidationError, match="makes 2 calls"):
         _record(llm_calls=1)  # light/full + aday kapıyı geçti → denetçi çağrıldı
-    with pytest.raises(ValidationError, match="denetçi sonucu zorunlu"):
+    with pytest.raises(ValidationError, match="requires the verifier result"):
         _record(candidate_blocking_findings=None, candidate_first_pass=False, winner="primary")
     with pytest.raises(ValidationError, match="llm_calls=0"):
         _record(status="dropped", winner="none", candidate_first_pass=None, llm_calls=1)
-    with pytest.raises(ValidationError, match="birincil kapıyı geçtiyse"):
+    with pytest.raises(ValidationError, match="only if the primary gate passed"):
         _record(primary_gate_passed=None)
     # Gerçek senaryolar kırılmaz:
     # birincil skip → aday da skip, tek çağrı
@@ -432,7 +432,7 @@ def test_shadow_record_call_count_rules() -> None:
 def test_completed_record_tier_presence_rules() -> None:
     """MINOR 1: completed dalında kademe varlığı / kaynağı / precheck→kapı tutarlılığı."""
     # Aday kapıyı geçti ama kademe yok → reddedilir (birincil skip ise verify_tier="skip").
-    with pytest.raises(ValidationError, match="kademede değerlendirilir"):
+    with pytest.raises(ValidationError, match="is evaluated at a tier"):
         _record(
             primary_first_pass=False,
             primary_gate_passed=False,
@@ -456,13 +456,13 @@ def test_completed_record_tier_presence_rules() -> None:
     )
     assert skip.verify_tier == "skip" and skip.tier_mismatch is True
     # Birincil kapıyı geçti ∧ kademe var ⇒ tier_source="primary" (candidate reddedilir).
-    with pytest.raises(ValidationError, match="yalnız birincil kapıda düştüyse"):
+    with pytest.raises(ValidationError, match="only if the primary failed the gate"):
         _record(tier_source="candidate", verify_tier="full", candidate_tier_would_be="full")
-    with pytest.raises(ValidationError, match="birlikte"):
+    with pytest.raises(ValidationError, match="given together"):
         _record(tier_source=None)
     # Aday precheck'te düştü ⇒ kapı koşmaz.
     for gate in (True, False):
-        with pytest.raises(ValidationError, match="kapı koşmaz"):
+        with pytest.raises(ValidationError, match="gate does not run"):
             _record(
                 candidate_precheck_passed=False,
                 candidate_gate_passed=gate,
@@ -545,7 +545,7 @@ def test_shadow_stub_record_tier_params() -> None:
         candidate_tier_would_be="light",
     )
     assert cph.tier_source == "candidate"
-    with pytest.raises(ValidationError, match="adayın kademesidir"):
+    with pytest.raises(ValidationError, match="the candidate's tier"):
         shadow_stub_record(
             cjob,
             **kw,
@@ -556,13 +556,13 @@ def test_shadow_stub_record_tier_params() -> None:
             candidate_gate_passed=True,
             candidate_tier_would_be="light",
         )
-    with pytest.raises(ValidationError, match="yalnız aday kapıyı geçtiyse"):
+    with pytest.raises(ValidationError, match="only if the candidate gate passed"):
         shadow_stub_record(job, **kw, llm_calls=1, candidate_tier_would_be="light")
 
 
 def test_unknown_revision_marker_is_reserved() -> None:
     """NIT 1: POLICY_REVISION_UNKNOWN gerçek revizyon adı olamaz."""
-    with pytest.raises(ValidationError, match="ayrılmış"):
+    with pytest.raises(ValidationError, match="reserved"):
         RoutingPolicy.model_validate(
             {
                 "policy_revision": POLICY_REVISION_UNKNOWN,
@@ -576,9 +576,9 @@ def test_unknown_revision_marker_is_reserved() -> None:
         "source": "rollback",
         "file_sha256": "a" * 64,
     }
-    with pytest.raises(ValidationError, match="ayrılmış"):
+    with pytest.raises(ValidationError, match="reserved"):
         PolicyRevision.model_validate(base)
-    with pytest.raises(ValidationError, match="ayrılmış"):
+    with pytest.raises(ValidationError, match="reserved"):
         PolicyRevision.model_validate(
             {**base, "revision": "lab-v2", "parent_revision": POLICY_REVISION_UNKNOWN}
         )
@@ -651,9 +651,9 @@ def test_policy_apply_request_single_mutation_or_group() -> None:
     kw: dict[str, Any] = {"report_id": "r", "base_revision": "x", "base_sha256": "a" * 64}
     assert PolicyApplyRequest(mutation_ids=["m1"], **kw).group_id is None
     assert PolicyApplyRequest(mutation_ids=["m1", "m2"], group_id="g1", **kw).group_id == "g1"
-    with pytest.raises(ValidationError, match="tam olarak bir"):
+    with pytest.raises(ValidationError, match="exactly one"):
         PolicyApplyRequest(mutation_ids=["m1", "m2"], **kw)
-    with pytest.raises(ValidationError, match="yinelenemez"):
+    with pytest.raises(ValidationError, match="must not repeat"):
         PolicyApplyRequest(mutation_ids=["m1", "m1"], group_id="g1", **kw)
 
 

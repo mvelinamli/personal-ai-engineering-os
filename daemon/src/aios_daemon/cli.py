@@ -69,11 +69,11 @@ def render_report(report: DoctorReport, *, color: bool) -> str:
         detail = c.detail.replace("\n", " ")
         lines.append(f"{tag} {c.id.ljust(width)}  {detail}")
         if c.fix_hint:
-            hint = _paint(f"çözüm: {c.fix_hint}", _DIM, color)
+            hint = _paint(f"fix: {c.fix_hint}", _DIM, color)
             lines.append(f"{' ' * 7}{' ' * width}  {hint}")
     overall = _paint(report.overall_status, _BOLD + _OVERALL_COLORS[report.overall_status], color)
     lines.append("")
-    lines.append(f"Genel durum: {overall} (çıkış kodu {exit_code(report)})")
+    lines.append(f"Overall status: {overall} (exit code {exit_code(report)})")
     return "\n".join(lines)
 
 
@@ -100,7 +100,7 @@ def _cmd_doctor(args: argparse.Namespace, doctor: DoctorFn | None) -> int:
         report = asyncio.run(go())
     except TimeoutError:
         print(
-            f"aios doctor: teşhis {DOCTOR_TIMEOUT_SEC:g} sn içinde bitmedi (zaman aşımı)",
+            f"aios doctor: diagnosis did not finish within {DOCTOR_TIMEOUT_SEC:g} s (timeout)",
             file=sys.stderr,
         )
         return 2
@@ -126,19 +126,19 @@ def _cmd_init(args: argparse.Namespace, init: InitFn | None) -> int:
     try:
         result = (init or init_project)(req)
     except InitError as exc:
-        print(f"aios init başarısız [{exc.code}]: {exc.message}", file=sys.stderr)
+        print(f"aios init failed [{exc.code}]: {exc.message}", file=sys.stderr)
         return EXIT_ERROR
     if args.json:
         print(result.model_dump_json(indent=2))
         return EXIT_OK
     print(f"Proje: {result.project_name} ({result.detected_language})")
     if result.git_initialized:
-        print("git deposu başlatıldı (commit atılmadı)")
-    _print_list("Yazıldı", result.created_files)
-    _print_list("Atlandı (zaten var)", result.skipped_files)
-    _print_list("Kapılar", result.detected_gates)
+        print("git repository initialized (no commit made)")
+    _print_list("Written", result.created_files)
+    _print_list("Skipped (already exists)", result.skipped_files)
+    _print_list("Gates", result.detected_gates)
     for hint in result.hints:
-        print(f"ipucu: {hint}")
+        print(f"hint: {hint}")
     return EXIT_OK
 
 
@@ -147,12 +147,12 @@ def _cmd_bootstrap(args: argparse.Namespace, boot: BootstrapFn | None) -> int:
     if args.json:
         print(result.model_dump_json(indent=2))
     else:
-        _print_list("Yazıldı", result.created_files)
-        _print_list("Atlandı (zaten var)", result.skipped_files)
+        _print_list("Written", result.created_files)
+        _print_list("Skipped (already exists)", result.skipped_files)
         for hint in result.hints:
-            print(f"ipucu: {hint}")
+            print(f"hint: {hint}")
         if not result.created_files and not result.blocked:
-            print("kurulum tamam: eksik dosya yok")
+            print("setup complete: no missing files")
     return EXIT_ERROR if result.blocked else EXIT_OK
 
 
@@ -161,30 +161,30 @@ def _cmd_serve(args: argparse.Namespace, execv: ExecFn | None) -> int:
     try:
         (execv or os.execv)(sys.executable, argv)
     except OSError as exc:
-        print(f"daemon başlatılamadı: {exc.strerror or exc}", file=sys.stderr)
+        print(f"daemon failed to start: {exc.strerror or exc}", file=sys.stderr)
         return EXIT_ERROR
     return EXIT_OK  # gerçek execv dönmez; yalnız sahte (test) çağrıda ulaşılır
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="aios", description="Personal AI Engineering OS — teşhis ve başlatma"
+        prog="aios", description="Personal AI Engineering OS — diagnosis and startup"
     )
     sub = parser.add_subparsers(dest="command", required=True)
     doctor = sub.add_parser(
-        "doctor", help="sistem teşhisi (çıkış 0 ready / 1 degraded / 2 blocked)"
+        "doctor", help="system diagnosis (exit 0 ready / 1 degraded / 2 blocked)"
     )
-    doctor.add_argument("--json", action="store_true", help="DoctorReport JSON çıktısı")
-    init = sub.add_parser("init", help="bir git deposunu AIOS projesi olarak hazırla")
-    init.add_argument("path", nargs="?", default=".", help="proje dizini (varsayılan: .)")
+    doctor.add_argument("--json", action="store_true", help="DoctorReport JSON output")
+    init = sub.add_parser("init", help="prepare a git repository as an AIOS project")
+    init.add_argument("path", nargs="?", default=".", help="project directory (default: .)")
     init.add_argument("--git", action="store_true", help="git deposu yoksa `git init` yap")
     init.add_argument("--overwrite", action="store_true", help="project.yaml/context.md ez")
-    init.add_argument("--json", action="store_true", help="ProjectInitResult JSON çıktısı")
-    boot = sub.add_parser("bootstrap", help="eksik ~/.aios yapısını ve config'i üret")
-    boot.add_argument("--json", action="store_true", help="BootstrapResult JSON çıktısı")
-    serve = sub.add_parser("serve", help="daemon'u başlat (python -m aios_daemon.api)")
+    init.add_argument("--json", action="store_true", help="ProjectInitResult JSON output")
+    boot = sub.add_parser("bootstrap", help="create the missing ~/.aios layout and config")
+    boot.add_argument("--json", action="store_true", help="BootstrapResult JSON output")
+    serve = sub.add_parser("serve", help="start the daemon (python -m aios_daemon.api)")
     serve.add_argument(
-        "daemon_args", nargs=argparse.REMAINDER, help="daemon'a aktarılan argümanlar"
+        "daemon_args", nargs=argparse.REMAINDER, help="arguments passed to the daemon"
     )
     return parser
 

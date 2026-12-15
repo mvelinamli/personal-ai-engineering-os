@@ -118,7 +118,8 @@ async def discarding_new_untracked(workdir: Path) -> AsyncGenerator[None]:
         before = await untracked_paths(workdir)
     except Exception as exc:
         logger.warning(
-            "yan ürün anlık görüntüsü alınamadı; silme atlanacak (%s)", type(exc).__name__
+            "could not snapshot side-product files; deletion will be skipped (%s)",
+            type(exc).__name__,
         )
         before = None
     try:
@@ -128,7 +129,7 @@ async def discarding_new_untracked(workdir: Path) -> AsyncGenerator[None]:
             try:
                 await discard_new_untracked(workdir, before)
             except Exception as exc:
-                logger.warning("yan ürün temizliği başarısız (%s)", type(exc).__name__)
+                logger.warning("side-product cleanup failed (%s)", type(exc).__name__)
 
 
 async def run_autofix(
@@ -278,7 +279,7 @@ class BaselineCache:
             problem = (
                 await baseline_tree_problem(workdir, base_sha)
                 if workdir is not None
-                else "hesaplama ağacı verilmedi"
+                else "no tree given for computation"
             )
             if workdir is not None and problem is None:
                 baseline = await compute_baseline(workdir, gates)
@@ -286,9 +287,9 @@ class BaselineCache:
                 async with isolated() as info:
                     tree = Path(info.path)
                     if why := await baseline_tree_problem(tree, base_sha):
-                        raise BaselineTreeError(f"geçici baseline ağacı uygun değil: {why}")
+                        raise BaselineTreeError(f"temporary baseline tree is unsuitable: {why}")
                     baseline = await compute_baseline(tree, gates)
             else:
-                raise BaselineTreeError(f"baseline hesaplanmadı: {problem}")
+                raise BaselineTreeError(f"baseline not computed: {problem}")
             self._items[key] = baseline
             return baseline

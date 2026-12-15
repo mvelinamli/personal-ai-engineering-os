@@ -160,8 +160,8 @@ GEMINI_FORCED_ENV: dict[str, str] = {"NO_COLOR": "1", "GEMINI_CLI_TRUST_WORKSPAC
 
 # Delik 1 (ADR-006 "Riskler"): kip belirtmeyen kullanıcı izinleri plan kipindeki reddi ezer.
 _USER_PERMISSIVE_WARNING = (
-    "Gemini: kullanıcı yapılandırmasında plan kipini ezebilecek izinler var ({found}); yazma/kabuk "
-    "araçları onaysız çalışabilir (ADR-006 Riskler, Delik 1)"
+    "Gemini: the user configuration has permissions that could override plan mode ({found}); "
+    "write/shell tools may run without approval (ADR-006 Risks, Hole 1)"
 )
 
 
@@ -509,7 +509,7 @@ def usage_from_stats(stats: Any, requested: str) -> Usage:
 def downgrade_warning(requested: str, actual: str) -> NormalizedEvent:
     return NormalizedEvent(
         kind="warning",
-        summary=f"model düşürüldü: {requested} → {actual}",
+        summary=f"model downgraded: {requested} → {actual}",
         raw_meta={"requested_model": requested, "actual_model": actual},
     )
 
@@ -689,7 +689,7 @@ class GoogleCliAdapter(ProviderAdapter):
             "gemini_mcp_servers", gemini_mcp_servers, case_insensitive=False
         )
         if errors:
-            raise ValueError(f"sağlayıcı '{name}': " + "; ".join(errors))
+            raise ValueError(f"provider '{name}': " + "; ".join(errors))
         self.name = name
         self.binary = binary
         self.models = dict(models or {})
@@ -752,14 +752,15 @@ class GoogleCliAdapter(ProviderAdapter):
         try:
             hazards = workspace_hazards(workdir, self._home)
         except OSError as exc:
-            return f"Gemini reddedildi: çalışma alanı denetlenemedi: {exc}"
+            return f"Gemini rejected: could not inspect the workspace: {exc}"
         if not hazards:
             return None
         listed = ", ".join(str(p) for p in hazards[:5])
         return (
-            "Gemini reddedildi: çalışma alanında gemini'nin güvenilir alan olarak yükleyeceği "
-            f"dosya var ({listed}); --skip-trust altında ayarlar/hook/.env/skill çalışır ya da "
-            ".geminiignore dosyaları okuma araçlarından gizlerdi"
+            "Gemini rejected: the workspace contains files that gemini would load as a "
+            "trusted folder "
+            f"({listed}); under --skip-trust settings/hooks/.env/skills would run, or "
+            ".geminiignore files would hide files from the read tools"
         )
 
     def _model_id(self, req: InvokeRequest) -> str:
@@ -814,14 +815,14 @@ class GoogleCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                "Gemini workspace_write modunda kullanılamaz: yalnız --approval-mode plan "
-                "(read_only/text_only) desteklenir; kabuk aracının kapatılması doğrulanmadı",
+                "Gemini cannot be used in workspace_write mode: only --approval-mode plan "
+                "(read_only/text_only) is supported; disabling the shell tool is not verified",
             )
         if not GOOGLE_MODEL_ID_RE.fullmatch(model):
-            return self._result(model, "crash", f"geçersiz Gemini model kimliği: '{model}'")
+            return self._result(model, "crash", f"invalid Gemini model id: '{model}'")
         if not req.workdir.is_dir():
             # Eksik cwd de FileNotFoundError verir; ikili yok (unavailable) sanılıp devre açılmasın.
-            return self._result(model, "crash", f"çalışma dizini yok: {req.workdir}")
+            return self._result(model, "crash", f"working directory does not exist: {req.workdir}")
         refusal = self.workspace_refusal(req.workdir)
         if refusal is not None:
             # Savunma: havuz bu adayı zaten çağırmadan atlar (ProviderPool, ADR-006 D4); doğrudan
@@ -870,13 +871,13 @@ class GoogleCliAdapter(ProviderAdapter):
                 on_stdout_line=on_line,
             )
         except (FileNotFoundError, PermissionError) as exc:
-            return self._result(model, "unavailable", f"gemini başlatılamadı: {exc}")
+            return self._result(model, "unavailable", f"could not start gemini: {exc}")
 
         if res.timed_out:
             return self._result(
                 model,
                 "timeout",
-                f"{req.timeout_sec}s içinde bitmedi",
+                f"did not finish within {req.timeout_sec}s",
                 duration_ms=res.duration_ms,
                 usage=Usage(model=state.model),
             )
@@ -914,7 +915,7 @@ class GoogleCliAdapter(ProviderAdapter):
             delay = retry_delay_seconds(search)
             if delay is not None:
                 resets_at = self._now() + timedelta(seconds=delay)
-        detail = error_text.strip() or stderr or f"çıkış kodu {res.exit_code}"
+        detail = error_text.strip() or stderr or f"exit code {res.exit_code}"
         return self._result(
             model,
             kind,
@@ -935,7 +936,7 @@ class GoogleCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                res.stderr.strip() or "result olayı yok",
+                res.stderr.strip() or "no result event",
                 exit_code=res.exit_code,
                 duration_ms=res.duration_ms,
                 usage=Usage(model=state.model),
@@ -953,7 +954,7 @@ class GoogleCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                res.stderr.strip() or f"çıkış kodu {res.exit_code}",
+                res.stderr.strip() or f"exit code {res.exit_code}",
                 exit_code=res.exit_code,
                 duration_ms=res.duration_ms,
                 raw=state.text,
@@ -978,7 +979,7 @@ class GoogleCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                res.stderr.strip() or "JSON çıktı yok",
+                res.stderr.strip() or "no JSON output",
                 exit_code=res.exit_code,
                 duration_ms=res.duration_ms,
             )
@@ -996,7 +997,7 @@ class GoogleCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                res.stderr.strip() or "response alanı yok",
+                res.stderr.strip() or "no response field",
                 exit_code=res.exit_code,
                 duration_ms=res.duration_ms,
                 usage=usage,
@@ -1005,7 +1006,7 @@ class GoogleCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                res.stderr.strip() or f"çıkış kodu {res.exit_code}",
+                res.stderr.strip() or f"exit code {res.exit_code}",
                 exit_code=res.exit_code,
                 duration_ms=res.duration_ms,
                 raw=raw,
