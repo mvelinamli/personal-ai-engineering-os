@@ -156,7 +156,8 @@ async def _test_slice_budget_not_exceeded(repo: Path, tmp_path: Path) -> None:
     res = await _ask(repo, tmp_path, ad, "mod3.py", limits=limits)
     assert res.slice_chars <= 1_000
     ctx = ad.calls[0].prompt.split("## Soru")[0].removeprefix("## Depo bağlamı\n")
-    assert len(ctx.strip()) <= 1_000
+    body = "\n".join(ln for ln in ctx.strip().splitlines() if not ln.startswith("<<<AIOS-"))
+    assert len(body.strip()) <= 1_000
 
 
 async def _test_context_md_fallback_when_no_match(repo: Path, tmp_path: Path) -> None:

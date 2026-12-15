@@ -264,6 +264,14 @@ Plandaki modeller korunur; düzeltmeler:
    ∪ `signature_map` anahtarları; araçla okunan dosyalar sürücü olaylarından ek olarak toplanır,
    mümkünse) tura yazılır → sağ panel (D14). `ask_tools=false` ise `text_only` + nötr dizin
    (eski davranış).
+   **Not (S1-F):** toplam istem boyutu = dilim (`ask_context_chars`) + ≤12k karakter geçmiş
+   (en yeni tur 12k'yı aşarsa kırpılarak eklenir) + soru; soru sınırı servis katmanında (S5)
+   uygulanır, `ask_hints` yalnız ipucu çıkarımı için soruyu ilk 2000 karaktere kırpar. Dilim ve
+   geçmiş içerik-türevli sınır işaretleriyle sarılır; sistem istemi bunları veri sayar.
+   Yol süzgeci `workspace.globs` ile BUILD'in koruma kuralıyla aynıdır (`./`, `//`, büyük/küçük
+   harf; satır sonlu adlar fail-closed dışlanır).
+   **Not (S1-F):** gemini + `ask_tools=true` + repoda `.env`/`.gemini` → `workspace_refusal`;
+   UI bu hatada "Dosya okumayı kapat" (`ask_tools=false`) önerisini göstermelidir.
 6. Dosya içeriği **model çıktısı değil veridir**; yanıt UI'da Markdown olarak render edilir, HTML değil.
    Araç olarak yalnız `Read,Grep,Glob` açık olduğundan model dosya **yazamaz/komut çalıştıramaz**
    (`--tools` kapalı küme; `permission-mode dontAsk` = izin istemeden reddet).

@@ -478,6 +478,7 @@ SESSION_ALLOWED_INTERNAL = (
     "aios_daemon.drivers.base",
     "aios_daemon.drivers.pool",
     "aios_daemon.workspace.git",
+    "aios_daemon.workspace.globs",
     "aios_daemon.session",
 )
 SESSION_PURE_IMPURE = (
@@ -568,6 +569,7 @@ def test_session_pure_modules_import_nothing_impure(module: str) -> None:
     internal = _hits(imports, ("aios_daemon",))
     allowed = (
         "aios_daemon.contracts",
+        "aios_daemon.workspace.globs",
         *("aios_daemon." + m.removesuffix(".py").replace("/", ".") for m in SESSION_PURE_MODULES),
     )
     assert [i for i in internal if not _hits({i}, allowed)] == []
