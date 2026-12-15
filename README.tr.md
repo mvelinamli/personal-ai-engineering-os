@@ -1,18 +1,44 @@
-# Personal AI Engineering OS
+# Personal AI Engineering OS (`aios`)
 
 **Türkçe** | [English](README.md)
 
-Farklı sağlayıcıların (Anthropic, OpenAI, Google, yerel) modellerini **abonelik CLI'ları ve yerel
-sunucular** üzerinden (API faturası olmadan) tek bir Orchestrator-Worker-Verifier hattında
-birleştiren yerel mühendislik işletim sistemi. Yalnızca Ana Ajan ile konuşursunuz; o işi böler, alt
-ajanları yalıtılmış git worktree'lerinde çalıştırır, sonucu farklı bir model ailesiyle denetler ve
-size bir merge kartı sunar. İş kuyruğu, worktree'ler, bütçeler ve devre kesiciler deterministik Python
-koduyla (0 token) yönetilir; LLM'ler yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)
+[![CI](https://github.com/mvelinamli/personal-ai-engineering-os/actions/workflows/ci.yml/badge.svg)](https://github.com/mvelinamli/personal-ai-engineering-os/actions)
+
+**Yalıtılmış `git worktree` yürütmesi, çapraz aile doğrulaması ve kendini optimize eden yerel bir AI
+Lab ile sıfır API maliyetli, çok sağlayıcılı yapay zekâ orkestrasyon motoru.**
+
+Yalnızca Ana Ajan ile konuşursunuz; o işi böler, alt ajanları yalıtılmış git worktree'lerinde
+çalıştırır, sonucu farklı bir model ailesiyle denetler ve size bir merge kartı sunar. İş kuyruğu,
+worktree'ler, bütçeler ve devre kesiciler deterministik Python koduyla (0 token) yönetilir; LLM'ler
+yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 
 <!-- Ekran görüntüleri: görselleri docs/images/ altına ekleyip burada bağlayın, ör.
 ![Build görünümü](docs/images/build.png)
 ![AI Lab](docs/images/lab.png)
 -->
+
+## Neden aios?
+
+- **Geçici Orchestrator-Worker-Verifier**: alt ajanlar kısa ömürlüdür, yalnızca kendi bağlam dilimini
+  alır, raporunu verir ve ölür; her denetimi yeni bir ajan yapar, bağlam kartopu gibi büyümez.
+- **Sıfır API maliyeti**: sürücüler resmi abonelik CLI'ları (`claude`, `codex`, `gemini`) ve OpenAI
+  uyumlu yerel sunuculardır (Ollama, llama.cpp, LM Studio, ...). API anahtarı ve token başına fatura yok.
+- **Bulut denetiminden önce deterministik kapı**: ön kontrol, otomatik düzeltme, hızlı başarısız olan
+  lint/tip/test kapısı, ardından deterministik log sıkıştırma (yerel model yalnızca ayrıştırıcıların
+  okuyamadığı loglar için).
+- **Çapraz aile doğrulaması**: sonucu farklı bir model ailesi, salt okunur kipte denetler.
+- **Ask, Design, Build**: salt okunur kod soru-cevabı, tasarım atölyesi ve kabul ya da reddettiğiniz
+  bir merge kartıyla biten, worktree ile yalıtılmış tam Build koşuları.
+- **Yerleşik AI Lab**: yerel bir SQLite dosyasında (`~/.aios/lab.db`) telemetri, isteğe bağlı gölge A/B
+  deneyleri, deterministik istatistik danışmanı ve yalnızca sizin onayladığınız diff olarak yazılan
+  `routing_policy.yaml` değişiklikleri.
+
+## Ne değildir
+
+- Bir IDE ya da editör klonu değildir: IDE'nizin yanında çalışır ve git depolarınız üzerinde iş yapar.
+- SaaS değildir: API anahtarı ve barındırılan bir hizmet yoktur; her şey loopback üzerinde yerelde çalışır.
 
 ## Mimari
 
@@ -127,6 +153,18 @@ uv run aios init /depo/yolu --git      # depo değilse ayrıca `git init` yapar
 `aios init` asla commit atmaz; `--overwrite` verilmedikçe var olan dosyaların üzerine yazmaz. Makine
 tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebilirsiniz.
 
+## Yapılandırma
+
+[examples/](examples/) altında yorumlu şablonları bulunan üç dosya:
+
+| Dosya | Amaç | Şablon |
+|-------|------|--------|
+| `~/.aios/config.yaml` | sağlayıcılar, sürücüler, bütçeler, daemon portu | [config.example.yaml](examples/config.example.yaml) |
+| `~/.aios/routing_policy.yaml` | hangi rolü hangi sağlayıcı/model üstlenir | [routing_policy.example.yaml](examples/routing_policy.example.yaml) |
+| `<depo>/.aios/project.yaml` | projeye özel ayarlar (`aios init` yazar) | `aios init` üretir |
+
+`aios bootstrap` ilk ikisini üretir ve var olan dosyaların üzerine yazmaz.
+
 ## Kullanım
 
 - **Ask**: kayıtlı bir proje hakkında salt okunur sorular (AST bağlamıyla kod soru-cevabı, düzenleme yok).
@@ -162,6 +200,12 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
   [008 Ask/Design oturumları](docs/adr/008-ask-design-oturumlari.md),
   [009 teşhis, init ve arayüz](docs/adr/009-sistem-teshis-init-arayuz.md)
 - [Katkı rehberi](CONTRIBUTING.tr.md)
+
+## Sorumluluk reddi ve üçüncü taraf araçlar
+
+aios bağımsız, açık kaynaklı bir orkestrasyon katmanıdır. Üçüncü taraf hiçbir yapay zekâ hizmetini
+pakete dahil etmez, yeniden satmaz ya da atlatmaz. Kullanıcılar resmi CLI araçlarını kendi hesapları ve
+kullanım koşulları altında, yerel açık ağırlıklı modellerle birlikte çalıştırır.
 
 ## Lisans
 
