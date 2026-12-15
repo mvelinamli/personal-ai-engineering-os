@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from aios_daemon.contracts.config import GateSpec
 from aios_daemon.contracts.run import EscalationReason, ResolveAction, RunState
 from aios_daemon.contracts.system import SystemHealth
 
@@ -32,6 +33,44 @@ class ProjectInfo(BaseModel):
     name: str
     path: str  # resolve edilmiş gerçek mutlak yol
     added_at: datetime
+    # ADR-010 P6a: GET uçlarında hesaplanır, kayıtta saklanmaz; hesaplanamazsa None.
+    branch: str | None = Field(
+        default=None, description="Current branch name; null if unknown or not a git repo."
+    )
+    clean: bool | None = Field(
+        default=None,
+        description="True if the working tree has no changes (untracked too); null if unknown.",
+    )
+    gates: list[GateSpec] | None = Field(
+        default=None, description="Gate commands detected from project files; null if undetected."
+    )
+
+
+class TreeEntry(BaseModel):
+    name: str = Field(description="Entry file or directory name.")
+    path: str = Field(description="Project-relative POSIX path.")
+    kind: Literal["file", "dir"] = Field(description="Entry kind; symlinks are never listed.")
+    size: int | None = Field(default=None, description="Size in bytes (files only).")
+
+
+class ProjectTree(BaseModel):
+    """`GET /api/projects/{id}/tree`: one directory level (read-only, ADR-010 D7)."""
+
+    path: str = Field(description="Listed directory, project-relative POSIX path ('' = root).")
+    entries: list[TreeEntry] = Field(description="Directories first, then files; by name.")
+    truncated: bool = Field(description="True if the entry list was cut at the entry cap.")
+
+
+class ProjectFile(BaseModel):
+    """`GET /api/projects/{id}/file`: file content (read-only, ADR-010 D7)."""
+
+    path: str = Field(description="Project-relative POSIX path.")
+    size: int = Field(description="File size in bytes.")
+    binary: bool = Field(description="True if the file looks binary; content is then null.")
+    content: str | None = Field(
+        default=None, description="UTF-8 text (invalid bytes replaced); null for binary files."
+    )
+    truncated: bool = Field(description="True if content was cut at the size cap.")
 
 
 # --- koşular ------------------------------------------------------------------------------------

@@ -48,6 +48,10 @@ Panel açık/kapalı durumları, boyutları ve açık sekmeler `localStorage`'da
 Adım (a): Gezgin için `tree` ve `file` uçları; adım (b): `search` ayrı pakette, sonra. Hepsi salt okunur; yalnız kayıtlı proje kökü altında,
 `.gitignore`'a uyarak, boyut ve sonuç sınırlarıyla; `git` çağrıları `workspace/git` üzerinden, `start_new_session=True`,
 stdout/stderr ayrı. UI'da dosya düzenleme yoktur.
+- `GET /api/projects/{id}/tree?path=<göreli dizin>` → `ProjectTree{path, entries[{name, path, kind: file|dir, size?}], truncated}`: tek seviye, dizinler önce sonra ada göre; `.git`, `node_modules`, `.venv`, `__pycache__`, `.aios/worktrees` ve `git check-ignore` ile yok sayılanlar gizli; tavan 2000 giriş.
+- `GET /api/projects/{id}/file?path=<göreli dosya>` → `ProjectFile{path, size, binary, content?, truncated}`: tavan 1 MiB, UTF-8 (geçersiz baytlar değiştirilir); NUL içeren dosya `binary=true`, `content=null`.
+- Güvenlik: mutlak yol, `..`, `\`, NUL ve her `.git` bileşeni → 400 `invalid_path`; **symlink'ler tümüyle reddedilir** (yoldaki herhangi bir bileşen symlink ise 400 `symlink_rejected`, listelerde görünmez); yok → 404 `not_found`; tür uyumsuzluğu → 400 `not_a_directory`/`not_a_file`. Yazma ucu yoktur.
+- `ProjectInfo`'ya isteğe bağlı `branch`, `clean`, `gates` eklendi (yalnız `GET /api/projects[/{id}]`'te hesaplanır; hata → null).
 
 ### D8 — Kapsam dışı (K-11)
 Gömülü terminal (alt panel sekmeleri yalnız **Olaylar** ve **Sorunlar**; terminal sekmesi hiç gösterilmez); dosya düzenleme; tema seçimi (yalnız koyu).
@@ -86,4 +90,5 @@ K-10 salt okunur · K-11 terminal yok (sekme de yok).
 - Aşama 0: tamam (2026-12-15). **Taban ölçüm:** 32 UI test dosyası / 483 test (`npm run test -- --run`); her aşama sonunda sayı ≥ 483.
 - Aşama 1 (durum modeli): tamam; UI hâlâ eski düzende.
 - Aşama 4A (P4, koşu/merge/proje ekranları): tamam; `RunScreen` (alt sekmeler), `MergeView` (reddet = koşuyu iptal), `ChangesPanel` (⇧⌘G, görev diff'lerinden), `ProjectOverview` (`ProjectInfo` branch/clean/gates için `meta` yuvası hazır, bağlanmadı); dar pencerede karar bekleyen BUILD koşusunda orta alan öne geçer. UI: 37 dosya / 551 test.
-- Aşama 2–3, 4B–7: diğer paketlerde / bekliyor.
+- Aşama 6 P6a: tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (daemon + üretilmiş tipler); `search` (P6b) bekliyor.
+- Aşama 3, 4B, 5, 6b, 7: diğer paketlerde / bekliyor.
