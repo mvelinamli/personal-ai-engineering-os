@@ -81,7 +81,8 @@ def test_detail_is_clipped_not_rejected() -> None:
 
 def test_fix_hint_is_single_line_and_clipped() -> None:
     assert _item(fix_hint="  aios bootstrap\nikinci satır").fix_hint == "aios bootstrap"
-    assert _item(fix_hint="\n").fix_hint == ""
+    assert _item(fix_hint="\n").fix_hint is None
+    assert _item(fix_hint="   ").fix_hint is None
     long = _item(fix_hint="h" * 400).fix_hint
     assert long is not None and len(long) == 300 and long.endswith("…")
     assert _item(fix_hint=None).fix_hint is None

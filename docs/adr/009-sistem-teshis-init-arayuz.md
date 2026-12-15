@@ -1,6 +1,6 @@
 # ADR-009: Sistem teşhisi, `aios init`, kurulum modu, soyut arayüz ve açık kaynak paketi (Faz 8)
 
-- **Durum:** KABUL (2026-12-15); K1–K5 kullanıcı kararlarıyla kapatıldı. Uygulama: Ön adım + A1 tamam
+- **Durum:** KABUL (2026-12-15); K1–K5 kullanıcı kararlarıyla kapatıldı. Uygulama: Ön adım + A1 + A2b tamam
   (sözleşmeler, saf modüller, import kuralları); 8A-A2…8D bekliyor ("Uygulama durumu").
 - **Kapsam:** `contracts/system.py` (yeni), `system/` (yeni paket), `cli.py` (yeni giriş katmanı),
   `api/routes_system.py` + `api/app.py` (kurulum modu), `api/__main__.py`, `daemon/pyproject.toml`
@@ -105,7 +105,7 @@ Kalem kimlikleri `kategori.ad`; sıra sabit: `core` → `config` → `provider` 
   da sürücü hazırdır (`ready`/`degraded` mümkün; `blocked` olmaz).
 - **Uzunluk sınırları:** `detail` en çok 500, `fix_hint` en çok 300 karakter; aşımda şema doğrulama hatası
   fırlatmaz, `…` ekleyerek **kırpar** (doctor hata fırlatmaz kuralıyla uyumlu). `fix_hint` tek satırdır: çok
-  satırlı girdide yalnız ilk satır alınır.
+  satırlı girdide yalnız ilk satır alınır; boş/yalnız boşluk ise `None` olur.
 - **`aios doctor`:** renkli (TTY ise) okunur rapor; `--json` `DoctorReport`'u basar; çıkış kodu
   `ready=0, degraded=1, blocked=2`.
 
@@ -122,7 +122,8 @@ Girdi: kök dizin dosya adları kümesi + (gerekirse) `pyproject.toml`/`package.
 - Go: `go vet ./...` (lint), `go test ./...`. Bilinmiyor: `unknown`, boş kapı listesi (kullanıcı elle ekler).
 - **Sezgisel sınır:** TOML ayrıştırılmaz; `pyproject.toml` metninde araç adı satır/sözcük düzeyinde aranır
   (`\bruff\b` biçiminde sözcük sınırı; `basedpyright`, `pyright-extras` `pyright` sayılmaz; `#` ile başlayan
-  yorum satırları atlanır). Node'da tür denetimi betiği sırayla `typecheck`, `type-check`, `tsc`, `types`
+  yorum satırları atlanır). **Bilinen yanlış pozitif:** satır içi yorum (`x = 1  # ruff`) ve string/çok satırlı
+  string içinde geçen araç adı da eşleşir; TOML ayrıştırılmadığından kabul edilen sınırlamadır, `project.yaml` elle düzeltilir. Node'da tür denetimi betiği sırayla `typecheck`, `type-check`, `tsc`, `types`
   adlarından ilk bulunandır.
 - **Monorepo sınırlaması:** yalnız kök dizin incelenir; alt paketler taranmaz. Birden çok işaret varsa öncelikte
   ilk eşleşen kazanır, diğerleri `markers`'ta kalır (kullanıcı kapıları elle ekler).
@@ -144,11 +145,12 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
 - `overwrite=False`: mevcut `project.yaml`/`context.md` **asla** yazılmaz (`skipped_files`'a girer); `overwrite=True`
   yalnız bu iki dosyayı değiştirir, `.gitignore` her durumda yalnız ekleme yapar.
 - **Yazım ve yarış güvenliği:** yeni dosya yaratma `O_CREAT|O_EXCL` ile ya da geçici dosyaya yazıp
-  `os.link(tmp, hedef)` ile yapılır (`FileExistsError`/`EEXIST` → `skipped_files`; geçici dosya silinir);
+  `os.link(tmp, hedef)` ile yapılır (`FileExistsError`/`EEXIST` → `skipped_files`; geçici dosya her durumda silinir;
+  `os.link` `EPERM`/`ENOTSUP`/`EXDEV` verirse doğrudan `O_CREAT|O_EXCL` yoluna düşülür);
   varlık-denetimi-sonra-yaz kalıbı kullanılmaz. `os.replace` **yalnız** `overwrite=True` iken, yalnız
-  `project.yaml`/`context.md` için kullanılır. Süreç içi kilit (`threading.Lock`; API yolunda çağrılar
-  `asyncio.to_thread` ile geldiğinden `threading.Lock`) aynı hedef için eşzamanlı `init` çağrılarını sıraya
-  dizer. Dosya modu 0644, dizin sembolik bağı izlenmez (symlink'li `.aios` reddedilir).
+  `project.yaml`/`context.md` için kullanılır. Süreç içi kilit (modül düzeyinde tek `threading.Lock`; API yolunda çağrılar
+  `asyncio.to_thread` ile geldiğinden `asyncio.Lock` kullanılmaz) aynı süreçteki eşzamanlı `init`
+  çağrılarını sıraya dizer; **süreçler arası koruma `O_EXCL`/`os.link`'tir** (kilit değil). Dosya modu 0644, dizin sembolik bağı izlenmez (symlink'li `.aios` reddedilir).
 - **Şablon kullanımı:** `init` `project.yaml`'ı D4 `detect` çıktısından `ProjectConfig` kurarak üretir;
   `config_templates/project.yaml` yalnız biçim/yorum başvurusudur, `init` tarafından okunmaz ve pakete girmez.
 - UI yolu (`POST /api/projects/init`): aynı motor + `ProjectRegistry.add` (yalnız `api/`'de, port ile);
@@ -169,13 +171,17 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
   `~/.aios/routing_policy.yaml` (`project.yaml` şablonu bootstrap'e girmez; D6). **Var olan dosyaya yazılmaz**
   (`skipped_files`): yeni dosya `O_CREAT|O_EXCL` ya da geçici dosya + `os.link(tmp, hedef)` ile yaratılır
   (`EEXIST` → `skipped_files`); `os.replace` bootstrap'te kullanılmaz (yalnız açık `overwrite=True` isteyen
-  yollar için, D6). Eşzamanlı iki bootstrap çağrısı süreç içi kilitle (`asyncio.Lock`; CLI'da
-  `threading.Lock`) sıralanır; ikincisi dosyaları `skipped_files`'ta görür, hiçbir dosya ezilmez.
+  yollar için, D6). Eşzamanlı iki bootstrap çağrısı süreç içi tek modül düzeyi `threading.Lock` ile
+  sıralanır (API yolu `asyncio.to_thread` ile çağırır; süreçler arası koruma `O_EXCL`/`os.link`'tir); ikincisi dosyaları `skipped_files`'ta görür, hiçbir dosya ezilmez.
 - **İzinler** (mevcut `osutil/fsperm` yaklaşımına atıfla: dizin 0700, dosya 0600): `~/.aios` yoksa 0700
   açılır; **varsa modu denetlenir ve grup/diğer biti açıksa 0700'e sıkılaştırılır** (`os.chmod`; başarısızsa
   `hints`'e uyarı). `config.yaml`, `routing_policy.yaml` ve token dosyası `0600` üretilir. A2'de bunun için
   `osutil/fsperm`'e küçük bir yardımcı (`ensure_private_dir`, `write_private_new`) eklenir; `osutil` en alt
-  katman olduğundan `system/` onu import edebilir.
+  katman olduğundan `system/` onu import edebilir. `write_private_new` önce tam içeriği geçici dosyaya
+  yazar, `os.link` ile yayımlar (hedef yarım içerikle görünmez), geçici dosyayı her durumda siler.
+- **`restart_required`:** `bootstrap(running=…)` ile verilen çalışan ayarlar, yazılan/var olan `config.yaml`'dan
+  yüklenenle karşılaştırılır; `host`, `port`, `token_path` ya da `aios_home` farklıysa `restart_required=true`,
+  `mode="setup"` olur (ve `hints`'e açıklama). `BootstrapResult.hints` izin uyarılarını da taşır.
 - **Kurulum modu:** `api/__main__` `config.yaml` yoksa çıkmak yerine `DaemonSettings()` varsayılanlarıyla
   (loopback, 7337, `~/.aios`) kısıtlı uygulamayı kurar: yalnız `GET /api/health` (`{"status":"ok","mode":
   "setup"|"normal"}`, `SystemHealth`) ve `/api/system/*` çalışır; diğer tüm uçlar ve WS **503
@@ -277,12 +283,12 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
 5. **Doctor:** sahte portlarla 5 kategori, zaman aşımı, sır içermeyen çıktı, `--json`, çıkış kodları —
    **G: bekliyor (A2)**.
 6. **Init:** `overwrite=False` mevcut dosyaya yazmaz; `.gitignore` idempotent; commit atılmaz; ilk commit yoksa
-   ipucu; Python ve TS örnek repolarında doğru `project.yaml`; UI yolunda kayıt — **G: bekliyor (A2)**.
+   ipucu; Python ve TS örnek repolarında doğru `project.yaml`; UI yolunda kayıt — **G: motor tamam (A2b); UI yolunda kayıt A2 API'de bekliyor**.
 7. **Bootstrap + kurulum modu:** config yokken daemon açılır; yalnız health/`system` çalışır, diğerleri 503
    `setup_required`; bootstrap sonrası normal mod (süreç içi ya da yedek, D8); bozuk config hâlâ çıkış 2; şablonlar
    wheel'de (`importlib.resources`); **eşzamanlı çağrı testi:** iki eşzamanlı `bootstrap` ve iki eşzamanlı `init`
    (`overwrite=False`) hiçbir dosyayı ezmez, her hedef için tam olarak bir çağrı `created_files`'ta, diğeri
-   `skipped_files`'ta görür; `~/.aios` modu gevşekse 0700'e sıkılaşır, config/token 0600 — **G: bekliyor (A2)**.
+   `skipped_files`'ta görür; `~/.aios` modu gevşekse 0700'e sıkılaşır, config/token 0600 — **G: bootstrap/init eşzamanlılık, izin ve şablon testleri tamam (A2b); kurulum modu/503/süreç içi geçiş bekliyor (A2)**.
 8. **API:** `/api/system/*`, `/api/projects/init` token/Origin korumalı; `/api/health` `mode` döner;
    `npm run gen:types:check` yeşil — **G: bekliyor (A2)**.
 9. **UI:** tasarım anayasası maddeleri (sabit sağ panel yok, `Cmd+K`, `Cmd+B`, çekmece), CSP/satır içi stil
@@ -309,3 +315,8 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
   (`SYSTEM_PURE_MODULES`/`SYSTEM_IO_MODULES`, yasak yönler, `cli` kuralı); `contracts/system.py`;
   `system/report.py` (`aggregate`, `overall_status`, `exit_code`, `ready_providers`), `system/detect.py`
   (`detect_project`); testler. Hiçbir I/O modülü, CLI, API ya da UI değişikliği yok.
+- **A2b — tamam (2026-12-15):** `osutil/fsperm.ensure_private_dir`/`write_private_new`; paket şablonları
+  (`system/templates/`, `config_templates/` ile drift testi); `system/bootstrap.py` (`bootstrap`,
+  `restart_required`); `system/initializer.py` (`init_project`, `InitError` kodları: `invalid_project`,
+  `forbidden_path`, `not_git_repo`, `unsafe_target`, `init_failed`); `BootstrapResult.hints`/`restart_required`;
+  `DoctorCheckItem.fix_hint` boş → `None`. Doctor/ports (A2a), API ve CLI bekliyor.

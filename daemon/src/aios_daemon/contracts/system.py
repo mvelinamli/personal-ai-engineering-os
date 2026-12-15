@@ -46,7 +46,7 @@ class DoctorCheckItem(BaseModel):
             return value
         lines = value.strip().splitlines()
         first = lines[0].strip() if lines else ""
-        return _truncate(first, DOCTOR_HINT_MAX_CHARS)
+        return _truncate(first, DOCTOR_HINT_MAX_CHARS) if first else None  # boş → None
 
 
 class DoctorReport(BaseModel):
@@ -83,6 +83,9 @@ class BootstrapResult(BaseModel):
     created_files: list[str] = Field(default_factory=list[str])
     skipped_files: list[str] = Field(default_factory=list[str])
     mode: DaemonMode = "normal"  # bootstrap sonrası daemon kipi
+    hints: list[str] = Field(default_factory=list[str])  # ör. izin sıkılaştırılamadı uyarısı
+    # True → çalışan daemon'un host/port/token_path/aios_home'u config'ten farklı; yeniden başlat.
+    restart_required: bool = False
 
 
 class SystemHealth(BaseModel):

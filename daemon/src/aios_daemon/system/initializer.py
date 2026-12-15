@@ -1,0 +1,236 @@
+"""``aios init``: bir git deposunu AIOS projesi olarak hazırlar (ADR-009 D6).
+
+Yazdıkları: ``.aios/project.yaml`` (``detect`` çıktısından), ``.aios/context.md`` taslağı ve
+``.gitignore``'a idempotent ``.aios/runs/`` satırı. Commit atılmaz; kapı komutu çalıştırılmaz.
+Kayıt (``ProjectRegistry``) ``api/`` tarafındadır: ``registered`` burada hep ``False``.
+
+Bloklayan bir işlevdir; API ``asyncio.to_thread`` ile çağırır. İçeride git için ``asyncio.run``
+kullanıldığından çalışan bir olay döngüsü iş parçacığından DOĞRUDAN çağrılmamalıdır. Süreç içi
+sıralama ``threading.Lock`` ile, süreçler arası koruma ``O_EXCL``/``os.link`` ile sağlanır.
+"""
+
+import asyncio
+import contextlib
+import os
+import threading
+import uuid
+from pathlib import Path
+
+import yaml
+
+from aios_daemon.contracts.config import ProjectConfig
+from aios_daemon.contracts.system import ProjectInitRequest, ProjectInitResult
+from aios_daemon.osutil.fsperm import write_private_new
+from aios_daemon.system.detect import Detection, detect_project
+from aios_daemon.workspace.git import GitError, git, git_out
+
+# İşaret dosyası okuma üst sınırı (bayt): dev dosyalar bellek/CPU harcamasın.
+MAX_MARKER_BYTES = 256 * 1024
+FILE_MODE = 0o644
+GITIGNORE_LINE = ".aios/runs/"
+_GITIGNORE_EQUIVALENTS = frozenset({".aios/runs/", ".aios/runs", "/.aios/runs/", "/.aios/runs"})
+PROJECT_YAML = ".aios/project.yaml"
+CONTEXT_MD = ".aios/context.md"
+GITIGNORE = ".gitignore"
+_LOCK = threading.Lock()
+
+
+class InitError(Exception):
+    """API 4xx eşlemesi için ``code``: ``invalid_project`` (yol/dizin sorunu), ``forbidden_path``
+    (kök/ev/aios dizini), ``not_git_repo``, ``unsafe_target`` (``.aios`` ya da hedef sembolik bağ),
+    ``init_failed`` (git init / dosya yazımı başarısız)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+
+def _resolve_target(raw: str, home: Path, aios_home: Path) -> Path:
+    if "\x00" in raw:
+        raise InitError("invalid_project", "yol NUL karakteri içeremez")
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        raise InitError("invalid_project", f"yol mutlak olmalı: {raw}")
+    try:
+        path = candidate.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InitError("invalid_project", f"yol bulunamadı: {raw}") from exc
+    if not path.is_dir():
+        raise InitError("invalid_project", f"dizin değil: {path}")
+    if path == Path(path.anchor) or path == home:
+        raise InitError("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
+    if path.is_relative_to(aios_home) or aios_home.is_relative_to(path):
+        raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+    return path
+
+
+def _read_text(path: Path) -> str:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(MAX_MARKER_BYTES).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool]:
+    """(git_initialized_now, has_commit). Depo kökü değilse ``not_git_repo``."""
+    initialized = False
+
+    async def toplevel() -> Path | None:
+        try:
+            return Path(await git_out(path, "rev-parse", "--show-toplevel")).resolve()
+        except (GitError, OSError):
+            return None
+
+    top = await toplevel()
+    if top is None and init_git:
+        try:
+            await git(path, "init")
+        except (GitError, OSError) as exc:
+            raise InitError("init_failed", f"git init başarısız: {str(exc)[:300]}") from exc
+        initialized = True
+        top = await toplevel()
+    if top is None:
+        raise InitError("not_git_repo", f"git reposu değil: {path}")
+    if top != path:
+        raise InitError("not_git_repo", f"git reposunun kök dizini olmalı: {path}")
+    try:
+        head = await git(path, "rev-parse", "--verify", "-q", "HEAD", check=False)
+        has_commit = head.ok
+    except OSError:
+        has_commit = False
+    return initialized, has_commit
+
+
+def _build_config(name: str, det: Detection) -> ProjectConfig:
+    return ProjectConfig.model_validate(
+        {
+            "project_name": name,
+            "primary_language": det.language,
+            "autofix": list(det.autofix),
+            "gates": [g.model_dump(mode="json") for g in det.gates],
+        }
+    )
+
+
+def render_project_yaml(config: ProjectConfig) -> str:
+    body = yaml.safe_dump(  # pyright: ignore[reportUnknownMemberType]
+        config.model_dump(mode="json"),
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
+    header = (
+        "# AIOS proje yapılandırması (`aios init` ile üretildi; ADR-009 D6).\n"
+        "# Kapı komutları otomatik tespit edildi ve çalıştırılarak doğrulanmadı: gözden geçirin.\n"
+    )
+    return header + body
+
+
+def render_context_md(config: ProjectConfig) -> str:
+    gates = "\n".join(f"- `{g.name}`: `{g.command}`" for g in config.gates) or "- (henüz yok)"
+    return (
+        f"# {config.project_name} — AIOS bağlamı\n\n"
+        f"- Dil: {config.primary_language}\n"
+        f"- Temel dal: {config.base_branch}\n\n"
+        f"## Kapılar\n{gates}\n\n"
+        "## Notlar\n"
+        "Bu dosya ajanlara proje bağlamı olarak verilir. Mimari kuralları, kod stilini ve\n"
+        "dokunulmaması gereken yerleri buraya yazın.\n"
+    )
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, FILE_MODE)
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def _write(path: Path, rel: str, data: str, overwrite: bool, result: ProjectInitResult) -> None:
+    payload = data.encode("utf-8")
+    if overwrite:
+        _replace_file(path, payload)
+        result.created_files.append(rel)
+    elif write_private_new(path, payload, FILE_MODE):
+        result.created_files.append(rel)
+    else:
+        result.skipped_files.append(rel)
+
+
+def _update_gitignore(path: Path, result: ProjectInitResult) -> None:
+    if path.is_symlink():
+        result.hints.append(".gitignore sembolik bağ; `.aios/runs/` satırı elle eklenmeli")
+        result.skipped_files.append(GITIGNORE)
+        return
+    existing = b""
+    with contextlib.suppress(FileNotFoundError):
+        existing = path.read_bytes()
+    lines = {ln.strip() for ln in existing.decode("utf-8", errors="replace").splitlines()}
+    if lines & _GITIGNORE_EQUIVALENTS:
+        result.skipped_files.append(GITIGNORE)
+        return
+    prefix = b"\n" if existing and not existing.endswith(b"\n") else b""
+    fd = os.open(
+        path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), FILE_MODE
+    )
+    with os.fdopen(fd, "ab") as fh:
+        fh.write(prefix + GITIGNORE_LINE.encode() + b"\n")
+    result.created_files.append(GITIGNORE)
+
+
+def init_project(
+    req: ProjectInitRequest, *, home: Path | None = None, aios_home: Path | None = None
+) -> ProjectInitResult:
+    """Projeyi hazırlar; sorunlarda ``InitError``. ``home``/``aios_home`` yalnız test/CLI içindir
+    (varsayılan: ``~`` ve ``~/.aios``)."""
+    user_home = (home if home is not None else Path("~").expanduser()).resolve()
+    aios = (aios_home if aios_home is not None else user_home / ".aios").resolve()
+    with _LOCK:
+        path = _resolve_target(req.project_path, user_home, aios)
+        git_initialized, has_commit = asyncio.run(_git_state(path, req.init_git_if_missing))
+        aios_dir = path / ".aios"
+        if aios_dir.is_symlink():
+            raise InitError("unsafe_target", f".aios sembolik bağ, reddedildi: {aios_dir}")
+        names = {p.name for p in path.iterdir() if p.is_file()}
+        det = detect_project(
+            names,
+            pyproject=_read_text(path / "pyproject.toml") if "pyproject.toml" in names else "",
+            package_json=_read_text(path / "package.json") if "package.json" in names else "",
+        )
+        config = _build_config(path.name, det)
+        result = ProjectInitResult(
+            project_name=config.project_name,
+            detected_language=det.language,
+            detected_gates=[g.command for g in det.gates],
+            git_initialized=git_initialized,
+        )
+        try:
+            aios_dir.mkdir(exist_ok=True)
+            if not aios_dir.is_dir():
+                raise InitError("unsafe_target", f".aios dizin değil: {aios_dir}")
+            _write(
+                path / PROJECT_YAML,
+                PROJECT_YAML,
+                render_project_yaml(config),
+                req.overwrite,
+                result,
+            )
+            _write(path / CONTEXT_MD, CONTEXT_MD, render_context_md(config), req.overwrite, result)
+            _update_gitignore(path / GITIGNORE, result)
+        except OSError as exc:
+            raise InitError("init_failed", f"dosya yazılamadı: {exc.strerror or exc}") from exc
+        if not has_commit:
+            result.hints.append("ilk commit gerekli (`git commit --allow-empty -m init`)")
+        if det.language == "unknown" or not det.gates:
+            result.hints.append(
+                "kapı komutları tespit edilemedi; .aios/project.yaml'a elle ekleyin"
+            )
+        return result

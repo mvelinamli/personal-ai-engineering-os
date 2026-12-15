@@ -1,0 +1,63 @@
+version: 1
+daemon:
+  host: "127.0.0.1"
+  port: 7337
+  worktree_root: "~/.aios/worktrees"
+  lab_db_path: "~/.aios/lab.db"
+  runs_db_path: "~/.aios/runs.db"
+  sessions_db_path: "~/.aios/sessions.db"  # ASK/DESIGN oturumları (ADR-008), 0600
+  drafts_dir: "~/.aios/drafts"  # oturum nötr çalışma/taslak dizinleri (0700)
+  token_path: "~/.aios/daemon.token"  # her açılışta yeniden üretilir (0600)
+  routing_policy_path: "~/.aios/routing_policy.yaml"
+  allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173", "tauri://localhost"]
+
+providers:
+  claude_cli:
+    driver: "claude_code_cli"
+    binary: "claude"
+    max_concurrency: 2
+    cooldown_on_quota_sec: 900
+    models:
+      fable: "claude-fable-5-2"
+      opus: "claude-opus-5-5"
+      sonnet: "claude-sonnet-5-5"
+      haiku: "claude-haiku-5-5"
+  # Opsiyonel: Codex CLI kuruluysa açın.
+  # codex_cli:
+  #   driver: "openai_codex_cli"
+  #   binary: "codex"
+  #   max_concurrency: 2
+  #   cooldown_on_quota_sec: 900
+  #   models: { default: "gpt-5.3-codex" }
+  # Opsiyonel: Gemini CLI kuruluysa açın (ADR-006). Yalnız okuma kiplerinde çalışır
+  # (planlayıcı/denetçi/mimar/triage); işçi olamaz. Kişisel ~/.gemini ayarları/notları yüklenir;
+  # eklentiler ve MCP sunucuları varsayılan kapalıdır, yalnız aşağıda adı yazılanlar açılır (bunlar
+  # plan kipinde de kendi süreçlerini/hook'larını çalıştırabilir — ADR-006 K9). Bir eklentinin MCP
+  # sunucusu da gemini_mcp_servers'a adıyla yazılmalıdır. Not: -e <ad> verildiğinden gemini'nin
+  # extension-enablement.json kuralları (ör. `gemini extensions disable`) yok sayılır — listedeki ad
+  # orada kapalı olsa da açılır; MCP listesi argv'den verildiğinden settings.json'daki mcp.excluded
+  # listedeki sunucunun başlatılmasını engellemez (yalnız araçları politikayla reddedilir).
+  # GEMINI_CLI_HOME yalnız mutlak yolsa korunur (göreli değer worktree'ye göre çözülürdü).
+  # command_template verilmezse sürücünün varsayılanı kullanılır. Sabit dilbilgisi: "{binary}" +
+  # yalnız -m/--model {model} (zorunlu), -o/--output-format {output_format}, -p/--prompt <metin>;
+  # her biri en fazla bir kez, alt komut/konumsal öğe yok. İstem her zaman stdin'den gider. Güvenlik bayraklarını
+  # (--approval-mode plan, --skip-trust, -e <ad>|none, --allowed-mcp-server-names <ad>|kapalı)
+  # sürücü her zaman kendisi ekler; şablonda bunlar ve -y/--yolo, -s/--sandbox, --policy vb.
+  # reddedilir.
+  # google_cli:
+  #   driver: "google_gemini_cli"
+  #   binary: "gemini"
+  #   parser_mode: "stream_json"        # stream_json | json | text (text: token bilgisi yok)
+  #   max_concurrency: 1
+  #   cooldown_on_quota_sec: 900        # pencere kotasında en az bu; türü belirsizde geri çekilme tavanı
+  #   rate_backoff_base_sec: 60         # dakikalık hız sınırı: 60 → 120 s
+  #   rate_backoff_max_sec: 120
+  #   models: { pro: "gemini-2.5-pro", flash: "gemini-2.5-flash" }  # örnek kimlikler
+  #   gemini_extensions: ["conductor"]   # boş/yok → -e none (hiçbir eklenti)
+  #   gemini_mcp_servers: ["github"]     # boş/yok → hiçbir MCP sunucusu
+  # Opsiyonel: yerel OpenAI uyumlu sunucu (Ollama vb.).
+  # local_ollama:
+  #   driver: "openai_compatible_http"
+  #   base_url: "http://127.0.0.1:11434/v1"
+  #   max_concurrency: 1
+  #   models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }
