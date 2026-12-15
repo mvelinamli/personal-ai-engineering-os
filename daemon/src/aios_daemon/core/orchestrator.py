@@ -103,6 +103,8 @@ logger = logging.getLogger(__name__)
 
 FAST_PATH_TASK_ID = "T1"
 _REPO_SUMMARY_FILES = 200
+# Terminal geçiş öncesi temizliğin toplam süre sınırı (aşılırsa uyarı; artıklar açılış GC'sine).
+CLEANUP_TIMEOUT_S = 60.0
 # Mimar dilimleyicisinin süre sınırı (ADR-004 "Açık işler": aşımda iş parçacığı arka planda biter).
 ARCHITECT_SLICE_TIMEOUT_SEC = 120.0
 # Repo haritasına (0. halka tam içerik dahil) HİÇ girmeyen yaygın gizli dosya adları; proje
@@ -1082,9 +1084,13 @@ class Orchestrator:
             if res.status == "merged":
                 # Temizlik terminal duruma GEÇMEDEN önce: istemci COMPLETED'ı gördüğünde
                 # worktree/dal kaldırılmış olur (yoksa gözlemci yarım temizlikle yarışır).
-                await self._cleanup(ctx)
-                await self._set_state(ctx, RunState.COMPLETED, head=res.new_head)
-                self._emit(ctx, "run.completed", {"head": res.new_head})
+                # `_cleanup` raise etmez (best-effort, süre sınırlı); iptal gelse de birleştirme
+                # inmiştir → COMPLETED yine kaydedilir.
+                try:
+                    await self._cleanup(ctx)
+                finally:
+                    await self._set_state(ctx, RunState.COMPLETED, head=res.new_head)
+                    self._emit(ctx, "run.completed", {"head": res.new_head})
                 return
             reason = (
                 EscalationReason.BASE_MOVED
@@ -1121,6 +1127,7 @@ class Orchestrator:
             else:
                 res = merge.result()
                 if res.status == "merged":
+                    # Kapanış yolu: temizlik yok (açılış GC'si); COMPLETED yine de kaydedilir.
                     await self._set_state(ctx, RunState.COMPLETED, head=res.new_head)
                     self._emit(ctx, "run.completed", {"head": res.new_head})
             raise
@@ -1144,17 +1151,38 @@ class Orchestrator:
             if not is_terminal_task(runner.record.state):
                 runner.mark(TaskState.INTERRUPTED)
         # Temizlik ABORTED yayımlanmadan ÖNCE: terminal durum "worktree/dallar gitti" demektir.
-        await self._cleanup(ctx)
-        if not is_terminal_run(ctx.snap.state):
-            await self._set_state(ctx, RunState.ABORTED, reason="aborted by user")
+        # `_cleanup` raise etmez; ikinci bir iptal gelse bile (finally) koşu ABORTED olur.
+        try:
+            await self._cleanup(ctx)
+        finally:
+            if not is_terminal_run(ctx.snap.state):
+                await self._set_state(ctx, RunState.ABORTED, reason="aborted by user")
 
     async def _cleanup(self, ctx: _Run) -> None:
         """Worktree + dal + checkpoint ref'leri. Görev worktree'lerinde `--force` yok (kirli
-        worktree korunur); daemon'a ait `_staging` `remove_daemon_owned` ile (ADR-005 D10)."""
+        worktree korunur); daemon'a ait `_staging` `remove_daemon_owned` ile (ADR-005 D10).
+
+        Best-effort: `CLEANUP_TIMEOUT_S` ile sınırlı, `Exception` yutulur (log + uyarı olayı);
+        terminal geçişi asla engellemez. `CancelledError` yayılır (çağıran finally ile terminal
+        durumu yine yazar). Kalan artıklar açılışta GC'ye kalır."""
         infos = [r.info for r in ctx.runners.values() if r.info is not None]
         if ctx.staging is not None:
             infos.append(ctx.staging)
-        warning = await _cleanup_worktrees(self.wt, ctx.snap.run_id, infos)
+        try:
+            warning = await asyncio.wait_for(
+                _cleanup_worktrees(self.wt, ctx.snap.run_id, infos), CLEANUP_TIMEOUT_S
+            )
+        except TimeoutError:
+            logger.warning(
+                "run %s: cleanup timed out after %ss", ctx.snap.run_id, CLEANUP_TIMEOUT_S
+            )
+            warning = {
+                "kind": "warning",
+                "summary": f"cleanup timed out after {CLEANUP_TIMEOUT_S}s",
+            }
+        except Exception as exc:
+            logger.warning("run %s: cleanup failed", ctx.snap.run_id, exc_info=True)
+            warning = {"kind": "warning", "summary": f"cleanup error: {type(exc).__name__}: {exc}"}
         if warning is not None:
             self._emit(ctx, "task.progress", warning)
 
