@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
 import type { OSEvent, ProjectInfo, RunSnapshot, RunSummary } from "../../api/types";
 import { CommandRegistry, CommandRegistryContext, builtinCommands, type CommandContext } from "../../commands/registry";
-import { InspectorContentProvider, InspectorDrawer } from "../../components/InspectorDrawer";
 import { ApiContext, type RunView } from "../../hooks";
 import { ProjectsContext } from "../../layout/projects";
 import { ShellProvider, useShell, type ShellState } from "../../layout/shellState";
@@ -96,11 +95,8 @@ function setup(
       <CommandRegistryContext.Provider value={registry}>
         <ProjectsContext.Provider value={{ projects, loaded: opts.loaded ?? true, error: null }}>
           <ShellProvider initial={initial}>
-            <InspectorContentProvider>
-              <Capture registryProjects={projects} />
-              <BuildView view={view} />
-              <InspectorDrawer />
-            </InspectorContentProvider>
+            <Capture registryProjects={projects} />
+            <BuildView view={view} />
           </ShellProvider>
         </ProjectsContext.Provider>
       </CommandRegistryContext.Provider>
@@ -175,7 +171,7 @@ describe("koşu ayrıntısı (eski Workspace davranışları)", () => {
       ev(5, "task.progress", { role: "worker", kind: "file_change", summary: `Edit ${root}/src/a.py` }, "T1"),
     ];
     render(ui(mkView(snap, { events })));
-    const line = screen.getByText("Görev T1: Edit src/a.py");
+    const line = within(screen.getByTestId("run-flow")).getByText("Görev T1: Edit src/a.py");
     expect(line).toHaveAttribute("title", `Görev T1: Edit ${root}/src/a.py`);
     const rows = within(screen.getByRole("list", { name: "Olaylar" })).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("Plan önerildi");
@@ -263,7 +259,7 @@ describe("koşu ayrıntısı (eski Workspace davranışları)", () => {
       const { ui, calls } = setup(() => json(202, { run_id: "A", action: "x", accepted: true }));
       const snap = baseSnap({ state: "ESCALATED", tasks: [rec("T1", "ESCALATED", { escalation_reason: "max_attempts" })] });
       render(ui(mkView(snap)));
-      expect(screen.getByText("Deneme hakkı bitti")).toBeInTheDocument();
+      expect(within(screen.getByTestId("run-flow")).getByText("Deneme hakkı bitti")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Profille dene" })).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: "Yeniden dene" }));
       await waitFor(() => expect(calls.find((c) => c.url.endsWith("/tasks/T1/resolve"))?.body).toEqual({ action: "retry_escalated" }));
@@ -404,19 +400,19 @@ describe("akış içi kartlar", () => {
       expect(card.getByText(/görev onaylı/)).toHaveTextContent("1/1 görev onaylı");
       expect(await card.findByTestId("merge-lines")).toHaveTextContent("+12 -3 satır");
       expect(card.getByTestId("merge-minors")).toHaveTextContent("1 engellemeyen bulgu");
-      expect(card.queryByText("a.py: ad")).toBeNull(); // ayrıntı çekmecede
+      expect(card.queryByText("a.py: ad")).toBeNull(); // ayrıntı Değişiklikler alt sekmesinde
     });
 
-    it("Diff İncele çekmeceyi Diff sekmesinde açar; minor ayrıntısı orada görünür", async () => {
+    it("Diff İncele koşu sekmesinde Değişiklikler alt sekmesini açar; minor ayrıntısı orada görünür", async () => {
       const { ui } = setup(handler);
       render(ui(mkView(snap, { events })));
-      expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
+      expect(screen.getByRole("tab", { name: "Görev grafiği" })).toHaveAttribute("aria-selected", "true");
       fireEvent.click(screen.getByRole("button", { name: "Diff İncele" }));
-      const drawer = await screen.findByRole("complementary", { name: "Müfettiş çekmecesi" });
-      expect(within(drawer).getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
-      expect(shellRef.inspectorTarget).toEqual({ kind: "run", runId: "A" });
-      expect(await within(drawer).findByTestId("minor-findings")).toHaveTextContent("a.py: ad");
-      expect(await within(drawer).findByTestId("diff-summary")).toHaveTextContent("1 dosya");
+      const panel = await screen.findByRole("tabpanel");
+      expect(screen.getByRole("tab", { name: "Değişiklikler" })).toHaveAttribute("aria-selected", "true");
+      expect(shellRef.runSubTab).toBe("changes");
+      expect(await within(panel).findByTestId("minor-findings")).toHaveTextContent("a.py: ad");
+      expect(await within(panel).findByTestId("diff-summary")).toHaveTextContent("1 dosya");
     });
 
     it("Birleştir onay ister; vazgeçince çağrı yok, onaylayınca merge POST edilir", async () => {
@@ -457,17 +453,17 @@ describe("akış içi kartlar", () => {
     });
   });
 
-  it("Nabız satırı: N ajan paralel çalışıyor + süre; Detay ▸ çekmecede DAG sekmesini açar", () => {
+  it("Nabız satırı: N ajan paralel çalışıyor + süre; Detay ▸ Görev grafiği alt sekmesini açar", () => {
     const { ui } = setup();
     const snap = baseSnap({ tasks: [rec("T1", "WORKING"), rec("T2", "VERIFYING"), rec("T3", "APPROVED")] });
     render(ui(mkView(snap)));
     const pulse = screen.getByTestId("pulse-row");
     expect(pulse).toHaveTextContent(/2 ajan paralel çalışıyor/);
     expect(pulse).toHaveTextContent(/•\s*\d+/);
+    act(() => ctxRef.dispatch({ type: "setRunSubTab", tab: "ledger" }));
     fireEvent.click(within(pulse).getByRole("button", { name: "Detay ▸" }));
-    const drawer = screen.getByRole("complementary", { name: "Müfettiş çekmecesi" });
-    expect(within(drawer).getByRole("tab", { name: "DAG" })).toHaveAttribute("aria-selected", "true");
-    expect(within(drawer).getByTestId("dag")).toHaveTextContent("T1");
+    expect(screen.getByRole("tab", { name: "Görev grafiği" })).toHaveAttribute("aria-selected", "true");
+    expect(within(screen.getByRole("tabpanel")).getByTestId("dag")).toHaveTextContent("T1");
   });
 
   it("ajan yokken nabız satırı koşu durumunu gösterir; terminal koşuda nabız yok", () => {
@@ -660,18 +656,47 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
   });
 });
 
-describe("Esc yığını (ConfirmDialog + çekmece)", () => {
-  it("onay kutusu açıkken Esc yalnız kutuyu kapatır; ikinci Esc çekmeceyi", () => {
+describe("Esc (ConfirmDialog)", () => {
+  it("onay kutusu açıkken Esc kutuyu kapatır; alt sekmeler yerinde kalır", () => {
     const { ui } = setup();
     render(ui(mkView(baseSnap({ state: "ESCALATED" }))));
-    act(() => ctxRef.dispatch({ type: "openInspector", tab: "dag" }));
     fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
     expect(screen.getByRole("dialog", { name: "Koşuyu iptal et" })).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeInTheDocument();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
+    expect(screen.getByRole("tablist", { name: "Koşu görünümleri" })).toBeInTheDocument();
+  });
+});
+
+describe("koşu seçimi sekme açar", () => {
+  it("koşu seçici koşu sekmesi açar (ref.projectId ile) ve koşuyu etkin yapar; boş seçim koşuyu bırakır", async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) =>
+      String(url).includes("/api/runs?")
+        ? json(200, [{ run_id: "R1", project_id: "P", state: "COMPLETED", request: "istek R1", task_count: 0, created_at: "2026-12-13T10:00:00Z" }])
+        : json(404, { code: "x", message: "x" }),
+    );
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <CommandRegistryContext.Provider value={new CommandRegistry()}>
+          <ProjectsContext.Provider value={{ projects: [PROJECT], loaded: true, error: null }}>
+            <ShellProvider initial={{ activeProjectId: "P", activeRunId: null }}>
+              <Capture registryProjects={[PROJECT]} />
+              <BuildView view={mkView(null)} />
+            </ShellProvider>
+          </ProjectsContext.Provider>
+        </CommandRegistryContext.Provider>
+      </ApiContext.Provider>,
+    );
+    expect(shellRef.tabs).toEqual([]);
+    await screen.findByTestId("run-item-R1");
+    fireEvent.change(screen.getByRole("combobox", { name: "Koşu" }), { target: { value: "R1" } });
+    expect(shellRef.activeRunId).toBe("R1");
+    expect(shellRef.tabs).toEqual([
+      expect.objectContaining({ id: "run:R1", kind: "run", title: "istek R1", ref: { projectId: "P", runId: "R1" } }),
+    ]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Koşu" }), { target: { value: "" } });
+    expect(shellRef.activeRunId).toBeNull();
   });
 });
 

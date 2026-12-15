@@ -30,14 +30,11 @@ describe("App smoke", () => {
     await waitFor(() => expect(screen.getByText("Henüz telemetri yok.")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Ayarlar" }));
     expect(await screen.findByRole("region", { name: "Ayarlar" })).toBeInTheDocument();
+    // Ajan paneli kabuğun sağında durur (oturum ekranı artık orta alanda değil); palet komutuyla gizlenir.
+    expect(screen.getByRole("complementary", { name: "Ajan paneli" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
-    fireEvent.click(await screen.findByRole("option", { name: /Diff'i aç/ }));
-    // Palet kapanır; müfettiş çekmecesi Diff sekmesinde açılır (koşu seçili değil → boş durum).
-    expect(await screen.findByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Gösterilecek diff yok. Bir koşu seçin.")).toBeInTheDocument();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
+    fireEvent.click(await screen.findByRole("option", { name: /Ajan panelini gizle/ }));
+    expect(screen.queryByRole("complementary", { name: "Ajan paneli" })).toBeNull();
   });
 });
 
@@ -106,10 +103,10 @@ describe("token kapısı döngüsü", () => {
     expect(seen.at(-1)).toBe("Bearer YENI");
   });
 
-  it("gezinme: nav landmark'ı, aktif görünüm aria-current, tuval main içinde", async () => {
+  it("gezinme: etkinlik çubuğu landmark'ı, aktif görünüm aria-current, tuval main içinde", async () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: vi.fn(async () => json([])) as typeof fetch });
     render(<App client={client} />);
-    const nav = await screen.findByRole("navigation", { name: "Ana gezinme" });
+    const nav = await screen.findByRole("navigation", { name: "Etkinlik çubuğu" });
     const lab = within(nav).getByRole("button", { name: "AI Lab" });
     fireEvent.click(lab);
     expect(lab).toHaveAttribute("aria-current", "page");

@@ -6,21 +6,19 @@
 //   defter var, güncel eleştiri yok → "Eleştiri Al"; eleştiri güncel → "Build'e Aktar";
 //   aktarılmış → "Koşuyu aç". Gerekçe: tasarım akışı doğrusaldır (konuş → defter → eleştiri →
 //   aktar); her aşamada tek doğru sonraki adım vardır. Karar Defteri, akıştaki sessiz özet satırından
-//   ve müfettiş çekmecesinden açılır; diğer her şey Cmd+K'dedir (arşivle, sil, model, dosya araçları,
+//   ve satır içi açılır; diğer her şey Cmd+K'dedir (arşivle, sil, model, dosya araçları,
 //   eleştiri/aktarma kısayolları).
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import type { Session, SessionMode } from "../../api/types";
 import type { WsLike } from "../../api/ws";
 import { useRegisterCommands, type Command } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ModeSelector } from "../../components/ModeSelector";
 import { FoldedLine } from "../../components/InlineCards";
-import { useInspectorContent } from "../../components/InspectorDrawer";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
 import { useT, useTn } from "../../i18n";
 import { useProjects } from "../../layout/projects";
-import { useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
 import { fmtTime } from "../../lib/labels";
 import { ChatPanel } from "./ChatPanel";
@@ -230,7 +228,6 @@ export function SessionView({
   const api = useApi();
   const t = useT();
   const tn = useTn();
-  const { dispatch } = useShell();
   const s = useSession(sessionId, createSocket ? { createSocket } : {});
   const health = useLoader(() => api.providersHealth(), [api]);
   const [opErr, setOpErr] = useState<string | null>(null);
@@ -249,21 +246,9 @@ export function SessionView({
 
   const { revisions, busy, revert } = s;
   const lastChange = s.state.lastLedgerChange;
-  // Karar Defteri çekmecenin "ledger" sekmesinde (yalnız Design; Ask'ta defter yoktur).
-  const ledgerNode = useMemo(
-    () =>
-      design ? (
-        <LedgerPanel
-          ledger={ledger}
-          revisions={revisions}
-          lastChange={lastChange}
-          busy={busy}
-          onRevert={(r) => void revert(r)}
-        />
-      ) : null,
-    [design, ledger, revisions, lastChange, busy, revert],
-  );
-  useInspectorContent("ledger", ledgerNode);
+  // Karar Defteri akıştaki özet satırından satır içi açılır (yalnız Design; orta alan "Karar Defteri"
+  // sekmesi Aşama 3'te).
+  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   const archive = useCallback(async () => {
     if (!session) return;
@@ -392,12 +377,22 @@ export function SessionView({
                 </span>
                 <button
                   type="button"
+                  aria-expanded={ledgerOpen}
                   className="ml-auto text-xs hover:text-ink"
-                  onClick={() => dispatch({ type: "openInspector", tab: "ledger", target: { kind: "session", sessionId } })}
+                  onClick={() => setLedgerOpen((v) => !v)}
                 >
                   {t("session.view.open")}
                 </button>
               </div>
+            )}
+            {ledger && ledgerOpen && (
+              <LedgerPanel
+                ledger={ledger}
+                revisions={revisions}
+                lastChange={lastChange}
+                busy={busy}
+                onRevert={(r) => void revert(r)}
+              />
             )}
             {promotedRunId && !promoteOpen && (
               <FoldedLine testId="promoted-line">

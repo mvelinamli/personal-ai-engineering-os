@@ -1,6 +1,5 @@
-// Kabuk durumu (Faz 8 B1): aktif görünüm, aktif proje, mod, kenar çubuğu, müfettiş çekmecesi,
-// komut paleti. Router yok; sonraki paketler bu bağlama (`useShell`) bağlanır.
-import type { MessageKey } from "../i18n";
+// Kabuk durumu (Faz 8 B1; ADR-010): etkinlik, sekmeler, bölge açık/kapalı + boyutlar, aktif proje,
+// mod, komut paleti. Router yok; sonraki paketler bu bağlama (`useShell`) bağlanır.
 import {
   createContext,
   createElement,
@@ -11,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
-export type ShellView = "workspace" | "session" | "lab" | "settings";
+export type ShellView = "workspace" | "lab" | "settings";
 
 /** Etkinlik çubuğu görünümleri (ADR-010 D2). */
 export type ActivityView =
@@ -100,24 +99,8 @@ export function clampSize(
 }
 export type ShellMode = "ask" | "design" | "build";
 
-/** Müfettiş çekmecesi sekmeleri (Faz 8 C1). */
-export type InspectorTab = "diff" | "dag" | "ledger" | "ast";
-export const INSPECTOR_TABS: readonly {
-  id: InspectorTab;
-  labelKey: MessageKey;
-}[] = [
-  { id: "diff", labelKey: "shell.inspector.diff" },
-  { id: "dag", labelKey: "shell.inspector.dag" },
-  { id: "ledger", labelKey: "shell.inspector.ledger" },
-  { id: "ast", labelKey: "shell.inspector.ast" },
-];
-
-/** Çekmecenin neye baktığı. `null`: aktif koşu/oturum (kabuk durumundan). */
-export type InspectorTarget =
-  { kind: "run"; runId: string } | { kind: "session"; sessionId: string };
-
 export interface ShellState {
-  /** Türetilmiş uyumluluk alanı (`activityToView`; `session` yalnız `openSession` ile). Aşama 2+ `activity` kullanır. */
+  /** Türetilmiş uyumluluk alanı (`activityToView`). Aşama 2+ `activity` kullanır. */
   view: ShellView;
   activity: ActivityView;
   tabs: EditorTab[];
@@ -130,10 +113,6 @@ export interface ShellState {
   activeProjectId: string | null;
   mode: ShellMode;
   sidebarOpen: boolean;
-  /** Aşama 2'de `InspectorDrawer` ile birlikte kalkacak (ADR-010 D11). */
-  inspectorOpen: boolean;
-  inspectorTab: InspectorTab;
-  inspectorTarget: InspectorTarget | null;
   paletteOpen: boolean;
   /** Mod başına seçili ASK/DESIGN oturumu (mod değişince kaybolmaz). */
   selectedSession: { ask: string | null; design: string | null };
@@ -178,19 +157,10 @@ export type ShellAction =
   | { type: "requestDeleteProject"; projectId: string | null }
   | { type: "setMode"; mode: ShellMode }
   | { type: "selectSession"; mode: "ask" | "design"; id: string | null }
-  /** Oturumu aç: görünüm `session`, mod oturumun modu, seçim ayarlanır. */
+  /** Oturumu ajan panelinde aç: panel açılır, mod oturumun modu, seçim ayarlanır. */
   | { type: "openSession"; mode: "ask" | "design"; id: string | null }
   | { type: "toggleSidebar" }
   | { type: "setSidebar"; open: boolean }
-  | { type: "toggleInspector" }
-  | { type: "setInspector"; open: boolean }
-  /** Çekmeceyi verilen sekmede açar (hedef verilmezse önceki hedef/aktif bağlam kalır). */
-  | {
-      type: "openInspector";
-      tab: InspectorTab;
-      target?: InspectorTarget | null;
-    }
-  | { type: "setInspectorTab"; tab: InspectorTab }
   | { type: "setPalette"; open: boolean }
   /** Lab'daki son analizin bekleyen öneri durumu (uygulanan öneriler sayılmaz). */
   | { type: "setNewProject"; open: boolean }
@@ -269,7 +239,7 @@ export function readLayoutPref(): Partial<LayoutPref> | null {
       out.activeTabId =
         typeof v.activeTabId === "string" && seen.has(v.activeTabId)
           ? v.activeTabId
-          : null;
+          : (out.tabs[out.tabs.length - 1]?.id ?? null);
     }
     return out;
   } catch {
@@ -288,11 +258,12 @@ export function writeLayoutPref(s: ShellState): void {
       .map(({ id, kind, ref }) => ({ id, kind, ref })),
     activeTabId: s.activeTabId,
   };
+  // Etkin sekme ön izlemeyse (kalıcı değil) son kalıcı sekmeye düşülür; yoksa null.
   if (
     pref.activeTabId !== null &&
     !pref.tabs.some((t) => t.id === pref.activeTabId)
   )
-    pref.activeTabId = null;
+    pref.activeTabId = pref.tabs[pref.tabs.length - 1]?.id ?? null;
   try {
     localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(pref));
   } catch {
@@ -320,9 +291,6 @@ export function initialShellState(
     activeProjectId: null,
     mode: "build",
     sidebarOpen: pref?.sidebarOpen ?? readSidebarPref(),
-    inspectorOpen: false,
-    inspectorTab: "diff",
-    inspectorTarget: null,
     paletteOpen: false,
     selectedSession: { ask: null, design: null },
     activeRunId: null,
@@ -346,7 +314,6 @@ function leaveBuildGuard(s: ShellState): ShellState {
 
 /** `view` değişimini `activity` ile tutarlı uygular (ADR-010 D11): `workspace` mevcut çalışma alanı etkinliğini korur. */
 function withView(s: ShellState, view: ShellView): ShellState {
-  if (view === "session") return { ...s, view };
   const activity: ActivityView =
     view === "lab"
       ? "lab"
@@ -456,7 +423,6 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
         activeTabId,
         activeProjectId: a.projectId,
         activeRunId: null,
-        inspectorTarget: null,
         deleteProjectRequest: null,
       };
     }
@@ -467,12 +433,12 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
     case "refreshSidebar":
       return { ...s, refreshSeq: s.refreshSeq + 1 };
     case "setMode":
-      return leaveBuildGuard(
-        withView(
-          { ...s, mode: a.mode },
-          s.view === "session" ? "workspace" : s.view,
-        ),
-      );
+      // Ask/Design oturumları ajan panelinde yaşar: moda geçmek paneli de açar.
+      return leaveBuildGuard({
+        ...s,
+        mode: a.mode,
+        agentOpen: a.mode === "build" ? s.agentOpen : true,
+      });
     case "selectSession":
       return {
         ...s,
@@ -481,7 +447,7 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
     case "openSession":
       return leaveBuildGuard({
         ...s,
-        view: "session",
+        agentOpen: true,
         mode: a.mode,
         selectedSession: { ...s.selectedSession, [a.mode]: a.id },
       });
@@ -489,19 +455,6 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, sidebarOpen: !s.sidebarOpen };
     case "setSidebar":
       return { ...s, sidebarOpen: a.open };
-    case "toggleInspector":
-      return { ...s, inspectorOpen: !s.inspectorOpen };
-    case "setInspector":
-      return { ...s, inspectorOpen: a.open };
-    case "openInspector":
-      return {
-        ...s,
-        inspectorOpen: true,
-        inspectorTab: a.tab,
-        inspectorTarget: a.target === undefined ? s.inspectorTarget : a.target,
-      };
-    case "setInspectorTab":
-      return { ...s, inspectorTab: a.tab };
     case "setPalette":
       return { ...s, paletteOpen: a.open };
     case "setNewProject":

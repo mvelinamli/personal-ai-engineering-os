@@ -23,7 +23,7 @@ describe("shellReducer: bekleyen proje silme isteği", () => {
   });
 
   it("başka görünüme geçince düşer", () => {
-    for (const view of ["lab", "settings", "session"] as const)
+    for (const view of ["lab", "settings"] as const)
       expect(
         apply(withRequest(), { type: "setView", view }).deleteProjectRequest,
       ).toBeNull();
@@ -46,7 +46,7 @@ describe("shellReducer: bekleyen proje silme isteği", () => {
         .deleteProjectRequest,
     ).toBeNull();
     const s = apply(
-      initialShellState({ view: "session", mode: "design" }),
+      initialShellState({ view: "lab", mode: "design" }),
       { type: "setProject", projectId: "P" },
       { type: "setView", view: "workspace" },
       { type: "setMode", mode: "build" },
@@ -237,7 +237,16 @@ describe("shellReducer: view ↔ activity uyumluluğu", () => {
     );
     expect(s.activity).toBe("changes");
     s = apply(s, { type: "openSession", mode: "ask", id: null });
-    expect([s.view, s.activity]).toEqual(["session", "changes"]);
+    // Oturumlar ajan panelinde: görünüm/etkinlik değişmez, panel açılır.
+    expect([s.view, s.activity]).toEqual(["workspace", "changes"]);
+    expect([s.mode, s.agentOpen]).toEqual(["ask", true]);
+  });
+
+  it("openSession/setMode(ask|design) kapalı ajan panelini açar; setMode(build) açmaz", () => {
+    const closed = initialShellState({ agentOpen: false });
+    expect(apply(closed, { type: "setMode", mode: "build" }).agentOpen).toBe(false);
+    expect(apply(closed, { type: "setMode", mode: "design" }).agentOpen).toBe(true);
+    expect(apply(closed, { type: "openSession", mode: "ask", id: "s" }).agentOpen).toBe(true);
   });
 
   it("setActivity de bekleyen silme isteğini Build dışında düşürür", () => {
@@ -249,6 +258,22 @@ describe("shellReducer: view ↔ activity uyumluluğu", () => {
       apply(withRequest(), { type: "setActivity", activity: "runs" })
         .deleteProjectRequest,
     ).toBe("P");
+  });
+});
+
+describe("shellReducer: etkin olmayan sekmeyi kapatma", () => {
+  it("etkin olmayan sekme kapanınca etkin sekme değişmez; olmayan id yok sayılır", () => {
+    const s = apply(
+      initialShellState(),
+      { type: "openTab", tab: tab("a") },
+      { type: "openTab", tab: tab("b") },
+      { type: "openTab", tab: tab("c") },
+      { type: "focusTab", id: "b" },
+    );
+    const closed = apply(s, { type: "closeTab", id: "a" });
+    expect(closed.tabs.map((t) => t.id)).toEqual(["b", "c"]);
+    expect(closed.activeTabId).toBe("b");
+    expect(apply(s, { type: "closeTab", id: "yok" })).toBe(s);
   });
 });
 
@@ -271,7 +296,8 @@ describe("kalıcılık", () => {
     expect(raw.tabs).toEqual([
       { id: "a", kind: "run", ref: { projectId: "P", runId: "a" } },
     ]);
-    expect(raw.activeTabId).toBeNull();
+    // Etkin sekme ön izlemeydi (saklanmaz): son kalıcı sekmeye düşülür, null olmaz.
+    expect(raw.activeTabId).toBe("a");
     const back = initialShellState();
     expect(back.sizes.agent).toBe(500);
     expect([back.panelOpen, back.agentOpen, back.sidebarOpen]).toEqual([
@@ -306,7 +332,27 @@ describe("kalıcılık", () => {
     const s = initialShellState();
     expect(s.sizes).toEqual({ sidebar: 200, agent: 420, panel: 100 });
     expect(s.tabs.map((t) => t.id)).toEqual(["b"]);
-    expect(s.activeTabId).toBeNull();
+    expect(s.activeTabId).toBe("b"); // "zz" yok → son kalıcı sekme
+  });
+
+  it("etkin sekme kalıcı listede yoksa son kalıcı sekmeye; hiç sekme yoksa null", () => {
+    localStorage.setItem(
+      LAYOUT_STORAGE_KEY,
+      JSON.stringify({
+        tabs: [
+          { id: "a", kind: "lab", ref: {} },
+          { id: "b", kind: "lab", ref: {} },
+        ],
+        activeTabId: "kayip",
+      }),
+    );
+    expect(initialShellState().activeTabId).toBe("b");
+    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ tabs: [], activeTabId: "kayip" }));
+    expect(initialShellState().activeTabId).toBeNull();
+    // yalnız ön izleme açıkken yazılan düzen: etkin sekme null
+    const onlyPreview = apply(initialShellState(), { type: "openTab", tab: tab("p", { preview: true }) });
+    writeLayoutPref(onlyPreview);
+    expect(JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) ?? "{}").activeTabId).toBeNull();
   });
 
   it("localStorage hata fırlatsa da okuma/yazma çökmez", () => {
