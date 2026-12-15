@@ -85,3 +85,26 @@ def test_output_fits_project_config() -> None:
         autofix=list(d.autofix),
     )
     assert [g.name for g in cfg.gates] == ["lint", "typecheck", "test"]
+
+
+def test_python_tool_word_boundary_and_comments() -> None:
+    pp = "# ruff burada yorum\n[tool.basedpyright]\n[tool.pytest-extra]\n"
+    assert cmds({"pyproject.toml"}, pyproject=pp) == {}
+    pp = "[tool.pyright]\nx = 1\n[tool.pytest.ini_options]\n  # ruff\n"
+    assert cmds({"pyproject.toml"}, pyproject=pp) == {
+        "typecheck": "pyright",
+        "test": "python -m pytest -q",
+    }
+    assert cmds({"pyproject.toml"}, pyproject='dev = ["ruff>=0.5"]') == {"lint": "ruff check ."}
+
+
+def test_node_typecheck_script_aliases_in_order() -> None:
+    def tc(scripts: dict[str, str]) -> str | None:
+        d = detect_project({"package.json"}, package_json=json.dumps({"scripts": scripts}))
+        return next((g.command for g in d.gates if g.name == "typecheck"), None)
+
+    assert tc({"type-check": "x"}) == "npm run type-check"
+    assert tc({"tsc": "x", "types": "y"}) == "npm run tsc"
+    assert tc({"types": "y"}) == "npm run types"
+    assert tc({"type-check": "x", "typecheck": "y"}) == "npm run typecheck"
+    assert tc({"build": "x"}) is None

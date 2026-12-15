@@ -2,6 +2,7 @@
 ``GateSpec`` listesi çıkar; I/O, saat, rastgelelik, asyncio yok."""
 
 import json
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import cast
@@ -18,6 +19,8 @@ MARKER_FILES: tuple[str, ...] = (
     "setup.py",
 )
 UNKNOWN_LANGUAGE = "unknown"
+# Node tür denetimi betik adları; sırayla denenir, ilk bulunan kullanılır.
+TYPECHECK_SCRIPTS: tuple[str, ...] = ("typecheck", "type-check", "tsc", "types")
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,13 @@ def _gate(name: str, command: str) -> GateSpec:
     return GateSpec.model_validate({"name": name, "command": command})
 
 
+def _uses_tool(pyproject: str, tool: str) -> bool:
+    """Yorum satırları atlanır; ``tool`` sözcük olarak aranır (TOML ayrıştırılmaz).
+    ``-`` ve ``_`` sözcük parçası sayılır: ``basedpyright``/``pyright-extras`` ≠ ``pyright``."""
+    code = "\n".join(ln for ln in pyproject.splitlines() if not ln.lstrip().startswith("#"))
+    return re.search(rf"(?<![\w-]){re.escape(tool)}(?![\w-])", code) is not None
+
+
 def _python(names: Collection[str], pyproject: str) -> Detection:
     uses_uv = "uv.lock" in names or "[tool.uv]" in pyproject or "[dependency-groups]" in pyproject
     if uses_uv:
@@ -42,11 +52,11 @@ def _python(names: Collection[str], pyproject: str) -> Detection:
         )
         return Detection("python", gates, ("uv run ruff check --fix .", "uv run ruff format ."))
     gates: tuple[GateSpec, ...] = ()
-    if "ruff" in pyproject:
+    if _uses_tool(pyproject, "ruff"):
         gates += (_gate("lint", "ruff check ."),)
-    if "pyright" in pyproject:
+    if _uses_tool(pyproject, "pyright"):
         gates += (_gate("typecheck", "pyright"),)
-    if "pytest" in pyproject:
+    if _uses_tool(pyproject, "pytest"):
         gates += (_gate("test", "python -m pytest -q"),)
     return Detection("python", gates)
 
@@ -83,8 +93,9 @@ def _node(names: Collection[str], package_json: str) -> Detection:
     gates: list[GateSpec] = []
     if "lint" in scripts:
         gates.append(_gate("lint", f"{run} lint"))
-    if "typecheck" in scripts:
-        gates.append(_gate("typecheck", f"{run} typecheck"))
+    typecheck = next((n for n in TYPECHECK_SCRIPTS if n in scripts), None)
+    if typecheck is not None:
+        gates.append(_gate("typecheck", f"{run} {typecheck}"))
     if "test" in scripts:
         gates.append(_gate("test", run.removesuffix(" run") + " test"))
     return Detection("typescript" if typescript else "javascript", tuple(gates))

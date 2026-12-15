@@ -34,7 +34,6 @@ def test_check_item_defaults_and_roundtrip() -> None:
         {"category": "bogus"},
         {"status": "ok"},
         {"id": ""},
-        {"detail": "x" * 501},
         {"extra": 1},
     ],
 )
@@ -72,3 +71,17 @@ def test_system_health_mode() -> None:
     assert SystemHealth(mode="setup").mode == "setup"
     with pytest.raises(ValidationError):
         SystemHealth.model_validate({"mode": "other"})
+
+
+def test_detail_is_clipped_not_rejected() -> None:
+    item = _item(detail="x" * 900)
+    assert len(item.detail) == 500 and item.detail.endswith("…")
+    assert _item(detail="y" * 500).detail == "y" * 500
+
+
+def test_fix_hint_is_single_line_and_clipped() -> None:
+    assert _item(fix_hint="  aios bootstrap\nikinci satır").fix_hint == "aios bootstrap"
+    assert _item(fix_hint="\n").fix_hint == ""
+    long = _item(fix_hint="h" * 400).fix_hint
+    assert long is not None and len(long) == 300 and long.endswith("…")
+    assert _item(fix_hint=None).fix_hint is None

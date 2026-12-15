@@ -646,9 +646,6 @@ SYSTEM_ALLOWED_INTERNAL = (
     "aios_daemon.contracts",
     "aios_daemon.osutil",
     "aios_daemon.config",
-    "aios_daemon.drivers.base",
-    "aios_daemon.drivers.pool",
-    "aios_daemon.drivers.registry",
     "aios_daemon.workspace.git",
     "aios_daemon.workspace.globs",
     "aios_daemon.system",
@@ -659,6 +656,7 @@ SYSTEM_FORBIDDEN = (
     "aios_daemon.lab",
     "aios_daemon.api",
     "aios_daemon.context",
+    "aios_daemon.drivers",
     "aios_daemon.cli",
 )
 SYSTEM_PURE_IMPURE = (
@@ -769,8 +767,11 @@ def test_cli_is_top_entry_layer() -> None:
 def test_system_rules_catch_violations() -> None:
     assert _hits({"aios_daemon.core.orchestrator"}, SYSTEM_FORBIDDEN) != []
     assert _hits({"aios_daemon.session.store"}, SYSTEM_FORBIDDEN) != []
+    assert _hits({"aios_daemon.drivers.registry"}, SYSTEM_FORBIDDEN) != []
     assert _hits({"aios_daemon.drivers.claude_cli"}, SYSTEM_ALLOWED_INTERNAL) == []
-    assert _hits({"aios_daemon.drivers.registry"}, SYSTEM_ALLOWED_INTERNAL) != []
+    assert _hits({"aios_daemon.drivers.registry"}, SYSTEM_ALLOWED_INTERNAL) == []
+    assert _hits({"aios_daemon.drivers.pool"}, SYSTEM_ALLOWED_INTERNAL) == []
+    assert _hits({"aios_daemon.workspace.git"}, SYSTEM_ALLOWED_INTERNAL) != []
     assert _hits({"aios_daemon.system.doctor"}, SYSTEM_PURE_IMPURE) != []
     assert _hits({"aios_daemon.system.report"}, SYSTEM_PURE_IMPURE) == []
     assert _hits({"aios_daemon.api.app"}, CLI_FORBIDDEN) != []

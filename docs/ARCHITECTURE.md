@@ -585,7 +585,7 @@ personal-ai-os/
 
 `session/` (Faz 7.5, ASK & DESIGN oturumları; `sessions.db`, `/api/sessions`, `/ws/sessions`; bkz. §8c) `core/` ile **kardeştir**: `... ◄──  core/  ◄──  api/` ve `... ◄──  session/  ◄──  api/`; ikisi birbirini import etmez, BUILD'e bağ yalnız `api/`'de bağlanan portlarla kurulur. Ayrıntı ve kurallar: [ADR-008](adr/008-ask-design-oturumlari.md).
 
-`system/` (Faz 8, ADR-009: `aios doctor`, `aios init`, bootstrap/kurulum modu; `/api/system/*`) `core/` ve `session/` ile **kardeştir**: `... ◄──  system/  ◄──  api/`. `aios_daemon/cli.py` (`aios` komutu) en üst giriş katmanıdır: `system/`, `config/`, `contracts/`, `osutil/` import eder; `api/`, `core/`, `session/` import etmez; kimse `cli`'yi import etmez. `system/` `core/`, `session/`, `lab/`, `api/`, `context/` import etmez. Ayrıntı: [ADR-009](adr/009-sistem-teshis-init-arayuz.md).
+`system/` (Faz 8, ADR-009: `aios doctor`, `aios init`, bootstrap/kurulum modu; `/api/system/*`) `core/` ve `session/` ile **kardeştir**: `... ◄──  system/  ◄──  api/`. `aios_daemon/cli.py` (`aios` komutu) en üst giriş katmanıdır: `system/`, `config/`, `contracts/`, `osutil/` import eder; `api/`, `core/`, `session/` import etmez; kimse `cli`'yi import etmez. `system/` yalnız `contracts/`, `osutil/`, `config/`, `workspace/git`+`globs` import eder; `core/`, `session/`, `lab/`, `api/`, `context/` ve `drivers/` import etmez. Ayrıntı: [ADR-009](adr/009-sistem-teshis-init-arayuz.md).
 
 ---
 

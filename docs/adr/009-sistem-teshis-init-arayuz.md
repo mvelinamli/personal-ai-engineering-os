@@ -60,12 +60,17 @@ gerektirir; arayüz Faz 3–7.5 boyunca panel üstüne panel eklenerek büyüdü
 ### D2 — Katman ve import yönü: `system/` `core/` ile kardeştir; `cli.py` en üsttür
 `osutil/` ve `contracts/` en alt; `contracts/ ◄ config/, workspace/, drivers/, lab/, context/ ◄ core/ ◄ api/`;
 `session/` ve `system/` `core/` ile kardeştir: `... ◄ system/ ◄ api/`.
-- `system/` yalnız `contracts/`, `osutil/`, `config/`, `drivers/base`+`pool`+`registry`, `workspace/git`,
-  `workspace/globs` import eder; `core/`, `session/`, `lab/`, `api/`, `context/` ve `cli` **yasak**.
+- `system/` yalnız `contracts/`, `osutil/`, `config/`, `workspace/git`, `workspace/globs` import eder;
+  `core/`, `session/`, `lab/`, `api/`, `context/`, **`drivers/` (tamamı)** ve `cli` **yasak**. Gerekçe: doctor
+  sürücü nesnesi kurmaz/çağırmaz (U4); sağlayıcı → ikili eşlemesi `config.yaml`'daki sürücü türünden `doctor.py`
+  içindeki sabit bir tablodan gelir (`claude_code_cli`→`claude`, `openai_codex_cli`→`codex`,
+  `google_gemini_cli`→`gemini`), bu yüzden `drivers.base`/`pool`/`registry` gerekmez. Allowlist en dar hâlinde
+  tutulur; ihtiyaç doğarsa ADR güncellenerek genişletilir.
 - `core/`, `session/`, `lab/`, `drivers/`, `context/`, `config/` **hiçbir zaman** `system/` import etmez.
 - `aios_daemon/cli.py` en üst giriş katmanıdır: `system/`, `config/`, `contracts/`, `osutil/` import eder;
   `api/`, `core/`, `session/` import etmez; **hiçbir modül `cli`'yi import etmez**. (`aios doctor/init` daemon
-  gerektirmez; `aios serve` `python -m aios_daemon.api`'yi alt süreç/`runpy` ile çağırır, import etmez.)
+  gerektirmez; `aios serve` `python -m aios_daemon.api`'yi yalnız `subprocess` ya da `os.execv(sys.executable, [sys.executable,
+  "-m", "aios_daemon.api", ...])` ile çağırır; `runpy` kullanılmaz, `api` import edilmez.)
 - **Saf modüller** (I/O yok, saat/rastgelelik/asyncio yok; yalnız `contracts/` + saf kardeşler + stdlib
   `__future__`/`typing`/`collections`/`dataclasses`/`itertools`/`functools`/`re`/`enum`/`json`/`hashlib`/`math`;
   `pathlib` gerekmez, eklenmez): `system/report.py`, `system/detect.py`.
@@ -91,11 +96,16 @@ Kalem kimlikleri `kategori.ad`; sıra sabit: `core` → `config` → `provider` 
 5. **daemon:** `HttpProbe.get("http://127.0.0.1:<port>/api/health")` (U1); kapalıysa `warn` ("daemon
    çalışmıyor, `aios serve`"); kurulum modunda (`mode=="setup"`) `warn`.
 - Her kalem `pass | warn | fail` + tek satırlık, kopyalanabilir `fix_hint`. Doctor hata fırlatmaz: kalem
-  denetimi istisna verirse o kalem `fail`/`warn` + `detail` olur (kırpılmış, sırsız).
+  denetimi istisna verirse o kalem `fail`/`warn` + `detail` olur (kırpılmış, sır içermeyen).
 - **Toplama (`system/report.aggregate`, saf):**
   `overall_status` = `blocked` eğer `core` veya `config` kategorisinde herhangi bir `fail` **ya da** hiç
   hazır sürücü (`provider`/`local_llm` kalemi `pass`) yok; aksi hâlde herhangi `fail`/`warn` varsa `degraded`;
-  hepsi `pass` ise `ready`. Boş kalem listesi `blocked`.
+  hepsi `pass` ise `ready`. Boş kalem listesi `blocked`. **Hazır sürücü:** `provider` ya da `local_llm`
+  kategorisinde `pass` olan herhangi bir kalem; yani yalnız yerel LLM (`local_llm`) `pass` ise ve bulut CLI yoksa
+  da sürücü hazırdır (`ready`/`degraded` mümkün; `blocked` olmaz).
+- **Uzunluk sınırları:** `detail` en çok 500, `fix_hint` en çok 300 karakter; aşımda şema doğrulama hatası
+  fırlatmaz, `…` ekleyerek **kırpar** (doctor hata fırlatmaz kuralıyla uyumlu). `fix_hint` tek satırdır: çok
+  satırlı girdide yalnız ilk satır alınır.
 - **`aios doctor`:** renkli (TTY ise) okunur rapor; `--json` `DoctorReport`'u basar; çıkış kodu
   `ready=0, degraded=1, blocked=2`.
 
@@ -110,6 +120,12 @@ Girdi: kök dizin dosya adları kümesi + (gerekirse) `pyproject.toml`/`package.
   için `npm test`); `tsconfig.json` ya da `typescript` bağımlılığı → `typescript`, yoksa `javascript`.
 - Rust: `cargo fmt --check` (lint), `cargo clippy --all-targets -- -D warnings` (typecheck), `cargo test`.
 - Go: `go vet ./...` (lint), `go test ./...`. Bilinmiyor: `unknown`, boş kapı listesi (kullanıcı elle ekler).
+- **Sezgisel sınır:** TOML ayrıştırılmaz; `pyproject.toml` metninde araç adı satır/sözcük düzeyinde aranır
+  (`\bruff\b` biçiminde sözcük sınırı; `basedpyright`, `pyright-extras` `pyright` sayılmaz; `#` ile başlayan
+  yorum satırları atlanır). Node'da tür denetimi betiği sırayla `typecheck`, `type-check`, `tsc`, `types`
+  adlarından ilk bulunandır.
+- **Monorepo sınırlaması:** yalnız kök dizin incelenir; alt paketler taranmaz. Birden çok işaret varsa öncelikte
+  ilk eşleşen kazanır, diğerleri `markers`'ta kalır (kullanıcı kapıları elle ekler).
 - Komutlar telemetriye/komut satırına girmeden `project.yaml`'a yazılır; `init` hiçbirini çalıştırmaz.
 
 ### D5 — Portlar (`system/ports.py`)
@@ -127,8 +143,14 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
   `.gitignore`'a idempotent `.aios/runs/` satırı (tekrar çalıştırmak çift satır eklemez; satır sonu yoksa korunur).
 - `overwrite=False`: mevcut `project.yaml`/`context.md` **asla** yazılmaz (`skipped_files`'a girer); `overwrite=True`
   yalnız bu iki dosyayı değiştirir, `.gitignore` her durumda yalnız ekleme yapar.
-- Yazım atomik (geçici dosya + `os.replace`), dosya modu 0644, dizin sembolik bağı izlenmez (symlink'li
-  `.aios` reddedilir).
+- **Yazım ve yarış güvenliği:** yeni dosya yaratma `O_CREAT|O_EXCL` ile ya da geçici dosyaya yazıp
+  `os.link(tmp, hedef)` ile yapılır (`FileExistsError`/`EEXIST` → `skipped_files`; geçici dosya silinir);
+  varlık-denetimi-sonra-yaz kalıbı kullanılmaz. `os.replace` **yalnız** `overwrite=True` iken, yalnız
+  `project.yaml`/`context.md` için kullanılır. Süreç içi kilit (`threading.Lock`; API yolunda çağrılar
+  `asyncio.to_thread` ile geldiğinden `threading.Lock`) aynı hedef için eşzamanlı `init` çağrılarını sıraya
+  dizer. Dosya modu 0644, dizin sembolik bağı izlenmez (symlink'li `.aios` reddedilir).
+- **Şablon kullanımı:** `init` `project.yaml`'ı D4 `detect` çıktısından `ProjectConfig` kurarak üretir;
+  `config_templates/project.yaml` yalnız biçim/yorum başvurusudur, `init` tarafından okunmaz ve pakete girmez.
 - UI yolu (`POST /api/projects/init`): aynı motor + `ProjectRegistry.add` (yalnız `api/`'de, port ile);
   `registered=true`. CLI yolu kayıt yapmaz (daemon çalışmayabilir).
 - `ProjectInitResult.created_files` yalnız gerçekten yazılanları, `skipped_files` atlananları listeler.
@@ -142,8 +164,18 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
 - **Şablonlar:** `config.yaml` + `routing_policy.yaml` varsayılanları paket verisidir
   (`aios_daemon/system/templates/`, `importlib.resources`; hatch wheel'e dahil); `daemon/config_templates/`
   ile birebir aynı olduğu testle doğrulanır (U5). Şablonlar mevcut yorumlu örneklerdir; yalnız PATH'te bulunan
-  sürücüler etkin gelir, bulunmayanlar yorum satırı kalır. Üretim `0600`, dizin `0700`, atomik; **var olan
-  dosyaya yazılmaz** (`skipped_files`).
+  sürücüler etkin gelir, bulunmayanlar yorum satırı kalır. Ad eşlemesi:
+  `config_templates/app.yaml` → `~/.aios/config.yaml`, `config_templates/routing.yaml` →
+  `~/.aios/routing_policy.yaml` (`project.yaml` şablonu bootstrap'e girmez; D6). **Var olan dosyaya yazılmaz**
+  (`skipped_files`): yeni dosya `O_CREAT|O_EXCL` ya da geçici dosya + `os.link(tmp, hedef)` ile yaratılır
+  (`EEXIST` → `skipped_files`); `os.replace` bootstrap'te kullanılmaz (yalnız açık `overwrite=True` isteyen
+  yollar için, D6). Eşzamanlı iki bootstrap çağrısı süreç içi kilitle (`asyncio.Lock`; CLI'da
+  `threading.Lock`) sıralanır; ikincisi dosyaları `skipped_files`'ta görür, hiçbir dosya ezilmez.
+- **İzinler** (mevcut `osutil/fsperm` yaklaşımına atıfla: dizin 0700, dosya 0600): `~/.aios` yoksa 0700
+  açılır; **varsa modu denetlenir ve grup/diğer biti açıksa 0700'e sıkılaştırılır** (`os.chmod`; başarısızsa
+  `hints`'e uyarı). `config.yaml`, `routing_policy.yaml` ve token dosyası `0600` üretilir. A2'de bunun için
+  `osutil/fsperm`'e küçük bir yardımcı (`ensure_private_dir`, `write_private_new`) eklenir; `osutil` en alt
+  katman olduğundan `system/` onu import edebilir.
 - **Kurulum modu:** `api/__main__` `config.yaml` yoksa çıkmak yerine `DaemonSettings()` varsayılanlarıyla
   (loopback, 7337, `~/.aios`) kısıtlı uygulamayı kurar: yalnız `GET /api/health` (`{"status":"ok","mode":
   "setup"|"normal"}`, `SystemHealth`) ve `/api/system/*` çalışır; diğer tüm uçlar ve WS **503
@@ -161,6 +193,16 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
   parçalanmadan sarılabiliyorsa süreç içi, aksi hâlde yedek (gerekçe "Uygulama durumu"na yazılır).
 - Kurulum modunda `api/security` token/Origin mantığı çalışır; token dosyası bootstrap öncesi de üretilir
   (UI token'ı okuyabilsin) — `~/.aios` `0700` açılır.
+- **Güvenlik denetimi (mevcut durum, `api/security.py`):** `LocalGuard` her HTTP/WS isteğinde sırayla **Host
+  başlığı beyaz listesi (DNS rebinding) → Origin beyaz listesi → token** denetler; Host denetimi zaten vardır.
+  Kurulum modu aynı `LocalGuard`'ı kullanır (`DaemonSettings()` varsayılan host/port'tan beyaz listeyi
+  türetir), bu yüzden kurulum modu **yeni açık oluşturmaz**: yalnız `GET /api/health` kimliksizdir ve o da
+  Host/Origin denetiminden geçer. Kurulum modunun beyaz listesi varsayılan `127.0.0.1:7337`/`localhost:7337`
+  içindir.
+- **Host/port ve geçiş:** şablondaki `host`/`port` kurulum modu varsayılanlarıyla (`127.0.0.1:7337`) aynı kalır.
+  Bootstrap sonrası yüklenen config farklı host/port içeriyorsa (kullanıcı elle değiştirmişse) süreç içi geçiş
+  **yapılmaz** (dinleyici ve Host beyaz listesi çalışan sokete bağlıdır); bootstrap `mode="setup"` +
+  `restart_required` yedeğine düşer ve "daemon'u yeniden başlat" der.
 
 ### D9 — REST uçları (`api/routes_system.py`; A2'de uygulanır)
 - `GET /api/health` (kimliksiz; `SystemHealth`), `GET /api/system/doctor` (`DoctorReport`),
@@ -182,7 +224,12 @@ widget'ları kaldırılır. Kısıtlar: **satır içi stil yok; font-src 'self'*
 sistem sans/mono yığını (U9); dosyalar `ui/src/{styles,layout,components,screens}` (U3); mevcut onay ve API
 davranışları (plan onayı, merge onayı, ESCALATED müdahalesi, token akışı, WS yeniden bağlanma) korunur; eski
 vitest testleri yeni bileşenlere **taşınır**, kapsam düşmez (test sayısı ve kapsam alt sınırı 8B başında
-ölçülüp kaydedilir). Onboarding/Kurulum Kontrolü `mode=setup` ve doctor `blocked` durumlarında açılır.
+ölçülüp kaydedilir). **Kısayollar (B1'de uygulanan, ölçülebilir):** modifikatör yalnız macOS'ta `Cmd` (`metaKey` ve `ctrlKey`
+değil), diğer platformlarda `Ctrl`; tuş `e.code` ile eşlenir (`KeyK`/`KeyB`/`KeyI`; klavye düzeninden bağımsız);
+`Alt`/`Shift` ile birlikte ya da IME bileşimi/`repeat` sırasında yok sayılır. `Cmd+K` paleti açar/kapatır (yazı
+alanında da çalışır); `Cmd+B` sol şeridi (220px) aç/kapa; `Cmd+I` sağ çekmeceyi (inspector) aç/kapa; `B`/`I` yazı
+alanında (`input`/`textarea`/`contenteditable`) ya da palet açıkken **tetiklenmez** (tarayıcı/editör davranışı
+korunur). Onboarding/Kurulum Kontrolü `mode=setup` ve doctor `blocked` durumlarında açılır.
 
 ### D12 — Açık kaynak paketi (8D; K1, K4)
 `LICENSE` (MIT), `README.md` (İngilizce ana) + `README.tr.md`, `CONTRIBUTING.md` + `CONTRIBUTING.tr.md`
@@ -227,13 +274,15 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
    **G: tamam (Ö+A1)**.
 4. **Mimari:** `test_import_rules` `system/` allowlist, yasak yönler, saf modüller, kapalı dünya, `cli` kuralı —
    **G: tamam (Ö+A1)**; IO modülleri eklendikçe otomatik denetlenir (A2).
-5. **Doctor:** sahte portlarla 5 kategori, zaman aşımı, sırasız/sırsız çıktı, `--json`, çıkış kodları —
+5. **Doctor:** sahte portlarla 5 kategori, zaman aşımı, sır içermeyen çıktı, `--json`, çıkış kodları —
    **G: bekliyor (A2)**.
 6. **Init:** `overwrite=False` mevcut dosyaya yazmaz; `.gitignore` idempotent; commit atılmaz; ilk commit yoksa
    ipucu; Python ve TS örnek repolarında doğru `project.yaml`; UI yolunda kayıt — **G: bekliyor (A2)**.
 7. **Bootstrap + kurulum modu:** config yokken daemon açılır; yalnız health/`system` çalışır, diğerleri 503
    `setup_required`; bootstrap sonrası normal mod (süreç içi ya da yedek, D8); bozuk config hâlâ çıkış 2; şablonlar
-   wheel'de (`importlib.resources`) — **G: bekliyor (A2)**.
+   wheel'de (`importlib.resources`); **eşzamanlı çağrı testi:** iki eşzamanlı `bootstrap` ve iki eşzamanlı `init`
+   (`overwrite=False`) hiçbir dosyayı ezmez, her hedef için tam olarak bir çağrı `created_files`'ta, diğeri
+   `skipped_files`'ta görür; `~/.aios` modu gevşekse 0700'e sıkılaşır, config/token 0600 — **G: bekliyor (A2)**.
 8. **API:** `/api/system/*`, `/api/projects/init` token/Origin korumalı; `/api/health` `mode` döner;
    `npm run gen:types:check` yeşil — **G: bekliyor (A2)**.
 9. **UI:** tasarım anayasası maddeleri (sabit sağ panel yok, `Cmd+K`, `Cmd+B`, çekmece), CSP/satır içi stil

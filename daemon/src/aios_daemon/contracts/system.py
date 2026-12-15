@@ -6,7 +6,7 @@ bu şemaları paylaşır. Hiçbir alan sır (token, anahtar) taşımaz.
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DoctorCategory = Literal["core", "config", "provider", "local_llm", "daemon"]
 DoctorStatus = Literal["pass", "warn", "fail"]
@@ -18,6 +18,11 @@ DOCTOR_DETAIL_MAX_CHARS = 500
 DOCTOR_HINT_MAX_CHARS = 300
 
 
+def _truncate(text: str, limit: int) -> str:
+    """Sınırı aşan metni ``…`` ile kırpar (sonuç en çok ``limit`` karakter)."""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 class DoctorCheckItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -27,6 +32,21 @@ class DoctorCheckItem(BaseModel):
     status: DoctorStatus
     detail: str = Field(max_length=DOCTOR_DETAIL_MAX_CHARS)
     fix_hint: str | None = Field(default=None, max_length=DOCTOR_HINT_MAX_CHARS)  # tek satır
+
+    @field_validator("detail", mode="before")
+    @classmethod
+    def _clip_detail(cls, value: object) -> object:
+        # Aşımda hata değil kırpma: doctor hata fırlatmaz (ADR-009 D3).
+        return _truncate(value, DOCTOR_DETAIL_MAX_CHARS) if isinstance(value, str) else value
+
+    @field_validator("fix_hint", mode="before")
+    @classmethod
+    def _one_line_hint(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        lines = value.strip().splitlines()
+        first = lines[0].strip() if lines else ""
+        return _truncate(first, DOCTOR_HINT_MAX_CHARS)
 
 
 class DoctorReport(BaseModel):
