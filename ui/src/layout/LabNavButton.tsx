@@ -1,5 +1,4 @@
 // Sol şeritteki "AI Lab" girdisi: bekleyen Danışman önerisi varsa yalnız minik kehribar nokta (Faz 8 C3).
-import { useAdvisorPending } from "./useAdvisorPending";
 import { useShell } from "./shellState";
 
 export const LAB_NAV_LABEL = "AI Lab";
@@ -7,7 +6,8 @@ export const LAB_NAV_PENDING_LABEL = "AI Lab — yeni öneri var";
 
 export function LabNavButton({ className }: { className: string }) {
   const { state, dispatch } = useShell();
-  const pending = useAdvisorPending(state.view);
+  // Nokta yalnız Lab'da yapılan son danışman analizinden türer; burada ağ çağrısı yoktur.
+  const pending = (state.advisorPending?.count ?? 0) > 0;
   return (
     <button
       type="button"

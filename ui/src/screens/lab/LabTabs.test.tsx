@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
 import { CommandRegistry, CommandRegistryContext } from "../../commands/registry";
 import { ApiContext } from "../../hooks";
-import { initialShellState } from "../../layout/shellState";
+import { LabNavButton } from "../../layout/LabNavButton";
+import { initialShellState, ShellProvider } from "../../layout/shellState";
 import { shadowReasonLabel } from "../../lib/labels";
 import { Lab } from "../Lab";
 
@@ -20,7 +22,7 @@ const runCommand = (id: string) => {
   act(() => c.run({ shell: initialShellState({ view: "lab" }), dispatch: () => {}, projects: [] }));
 };
 
-function setup(handlers: Record<string, Handler | { status?: number; body: unknown }>) {
+function setup(handlers: Record<string, Handler | { status?: number; body: unknown }>, opts: { strict?: boolean; withShell?: boolean } = {}) {
   const calls: Call[] = [];
   const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url).replace("http://x", "");
@@ -38,13 +40,21 @@ function setup(handlers: Record<string, Handler | { status?: number; body: unkno
   });
   const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
   registry = new CommandRegistry();
-  render(
+  const tree = (
     <CommandRegistryContext.Provider value={registry}>
       <ApiContext.Provider value={client}>
-        <Lab />
+        {opts.withShell ? (
+          <ShellProvider>
+            <LabNavButton className="nav" />
+            <Lab />
+          </ShellProvider>
+        ) : (
+          <Lab />
+        )}
       </ApiContext.Provider>
-    </CommandRegistryContext.Provider>,
+    </CommandRegistryContext.Provider>
   );
+  render(opts.strict ? <StrictMode>{tree}</StrictMode> : tree);
   return calls;
 }
 
@@ -491,6 +501,65 @@ describe("Lab sekme klavyesi", () => {
     expect(tab("Genel")).toHaveAttribute("tabindex", "0");
     expect(tab("Danışman")).toHaveAttribute("tabindex", "-1");
     expect(screen.getByRole("tabpanel")).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("Danışman sonucu sol şerit noktasını belirler (C3-F)", () => {
+  const mut = (id: string, group: string | null) => ({
+    mutation_id: id, group_id: group, rule_id: "R1", yaml_path: `a.${id}`, old_value: "1", new_value: "2",
+    supporting_metric: "m", window: "30 gün", based_on_policy_revision: "rev2",
+    expected_impact: "e", risk: "r", rollback_hint: "h",
+  });
+  const report = (mutations: unknown[]) => ({
+    report_id: "rp1", based_on_policy_revision: "rev2", snapshot_hash: "h", executive_summary: "Özet.",
+    mutations, context_suggestions: [], warnings: [], insufficient_data_slices: 0,
+  });
+  const common = {
+    "GET /api/lab/policy/revisions": { body: { items: [] } },
+    "GET /api/lab/policy": { body: policyDoc },
+    "POST /api/lab/policy/apply": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+  };
+
+  it("analizden önce nokta yok; analiz sonrası yanar; öneri uygulandıkça söner (kalıcı yanmaz)", async () => {
+    const calls = setup({ ...common, "POST /api/lab/advisor/analyze": { body: report([mut("m1", null), mut("m2", "g1")]) } }, { withShell: true });
+    expect(screen.queryByTestId("lab-pending-dot")).toBeNull();
+    openTab("Danışman");
+    fireEvent.click(await screen.findByRole("button", { name: "Analiz et" }));
+    await screen.findByText("Özet.");
+    expect(await screen.findByTestId("lab-pending-dot")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Uygula" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Onayla ve uygula" }));
+    await screen.findByText(/Değişiklik uygulandı/);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId("lab-pending-dot")).toBeInTheDocument(); // grup hâlâ bekliyor
+    fireEvent.click(screen.getByRole("button", { name: "Grubu uygula" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Onayla ve uygula" }));
+    await waitFor(() => expect(screen.queryByTestId("lab-pending-dot")).toBeNull());
+    expect(calls.filter((c) => c.url === "/api/lab/advisor/analyze")).toHaveLength(1);
+  });
+
+  it("öneri yoksa nokta yanmaz", async () => {
+    setup({ ...common, "POST /api/lab/advisor/analyze": { body: report([]) } }, { withShell: true });
+    openTab("Danışman");
+    fireEvent.click(await screen.findByRole("button", { name: "Analiz et" }));
+    await screen.findByText("Özet.");
+    expect(screen.queryByTestId("lab-pending-dot")).toBeNull();
+  });
+
+  it("Lab açılırken / sekmeler arasında gezinirken analiz kendiliğinden çağrılmaz", async () => {
+    const calls = setup({ ...common, "POST /api/lab/advisor/analyze": { body: report([mut("m1", null)]) } }, { withShell: true });
+    openTab("Danışman");
+    await screen.findByRole("button", { name: "Analiz et" });
+    openTab("Genel");
+    expect(calls.filter((c) => c.url === "/api/lab/advisor/analyze")).toHaveLength(0);
+    expect(screen.queryByTestId("lab-pending-dot")).toBeNull();
+  });
+
+  it("StrictMode'da Cmd+K analizi tek istek gönderir (m3)", async () => {
+    const calls = setup({ ...common, "POST /api/lab/advisor/analyze": { body: report([]) } }, { strict: true });
+    runCommand("lab.advisor.analyze");
+    await screen.findByText("Özet.");
+    expect(calls.filter((c) => c.url === "/api/lab/advisor/analyze")).toHaveLength(1);
   });
 });
 

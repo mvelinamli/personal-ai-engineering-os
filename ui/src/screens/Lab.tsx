@@ -1,11 +1,12 @@
 // AI Lab (Faz 8 C3): yalnız sol alttaki girdiden açılan sakin tam sayfa görünüm. Genel (salt görüntüleme),
 // İstatistik, Gölge, Danışman. Genişlik kabuğun 780px tuvalidir; geniş tablolar kendi içinde yatay kayar
 // (kabuğu Lab için genişletmek oturum/Build ekranlarının okuma genişliğini bozardı). Renk yalnız sinyal.
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { LabFilter } from "../api/client";
 import { useRegisterCommands, type Command } from "../commands/registry";
 import { Button, Empty, ErrorNote, Panel } from "../components/ui";
 import { useApi, useLoader } from "../hooks";
+import { useOptionalShell } from "../layout/shellState";
 import { fmtMs, fmtTime } from "../lib/labels";
 import { AdvisorTab } from "./lab/AdvisorTab";
 import { ShadowTab } from "./lab/ShadowTab";
@@ -37,6 +38,13 @@ export function Lab() {
   // Cmd+K komutları bu sayaç/bayrakla sekmeleri yeniden yükletir / analizi çalıştırır.
   const [refresh, setRefresh] = useState(0);
   const [analyzeRequested, setAnalyzeRequested] = useState(false);
+  // Sol şerit noktası: Danışman analiz/uygulama sonucu kabuğa yazılır (kabuk yoksa sessizce atlanır).
+  const shell = useOptionalShell();
+  const shellDispatch = shell?.dispatch;
+  const reportPending = useCallback(
+    (value: { count: number; reportId: string } | null) => shellDispatch?.({ type: "setAdvisorPending", value }),
+    [shellDispatch],
+  );
 
   // İkincil eylemler (yenile, dönem, süzgeç temizle, sekme geçişi) yalnız Cmd+K'dedir; yalnız Lab açıkken listelenir.
   useRegisterCommands(({ shell }) => {
@@ -120,7 +128,7 @@ export function Lab() {
         {tab === "general" && <LabGeneral refresh={refresh} />}
         {tab === "stats" && <StatsTab filter={filter} refresh={refresh} />}
         {tab === "shadow" && <ShadowTab filter={filter} refresh={refresh} />}
-        {tab === "advisor" && <AdvisorTab filter={filter} refresh={refresh} analyzeRequested={analyzeRequested} onAnalyzeHandled={() => setAnalyzeRequested(false)} />}
+        {tab === "advisor" && <AdvisorTab filter={filter} refresh={refresh} analyzeRequested={analyzeRequested} onAnalyzeHandled={() => setAnalyzeRequested(false)} onPendingChange={reportPending} />}
       </div>
     </div>
   );

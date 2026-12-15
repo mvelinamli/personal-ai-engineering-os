@@ -18,6 +18,7 @@ export function AdvisorTab({
   refresh = 0,
   analyzeRequested = false,
   onAnalyzeHandled,
+  onPendingChange,
 }: {
   filter: LabFilter;
   /** Artınca politika geçmişi/güncel revizyon yeniden okunur (Cmd+K "Yenile"). */
@@ -25,6 +26,8 @@ export function AdvisorTab({
   /** true olunca analiz bir kez çalışır (Cmd+K "Analizi çalıştır"); sonra `onAnalyzeHandled` çağrılır. */
   analyzeRequested?: boolean;
   onAnalyzeHandled?: () => void;
+  /** Analiz sonucu / uygulama sonrası bekleyen (uygulanmamış) öneri sayısı; sol şerit noktası bundan türer. */
+  onPendingChange?: (value: { count: number; reportId: string } | null) => void;
 }) {
   const api = useApi();
   const revisions = useLoader(() => api.labPolicyRevisions(), [api], refresh);
@@ -57,8 +60,16 @@ export function AdvisorTab({
   analyzeRef.current = analyze;
   const handledRef = useRef(onAnalyzeHandled);
   handledRef.current = onAnalyzeHandled;
+  // Tek çağrı garantisi: StrictMode efekti çift çalıştırsa da istek başına yalnız bir analiz gider
+  // (bayrak, istek bayrağı düşünce yeniden silahlanır).
+  const requestStarted = useRef(false);
   useEffect(() => {
-    if (!analyzeRequested) return;
+    if (!analyzeRequested) {
+      requestStarted.current = false;
+      return;
+    }
+    if (requestStarted.current) return;
+    requestStarted.current = true;
     handledRef.current?.();
     void analyzeRef.current();
   }, [analyzeRequested]);
@@ -130,6 +141,15 @@ export function AdvisorTab({
   }
   const pendingCount = mutations.filter((m) => !applied.has(m.mutation_id)).length;
   const currentRevision = live.data?.revision;
+
+  // Kabuğa bildir: yalnız kullanıcının yaptığı analizin sonucu; uygulanan öneriler sayılmaz.
+  const pendingChangeRef = useRef(onPendingChange);
+  pendingChangeRef.current = onPendingChange;
+  const reportId = report?.report_id;
+  useEffect(() => {
+    if (reportId === undefined) return;
+    pendingChangeRef.current?.({ count: pendingCount, reportId });
+  }, [reportId, pendingCount]);
 
   return (
     <div className="space-y-4">
