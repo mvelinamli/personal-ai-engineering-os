@@ -137,3 +137,35 @@ export interface VerifierCompletedPayload {
   error?: string;
   findings?: ReviewFinding[];
 }
+
+// --- oturumlar (ADR-008; contracts/session.py) --------------------------------------------------
+
+export type Session = S["Session"];
+export type SessionMode = Session["mode"];
+export type SessionStatus = Session["status"];
+export type ChatTurn = S["ChatTurn"];
+export type DecisionLedger = S["DecisionLedger"];
+export type LedgerRevisionInfo = S["LedgerRevisionInfo"];
+export type CritiqueCard = S["CritiqueCard"];
+export type CritiqueFinding = S["CritiqueFinding"];
+export type InFlightTurn = S["InFlightTurn"];
+export type SessionSnapshot = S["SessionSnapshot"];
+export type SessionUsage = S["SessionUsage"];
+export type CreateSessionRequest = S["CreateSessionRequest"];
+export type UpdateSessionRequest = S["UpdateSessionRequest"];
+export type ChangeModelRequest = S["ChangeModelRequest"];
+export type TurnAccepted = S["TurnAccepted"];
+export type ApplyFindingResponse = S["ApplyFindingResponse"];
+export type PromotePrepareRequest = S["PromotePrepareRequest"];
+export type PromotePlan = Filled<S["PromotePlan"], "warnings" | "summary_markdown">;
+export type PromoteConfirmRequest = S["PromoteConfirmRequest"];
+export type PromoteResponse = S["PromoteResponse"];
+
+/** Oturum WS olay zarfı (events.gen.ts). `payload` türe göre `sessionWs.ts`'te okunur. */
+export type SessionEvent = Omit<E["SessionEvent"], "payload" | "seq"> & {
+  seq: number | null;
+  payload: Record<string, unknown>;
+};
+export type SessionEventType = SessionEvent["type"];
+export type SessionHello = E["SessionHello"];
+export type SessionPing = E["SessionPing"];

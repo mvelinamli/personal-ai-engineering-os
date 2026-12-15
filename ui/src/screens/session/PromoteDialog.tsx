@@ -1,0 +1,244 @@
+// Build'e aktarma (ADR-008 D12): prepare (hiçbir şey yazılmaz) → açık onay ekranı → confirm.
+import { useState } from "react";
+import type { PromotePlan, PromoteResponse, Session } from "../../api/types";
+import { Button, ErrorNote, Panel, inputCls } from "../../components/ui";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { errText, useApi } from "../../hooks";
+import { ApiRequestError } from "../../api/client";
+
+interface Props {
+  session: Session;
+  /** Promote sonrası ya da önceki koşuyu açmak için. */
+  onOpenRun: (runId: string, projectId: string | null) => void;
+  /** Başarılı confirm sonrası oturum yenilensin (promoted_run_id). */
+  onPromoted?: () => void;
+}
+
+const SPEC_RE = /^[A-Za-z0-9._-]+\.md$/;
+
+function yesNo(v: boolean): string {
+  return v ? "evet" : "hayır";
+}
+
+export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
+  const api = useApi();
+  const [path, setPath] = useState("");
+  const [spec, setSpec] = useState("design-spec.md");
+  const [initGit, setInitGit] = useState(false);
+  const [register, setRegister] = useState(false);
+  const [startBuild, setStartBuild] = useState(true);
+  const [force, setForce] = useState(false);
+  const [plan, setPlan] = useState<PromotePlan | null>(null);
+  const [result, setResult] = useState<PromoteResponse | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [confirmErr, setConfirmErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [forceNeeded, setNeedForce] = useState(false);
+  // Aktarılmış oturum (snapshot yenilenince de) ya da sunucu hatasından sonra zorla seçeneği gerekir.
+  const needForce = forceNeeded || session.promoted_run_id != null;
+
+  const specOk = SPEC_RE.test(spec) && !spec.startsWith(".") && !spec.includes("..");
+  // Sunucu `~` ile başlayan yolu `invalid_path` ile reddeder: yalnız mutlak yol (`/…`).
+  const canPrepare = path.trim().startsWith("/");
+  const tildePath = path.trim().startsWith("~");
+
+  const prepare = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setPlan(
+        await api.promotePrepare(session.session_id, {
+          target_project_path: path.trim(),
+          spec_filename: spec,
+          init_git_if_missing: initGit,
+          register_project: register,
+        }),
+      );
+    } catch (e) {
+      setErr(errText(e));
+      if (e instanceof ApiRequestError && (e.code === "already_promoted" || e.code === "spec_exists")) {
+        setNeedForce(true);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!plan) return;
+    setBusy(true);
+    setConfirmErr(null);
+    try {
+      const r = await api.promoteConfirm(session.session_id, {
+        plan_id: plan.plan_id,
+        start_build: startBuild,
+        force,
+      });
+      setResult(r);
+      setPlan(null);
+      onPromoted?.();
+    } catch (e) {
+      setConfirmErr(errText(e));
+      // Plan tek kullanımlık: sunucu hata sonrası tüketmiş olabilir; yeniden hazırlama gerekir.
+      if (e instanceof ApiRequestError) {
+        if (e.code === "already_promoted" || e.code === "spec_exists") setNeedForce(true);
+        if (e.code !== "network") setPlan(null);
+        if (e.code !== "network") setErr(errText(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="Build'e aktar (Promote)">
+      {session.promoted_run_id && !result && (
+        <p className="mb-2 text-sm text-zinc-400" data-testid="already-promoted">
+          Bu oturum daha önce Build'e aktarıldı.{" "}
+          <button
+            type="button"
+            className="text-sky-400 underline"
+            onClick={() => onOpenRun(session.promoted_run_id!, session.project_id ?? null)}
+          >
+            Koşuyu aç
+          </button>
+          {!session.project_id && (
+            <span className="mt-1 block text-xs text-zinc-500" data-testid="promoted-project-unknown">
+              Proje bilinmiyor: koşu ayrıntıları açılır ama proje seçili olmadığından sol koşu listesinde
+              görünmeyebilir; listeden görmek için projeyi elle seçin.
+            </span>
+          )}
+        </p>
+      )}
+      {result ? (
+        <div className="space-y-2 text-sm" data-testid="promote-result">
+          <p className="text-emerald-400">Aktarıldı.</p>
+          <p className="break-all text-zinc-300">Spec: {result.spec_path}</p>
+          {result.created_repo && <p className="text-zinc-400">Yeni git deposu oluşturuldu.</p>}
+          {result.spec_truncated && (
+            <p className="text-amber-400">Spec isteğe sığmadığı için kırpılarak gömüldü; tam metin dosyada.</p>
+          )}
+          {result.run_id ? (
+            <Button tone="primary" onClick={() => onOpenRun(result.run_id!, result.project_id)}>
+              Koşuyu aç ({result.run_id})
+            </Button>
+          ) : (
+            <p className="text-zinc-400">Build başlatılmadı; proje kaydı hazır.</p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <label className="block text-xs text-zinc-400">
+            Hedef proje dizini (mutlak yol)
+            <input
+              className={`${inputCls} mt-1`}
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              placeholder="/Users/siz/projeler/yeni-proje"
+            />
+            {path.trim() !== "" && !canPrepare && (
+              <span className="mt-1 block text-rose-400" data-testid="path-hint">
+                {tildePath ? "'~' desteklenmez; " : ""}Mutlak yol girin (örn. /Users/siz/projeler/yeni-proje).
+              </span>
+            )}
+          </label>
+          <label className="block text-xs text-zinc-400">
+            Spec dosya adı (.aios/specs/ altına)
+            <input className={`${inputCls} mt-1`} value={spec} onChange={(e) => setSpec(e.target.value)} />
+          </label>
+          {!specOk && <p className="text-xs text-rose-400">Yalnızca harf, rakam, . _ - ve .md uzantısı.</p>}
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={initGit} onChange={(e) => setInitGit(e.target.checked)} />
+            Git deposu yoksa başlat (git init + ilk commit)
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={register} onChange={(e) => setRegister(e.target.checked)} />
+            Dizini proje olarak kaydet
+          </label>
+          <ErrorNote text={err} />
+          <Button tone="primary" disabled={busy || !canPrepare || !specOk} onClick={() => void prepare()}>
+            Planı hazırla
+          </Button>
+          <p className="text-xs text-zinc-500">Bu adım hiçbir şey yazmaz; önce özeti göreceksiniz.</p>
+        </div>
+      )}
+      {plan && (
+        <ConfirmDialog
+          title="Build'e aktarmayı onayla"
+          confirmLabel="Onayla ve uygula"
+          tone="success"
+          busy={busy}
+          error={confirmErr}
+          onConfirm={confirm}
+          onCancel={() => {
+            setPlan(null);
+            setConfirmErr(null);
+          }}
+        >
+          <PlanDetails plan={plan} />
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={startBuild} onChange={(e) => setStartBuild(e.target.checked)} />
+            Build koşusunu hemen başlat
+          </label>
+          {needForce && (
+            <label className="mt-1 flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+              Yeniden aktar (önceki aktarma/spec dosyası üzerine)
+            </label>
+          )}
+        </ConfirmDialog>
+      )}
+    </Panel>
+  );
+}
+
+export function PlanDetails({ plan }: { plan: PromotePlan }) {
+  return (
+    <div className="space-y-2 text-sm" data-testid="promote-plan">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        <dt className="text-zinc-500">Hedef</dt>
+        <dd className="break-all">{plan.target_path}</dd>
+        <dt className="text-zinc-500">Spec dosyası</dt>
+        <dd className="break-all">{plan.spec_path}</dd>
+        <dt className="text-zinc-500">git init</dt>
+        <dd>{yesNo(plan.will_init_git)}</dd>
+        <dt className="text-zinc-500">Proje kaydı</dt>
+        <dd>{yesNo(plan.will_register_project)}</dd>
+        <dt className="text-zinc-500">project.yaml</dt>
+        <dd>{yesNo(plan.will_write_project_yaml)}</dd>
+        <dt className="text-zinc-500">Boyut</dt>
+        <dd>
+          spec {plan.spec_chars} · istek {plan.request_chars} karakter
+        </dd>
+      </dl>
+      {plan.spec_truncated && (
+        <p role="alert" className="rounded border border-amber-800 bg-amber-950/40 p-2 text-amber-200" data-testid="spec-truncated">
+          Spec isteğe sığmıyor: BUILD isteğine kırpılarak gömülür. Tam metin yalnız spec dosyasında olur
+          (dosya worktree'de yoktur).
+        </p>
+      )}
+      {plan.will_write_project_yaml && (
+        <p className="text-amber-300" data-testid="no-gates">
+          Kapı yok: koşu doğrulaması yalnız denetçiye dayanır.
+        </p>
+      )}
+      {!plan.will_init_git && (
+        <p className="text-zinc-400">
+          Mevcut depoya dosya yazılır; commit atılmaz, izlenen dosyalara dokunulmaz.
+        </p>
+      )}
+      {plan.warnings.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-amber-300">
+          {plan.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {plan.summary_markdown && (
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-950 p-2 text-xs text-zinc-400">
+          {plan.summary_markdown}
+        </pre>
+      )}
+    </div>
+  );
+}

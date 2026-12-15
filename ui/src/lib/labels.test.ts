@@ -137,3 +137,37 @@ describe("lab sayı biçimleri", () => {
     expect(fmtOpenDuration(600)).toBe("10 dk");
   });
 });
+
+describe("oturum hata kodları", () => {
+  it("API hata kodlarını Türkçe mesaja eşler", async () => {
+    const { ERROR_CODE_LABEL, sessionErrorKindLabel } = await import("./labels");
+    for (const code of [
+      "turn_in_progress",
+      "critique_in_progress",
+      "session_deleting",
+      "no_cross_family",
+      "already_promoted",
+      "message_too_large",
+      "too_many_turns",
+      "shutting_down",
+    ]) {
+      expect(ERROR_CODE_LABEL[code], code).toMatch(/\S/);
+    }
+    expect(ERROR_CODE_LABEL.turn_in_progress).toContain("üretiliyor");
+    expect(ERROR_CODE_LABEL.no_cross_family).toContain("model ailesi");
+    expect(sessionErrorKindLabel("quota_limit")).toContain("kota");
+    expect(sessionErrorKindLabel("daemon_restart")).toContain("yeniden başladı");
+    expect(sessionErrorKindLabel("tuhaf")).toContain("tuhaf");
+    expect(sessionErrorKindLabel(null)).toMatch(/başarısız/);
+  });
+
+  it("errText kodu eşleyip köşeli parantezle gösterir", async () => {
+    const { errText } = await import("../hooks");
+    const { ApiRequestError } = await import("../api/client");
+    expect(errText(new ApiRequestError(409, "turn_in_progress", "x"))).toBe(
+      "Bu oturumda bir yanıt hâlâ üretiliyor; bitmesini bekleyin ya da iptal edin. [turn_in_progress]",
+    );
+    expect(errText(new ApiRequestError(413, "message_too_large", "x"))).toContain("Mesaj çok uzun");
+    expect(errText(new ApiRequestError(500, "bilinmeyen_kod", "ham"))).toBe("ham [bilinmeyen_kod]");
+  });
+});

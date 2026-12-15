@@ -33,6 +33,36 @@ describe("App smoke", () => {
   });
 });
 
+describe("çalışma modu (Ask | Design | Build)", () => {
+  it("varsayılan Build; Ask/Design oturum listesini gösterir, Build'e dönünce Workspace gelir", async () => {
+    const urls: string[] = [];
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.endsWith("/api/projects"))
+        return json([{ id: "p1", name: "demo", path: "/tmp/demo", added_at: "2026-12-13T10:00:00Z" }]);
+      return json([]);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(<App client={client} />);
+    const group = screen.getByRole("group", { name: "Çalışma modu" });
+    expect(group.querySelector("[aria-pressed=true]")).toHaveTextContent("Build");
+    expect(await screen.findByText("Projeler")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    expect(await screen.findByText("Design oturumları")).toBeInTheDocument();
+    expect(screen.queryByText("Projeler")).toBeNull();
+    await waitFor(() => expect(urls.some((u) => u.includes("/api/sessions?") && u.includes("mode=design"))).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("Ask oturumları")).toBeInTheDocument();
+    await waitFor(() => expect(urls.some((u) => u.includes("mode=ask"))).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: "Build" }));
+    expect(await screen.findByText("Projeler")).toBeInTheDocument();
+  });
+});
+
 describe("token kapısı döngüsü", () => {
   afterEach(() => {
     vi.unstubAllEnvs();

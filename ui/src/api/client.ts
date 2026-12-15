@@ -1,6 +1,23 @@
 // REST istemcisi: Bearer token, ApiError ayrıştırma. Orkestrasyon mantığı YOK; yalnız uç çağrıları.
 import type {
   ApiError,
+  ApplyFindingResponse,
+  ChangeModelRequest,
+  CreateSessionRequest,
+  DecisionLedger,
+  LedgerRevisionInfo,
+  PromoteConfirmRequest,
+  PromotePlan,
+  PromotePrepareRequest,
+  PromoteResponse,
+  Session,
+  SessionMode,
+  SessionSnapshot,
+  SessionStatus,
+  SessionUsage,
+  TurnAccepted,
+  UpdateSessionRequest,
+  ChatTurn,
   LabExecutionsResponse,
   LabModelRow,
   LabModelsResponse,
@@ -429,6 +446,46 @@ export class ApiClient {
   labPolicyRollback = (revision: string, body: PolicyRollbackRequest) =>
     this.request<PolicyApplyResponse>("POST", `/api/lab/policy/rollback/${enc(revision)}`, body);
 
+  // --- ASK/DESIGN oturumları (ADR-008 D11) ---
+  createSession = (body: CreateSessionRequest) =>
+    this.request<Session>("POST", "/api/sessions", stripNull(body));
+  listSessions = (
+    q: { mode?: SessionMode; project_id?: string; status?: SessionStatus; drafts_only?: boolean; limit?: number } = {},
+  ) => this.request<Session[]>("GET", `/api/sessions${qs(q)}`);
+  sessionUsage = (days = 7) => this.request<SessionUsage>("GET", `/api/sessions/usage${qs({ days })}`);
+  getSession = (id: string) => this.request<Session>("GET", `/api/sessions/${enc(id)}`);
+  updateSession = (id: string, body: UpdateSessionRequest) =>
+    this.request<Session>("PATCH", `/api/sessions/${enc(id)}`, body);
+  deleteSession = (id: string) => this.request<void>("DELETE", `/api/sessions/${enc(id)}`);
+  sessionSnapshot = (id: string, turnLimit = 50) =>
+    this.request<SessionSnapshot>("GET", `/api/sessions/${enc(id)}/snapshot${qs({ turn_limit: turnLimit })}`);
+  sessionTurns = (id: string, q: { before_idx?: number; limit?: number } = {}) =>
+    this.request<ChatTurn[]>("GET", `/api/sessions/${enc(id)}/turns${qs(q)}`);
+  sendTurn = (id: string, content: string) =>
+    this.request<TurnAccepted>("POST", `/api/sessions/${enc(id)}/turns`, { content });
+  cancelTurn = (id: string) => this.request<Session>("POST", `/api/sessions/${enc(id)}/turns/cancel`);
+  changeModel = (id: string, body: ChangeModelRequest) =>
+    this.request<Session>("PATCH", `/api/sessions/${enc(id)}/model`, body);
+  /** Defter yoksa `null` döner. */
+  sessionLedger = (id: string) =>
+    this.request<DecisionLedger | null>("GET", `/api/sessions/${enc(id)}/ledger`);
+  ledgerRevisions = (id: string) =>
+    this.request<LedgerRevisionInfo[]>("GET", `/api/sessions/${enc(id)}/ledger/revisions`);
+  revertLedger = (id: string, revision: number) =>
+    this.request<DecisionLedger>("POST", `/api/sessions/${enc(id)}/ledger/revert`, { revision });
+  /** 202: eleştiri kartı `session.critique_ready` olayıyla gelir. */
+  startCritique = (id: string) => this.request<unknown>("POST", `/api/sessions/${enc(id)}/critique`);
+  applyFinding = (id: string, critiqueId: string, findingIndex: number) =>
+    this.request<ApplyFindingResponse>(
+      "POST",
+      `/api/sessions/${enc(id)}/critiques/${enc(critiqueId)}/apply`,
+      { finding_index: findingIndex },
+    );
+  promotePrepare = (id: string, body: PromotePrepareRequest) =>
+    this.request<PromotePlan>("POST", `/api/sessions/${enc(id)}/promote/prepare`, body);
+  promoteConfirm = (id: string, body: PromoteConfirmRequest) =>
+    this.request<PromoteResponse>("POST", `/api/sessions/${enc(id)}/promote/confirm`, body);
+
   // --- sağlayıcı sağlığı (ADR-006 D9) ---
   providersHealth = () => this.request<ProviderHealthList>("GET", "/api/providers/health");
   /** Devreyi elle `closed` yapar; güncel görünümü döner (404: bilinmeyen sağlayıcı). */
@@ -440,7 +497,7 @@ function enc(s: string): string {
   return encodeURIComponent(s);
 }
 
-export function qs(q: Record<string, string | number | undefined | null>): string {
+export function qs(q: Record<string, string | number | boolean | undefined | null>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) {
     if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
