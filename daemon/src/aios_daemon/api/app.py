@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from aios_daemon.api import (
+    project_files,
     projects,
     routes_lab,
     routes_providers,
@@ -526,6 +527,7 @@ def create_app(
     app.include_router(routes_system.router)
     app.include_router(routes_system.init_router)
     app.include_router(projects.router)
+    app.include_router(project_files.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_lab.router)
     app.include_router(routes_providers.router)

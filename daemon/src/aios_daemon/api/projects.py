@@ -4,6 +4,7 @@ Servis (`ProjectRegistry`) + router (`GET/POST/DELETE /api/projects`). Kayıtlar
 (`projects` tablosu); koşu → proje eşlemesi `run_projects` tablosunda.
 """
 
+import asyncio
 import sqlite3
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -17,11 +18,13 @@ from aios_daemon.api.deps import get_hub, get_projects
 from aios_daemon.api.errors import ApiException
 from aios_daemon.api.hub import OrchestratorHub
 from aios_daemon.contracts.api import ProjectCreate, ProjectInfo
+from aios_daemon.contracts.config import GateSpec
 from aios_daemon.contracts.errors import ProjectNotFound
 from aios_daemon.contracts.run import RunState
 from aios_daemon.core.state_machine import is_terminal_run
 from aios_daemon.lab.run_store import RunStore
-from aios_daemon.workspace.git import GitError, git_out
+from aios_daemon.system.detect import detect_project
+from aios_daemon.workspace.git import GitError, git, git_out
 
 
 def _invalid(code: str, message: str) -> ApiException:
@@ -136,6 +139,63 @@ class ProjectRegistry:
         self.store.delete_project(project_id)
 
 
+# --- zenginleştirme (ADR-010 P6a): dal / temizlik / kapılar; hata → None, asla 500 ------------
+
+_STATUS_TIMEOUT = 5.0
+_MAX_MANIFEST_BYTES = 256 * 1024
+
+
+def _parse_status(out: str) -> tuple[str | None, bool]:
+    """`git status --porcelain -b` çıktısından (dal, temiz mi)."""
+    lines = out.splitlines()
+    head = lines[0] if lines and lines[0].startswith("## ") else ""
+    clean = len(lines) <= (1 if head else 0)
+    name = head[3:]
+    if name.startswith("No commits yet on "):
+        name = name.removeprefix("No commits yet on ")
+    elif name.startswith("HEAD (no branch)"):
+        name = "HEAD"
+    else:
+        name = name.split("...", 1)[0]
+    return (name or None), clean
+
+
+async def _git_state(path: Path) -> tuple[str | None, bool | None]:
+    try:
+        res = await git(path, "status", "--porcelain", "-b", check=False, timeout=_STATUS_TIMEOUT)
+    except Exception:
+        return None, None
+    if not res.ok:
+        return None, None
+    return _parse_status(res.stdout)
+
+
+def _detect_gates(path: Path) -> list[GateSpec] | None:
+    try:
+        names = {p.name for p in path.iterdir() if p.is_file()}
+
+        def read(name: str) -> str:
+            if name not in names:
+                return ""
+            with (path / name).open("rb") as fh:
+                return fh.read(_MAX_MANIFEST_BYTES).decode("utf-8", errors="replace")
+
+        det = detect_project(
+            names, pyproject=read("pyproject.toml"), package_json=read("package.json")
+        )
+    except Exception:
+        return None
+    return list(det.gates)
+
+
+async def enrich(project: ProjectInfo) -> ProjectInfo:
+    path = Path(project.path)
+    (branch, clean), gates = await asyncio.gather(
+        _git_state(path), asyncio.to_thread(_detect_gates, path)
+    )
+    return project.model_copy(update={"branch": branch, "clean": clean, "gates": gates})
+
+
 # --- router -------------------------------------------------------------------------------------
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -146,7 +206,7 @@ Hub = Annotated[OrchestratorHub, Depends(get_hub)]
 
 @router.get("")
 async def list_projects(projects: Registry) -> list[ProjectInfo]:
-    return projects.list_all()
+    return list(await asyncio.gather(*(enrich(p) for p in projects.list_all())))
 
 
 @router.post("", status_code=201)
@@ -156,7 +216,7 @@ async def add_project(body: ProjectCreate, projects: Registry) -> ProjectInfo:
 
 @router.get("/{project_id}")
 async def get_project(project_id: str, projects: Registry) -> ProjectInfo:
-    return projects.get(project_id)
+    return await enrich(projects.get(project_id))
 
 
 @router.delete("/{project_id}", status_code=204)
