@@ -1,12 +1,14 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
+// Monokrom primitifler (Faz 8, plan 1.1/1.2): renk yalnızca sinyaldir. Birincil eylem nötr/beyaz;
+// "danger" kırmızı ve "success" yeşil yalnızca gerçek sinyal anlarında kullanılır.
 type Tone = "primary" | "danger" | "neutral" | "success";
 
 const TONE: Record<Tone, string> = {
-  primary: "bg-sky-600 hover:bg-sky-500 text-white",
-  danger: "bg-rose-700 hover:bg-rose-600 text-white",
-  success: "bg-emerald-700 hover:bg-emerald-600 text-white",
-  neutral: "bg-zinc-700 hover:bg-zinc-600 text-zinc-100",
+  primary: "bg-ink text-canvas hover:bg-white",
+  danger: "bg-signal-red/15 text-signal-red border border-signal-red/40 hover:bg-signal-red/25",
+  success: "bg-signal-green/15 text-signal-green border border-signal-green/40 hover:bg-signal-green/25",
+  neutral: "bg-elevated text-ink border border-line hover:bg-white/10",
 };
 
 export function Button({
@@ -25,9 +27,9 @@ export function Button({
 
 export function Panel({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-900/60">
-      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-zinc-800 px-3 py-2">
-        <h2 className="min-w-0 truncate text-sm font-semibold text-zinc-300">{title}</h2>
+    <section className="min-w-0 rounded-lg border border-line bg-surface">
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-3 py-2">
+        <h2 className="min-w-0 truncate text-sm font-semibold text-ink-2">{title}</h2>
         {actions && <div className="min-w-0">{actions}</div>}
       </header>
       <div className="min-w-0 p-3">{children}</div>
@@ -38,15 +40,18 @@ export function Panel({ title, children, actions }: { title: string; children: R
 export function ErrorNote({ text }: { text: string | null | undefined }) {
   if (!text) return null;
   return (
-    <p role="alert" className="rounded border border-rose-800 bg-rose-950/50 px-2 py-1 text-sm text-rose-300">
+    <p
+      role="alert"
+      className="rounded border border-signal-red/40 bg-signal-red/10 px-2 py-1 text-sm text-signal-red"
+    >
       {text}
     </p>
   );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-zinc-500">{children}</p>;
+  return <p className="text-sm text-ink-3">{children}</p>;
 }
 
 export const inputCls =
-  "w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-sky-600 focus:outline-none";
+  "w-full rounded border border-line bg-canvas px-2 py-1.5 text-sm text-ink placeholder:text-ink-3 focus:border-ink-2 focus:outline-none";

@@ -19,15 +19,23 @@ interface Props {
   /** Promote sonrası ya da aktarılmış oturumdan BUILD koşu ekranına geçiş. */
   onOpenRun: (runId: string, projectId: string | null) => void;
   createSocket?: WsLikeFactory;
+  /** Oturum yaratıldı/arşivlendi/silindi: kabuk kenar çubuğu taslak listesini yeniler. */
+  onListChanged?: () => void;
 }
 
 type WsLikeFactory = (url: string) => WsLike;
 
-export function SessionsScreen({ mode, selected, onSelect, onOpenRun, createSocket }: Props) {
+export function SessionsScreen({ mode, selected, onSelect, onOpenRun, createSocket, onListChanged }: Props) {
   const [refreshKey, setRefreshKey] = useState(0);
   return (
     <div className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
-      <SessionList mode={mode} selected={selected} onSelect={onSelect} refreshKey={refreshKey} />
+      <SessionList
+        mode={mode}
+        selected={selected}
+        onSelect={onSelect}
+        refreshKey={refreshKey}
+        {...(onListChanged ? { onListChanged } : {})}
+      />
       <div className="min-w-0">
         {selected ? (
           <SessionView
@@ -37,8 +45,12 @@ export function SessionsScreen({ mode, selected, onSelect, onOpenRun, createSock
             onGone={() => {
               onSelect(null);
               setRefreshKey((k) => k + 1);
+              onListChanged?.();
             }}
-            onChanged={() => setRefreshKey((k) => k + 1)}
+            onChanged={() => {
+              setRefreshKey((k) => k + 1);
+              onListChanged?.();
+            }}
             {...(createSocket ? { createSocket } : {})}
           />
         ) : (

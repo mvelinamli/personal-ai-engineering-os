@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./api/client";
 import { App } from "./App";
@@ -14,7 +14,7 @@ describe("App smoke", () => {
     expect(screen.getByText("Daemon bağlantısı")).toBeInTheDocument();
   });
 
-  it("projeleri listeler ve sekmeler arasında geçer", async () => {
+  it("projeleri listeler ve görünümler arasında geçer", async () => {
     const fetchFn = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
       if (u.endsWith("/api/projects"))
@@ -25,10 +25,13 @@ describe("App smoke", () => {
     });
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(<App client={client} />);
-    expect(await screen.findByText("demo")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Lab" }));
+    await waitFor(() => expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "AI Lab" }));
     await waitFor(() => expect(screen.getByText("Henüz telemetri yok.")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("tab", { name: "Denetim / Diff" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ayarlar / Sağlık" }));
+    expect(await screen.findByText("Ayar ekranı sonraki pakette gelecek. Sağlayıcı durumu:")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
+    fireEvent.click(await screen.findByRole("option", { name: /Denetim \/ Diff/ }));
     expect(screen.getByText("Önce Workspace'te bir koşu seç.")).toBeInTheDocument();
   });
 });
@@ -47,11 +50,12 @@ describe("çalışma modu (Ask | Design | Build)", () => {
     render(<App client={client} />);
     const group = screen.getByRole("group", { name: "Çalışma modu" });
     expect(group.querySelector("[aria-pressed=true]")).toHaveTextContent("Build");
-    expect(await screen.findByText("Projeler")).toBeInTheDocument();
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByText("Projeler")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     expect(await screen.findByText("Design oturumları")).toBeInTheDocument();
-    expect(screen.queryByText("Projeler")).toBeNull();
+    expect(main.queryByText("Projeler")).toBeNull();
     await waitFor(() => expect(urls.some((u) => u.includes("/api/sessions?") && u.includes("mode=design"))).toBe(true));
 
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
@@ -59,7 +63,7 @@ describe("çalışma modu (Ask | Design | Build)", () => {
     await waitFor(() => expect(urls.some((u) => u.includes("mode=ask"))).toBe(true));
 
     fireEvent.click(screen.getByRole("button", { name: "Build" }));
-    expect(await screen.findByText("Projeler")).toBeInTheDocument();
+    expect(await main.findByText("Projeler")).toBeInTheDocument();
   });
 });
 
@@ -91,22 +95,19 @@ describe("token kapısı döngüsü", () => {
     expect(await screen.findByText(/Token geçersiz/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Token"), { target: { value: "YENI" } });
     fireEvent.click(screen.getByRole("button", { name: "Bağlan" }));
-    expect(await screen.findByText("demo")).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument());
     expect(seen[0]).toBe("Bearer ESKI_ENV");
     expect(seen.at(-1)).toBe("Bearer YENI");
   });
 
-  it("sekmeler tabpanel ile ilişkilendirilir", async () => {
+  it("gezinme: nav landmark'ı, aktif görünüm aria-current, tuval main içinde", async () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: vi.fn(async () => json([])) as typeof fetch });
     render(<App client={client} />);
-    const tab = screen.getByRole("tab", { name: "Lab" });
-    fireEvent.click(tab);
-    // Lab kendi iç sekme panelini de taşır; dıştaki panel sekmeyle ilişkili olandır.
-    const panel = screen.getAllByRole("tabpanel").find((p) => p.id === tab.getAttribute("aria-controls"));
-    expect(panel).toBeDefined();
-    if (!panel) return;
-    expect(tab.getAttribute("aria-controls")).toBe(panel.id);
-    expect(panel.getAttribute("aria-labelledby")).toBe(tab.id);
+    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    const lab = within(nav).getByRole("button", { name: "AI Lab" });
+    fireEvent.click(lab);
+    expect(lab).toHaveAttribute("aria-current", "page");
+    expect(within(screen.getByRole("main")).getAllByRole("tab").length).toBeGreaterThan(0); // Lab iç sekmeleri
     await waitFor(() => expect(screen.getAllByRole("tabpanel").length).toBeGreaterThan(0));
   });
 });

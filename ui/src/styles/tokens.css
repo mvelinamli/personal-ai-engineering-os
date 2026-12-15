@@ -1,0 +1,24 @@
+/* Faz 8 tasarım token'ları (plan 1.2): monokrom yüzeyler, renk yalnızca sinyaldir.
+   Font dosyası paketlenmez (CSP font-src 'self'): sistem sans/mono yığınları kullanılır. */
+@theme {
+  --color-canvas: #0c0c0e;
+  --color-surface: #131316;
+  --color-elevated: #18181c;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-ink: #ededef;
+  --color-ink-2: #8a8a93;
+  /* #80808a: kontrast #0c0c0e üzerinde 5.00:1, surface 4.74:1, elevated 4.53:1 (WCAG AA >= 4.5) */
+  --color-ink-3: #80808a;
+  --color-signal-amber: #f5a524;
+  --color-signal-red: #ef4444;
+  --color-signal-green: #34c27a;
+  --font-sans: -apple-system, "Inter", BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html,
+body {
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
