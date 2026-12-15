@@ -84,6 +84,7 @@ export const shellTr: Record<keyof typeof shellEn, string> = {
   "shell.title.sidebar": "Sol paneli aç/kapat",
   "shell.title.panel": "Alt paneli aç/kapat",
   "shell.title.agent": "Ajan panelini aç/kapat",
+  "shell.sidebar.overlay.aria": "Sol panel (kaplama)",
   "shell.sidebar.later": "Sonraki aşamada gelecek.",
   "shell.sidebar.runs": "Koşular",
   "shell.sidebar.noRuns": "Koşu yok.",

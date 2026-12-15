@@ -82,6 +82,7 @@ export const shellEn = {
   "shell.title.sidebar": "Toggle sidebar",
   "shell.title.panel": "Toggle bottom panel",
   "shell.title.agent": "Toggle agent panel",
+  "shell.sidebar.overlay.aria": "Side panel (overlay)",
   "shell.sidebar.later": "Coming in a later stage.",
   "shell.sidebar.runs": "Runs",
   "shell.sidebar.noRuns": "No runs.",

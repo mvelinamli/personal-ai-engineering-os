@@ -46,6 +46,7 @@ export function TitleBar({
           type="button"
           aria-label={t("shell.title.sidebar")}
           title={`${t("shell.title.sidebar")} (${isMac ? "⌘B" : "Ctrl+B"})`}
+          data-sidebar-toggle=""
           aria-pressed={sidebarVisible}
           onClick={onToggleSidebar}
           className={tog(sidebarVisible)}
