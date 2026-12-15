@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from aios_daemon.contracts.run import EscalationReason, ResolveAction, RunState
+from aios_daemon.contracts.system import SystemHealth
 
 
 class ApiError(BaseModel):
@@ -15,8 +16,7 @@ class ApiError(BaseModel):
     message: str
 
 
-class HealthResponse(BaseModel):
-    status: Literal["ok"] = "ok"
+HealthResponse = SystemHealth  # `{status: "ok", mode: "setup"|"normal"}` (ADR-009 D8; tek şema)
 
 
 # --- projeler -----------------------------------------------------------------------------------

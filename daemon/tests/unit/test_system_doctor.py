@@ -392,7 +392,7 @@ def _set_host_port(d: Path, host: str, port: int) -> str:
     )
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "example.com", "::1"])
+@pytest.mark.parametrize("host", ["0.0.0.0", "example.com"])
 def test_daemon_non_loopback_host_forced_to_127(home: Path, host: str) -> None:
     d = make_config(home)
     text = _set_host_port(d, host, 9911)
@@ -402,6 +402,14 @@ def test_daemon_non_loopback_host_forced_to_127(home: Path, host: str) -> None:
     assert by_id(rep)["config.app_config"].status == "pass"
     daemon_urls = [u for u in http.urls if "/api/health" in u]
     assert daemon_urls == ["http://127.0.0.1:9911/api/health"]
+
+
+def test_daemon_ipv6_loopback_probed_in_brackets(home: Path) -> None:
+    d = make_config(home)
+    (d / "config.yaml").write_text(_set_host_port(d, "::1", 9911))
+    http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
+    doctor(home, http=http)
+    assert [u for u in http.urls if "/api/health" in u] == ["http://[::1]:9911/api/health"]
 
 
 def test_daemon_localhost_host_kept(home: Path) -> None:

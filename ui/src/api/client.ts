@@ -32,10 +32,14 @@ import type {
   ShadowExperimentPage,
   ShadowStatusResponse,
   ShadowToggleRequest,
+  BootstrapResult,
+  DoctorReport,
   PlanApproveBody,
   PlanReviseBody,
   ProjectCreate,
   ProjectInfo,
+  ProjectInitRequest,
+  ProjectInitResult,
   ProviderHealthList,
   ProviderHealthView,
   RunActionResponse,
@@ -382,6 +386,13 @@ export class ApiClient {
   listProjects = () => this.request<ProjectInfo[]>("GET", "/api/projects");
   getProject = (id: string) => this.request<ProjectInfo>("GET", `/api/projects/${enc(id)}`);
   addProject = (body: ProjectCreate) => this.request<ProjectInfo>("POST", "/api/projects", body);
+  /** `POST /api/projects/init` (normal mod): `.aios/project.yaml` yazar ve projeyi kaydeder (ADR-009 D9). */
+  initProject = (req: ProjectInitRequest) =>
+    this.request<ProjectInitResult>("POST", "/api/projects/init", req);
+  /** `GET /api/system/doctor` (kurulum modunda da açık): 0 token teşhis raporu. */
+  systemDoctor = () => this.request<DoctorReport>("GET", "/api/system/doctor");
+  /** `POST /api/system/bootstrap`: eksik ~/.aios yapısını üretir; kurulum modunda süreç içi normal moda geçirir. */
+  systemBootstrap = () => this.request<BootstrapResult>("POST", "/api/system/bootstrap");
   deleteProject = (id: string) => this.request<void>("DELETE", `/api/projects/${enc(id)}`);
 
   // --- koşular ---

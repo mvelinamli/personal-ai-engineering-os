@@ -58,6 +58,7 @@ def bootstrap(
         unsafe = _unsafe_root(root)
         if unsafe is not None:
             result.hints.append(unsafe)
+            result.blocked = True
             return result
         for directory in (root, root / "worktrees"):
             warning = ensure_private_dir(directory)
@@ -80,15 +81,25 @@ def bootstrap(
 
 
 def _unsafe_root(root: Path) -> str | None:
-    """Güvenlik niteliğindeki durumlar (sembolik bağ, dizin değil, başka sahip): içine yazılmaz."""
-    if root.is_symlink():
-        return f"{root} sembolik bağ; içine yazılmadı"
-    if not root.exists():
-        return None
-    if not root.is_dir():
-        return f"{root} dizin değil; içine yazılmadı"
-    if hasattr(os, "getuid") and root.stat().st_uid != os.getuid():
-        return f"{root} başka bir kullanıcıya ait; içine yazılmadı"
+    """Güvenlik niteliğindeki durumlar (sembolik bağ, dizin değil, başka sahip, erişilemez):
+    içine yazılmaz. ``exists``/``stat`` izin hatası ham istisna değil ipucu olur."""
+    try:
+        if root.is_symlink():
+            return f"{root} sembolik bağ; içine yazılmadı"
+        if not root.exists():
+            return None
+        if not root.is_dir():
+            return f"{root} dizin değil; içine yazılmadı"
+        if hasattr(os, "getuid") and root.stat().st_uid != os.getuid():
+            return (
+                f"{root} başka bir kullanıcıya ait; içine yazılmadı "
+                "(aios'u root veya farklı bir kullanıcıyla çalıştırmayın)"
+            )
+    except OSError as exc:
+        return (
+            f"{root} denetlenemedi ({exc.strerror or type(exc).__name__}); içine yazılmadı "
+            "(izinleri denetleyin; aios'u root veya farklı bir kullanıcıyla çalıştırmayın)"
+        )
     return None
 
 

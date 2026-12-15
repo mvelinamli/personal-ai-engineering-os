@@ -17,6 +17,10 @@ dependencies = [
     "ruamel-yaml>=0.18",
 ]
 
+[project.scripts]
+aios = "aios_daemon.cli:main"
+aios-daemon = "aios_daemon.api.__main__:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8",

@@ -27,6 +27,7 @@ from aios_daemon.api import (
     routes_providers,
     routes_runs,
     routes_sessions,
+    routes_system,
     ws,
     ws_events,
     ws_sessions,
@@ -283,6 +284,8 @@ def create_app(
     now: NowFn | None = None,
     aios_home: Path | None = None,
     home: Path | None = None,
+    token: str | None = None,
+    doctor_factory: routes_system.DoctorFactory | None = None,
 ) -> FastAPI:
     """Daemon uygulaması. Loopback olmayan host ya da joker origin → `ValueError` (açılış reddi).
 
@@ -297,6 +300,8 @@ def create_app(
     Kapanış (her adım ayrı denenir, ilk hata en sonda yükselir): hub.shutdown (koşular durum
     değiştirmeden kesilir) → `pool.flush()` (son geçişler) →
     `binary_found` turu iptal → token sil → depoları kapat → kilidi bırak.
+    `token`: verilirse (kurulum modundan süreç içi geçiş, ADR-009 D8) yeni üretilmez; UI'ın
+    okuduğu token geçişte değişmez. `doctor_factory`: `GET /api/system/doctor` (testte sahte).
     `pool_factory`/`env_factory`/`health_checks_factory`/`now` testlerde MockAdapter havuzu, sabit
     env, sahte `--version` denetimi ve sahte duvar saati için enjekte edilir.
     """
@@ -309,7 +314,7 @@ def create_app(
     get_env = env_factory or resolve_login_env
     make_checks = health_checks_factory or _default_health_checks
     now_fn: NowFn = now or _wall_now
-    token = generate_token()
+    token = token or generate_token()
     token_path = Path(settings.token_path).expanduser()
     install_log_redaction()
     register_secret(token)
@@ -503,8 +508,18 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> HealthResponse:  # pyright: ignore[reportUnusedFunction]
-        return HealthResponse()
+        return HealthResponse(mode="normal")
 
+    app.state.system = routes_system.SystemContext(
+        settings=settings,
+        aios_root=aios_home,
+        doctor=doctor_factory
+        or routes_system.default_doctor(settings, lambda: "normal", home=home),
+        mode=lambda: "normal",
+        home=home,
+    )
+    app.include_router(routes_system.router)
+    app.include_router(routes_system.init_router)
     app.include_router(projects.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_lab.router)

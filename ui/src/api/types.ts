@@ -17,6 +17,14 @@ export interface ApiError {
 
 export type ProjectCreate = S["ProjectCreate"];
 export type ProjectInfo = S["ProjectInfo"];
+// Sistem teşhisi / kurulum / proje başlatma (ADR-009).
+export type DoctorReport = S["DoctorReport"];
+export type DoctorCheckItem = S["DoctorCheckItem"];
+export type BootstrapResult = S["BootstrapResult"];
+/** Varsayılanlı alanlar (git init / overwrite) isteğe bağlıdır; yalnız `project_path` zorunlu. */
+export type ProjectInitRequest = Pick<S["ProjectInitRequest"], "project_path"> & Partial<S["ProjectInitRequest"]>;
+export type ProjectInitResult = S["ProjectInitResult"];
+export type SystemHealth = S["SystemHealth"];
 export type StartRunRequest = S["StartRunRequest"];
 export type StartRunResponse = S["StartRunResponse"];
 export type PlanApproveBody = S["PlanApproveBody"];

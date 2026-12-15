@@ -1,7 +1,7 @@
 # ADR-009: Sistem teşhisi, `aios init`, kurulum modu, soyut arayüz ve açık kaynak paketi (Faz 8)
 
-- **Durum:** KABUL (2026-12-15); K1–K5 kullanıcı kararlarıyla kapatıldı. Uygulama: Ön adım + A1 + A2b tamam
-  (sözleşmeler, saf modüller, import kuralları); 8A-A2…8D bekliyor ("Uygulama durumu").
+- **Durum:** KABUL (2026-12-15); K1–K5 kullanıcı kararlarıyla kapatıldı. Uygulama: Ön adım + A1 + A2a + A2b + A2c tamam
+  (sözleşmeler, saf modüller, I/O motoru, CLI, API, kurulum modu); 8B…8D bekliyor ("Uygulama durumu").
 - **Kapsam:** `contracts/system.py` (yeni), `system/` (yeni paket), `cli.py` (yeni giriş katmanı),
   `api/routes_system.py` + `api/app.py` (kurulum modu), `api/__main__.py`, `daemon/pyproject.toml`
   (`[project.scripts]`, paket verisi), `daemon/src/aios_daemon/system/templates/` (paket verisi),
@@ -288,16 +288,16 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
    **G: tamam (Ö+A1)**; IO modülleri eklendikçe otomatik denetlenir (A2).
 5. **Doctor:** sahte portlarla 5 kategori, zaman aşımı, sır içermeyen çıktı, `--json`, çıkış kodları —
    çekirdek (`run_doctor`, portlar, kategoriler, zaman aşımı, sır sızıntısı) **G: tamam (A2a)**;
-   `--json`/çıkış kodu CLI bağlaması **G: bekliyor (A2c)**.
+   `--json`/çıkış kodu CLI bağlaması **G: tamam (A2c)**.
 6. **Init:** `overwrite=False` mevcut dosyaya yazmaz; `.gitignore` idempotent; commit atılmaz; ilk commit yoksa
-   ipucu; Python ve TS örnek repolarında doğru `project.yaml`; UI yolunda kayıt — **G: motor tamam (A2b); UI yolunda kayıt A2 API'de bekliyor**.
+   ipucu; Python ve TS örnek repolarında doğru `project.yaml`; UI yolunda kayıt — **G: tamam (A2b motor; A2c API kaydı)**.
 7. **Bootstrap + kurulum modu:** config yokken daemon açılır; yalnız health/`system` çalışır, diğerleri 503
    `setup_required`; bootstrap sonrası normal mod (süreç içi ya da yedek, D8); bozuk config hâlâ çıkış 2; şablonlar
    wheel'de (`importlib.resources`); **eşzamanlı çağrı testi:** iki eşzamanlı `bootstrap` ve iki eşzamanlı `init`
    (`overwrite=False`) hiçbir dosyayı ezmez, her hedef için tam olarak bir çağrı `created_files`'ta, diğeri
-   `skipped_files`'ta görür; `~/.aios` modu gevşekse 0700'e sıkılaşır, config/token 0600 — **G: bootstrap/init eşzamanlılık, izin ve şablon testleri tamam (A2b); kurulum modu/503/süreç içi geçiş bekliyor (A2)**.
+   `skipped_files`'ta görür; `~/.aios` modu gevşekse 0700'e sıkılaşır, config/token 0600 — **G: bootstrap/init eşzamanlılık, izin ve şablon testleri tamam (A2b); kurulum modu/503/süreç içi geçiş/`restart_required`/`setup_failed`/bozuk config çıkış 2 **G: tamam (A2c)**.
 8. **API:** `/api/system/*`, `/api/projects/init` token/Origin korumalı; `/api/health` `mode` döner;
-   `npm run gen:types:check` yeşil — **G: bekliyor (A2)**.
+   `npm run gen:types:check` yeşil — **G: tamam (A2c)**.
 9. **UI:** tasarım anayasası maddeleri (sabit sağ panel yok, `Cmd+K`, `Cmd+B`, çekmece), CSP/satır içi stil
    kuralı, taşınan testler, kapsam düşmedi — **G: bekliyor (8B/8C)**.
 10. **Paket:** iki dilli README/CONTRIBUTING, MIT `LICENSE`, örnek config'ler; geçici `HOME`'da sıfırdan kurulum →
@@ -334,3 +334,4 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
   `restart_required`); `system/initializer.py` (`init_project`, `InitError` kodları: `invalid_project`,
   `forbidden_path`, `not_git_repo`, `unsafe_target`, `init_failed`); `BootstrapResult.hints`/`restart_required`;
   `DoctorCheckItem.fix_hint` boş → `None`. API ve CLI bekliyor (A2c).
+- **A2c — tamam (2026-12-15):** `cli.py` (`aios doctor [--json]` renkli tablo, NO_COLOR/tty duyarlı, çıkış 0/1/2; `init [path] [--git] [--overwrite] [--json]`, InitError → stderr + çıkış 2; `bootstrap [--json]`, blocked → 2; `serve` → `os.execv(sys.executable, [..., "-m", "aios_daemon.api", ...])`, argümanlar ayrıştırılmadan geçer); `[project.scripts] aios`, `aios-daemon`. `api/routes_system.py` (`GET /api/system/doctor`, `POST /api/system/bootstrap`, `POST /api/projects/init`; `create_app(doctor_factory=, token=)`; doctor kendi `/api/health`'ini ağa çıkmadan yanıtlar — `SelfAwareProbe`; olay döngüsünde kendine HTTP zaten kilitlenmez, httpx asenkron). Hata kodları: init `invalid_project`/`not_git_repo` 400, `forbidden_path`/`unsafe_target` 403, `init_failed` 500; bootstrap güvenlik reddi 409 `unsafe_home` (`BootstrapResult.blocked`); kısmi OSError 200 + hints; doctor zaman aşımı 504 `doctor_timeout`. `/api/projects/init` normal modda `ProjectRegistry`'ye kaydeder (`project_exists` hata değil → `registered=true`; başka kayıt reddi 200 + hint). `HealthResponse` = `SystemHealth` (`mode`). **Kurulum modu: SÜREÇ İÇİ geçiş uygulandı** (`api/runtime.py`, `AppRuntime`): `create_app`'in lifespan'ı parçalanmadı; tam uygulamanın `router.lifespan_context`'i tek bir arka plan görevinde girilip çıkılır (giriş/çıkış aynı görev → iptal kapsamı sorunu yok), token `create_app(token=…)` ile korunur, kapanışta (SIGTERM) önce tam uygulama kapanır. host/port/token_path/aios_home farkı → `restart_required` (geçiş yok); geçiş hatası → kurulum modunda kal, 503 `setup_failed` (sırsız, kırpılmış ayrıntı; `/api/system/*` açık, bootstrap yeniden denenebilir). Yedek yol (yalnız restart) gerekmedi. `api/__main__`: config yok → kurulum modu (kilit alınmaz; tam uygulama geçişte alır), var-bozuk → çıkış 2. Küçük düzeltmeler: bootstrap `_unsafe_root` izin hatası → ipucu; "root veya farklı kullanıcıyla çalıştırmayın" ipucu; initializer ölü terim kaldırıldı (gerekçe yorumda); doctor `::1` → `http://[::1]:port`. UI: `schema.gen.ts`, `ApiClient.systemDoctor/systemBootstrap/initProject`, tip takma adları. **A2c-F düzeltmeleri:** kurulum uygulaması da tam uygulamayla aynı `CORSMiddleware`'i taşır (LocalGuard önce, CORS en son eklenir → en dışta; ön uçuş token'sız CORS'ta cevaplanır, catch-all 503'ten etkilenmez); kurulum modu başlarken `daemon.lock` yalnız sınanır ve bırakılır — çalışan daemon varsa token ezilmez, `__main__` çıkış 3 / lifespan `startup.failed`; `POST /api/projects/init` yol/yasak/git-kökü doğrulamasını (tek `resolve`) dosya yazmadan ÖNCE yapar (init_git açıkken git şartı aranmaz); `aios doctor` toplam 30 sn zaman aşımı (çıkış 2). Kurulum modunda uvicorn ile gerçek soket testi yok (TestClient + AppRuntime).

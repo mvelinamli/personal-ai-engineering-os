@@ -50,7 +50,7 @@ _INSTALL_HINTS: dict[str, str] = {
 }
 _SECRET_KEY_RE = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)", re.IGNORECASE)
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 LoginEnvResolver = Callable[[], Awaitable[Mapping[str, str]]]
 
@@ -399,7 +399,8 @@ async def _check_local(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCheck
 
 async def _check_daemon(ctx: _Ctx, settings: DaemonSettings) -> DoctorCheckItem:
     host = settings.host if settings.host in _LOOPBACK_HOSTS else "127.0.0.1"
-    url = f"http://{host}:{settings.port}/api/health"
+    shown = f"[{host}]" if ":" in host else host  # `::1` → http://[::1]:port (IPv6 URL biçimi)
+    url = f"http://{shown}:{settings.port}/api/health"
     try:
         resp = await ctx.http.get(url, timeout=DAEMON_TIMEOUT_SEC)
     except ProbeError:

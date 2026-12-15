@@ -58,6 +58,12 @@ class ProjectRegistry:
 
     async def validate_path(self, raw: str) -> Path:
         """Mutlak, var olan, yasak olmayan bir git reposunun kök dizini; gerçek yolu döner."""
+        path = self.validate_location(raw)
+        await self.require_git_root(path)
+        return path
+
+    def validate_location(self, raw: str) -> Path:
+        """`validate_path`'in git dışı kısmı (mutlak/var/dizin/yasak yol); gerçek yolu döner."""
         if "\x00" in raw:
             raise _invalid("invalid_project", "yol NUL karakteri içeremez")
         candidate = Path(raw).expanduser()
@@ -74,13 +80,16 @@ class ProjectRegistry:
         for root in self.forbidden:
             if path.is_relative_to(root) or root.is_relative_to(path):
                 raise _invalid("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+        return path
+
+    async def require_git_root(self, path: Path) -> None:
+        """`path` bir git reposunun kök dizini değilse `not_git_repo`."""
         try:
             top = await git_out(path, "rev-parse", "--show-toplevel")
         except (GitError, OSError) as exc:
             raise _invalid("not_git_repo", f"git reposu değil: {path}") from exc
         if not top or Path(top).resolve() != path:
             raise _invalid("not_git_repo", f"git reposunun kök dizini olmalı: {path}")
-        return path
 
     async def add(self, body: ProjectCreate) -> ProjectInfo:
         path = await self.validate_path(body.path)

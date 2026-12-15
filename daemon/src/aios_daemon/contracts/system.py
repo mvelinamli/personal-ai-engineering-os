@@ -86,10 +86,13 @@ class BootstrapResult(BaseModel):
     hints: list[str] = Field(default_factory=list[str])  # ör. izin sıkılaştırılamadı uyarısı
     # True → çalışan daemon'un host/port/token_path/aios_home'u config'ten farklı; yeniden başlat.
     restart_required: bool = False
+    # True → güvenlik nedeniyle (sembolik bağ, dizin değil, başka sahip, erişilemez) hiçbir şey
+    # yazılmadı; API 409 `unsafe_home` döner (ADR-009 D8/D9).
+    blocked: bool = False
 
 
 class SystemHealth(BaseModel):
-    """``GET /api/health`` gövdesi (A2'de ``HealthResponse``'un yerini alır; ``status`` korunur)."""
+    """``GET /api/health`` gövdesi (``contracts.api.HealthResponse`` bunun takma adıdır)."""
 
     model_config = ConfigDict(extra="forbid")
 
