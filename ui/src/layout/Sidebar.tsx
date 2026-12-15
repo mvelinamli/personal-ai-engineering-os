@@ -6,6 +6,7 @@ import { RUN_STATE_LABEL } from "../lib/labels";
 import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
 import { FileTree } from "./FileTree";
+import { SearchPanel } from "./SearchPanel";
 import { projectTab, runTab } from "./tabs";
 import {
   LAB_SECTIONS,
@@ -36,14 +37,7 @@ export function Sidebar({ projects, drafts }: { projects: readonly ProjectInfo[]
       {state.view === "workspace" && a === "explorer" && <Explorer projects={projects} drafts={drafts} />}
       {state.view === "workspace" && a === "runs" && <RunsList />}
       {state.view === "workspace" && a === "changes" && <ChangesPanel />}
-      {state.view === "workspace" && a === "search" && (
-        <section className="space-y-1">
-          <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">
-            {t("shell.activity.search")}
-          </h2>
-          <p className="px-2 text-xs text-ink-3">{t("shell.sidebar.later")}</p>
-        </section>
-      )}
+      {state.view === "workspace" && a === "search" && <SearchPanel />}
     </nav>
   );
 }

@@ -21,6 +21,8 @@ export type GateSpec = S["GateSpec"];
 export type ProjectTree = S["ProjectTree"];
 export type TreeEntry = S["TreeEntry"];
 export type ProjectFile = S["ProjectFile"];
+export type ProjectSearch = S["ProjectSearch"];
+export type SearchMatch = S["SearchMatch"];
 // Sistem teşhisi / kurulum / proje başlatma (ADR-009).
 export type DoctorReport = S["DoctorReport"];
 export type DoctorCheckItem = S["DoctorCheckItem"];

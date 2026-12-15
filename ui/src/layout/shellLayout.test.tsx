@@ -551,11 +551,11 @@ describe("etkinlik çubuğu", () => {
     expect(within(nav).getByRole("button", { name: /Danışman/ })).toHaveAttribute("aria-current", "true");
   });
 
-  it("Ara sol panelde yer tutucu, Değişiklikler koşusuz boş durum gösterir", () => {
+  it("Ara sol panelde arama paneli (projesiz ipucu), Değişiklikler koşusuz boş durum gösterir", () => {
     setup();
     const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
     fireEvent.click(within(bar).getByRole("button", { name: "Ara" }));
-    expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toHaveTextContent("Sonraki aşamada gelecek.");
+    expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toHaveTextContent("Dosyalarında aramak için bir proje seçin.");
     fireEvent.click(within(bar).getByRole("button", { name: "Değişiklikler" }));
     expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toHaveTextContent("Değişen dosyalarını görmek için bir koşu açın.");
   });

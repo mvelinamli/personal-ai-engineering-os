@@ -31,6 +31,7 @@ import { BottomPanel } from "./BottomPanel";
 import { EditorTabs } from "./EditorTabs";
 import { ProjectsContext, type ProjectsCtx } from "./projects";
 import { Resizer } from "./Resizer";
+import { FOCUS_SEARCH_EVENT } from "./SearchPanel";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
@@ -255,6 +256,8 @@ export function AppShell({
         // 900–1200px: sol panel yerleşimde değil, kaplama olarak açılır.
         if (overlayModeRef.current) setOverlayOpen(true);
         else dispatch({ type: "setSidebar", open: true });
+        // Ara: panel (yeni bağlandıysa kendi odaklanır) açıldıktan sonra girdiye odak.
+        if (activity === "search") setTimeout(() => window.dispatchEvent(new Event(FOCUS_SEARCH_EVENT)), 0);
         return;
       }
       if (e.code === "KeyK") {
@@ -330,8 +333,13 @@ export function AppShell({
                 aria-label={t("shell.sidebar.overlay.aria")}
                 className="absolute inset-y-0 left-12 z-30 flex border-r border-line shadow-xl"
                 onClick={(e) => {
-                  // Gezinme (proje, koşu, taslak, bölüm düğmeleri) kaplamayı kapatır.
-                  if (e.target instanceof Element && e.target.closest("button, a")) setOverlayOpen(false);
+                  // Gezinme (proje, koşu, taslak, bölüm düğmeleri; dosya satırları `data-closes-overlay`) kaplamayı kapatır.
+                  if (e.target instanceof Element && e.target.closest("button, a, [data-closes-overlay]")) setOverlayOpen(false);
+                }}
+                onKeyDownCapture={(e) => {
+                  // Klavyeyle dosya açma (Enter/Boşluk) tıklama üretmez; aynı kapanışı uygula.
+                  if ((e.key === "Enter" || e.key === " ") && e.target instanceof Element && e.target.closest("[data-closes-overlay]"))
+                    setOverlayOpen(false);
                 }}
               >
                 <Sidebar projects={projectList} drafts={draftList} />
