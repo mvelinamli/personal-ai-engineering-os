@@ -406,6 +406,21 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 
 ---
 
+## 8c. Faz 7.5: ASK ve DESIGN Oturumları ([ADR-008](adr/008-ask-design-oturumlari.md))
+
+BUILD'in yanına iki **kod yazmayan** mod eklendi. Oturum (`Session`) bir `Run` değildir: worktree açmaz, orkestratör durum makinesine girmez, yalnız `text_only`/`read_only` kipinde çağrı yapar (`workspace_write` hiçbir yolda üretilmez).
+
+* **ASK:** kayıtlı bir projeye salt okunur kod soru-cevabı. Bağlam = AST dilimi (`context/`, 0 token; gizli desen, `protected_paths` ve `.gitignore` dosyaları süzülür) + modelin salt okunur araçları (claude `read_only`: Read/Grep/Glob, çalışma dizini proje kökü). Gizli dosya desenleri claude'a `--disallowedTools Read(**/<desen>)` (`InvokeRequest.deny_read_globs`) olarak iletilir; `ask_tools=false` iken `text_only` + nötr dizin. Gemini `workspace_refusal` sessizce düşmez, `turn_failed` olur.
+* **DESIGN:** repo gerektirmeyen tasarım atölyesi. Ham sohbet yerine **Karar Defteri** (`DecisionLedger`: kararlar, reddedilenler, açık sorular, revize kararlar, aktif spec) taşınır; bulut istemi = defter + son 3 tur. Defter, her 4 kullanıcı turunda ve model ailesi değişiminde arka planda ucuz bir modelle (haiku) sıkıştırılır; hata/kota durumunda son 6 turluk kayan pencereye düşülür, oturum kesilmez. Her revizyon saklanır ve geri alınabilir. Model oturum içinde değiştirilebilir; sessiz yedek yoktur (kota → `turn_failed`).
+* **Çapraz aile eleştirisi:** eleştirmen daima aktif modelden **farklı** aileden seçilir (yalnız defteri görür, ham sohbeti değil); aynı aile kalırsa 409 `no_cross_family`. Bulgular tek tek "Karar Defterine İşle" ile yeni defter revizyonuna dönüşür.
+* **Promote → BUILD:** iki aşamalı ve açık onaylıdır. `promote/prepare` hiçbir şey yazmaz, plan döner; `promote/confirm` hedef dizini (boşsa `git init` + ilk commit, `project.yaml`) hazırlar, spec'i `.aios/specs/<ad>.md` olarak yazar (mevcut repoda commit atılmaz), isteğe bağlı projeyi kaydeder ve `RunStarter` portu üzerinden BUILD koşusunu başlatır; `sessions.promoted_run_id` bağlanır, ikinci Promote 409. `session/` `core/`'u import etmez; `RunStarter`/`ProjectRegistrar` portları yalnız `api/session_wiring.py`'de `OrchestratorHub`/`ProjectRegistry` üstüne bağlanır.
+* **Depo:** ayrı `~/.aios/sessions.db` (SQLite WAL, `0600`; oturumlar, turlar, defter + revizyonlar, eleştiri kartları, kalıcı `session_events` seq'i, maliyet için `session_calls`). `lab.db` ve `runs.db` değişmez; taslak spec'ler `~/.aios/drafts/<oturum>/` (`0700`). Açılışta `streaming` kalıntısı turlar `interrupted`/`daemon_restart` olur; kapanışta uçuştaki turlar iptal edilir.
+* **Uçlar (hepsi token korumalı, yabancı Origin reddedilir):** `POST/GET /api/sessions`, `GET/PATCH/DELETE /api/sessions/{id}`, `GET /api/sessions/usage`, `GET .../snapshot`, `GET/POST .../turns` (202), `POST .../turns/cancel`, `PATCH .../model`, `GET .../ledger`, `GET .../ledger/revisions`, `POST .../ledger/revert`, `POST .../critique` (202), `POST .../critiques/{id}/apply`, `POST .../promote/prepare`, `POST .../promote/confirm`. Canlı akış: `ws://127.0.0.1:7337/ws/sessions/{id}?since_seq=N&token=...` — `SessionEvent` zarfı (`hello`/`ping` ve `session.turn_started`, `session.message_delta`, `session.turn_completed`, `session.turn_failed`, `session.ledger_updated`, `session.critique_ready`, `session.model_changed`, `session.limit_warning`). Kalıcı olaylar `seq` taşır ve yeniden bağlanmada boşluksuz/tekrarsız yeniden oynatılır; `message_delta` geçicidir (`seq=null`), uçuştaki tur için `offset` + delta halkasıyla devam eder. `OSEvent` ve `/ws/events` değişmez.
+* **Arayüz:** tek sekme, üç mod: başlıkta **Ask | Design | Build** anahtarı (`ui/src/App.tsx`). Ask/Design `ui/src/screens/session/*` (oturum listesi, sohbet, defter paneli, eleştiri kartı, Promote iletişim kutusu; `ui/src/api/sessionWs.ts` reducer'ı bayat snapshot ve delta boşluğunu yönetir); Build mevcut ekran. Rust/Tauri koduna dokunulmadı.
+* **Uçtan uca doğrulama:** `daemon/tests/e2e/test_e2e_sessions.py` (sahte `claude` CLI ile ASK, DESIGN → eleştiri → Promote → BUILD koşusu, yeniden başlatma, token).
+
+---
+
 ## 9. Üç Katmanlı Yapılandırma Şablonları
 
 ### A. `~/.aios/config.yaml` (Makine Altyapısı — AI Lab dokunmaz)
@@ -555,9 +570,9 @@ personal-ai-os/
 │       ├── drivers/                 # base, pool, claude_cli, codex_cli, local_http
 │       ├── lab/                     # store/run_store (SQLite WAL), stats, advisor, policy_patch, shadow_policy (saf), policy_manager (G/Ç)
 │       ├── context/                 # tree-sitter AST bağlam dilimleyici (v0.2, ADR-004; 0 token)
-│       ├── session/                 # ASK/DESIGN oturumları (Faz 7.5, ADR-008): ports/store (sessions.db), core/ ile kardeş
+│       ├── session/                 # ASK/DESIGN oturumları (Faz 7.5, ADR-008): ask_runner, service, ledger*, critique, promoter, store (sessions.db); core/ ile kardeş
 │       └── api/                     # FastAPI server, routes, WebSocket event_bus
-├── ui/                              # Vite + React + TypeScript + Tailwind (3 ekran)
+├── ui/                              # Vite + React + TypeScript + Tailwind (Build 3 ekran + Ask/Design oturum ekranı; mod anahtarı)
 └── desktop/                         # Thin Tauri v2 kabuğu (pencere, tray, daemon_boot.rs)
 ```
 
@@ -566,7 +581,7 @@ personal-ai-os/
 
 `context/` (v0.2) yalnızca `contracts/`, `osutil/` ve tree-sitter kullanır; LLM çağrısı yapmaz: `contracts/  ◄──  config/, workspace/, drivers/, lab/, context/  ◄──  core/  ◄──  api/`. Ayrıntı: [ADR-004](adr/004-ast-baglam-dilimleyici.md), plan: [plan-v0.2.md](plan-v0.2.md).
 
-`session/` (Faz 7.5, ASK & DESIGN oturumları) `core/` ile **kardeştir**: `... ◄──  core/  ◄──  api/` ve `... ◄──  session/  ◄──  api/`; ikisi birbirini import etmez, BUILD'e bağ yalnız `api/`'de bağlanan portlarla kurulur. Ayrıntı ve kurallar: [ADR-008](adr/008-ask-design-oturumlari.md).
+`session/` (Faz 7.5, ASK & DESIGN oturumları; `sessions.db`, `/api/sessions`, `/ws/sessions`; bkz. §8c) `core/` ile **kardeştir**: `... ◄──  core/  ◄──  api/` ve `... ◄──  session/  ◄──  api/`; ikisi birbirini import etmez, BUILD'e bağ yalnız `api/`'de bağlanan portlarla kurulur. Ayrıntı ve kurallar: [ADR-008](adr/008-ask-design-oturumlari.md).
 
 ---
 
