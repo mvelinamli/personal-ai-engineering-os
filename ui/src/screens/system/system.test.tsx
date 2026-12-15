@@ -108,6 +108,67 @@ describe("kurulum ekranı (mode=setup)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("kurulum modunda kaldı");
   });
 
+  it("bootstrap 200 ama mode=setup + ipucu: Devam et yok, yeniden deneme açık, kabuk açılmaz", async () => {
+    const { client } = makeApp((u) => {
+      if (u.endsWith("/api/health")) return res(200, { status: "ok", mode: "setup" });
+      if (u.endsWith("/api/system/bootstrap"))
+        return res(200, { created_files: [], skipped_files: [], hints: ["kurulum modundan çıkılamadı: x"], mode: "setup", restart_required: false, blocked: false });
+      return undefined;
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Kurulumu başlat" }));
+    expect(await screen.findByTestId("bootstrap-summary")).toHaveTextContent("kurulum modundan çıkılamadı");
+    expect(screen.queryByRole("button", { name: "Devam et" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Ana gezinme" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Kurulumu başlat" })).toBeEnabled();
+  });
+
+  it("bootstrap sonrası health hata verirse Devam et yok; Yeniden kontrol et ile kurtarılır", async () => {
+    let healthOk = false;
+    let boot = false;
+    const { client } = makeApp((u) => {
+      if (u.endsWith("/api/health")) {
+        if (!boot) return res(200, { status: "ok", mode: "setup" });
+        return healthOk ? res(200, { status: "ok", mode: "normal" }) : err(500, "x");
+      }
+      if (u.endsWith("/api/system/bootstrap")) {
+        boot = true;
+        return res(200, { created_files: ["/h/.aios/config.yaml"], skipped_files: [], hints: [], mode: "normal", restart_required: false, blocked: false });
+      }
+      return undefined;
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Kurulumu başlat" }));
+    expect(await screen.findByText(/Daemon'a ulaşılamadı/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Devam et" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Ana gezinme" })).toBeNull();
+    healthOk = true;
+    fireEvent.click(screen.getByRole("button", { name: "Yeniden kontrol et" }));
+    expect(await screen.findByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
+  });
+
+  it("kapı: health başarısızsa sakin hata + Yeniden dene; sonra kabuk", async () => {
+    vi.useFakeTimers();
+    try {
+      let ok = false;
+      const { client } = makeApp((u) => (u.endsWith("/api/health") && !ok ? err(500, "x") : undefined));
+      render(<App client={client} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByText(/Daemon'a ulaşılamadı/)).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Ana gezinme" })).toBeNull();
+      ok = true;
+      fireEvent.click(screen.getByRole("button", { name: "Yeniden dene" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("restart_required: daemon'u yeniden başlatma yönergesi; kabuğa geçilmez", async () => {
     const { client } = makeApp((u) => {
       if (u.endsWith("/api/health")) return res(200, { status: "ok", mode: "setup" });
@@ -237,6 +298,50 @@ describe("Yeni proje ekle", () => {
     await waitFor(() => expect(within(nav).getByRole("button", { name: "yeni" })).toHaveAttribute("aria-current", "true"));
     fireEvent.click(within(result).getByRole("button", { name: "Kapat" }));
     expect(screen.queryByRole("dialog", { name: "Yeni proje ekle" })).toBeNull();
+  });
+
+  it("yol eşleşmesi: sondaki / ve /private öneki yok sayılır; ad yalnız tekilse yedek olur", async () => {
+    let added = false;
+    const NEW = { id: "p2", name: "yeni", path: "/private/w/yeni", added_at: "2026-12-15T10:00:00Z" };
+    const DUP = { id: "p3", name: "yeni", path: "/baska/yeni", added_at: "2026-12-16T10:00:00Z" };
+    await openDialog((u, init) => {
+      if (u.endsWith("/api/projects/init") && init?.method === "POST") {
+        added = true;
+        return res(200, RESULT);
+      }
+      if (u.endsWith("/api/projects")) return res(200, added ? [PROJECT, DUP, NEW] : [PROJECT]);
+      return undefined;
+    });
+    const dlg = screen.getByRole("dialog", { name: "Yeni proje ekle" });
+    fireEvent.change(within(dlg).getByLabelText(/Proje klasörü/), { target: { value: "/w/yeni/" } });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Projeyi ekle" }));
+    await screen.findByTestId("init-result");
+    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    await waitFor(() => {
+      const cur = within(nav).getAllByRole("button", { name: "yeni" }).filter((b) => b.getAttribute("aria-current") === "true");
+      expect(cur).toHaveLength(1);
+    });
+  });
+
+  it("yol eşleşmezse ve ad belirsizse seçim yapılmaz", async () => {
+    let added = false;
+    const A = { id: "p2", name: "yeni", path: "/a/yeni", added_at: "2026-12-15T10:00:00Z" };
+    const B = { id: "p3", name: "yeni", path: "/b/yeni", added_at: "2026-12-16T10:00:00Z" };
+    await openDialog((u, init) => {
+      if (u.endsWith("/api/projects/init") && init?.method === "POST") {
+        added = true;
+        return res(200, RESULT);
+      }
+      if (u.endsWith("/api/projects")) return res(200, added ? [PROJECT, A, B] : [PROJECT]);
+      return undefined;
+    });
+    const dlg = screen.getByRole("dialog", { name: "Yeni proje ekle" });
+    fireEvent.change(within(dlg).getByLabelText(/Proje klasörü/), { target: { value: "/w/yeni" } });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Projeyi ekle" }));
+    await screen.findByTestId("init-result");
+    await new Promise((r) => setTimeout(r, 50));
+    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    for (const b of within(nav).getAllByRole("button", { name: "yeni" })) expect(b).not.toHaveAttribute("aria-current", "true");
   });
 
   it.each([

@@ -23,6 +23,20 @@ function FileList({ title, items }: { title: string; items: readonly string[] | 
   );
 }
 
+const normPath = (x: string) => {
+  const t = x.replace(/\/+$/, "");
+  return t.startsWith("/private/") ? t.slice("/private".length) : t;
+};
+
+/** Yeni projeyi yoldan (sondaki / ve macOS /private öneki yok sayılır), yoksa tek eşleşen addan bulur. */
+function findNewProject<T extends { id: string; name: string; path: string }>(list: T[], path: string, name: string): T | undefined {
+  const want = normPath(path);
+  const byPath = list.find((x) => normPath(x.path) === want);
+  if (byPath) return byPath;
+  const byName = list.filter((x) => x.name === name);
+  return byName.length === 1 ? byName[0] : undefined;
+}
+
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const api = useApi();
   const { dispatch } = useShell();
@@ -54,9 +68,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
       dispatch({ type: "refreshSidebar" });
       try {
         const list = await api.listProjects();
-        const hit =
-          list.find((x) => x.path === p) ??
-          [...list].filter((x) => x.name === r.project_name).sort((a, b) => b.added_at.localeCompare(a.added_at))[0];
+        const hit = findNewProject(list, p, r.project_name);
         if (hit) {
           dispatch({ type: "setProject", projectId: hit.id });
           dispatch({ type: "setMode", mode: "build" });

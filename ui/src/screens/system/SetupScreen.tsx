@@ -15,29 +15,41 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
   const [pendingContinue, setPendingContinue] = useState(false);
   const [checking, setChecking] = useState(false);
 
-  /** Sağlığı yeniden okur; normal moda geçildiyse devam eder (ipucu varsa önce özet gösterilir). */
-  async function recheck(autoContinue: boolean) {
+  const [needsRecheck, setNeedsRecheck] = useState(false);
+
+  /** Sağlığı yeniden okur; yalnız mode==="normal" doğrulanırsa true döner (kabuk yalnız o zaman açılır). */
+  async function recheck(autoContinue: boolean): Promise<boolean> {
     setChecking(true);
     setNote(null);
     try {
       const h = await api.health();
       if (h.mode === "normal") {
+        setNeedsRecheck(false);
         if (autoContinue) onReady();
-        else setPendingContinue(true);
-      } else setNote("Daemon hâlâ kurulum modunda. Yeniden başlatmanız gerekebilir.");
+        return true;
+      }
+      setNote("Daemon hâlâ kurulum modunda. Yeniden başlatmanız gerekebilir.");
     } catch {
       setNote("Daemon'a ulaşılamadı. Yeniden başlatıldıysa birkaç saniye sonra tekrar deneyin.");
     } finally {
       setChecking(false);
     }
+    setNeedsRecheck(true);
+    return false;
   }
 
   async function start() {
+    setPendingContinue(false);
     const r = await run();
     if (!r || r.restart_required) return;
+    if (r.mode !== "normal") {
+      // Süreç içi geçiş başarısız: ipucu özette gösterilir; yeniden deneme yolu açık kalır.
+      setNote("Kurulum modundan çıkılamadı. Aşağıdaki ipucunu inceleyip kurulumu yeniden başlatabilirsiniz.");
+      return;
+    }
     const hasInfo = (r.hints?.length ?? 0) > 0 || (r.created_files?.length ?? 0) > 0;
-    await recheck(!hasInfo);
-    if (hasInfo) setPendingContinue(true);
+    const ok = await recheck(!hasInfo);
+    if (ok && hasInfo) setPendingContinue(true);
   }
 
   const restart = result?.restart_required === true;
@@ -68,7 +80,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
           </p>
         )}
         {result && <BootstrapSummary result={result} />}
-        {restart && (
+        {(restart || needsRecheck) && (
           <Button onClick={() => void recheck(true)} disabled={checking}>
             Yeniden kontrol et
           </Button>
