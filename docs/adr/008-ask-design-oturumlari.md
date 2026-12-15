@@ -927,4 +927,5 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   WS'te `SessionError` dışı istisna 1011 + gövdesiz günlük; `drafts_dir` ve `sessions_db_path`
   `ProjectRegistry.forbidden_roots`'a da eklendi (proje olarak kaydedilemez); `since_seq` asıl ad,
   `after_seq` takma ad; kapanış kodları D10'a yazıldı.
+- **T3 (2026-12-15):** bayat snapshot dalı artık yerel `in_flight` stale ve snapshot aynı turun daha ilerisini taşıyorsa yalnız `in_flight`'ı alır (stale temizlenir); resync nedeni (stale ya da eksik kullanıcı turu) sürüyorsa en fazla 2 kez (`MAX_RESYNC_ATTEMPTS`) yeniden çekilir; gönderim başarısızsa token onayı sıfırlanır; hook unmount testi davranış odaklı.
 - G: bekliyor.

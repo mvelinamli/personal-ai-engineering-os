@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   INITIAL_SESSION_STATE,
+  MAX_RESYNC_ATTEMPTS,
   SessionEventStream,
   applyDelta,
   buildSessionWsUrl,
@@ -206,6 +207,95 @@ describe("bayat snapshot (M1)", () => {
     expect(s.inFlight).toMatchObject({ turnId: "a2", text: "Yeni", offset: 4 });
     expect(s.lastSeq).toBe(7);
     expect(s.turns).toHaveLength(3);
+  });
+});
+
+describe("bayat snapshot + resync (T3)", () => {
+  const gapState = () => {
+    // seq 1: snapshot; seq 2: tur başladı; delta "ab"; halka dışı delta (offset 4) -> bayat + resync.
+    let s = sessionReducer(INITIAL_SESSION_STATE, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user")], last_seq: 1 }),
+    });
+    s = apply(s, ev("session.turn_started", { turn_id: "a1", user_idx: 0, idx: 1 }, 2), delta("ab", 0), delta("ef", 4));
+    expect(s.inFlight?.stale).toBe(true);
+    expect(s.resync).toBe(true);
+    return sessionReducer(s, { kind: "resyncDone" }); // kanca resync bayrağını tüketir
+  };
+  const staleSnap = (flight: SessionSnapshot["in_flight"]) =>
+    snap({ turns: [turn(0, "user")], last_seq: 2, in_flight: flight });
+
+  it("(a) araya kalıcı olay girerse bayat snapshot'ın taze in_flight'ı alınır, stale temizlenir", () => {
+    let s = gapState();
+    s = apply(s, ev("session.ledger_updated", { revision: 1, reason: "x", added: [], removed: [], dropped: [] }, 3));
+    expect(s.lastSeq).toBe(3);
+    s = sessionReducer(s, {
+      kind: "snapshot",
+      snapshot: staleSnap({ turn_id: "a1", text_so_far: "abcdef", offset: 6 }),
+    });
+    expect(s.inFlight).toEqual({ turnId: "a1", text: "abcdef", offset: 6 });
+    expect(s.inFlight?.stale).toBeUndefined();
+    expect(s.resync).toBe(false);
+    expect(s.lastSeq).toBe(3);
+    // Sonraki gap yeniden resync ister.
+    s = apply(s, delta("zz", 10));
+    expect(s.inFlight?.stale).toBe(true);
+    expect(s.resync).toBe(true);
+  });
+
+  it("(a) bayat snapshot daha geride ise in_flight alınmaz; resync sınırlı yeniden istenir", () => {
+    let s = apply(gapState(), ev("session.ledger_updated", { revision: 1, reason: "x", added: [], removed: [], dropped: [] }, 3));
+    s = sessionReducer(s, { kind: "snapshot", snapshot: staleSnap({ turn_id: "a1", text_so_far: "ab", offset: 2 }) });
+    expect(s.inFlight?.stale).toBe(true);
+    expect(s.resync).toBe(true);
+  });
+
+  it("(b) eksik kullanıcı turu bayat snapshot'ta yoksa resync en fazla MAX_RESYNC_ATTEMPTS kez istenir", () => {
+    let s = sessionReducer(INITIAL_SESSION_STATE, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user")], last_seq: 1 }),
+    });
+    s = apply(s, ev("session.turn_started", { turn_id: "a5", user_idx: 4, idx: 5 }, 5));
+    expect(s.resync).toBe(true);
+    let requests = 0;
+    for (let i = 0; i < 10; i++) {
+      s = sessionReducer(s, { kind: "resyncDone" });
+      s = sessionReducer(s, { kind: "snapshot", snapshot: snap({ turns: [turn(0, "user")], last_seq: 3 }) });
+      if (!s.resync) break;
+      requests++;
+    }
+    expect(requests).toBe(MAX_RESYNC_ATTEMPTS);
+    expect(s.resync).toBe(false);
+  });
+
+  it("(b) eksik tur sonraki bayat snapshot'ta gelirse resync durur", () => {
+    let s = sessionReducer(INITIAL_SESSION_STATE, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user")], last_seq: 1 }),
+    });
+    s = apply(s, ev("session.turn_started", { turn_id: "a5", user_idx: 4, idx: 5 }, 5));
+    s = sessionReducer(s, { kind: "resyncDone" });
+    s = sessionReducer(s, { kind: "snapshot", snapshot: snap({ turns: [turn(0, "user")], last_seq: 3 }) });
+    expect(s.resync).toBe(true);
+    s = sessionReducer(s, { kind: "resyncDone" });
+    s = sessionReducer(s, { kind: "snapshot", snapshot: snap({ turns: [turn(0, "user"), turn(4, "user")], last_seq: 3 }) });
+    expect(s.resync).toBe(false);
+    expect(s.turns.map((t) => t.idx)).toEqual([0, 4]);
+  });
+
+  it("(c) normal akış: bilinen tur ve boşluksuz delta resync istemez; taze snapshot sayaçları sıfırlar", () => {
+    let s = withUser();
+    s = apply(s, started(), delta("ab", 0), delta("cd", 2));
+    expect(s.resync).toBe(false);
+    expect(s.inFlight).toEqual({ turnId: "a1", text: "abcd", offset: 4 });
+    const g = apply(gapState());
+    const fresh = sessionReducer(g, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user")], last_seq: 9, in_flight: { turn_id: "a1", text_so_far: "abcdef", offset: 6 } }),
+    });
+    expect(fresh.resyncAttempts).toBe(0);
+    expect(fresh.missingUserIdx).toBeNull();
+    expect(fresh.resync).toBe(false);
   });
 });
 

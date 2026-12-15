@@ -67,7 +67,10 @@ export function ChatPanel(p: ChatPanelProps) {
     }
     setSending(true);
     try {
+      // Gönderim başarısızsa onay geri alınır: kullanıcı kabul ettiği turun gitmediğini görür, yeniden
+      // denemede sınır uyarısı tekrar sorulur (sessizce onaylı sayılmaz).
       if (await p.onSend(content)) setText("");
+      else setTokenOk(false);
     } finally {
       setSending(false);
     }

@@ -108,6 +108,10 @@ export interface SessionViewState {
   critiquePending: boolean;
   /** Bilinmeyen kullanıcı turu görüldü: kanca snapshot'ı yeniden çeker. */
   resync: boolean;
+  /** Resync'in nedeni bilinmeyen kullanıcı turuysa o turun idx'i (tur elde olunca temizlenir). */
+  missingUserIdx: number | null;
+  /** Bayat snapshot sonrası art arda istenen resync sayısı (sınır: MAX_RESYNC_ATTEMPTS). */
+  resyncAttempts: number;
   /** Son model değişikliği bildirimi (görüntü). */
   modelNotice: string | null;
 }
@@ -126,8 +130,13 @@ export const INITIAL_SESSION_STATE: SessionViewState = {
   lastLedgerChange: null,
   critiquePending: false,
   resync: false,
+  missingUserIdx: null,
+  resyncAttempts: 0,
   modelNotice: null,
 };
+
+/** Bayat snapshot'ın ardından en fazla bu kadar yeniden çekme istenir (sonsuz döngü yok). */
+export const MAX_RESYNC_ATTEMPTS = 2;
 
 export type SessionAction =
   | { kind: "snapshot"; snapshot: SessionSnapshot }
@@ -196,6 +205,7 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         inFlight: { turnId, text: "", offset: 0 },
         failure: null,
         resync: state.resync || !known,
+        missingUserIdx: known ? state.missingUserIdx : userIdx,
       };
     }
     case "session.message_delta": {
@@ -332,11 +342,46 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         const missing = s.turns.filter(
           (t) => !state.turns.some((x) => x.turn_id === t.turn_id || x.idx === t.idx),
         );
-        if (missing.length === 0) return state.resync ? { ...state, resync: false } : state;
+        const turns =
+          missing.length === 0
+            ? state.turns
+            : [...state.turns, ...missing].sort((a, b) => a.idx - b.idx);
+        // Yerel in_flight bayatsa ve snapshot aynı turun daha ilerisini taşıyorsa yalnız in_flight alınır
+        // (araya giren kalıcı olay snapshot'ı bayat göstermiş olabilir); stale temizlenir.
+        let inFlight = state.inFlight;
+        const sf = s.in_flight;
+        if (
+          inFlight?.stale &&
+          sf &&
+          sf.turn_id === inFlight.turnId &&
+          !state.closedTurns.includes(sf.turn_id) &&
+          sf.offset > inFlight.offset &&
+          cpLength(sf.text_so_far) >= cpLength(inFlight.text)
+        ) {
+          inFlight = { turnId: sf.turn_id, text: sf.text_so_far, offset: sf.offset };
+        }
+        const missingUserIdx =
+          state.missingUserIdx !== null && !turns.some((t) => t.idx === state.missingUserIdx)
+            ? state.missingUserIdx
+            : null;
+        const needResync = inFlight?.stale === true || missingUserIdx !== null;
+        const retry = needResync && state.resyncAttempts < MAX_RESYNC_ATTEMPTS;
+        const attempts = needResync ? state.resyncAttempts + (retry ? 1 : 0) : 0;
+        if (
+          turns === state.turns &&
+          inFlight === state.inFlight &&
+          missingUserIdx === state.missingUserIdx &&
+          attempts === state.resyncAttempts &&
+          state.resync === retry
+        )
+          return state;
         return {
           ...state,
-          turns: [...state.turns, ...missing].sort((a, b) => a.idx - b.idx),
-          resync: false,
+          turns,
+          inFlight,
+          missingUserIdx,
+          resyncAttempts: attempts,
+          resync: retry,
         };
       }
       // Snapshot'taki in_flight, elimizdekinden ilerideyse kullanılır (aynı tur: daha uzun olan kazanır).
@@ -384,6 +429,8 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         failure: base.failure && base.failure.turnId === failure?.turnId ? base.failure : failure,
         ledgerDirty,
         resync: false,
+        missingUserIdx: null,
+        resyncAttempts: 0,
       };
     }
     case "event":
@@ -399,7 +446,7 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         created_at: action.now,
       } as ChatTurn;
       if (state.turns.some((t) => t.idx === turn.idx)) return state;
-      return { ...state, turns: upsertTurn(state.turns, turn), failure: null, resync: false };
+      return { ...state, turns: upsertTurn(state.turns, turn), failure: null, resync: false, missingUserIdx: state.missingUserIdx === turn.idx ? null : state.missingUserIdx };
     }
     case "ledgerLoaded": {
       const l = action.ledger;
