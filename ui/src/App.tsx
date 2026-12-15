@@ -217,6 +217,11 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
   );
 }
 
+/** Kullanıcı kararı bekleyen koşu durumları (dar pencerede orta alan öne geçer). */
+function needsAttention(state: string | undefined): boolean {
+  return state === "AWAITING_PLAN_APPROVAL" || state === "AWAITING_MERGE_APPROVAL" || state === "ESCALATED" || state === "INTERRUPTED";
+}
+
 function Shell({ gen }: { gen: number }) {
   const t = useT();
   const { state, dispatch } = useShell();
@@ -260,7 +265,7 @@ function Shell({ gen }: { gen: number }) {
     );
 
   return (
-    <AppShell agent={agentPane}>
+    <AppShell agent={agentPane} centerFirst={mode === "build" && tab === "workspace" && needsAttention(view.snapshot?.state)}>
       <SessionCommands />
       <div key={gen}>
         {tab === "workspace" && <BuildView view={view} />}
