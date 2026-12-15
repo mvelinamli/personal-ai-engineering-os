@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  daemon:
+    name: daemon (ruff, pyright, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: daemon/uv.lock
+      - run: uv python install 3.12
+      - run: uv sync --frozen
+      # Testler gerçek git commit'leri yapar.
+      - name: git kimliği
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "CI"
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - run: uv run pytest -q
+
+  ui:
+    name: ui (tsc, vitest, build, gen:types)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # gen:types:check, OpenAPI/olay şemasını daemon'dan (uv run) üretir.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: daemon/uv.lock
+      - run: uv python install 3.12
+      - run: uv sync --frozen
+        working-directory: daemon
+      - run: npm ci
+        working-directory: ui
+      - run: npm run typecheck
+        working-directory: ui
+      - run: npm run test -- --run
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - run: npm run gen:types:check
+        working-directory: ui
+
+  desktop:
+    name: desktop (rustfmt, clippy, cargo test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tauri v2 Linux bağımlılıkları
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev
+        working-directory: .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      # tauri::generate_context! derleme anında frontendDist (../../ui/dist) dizinini okur;
+      # Rust kapıları UI paketine ihtiyaç duymaz, yer tutucu dizin yeterlidir.
+      - name: frontendDist yer tutucusu
+        run: |
+          mkdir -p ../../ui/dist
+          echo '<!doctype html><title>ci</title>' > ../../ui/dist/index.html
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
