@@ -2,7 +2,7 @@
 // kendi sağlayıcılarını ekler (`useRegisterCommands`). Saf mantık: React yok (bağlam hariç).
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { ProjectInfo } from "../api/types";
-import type { InspectorTab, ShellAction, ShellMode, ShellState } from "../layout/shellState";
+import type { InspectorTab, InspectorTarget, ShellAction, ShellMode, ShellState } from "../layout/shellState";
 
 export interface CommandContext {
   shell: ShellState;
@@ -96,6 +96,14 @@ const INSPECTOR_COMMANDS: { tab: InspectorTab; title: string; keywords: string[]
   { tab: "ast", title: "AST Dilimi'ni aç", keywords: ["ast", "bağlam", "dilim", "slice"] },
 ];
 
+function inspectorTargetFor(tab: InspectorTab, s: ShellState): InspectorTarget | null {
+  if (tab === "ledger") {
+    const id = s.view === "session" && s.mode !== "build" ? s.selectedSession[s.mode] : null;
+    return id ? { kind: "session", sessionId: id } : null;
+  }
+  return s.activeRunId ? { kind: "run", runId: s.activeRunId } : null;
+}
+
 /** Yerleşik komutlar (B1; C1'de müfettiş sekme komutları eklendi). */
 export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   ...projects.map<Command>((p) => ({
@@ -106,6 +114,18 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     run: ({ dispatch }) => {
       dispatch({ type: "setProject", projectId: p.id });
       dispatch({ type: "setView", view: "workspace" });
+    },
+  })),
+  ...projects.map<Command>((p) => ({
+    id: `project.delete.${p.id}`,
+    title: `Projeyi sil: ${p.name}`,
+    group: "Proje",
+    keywords: ["kaydı", "kaldır", "delete", "sil", folderName(p.path)],
+    run: ({ dispatch }) => {
+      dispatch({ type: "setProject", projectId: p.id });
+      dispatch({ type: "setView", view: "workspace" });
+      dispatch({ type: "setMode", mode: "build" });
+      dispatch({ type: "requestDeleteProject", projectId: p.id });
     },
   })),
   {
@@ -144,7 +164,8 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     title: c.title,
     group: "Müfettiş",
     keywords: c.keywords,
-    run: ({ dispatch }) => dispatch({ type: "openInspector", tab: c.tab }),
+    // Hedef etkin bağlamdan türetilir: Diff/DAG/AST aktif koşuyu, Karar Defteri aktif oturumu gösterir.
+    run: ({ dispatch }) => dispatch({ type: "openInspector", tab: c.tab, target: inspectorTargetFor(c.tab, shell) }),
   })),
   {
     id: "sidebar.toggle",

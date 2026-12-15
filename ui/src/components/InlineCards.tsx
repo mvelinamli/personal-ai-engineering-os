@@ -238,7 +238,7 @@ export function MergeCard({
         deleted += f.deleted;
       }
     }
-    return ok > 0 ? { added, deleted } : null;
+    return ok > 0 ? { added, deleted, partial: ok < res.length } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, snap.run_id, idsKey]);
 
@@ -272,6 +272,7 @@ export function MergeCard({
           <li data-testid="merge-lines">
             <span className="text-signal-green">+{stats.data.added}</span>{" "}
             <span className="text-signal-red">-{stats.data.deleted}</span> satır
+            {stats.data.partial && <span className="text-ink-3"> (kısmi)</span>}
           </li>
         )}
         {minors.length > 0 && (

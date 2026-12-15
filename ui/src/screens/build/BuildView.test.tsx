@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
 import type { OSEvent, ProjectInfo, RunSnapshot, RunSummary } from "../../api/types";
-import { CommandRegistry, CommandRegistryContext, type CommandContext } from "../../commands/registry";
+import { CommandRegistry, CommandRegistryContext, builtinCommands, type CommandContext } from "../../commands/registry";
 import { InspectorContentProvider, InspectorDrawer } from "../../components/InspectorDrawer";
 import { ApiContext, type RunView } from "../../hooks";
 import { ProjectsContext } from "../../layout/projects";
@@ -84,6 +84,7 @@ function setup(
   });
   const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
   const registry = new CommandRegistry();
+  registry.register(builtinCommands);
   const projects = opts.projects ?? [PROJECT];
   const initial = {
     activeProjectId: opts.projectId === undefined ? "P" : opts.projectId,
@@ -430,6 +431,20 @@ describe("akış içi kartlar", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
+    it("bazı görev diff'leri başarısızsa kısmi toplam (kısmi) ile işaretlenir", async () => {
+      const two = baseSnap({ state: "AWAITING_MERGE_APPROVAL", tasks: [rec("T1", "APPROVED"), rec("T2", "APPROVED")] });
+      const evs = [...events.slice(0, 2), ev(4, "run.ready_to_merge", { head: "abcdef0123456789", applied_tasks: ["T1", "T2"], minor_findings: [] })];
+      const { ui } = setup((u) => (u.includes("/T2/diff") ? json(404, { code: "worktree_not_found", message: "yok" }) : u.includes("/diff") ? json(200, diffBody) : json(404, { code: "x", message: "x" })));
+      render(ui(mkView(two, { events: evs })));
+      expect(await screen.findByTestId("merge-lines")).toHaveTextContent("+12 -3 satır (kısmi)");
+    });
+
+    it("tüm diff'ler alınırsa (kısmi) işareti yoktur", async () => {
+      const { ui } = setup(handler);
+      render(ui(mkView(snap, { events })));
+      expect(await screen.findByTestId("merge-lines")).not.toHaveTextContent("kısmi");
+    });
+
     it("çalışma alanı silinmişse satır sayısı sessizce gösterilmez; tamamlanınca kart katlanır", async () => {
       const { ui } = setup((u) => (u.includes("/diff") ? json(404, { code: "worktree_not_found", message: "yok" }) : json(404, { code: "x", message: "x" })));
       const { rerender } = render(ui(mkView(snap, { events })));
@@ -468,13 +483,44 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
   it("koşu komutları durumla değişir; iptal komutu onay sonrası abort çağırır", async () => {
     const { ui, calls, runCommand, commandIds } = setup(() => json(202, { run_id: "A", action: "abort", accepted: true }));
     const { rerender } = render(ui(mkView(baseSnap())));
-    expect(commandIds()).toEqual(expect.arrayContaining(["build.project.add", "build.project.delete", "build.runs.refresh", "build.run.refresh", "build.run.abort"]));
+    expect(commandIds()).toEqual(expect.arrayContaining(["build.project.add", "project.delete.P", "build.runs.refresh", "build.run.refresh", "build.run.abort"]));
     expect(commandIds()).not.toContain("build.plan.reject");
     runCommand("build.run.abort");
     fireEvent.click(within(dialog("Koşuyu iptal et")).getByRole("button", { name: "Koşuyu iptal et" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/abort"))).toBe(true));
     rerender(ui(mkView(baseSnap({ state: "COMPLETED", last_seq_id: 5 }))));
     expect(commandIds()).not.toContain("build.run.abort");
+  });
+
+  it("Projeyi sil her proje için komuttur: aktif olmayan projeyi de (önce o projeye geçip) onayla siler", async () => {
+    const other: ProjectInfo = { id: "Q", name: "diger", path: "/tmp/diger", added_at: "2026-12-13T10:00:00Z" };
+    const { ui, calls, runCommand, commandIds } = setup((_u, init) => (init?.method === "DELETE" ? new Response(null, { status: 204 }) : json(404, { code: "x", message: "x" })), {
+      projects: [PROJECT, other],
+    });
+    render(ui(mkView(null)));
+    expect(commandIds()).toEqual(expect.arrayContaining(["project.delete.P", "project.delete.Q"]));
+    runCommand("project.delete.Q");
+    expect(shellRef.activeProjectId).toBe("Q");
+    expect(dialog("Projeyi sil")).toHaveTextContent("“diger” proje kaydı silinsin mi?");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    fireEvent.click(within(dialog("Projeyi sil")).getByRole("button", { name: "Kaydı sil" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/api/projects/Q"))).toBe(true));
+  });
+
+  it("Cmd+Enter IME bileşimi sırasında istek göndermez", async () => {
+    const { ui, calls } = setup();
+    render(ui(mkView(null)));
+    const box = screen.getByLabelText("Yeni istek");
+    fireEvent.change(box, { target: { value: "x" } });
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true, isComposing: true });
+    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true, isComposing: true });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    // bileşim bittikten sonra aynı kısayol gönderir (testin gerçekten ayırt ettiğini doğrular)
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/runs"))).toBe(true));
   });
 
   it("Koşuyu yenile komutu view.refresh çağırır; koşu listesini yenile listeyi yeniden ister", async () => {
@@ -491,7 +537,7 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
   it("Projeyi sil komutu onay ister; DELETE çağrılır, aktif proje temizlenir", async () => {
     const { ui, calls, runCommand } = setup((_u, init) => (init?.method === "DELETE" ? new Response(null, { status: 204 }) : json(404, { code: "x", message: "x" })));
     render(ui(mkView(null)));
-    runCommand("build.project.delete");
+    runCommand("project.delete.P");
     expect(dialog("Projeyi sil")).toHaveTextContent("“demo” proje kaydı silinsin mi?");
     fireEvent.click(within(dialog("Projeyi sil")).getByRole("button", { name: "Kaydı sil" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/api/projects/P"))).toBe(true));

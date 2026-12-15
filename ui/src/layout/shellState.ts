@@ -30,6 +30,8 @@ export interface ShellState {
   selectedSession: { ask: string | null; design: string | null };
   /** Aktif BUILD koşusu; proje değişince sıfırlanır. */
   activeRunId: string | null;
+  /** Cmd+K "Projeyi sil" isteği: Build ekranı bu projeyi onay kutusuyla açar. */
+  deleteProjectRequest: string | null;
   /** Kenar çubuğu verisi (projeler/taslaklar) yeniden yüklensin diye artan sayaç. */
   refreshSeq: number;
 }
@@ -40,6 +42,7 @@ export type ShellAction =
   | { type: "setRun"; runId: string | null }
   /** Kenar çubuğu proje/taslak listelerini yeniden yükletir. */
   | { type: "refreshSidebar" }
+  | { type: "requestDeleteProject"; projectId: string | null }
   | { type: "setMode"; mode: ShellMode }
   | { type: "selectSession"; mode: "ask" | "design"; id: string | null }
   /** Oturumu aç: görünüm `session`, mod oturumun modu, seçim ayarlanır. */
@@ -75,6 +78,7 @@ export function initialShellState(overrides: Partial<ShellState> = {}): ShellSta
     paletteOpen: false,
     selectedSession: { ask: null, design: null },
     activeRunId: null,
+    deleteProjectRequest: null,
     refreshSeq: 0,
     ...overrides,
   };
@@ -87,9 +91,11 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
     case "setProject":
       return a.projectId === s.activeProjectId
         ? s
-        : { ...s, activeProjectId: a.projectId, activeRunId: null, inspectorTarget: null };
+        : { ...s, activeProjectId: a.projectId, activeRunId: null, inspectorTarget: null, deleteProjectRequest: null };
     case "setRun":
       return { ...s, activeRunId: a.runId };
+    case "requestDeleteProject":
+      return { ...s, deleteProjectRequest: a.projectId };
     case "refreshSidebar":
       return { ...s, refreshSeq: s.refreshSeq + 1 };
     case "setMode":

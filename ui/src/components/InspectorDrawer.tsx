@@ -8,63 +8,70 @@ import {
   useContext,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { ESC_PRIORITY, useEscapeLayer } from "../lib/escapeStack";
-import { INSPECTOR_TABS, useShell, type InspectorTab } from "../layout/shellState";
+import { INSPECTOR_TABS, useShell, type InspectorTab, type InspectorTarget, type ShellState } from "../layout/shellState";
 
 // --- içerik kaydı ---------------------------------------------------------------------------
 
 type ContentMap = Partial<Record<InspectorTab, { owner: string; node: ReactNode }>>;
 
-interface ContentActions {
-  set: (tab: InspectorTab, owner: string, node: ReactNode) => void;
-  clear: (tab: InspectorTab, owner: string) => void;
+/** Dış depo: içerik düğümleri React durumunda değil burada tutulur. Çekmece kapalıyken (abone yok)
+ *  düğüm güncellemeleri hiçbir yeniden çizim tetiklemez; aynı düğüm tekrar yazılırsa bildirim yoktur. */
+class ContentStore {
+  private map: ContentMap = {};
+  private listeners = new Set<() => void>();
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => {
+      this.listeners.delete(l);
+    };
+  };
+  get = (): ContentMap => this.map;
+  set(tab: InspectorTab, owner: string, node: ReactNode) {
+    const cur = this.map[tab];
+    if (cur && cur.owner === owner && cur.node === node) return;
+    this.map = { ...this.map, [tab]: { owner, node } };
+    this.emit();
+  }
+  clear(tab: InspectorTab, owner: string) {
+    if (this.map[tab]?.owner !== owner) return;
+    const { [tab]: _removed, ...rest } = this.map;
+    this.map = rest;
+    this.emit();
+  }
+  private emit() {
+    for (const l of [...this.listeners]) l();
+  }
 }
 
-const ContentStateContext = createContext<ContentMap>({});
-// Eylemler kararlı kimlikli ayrı bağlamdadır: içerik sağlayan ekran her düğüm değişiminde yeniden çizilmez.
-const ContentActionsContext = createContext<ContentActions | null>(null);
+const EMPTY_STORE = new ContentStore();
+const ContentStoreContext = createContext<ContentStore | null>(null);
 
 export function InspectorContentProvider({ children }: { children: ReactNode }) {
-  const [map, setMap] = useState<ContentMap>({});
-  const actions = useMemo<ContentActions>(
-    () => ({
-      set: (tab, owner, node) => setMap((m) => ({ ...m, [tab]: { owner, node } })),
-      clear: (tab, owner) =>
-        setMap((m) => {
-          if (m[tab]?.owner !== owner) return m;
-          const { [tab]: _removed, ...rest } = m;
-          return rest;
-        }),
-    }),
-    [],
-  );
-  return (
-    <ContentActionsContext.Provider value={actions}>
-      <ContentStateContext.Provider value={map}>{children}</ContentStateContext.Provider>
-    </ContentActionsContext.Provider>
-  );
+  const [store] = useState(() => new ContentStore());
+  return <ContentStoreContext.Provider value={store}>{children}</ContentStoreContext.Provider>;
 }
 
 /** Bu bileşen yaşadığı sürece `tab` sekmesinin içeriğini sağlar (`null` → boş durum).
  *  Sağlayıcı yoksa (yalıtılmış test) sessizce hiçbir şey yapmaz. */
 export function useInspectorContent(tab: InspectorTab, node: ReactNode | null): void {
-  const actions = useContext(ContentActionsContext);
+  const store = useContext(ContentStoreContext);
   const owner = useId();
   useEffect(() => {
-    if (!actions) return;
-    if (node === null || node === undefined || node === false) actions.clear(tab, owner);
-    else actions.set(tab, owner, node);
-  }, [actions, tab, owner, node]);
+    if (!store) return;
+    if (node === null || node === undefined || node === false) store.clear(tab, owner);
+    else store.set(tab, owner, node);
+  }, [store, tab, owner, node]);
   useEffect(() => {
-    if (!actions) return;
-    return () => actions.clear(tab, owner);
-  }, [actions, tab, owner]);
+    if (!store) return;
+    return () => store.clear(tab, owner);
+  }, [store, tab, owner]);
 }
 
 // --- çekmece --------------------------------------------------------------------------------
@@ -77,12 +84,29 @@ const EMPTY_TEXT: Record<InspectorTab, string> = {
   ast: "Bu koşu için bağlam dilimi yok.",
 };
 
+/** Hedef, etkin sekmenin içeriğiyle uyuşuyor mu? (içerikler aktif koşu/oturuma bağlı kaydedilir.)
+ *  Hedef yoksa (`null`) aktif bağlam varsayılır. Diff/DAG/AST koşu, Karar Defteri oturum hedefi ister. */
+export function targetMatches(tab: InspectorTab, target: InspectorTarget | null, s: ShellState): boolean {
+  if (!target) return true;
+  if (tab === "ledger") {
+    return target.kind === "session" && (target.sessionId === s.selectedSession.ask || target.sessionId === s.selectedSession.design);
+  }
+  return target.kind === "run" && target.runId === s.activeRunId;
+}
+
+function targetLabel(t: InspectorTarget | null): string | null {
+  if (!t) return null;
+  return t.kind === "run" ? `Koşu ${t.runId}` : `Oturum ${t.sessionId}`;
+}
+
 export function InspectorDrawer({ inert = false }: { inert?: boolean }) {
   const { state, dispatch } = useShell();
   if (!state.inspectorOpen) return null;
   return (
     <DrawerBody
       tab={state.inspectorTab}
+      target={state.inspectorTarget}
+      matches={targetMatches(state.inspectorTab, state.inspectorTarget, state)}
       inert={inert}
       onTab={(tab) => dispatch({ type: "setInspectorTab", tab })}
       onClose={() => dispatch({ type: "setInspector", open: false })}
@@ -92,16 +116,21 @@ export function InspectorDrawer({ inert = false }: { inert?: boolean }) {
 
 function DrawerBody({
   tab,
+  target,
+  matches,
   inert,
   onTab,
   onClose,
 }: {
   tab: InspectorTab;
+  target: InspectorTarget | null;
+  matches: boolean;
   inert: boolean;
   onTab: (t: InspectorTab) => void;
   onClose: () => void;
 }) {
-  const content = useContext(ContentStateContext);
+  const store = useContext(ContentStoreContext) ?? EMPTY_STORE;
+  const content = useSyncExternalStore(store.subscribe, store.get);
   const baseId = useId();
   const tabRefs = useRef<Partial<Record<InspectorTab, HTMLButtonElement | null>>>({});
   const closeRef = useRef(onClose);
@@ -168,6 +197,11 @@ function DrawerBody({
             </button>
           ))}
         </div>
+        {targetLabel(target) && (
+          <span data-testid="inspector-target" className="max-w-[10rem] truncate text-xs text-ink-3" title={targetLabel(target)!}>
+            {targetLabel(target)}
+          </span>
+        )}
         <button
           type="button"
           aria-label="Çekmeceyi kapat"
@@ -183,7 +217,13 @@ function DrawerBody({
         aria-labelledby={`${baseId}-tab-${tab}`}
         className="min-h-0 flex-1 overflow-y-auto p-4"
       >
-        {entry ? entry.node : <p className="text-sm text-ink-3">{EMPTY_TEXT[tab]}</p>}
+        {!matches ? (
+          <p className="text-sm text-ink-3">Çekmece başka bir koşuya/oturuma işaret ediyor; bu sekmede gösterilecek içerik yok.</p>
+        ) : entry ? (
+          entry.node
+        ) : (
+          <p className="text-sm text-ink-3">{EMPTY_TEXT[tab]}</p>
+        )}
       </div>
     </aside>
   );

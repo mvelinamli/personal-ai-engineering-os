@@ -1,5 +1,5 @@
 // Müfettiş çekmecesi · Diff sekmesi (eski Denetim ekranından taşındı): görev seçimi, unified diff, denetçi bulguları ve kapı özeti (olaylardan okunur).
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { GateCompletedPayload, OSEvent, ReviewFinding, VerifierCompletedPayload } from "../../api/types";
 import { ApiRequestError } from "../../api/client";
 import { Empty, ErrorNote, Panel } from "../ui";
@@ -11,11 +11,9 @@ import { SEVERITY_CLASS, SEVERITY_ORDER, TASK_STATE_LABEL, fmtMs } from "../../l
 
 export function DiffInspector({ runId, view }: { runId: string | null; view: RunView }) {
   const tasks = view.snapshot?.tasks ?? [];
-  const [taskId, setTaskId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!taskId && tasks[0]) setTaskId(tasks[0].task_id);
-  }, [taskId, tasks]);
+  const [picked, setPicked] = useState<string | null>(null);
+  // Seçim mevcut görevlerde yoksa (koşu/görev kümesi değişti) ilk göreve düşer; var olmayan göreve istek atılmaz.
+  const taskId = picked && tasks.some((t) => t.task_id === picked) ? picked : (tasks[0]?.task_id ?? null);
 
   if (!runId) return <Empty>Önce bir koşu seçin.</Empty>;
 
@@ -42,7 +40,7 @@ export function DiffInspector({ runId, view }: { runId: string | null; view: Run
           <select
             aria-label="Görev"
             value={taskId ?? ""}
-            onChange={(e) => setTaskId(e.target.value)}
+            onChange={(e) => setPicked(e.target.value)}
             className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1.5 text-sm text-ink"
           >
             {tasks.map((t) => (

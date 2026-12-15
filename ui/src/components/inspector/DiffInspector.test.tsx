@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
 import { ApiContext, type RunView } from "../../hooks";
@@ -219,5 +219,51 @@ describe("DiffInspector son kapı (ADR-005 D4/D6, M4)", () => {
     renderEvents([gate(1, "T1", "staging", true)]);
     await screen.findByText("Kapı özeti — T1");
     expect(screen.queryByTestId("final-gates")).toBeNull();
+  });
+});
+
+describe("DiffInspector koşu değişimi", () => {
+  const snapWith = (runId: string, ids: string[]): RunView => ({
+    ...view,
+    snapshot: {
+      ...view.snapshot!,
+      run_id: runId,
+      tasks: ids.map((id) => ({ task_id: id, state: "APPROVED", attempt: 1, fingerprints: [], telemetry_event_ids: [] })),
+    },
+  });
+
+  it("A koşusunda T3 seçiliyken T3'ü olmayan B koşusuna geçince var olmayan göreve istek atılmaz", async () => {
+    const fetchFn = vi.fn(async (_u: string | URL | Request) => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const ui = (runId: string, v: RunView) => (
+      <ApiContext.Provider value={client}>
+        <DiffInspector key={runId} runId={runId} view={v} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui("A", snapWith("A", ["T1", "T3"])));
+    fireEvent.change(screen.getByLabelText("Görev"), { target: { value: "T3" } });
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/tasks/T3/"))).toBe(true));
+    fetchFn.mockClear();
+    rerender(ui("B", snapWith("B", ["T1"])));
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/runs/B/tasks/T1/"))).toBe(true));
+    expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T3"))).toBe(false);
+  });
+
+  it("anahtarsız bile olsa (aynı koşuda görev kümesi değişti) seçim mevcut görevlere düşer", async () => {
+    const fetchFn = vi.fn(async (_u: string | URL | Request) => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const ui = (v: RunView) => (
+      <ApiContext.Provider value={client}>
+        <DiffInspector runId="A" view={v} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui(snapWith("A", ["T1", "T3"])));
+    fireEvent.change(screen.getByLabelText("Görev"), { target: { value: "T3" } });
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T3/"))).toBe(true));
+    fetchFn.mockClear();
+    rerender(ui(snapWith("A", ["T1"])));
+    expect(screen.getByLabelText("Görev")).toHaveValue("T1");
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T1/"))).toBe(true));
+    expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T3"))).toBe(false);
   });
 });

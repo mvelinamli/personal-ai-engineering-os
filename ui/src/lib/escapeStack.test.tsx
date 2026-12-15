@@ -48,6 +48,24 @@ describe("Esc yığını", () => {
     expect(screen.getByText("a")).toBeInTheDocument();
   });
 
+  it("aynı öncelikte iki katmanda en son açılan kapanır (sıra seq ile belirlenir)", () => {
+    const on = vi.fn();
+    const { rerender } = render(<Layer name="ilk" on={on} />);
+    rerender(
+      <>
+        <Layer name="ilk" on={on} />
+        <Layer name="son" on={on} />
+      </>,
+    );
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(on).toHaveBeenCalledTimes(1);
+    expect(on).toHaveBeenLastCalledWith("son");
+    // son kapanınca sıradaki ilk katman kapanır
+    rerender(<Layer name="ilk" on={on} />);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(on).toHaveBeenLastCalledWith("ilk");
+  });
+
   it("olay yutulur: diğer dinleyiciler tetiklenmez; IME bileşiminde yok sayılır", () => {
     const outer = vi.fn();
     window.addEventListener("keydown", outer);

@@ -14,9 +14,9 @@ function Capture() {
   return null;
 }
 
-function Provider({ children }: { children?: ReactNode }) {
+function Provider({ children, initial }: { children?: ReactNode; initial?: Partial<ShellState> }) {
   return (
-    <ShellProvider>
+    <ShellProvider {...(initial ? { initial } : {})}>
       <InspectorContentProvider>
         <Capture />
         <button>tetikleyici</button>
@@ -151,5 +151,88 @@ describe("InspectorDrawer", () => {
     expect(drawer()).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(drawer()).toBeNull();
+  });
+});
+
+describe("InspectorDrawer hedefi", () => {
+  function Screen() {
+    useInspectorContent("diff", <p>diff içeriği</p>);
+    useInspectorContent("ledger", <p>defter içeriği</p>);
+    return null;
+  }
+
+  it("başlıkta hedef etiketi gösterilir; hedef aktif koşuyla uyuşuyorsa içerik görünür", () => {
+    render(
+      <Provider initial={{ activeRunId: "R1" }}>
+        <Screen />
+      </Provider>,
+    );
+    act(() => dispatchRef({ type: "openInspector", tab: "diff", target: { kind: "run", runId: "R1" } }));
+    expect(screen.getByTestId("inspector-target")).toHaveTextContent("Koşu R1");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("diff içeriği");
+  });
+
+  it("hedef aktif koşuyla uyuşmuyorsa Diff/DAG içeriği yerine boş durum gösterilir", () => {
+    render(
+      <Provider initial={{ activeRunId: "R2" }}>
+        <Screen />
+      </Provider>,
+    );
+    act(() => dispatchRef({ type: "openInspector", tab: "diff", target: { kind: "run", runId: "R1" } }));
+    expect(screen.getByRole("tabpanel")).not.toHaveTextContent("diff içeriği");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("başka bir koşuya/oturuma işaret ediyor");
+  });
+
+  it("Karar Defteri oturum hedefi ister: oturum hedefi + seçili oturum → içerik; koşu hedefi → boş durum", () => {
+    render(
+      <Provider initial={{ selectedSession: { ask: null, design: "S1" } }}>
+        <Screen />
+      </Provider>,
+    );
+    act(() => dispatchRef({ type: "openInspector", tab: "ledger", target: { kind: "session", sessionId: "S1" } }));
+    expect(screen.getByTestId("inspector-target")).toHaveTextContent("Oturum S1");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("defter içeriği");
+    act(() => dispatchRef({ type: "openInspector", tab: "ledger", target: { kind: "run", runId: "R1" } }));
+    expect(screen.getByRole("tabpanel")).not.toHaveTextContent("defter içeriği");
+  });
+
+  it("hedef yoksa (null) aktif bağlam varsayılır ve içerik görünür", () => {
+    render(
+      <Provider>
+        <Screen />
+      </Provider>,
+    );
+    act(() => dispatchRef({ type: "openInspector", tab: "diff" }));
+    expect(screen.queryByTestId("inspector-target")).toBeNull();
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("diff içeriği");
+  });
+
+  it("çekmece kapalıyken içerik güncellemeleri sağlayıcıyı/çekmeceyi yeniden çizmez (depo aboneliği yok)", () => {
+    let renders = 0;
+    function Counter() {
+      renders++;
+      return null;
+    }
+    let setN: (n: number) => void = () => {};
+    function Host() {
+      const [n, set] = useState(0);
+      setN = set;
+      useInspectorContent("diff", <p>içerik {n}</p>);
+      return <Counter />;
+    }
+    render(
+      <Provider>
+        <Host />
+      </Provider>,
+    );
+    const before = renders;
+    act(() => setN(1));
+    act(() => setN(2));
+    // yalnız Host'un kendi yeniden çizimi (2); ek zincirleme yeniden çizim yok
+    expect(renders - before).toBe(2);
+    act(() => dispatchRef({ type: "openInspector", tab: "diff" }));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("içerik 2");
+    act(() => setN(3));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("içerik 3");
   });
 });

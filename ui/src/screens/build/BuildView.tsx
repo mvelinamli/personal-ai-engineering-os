@@ -43,9 +43,11 @@ export function BuildView({ view }: { view: RunView }) {
   const project = projects.projects.find((p) => p.id === projectId) ?? null;
   const runs = useRunList(projectId, runId, view.snapshot);
   const [adding, setAdding] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const reloadRuns = runs.reload;
+  // Silme isteği Cmd+K'den (shell durumu) gelir; yalnız aktif projeyle eşleşirse onay kutusu açılır.
+  const confirmDelete = !!projectId && state.deleteProjectRequest === projectId;
+  const closeDelete = () => dispatch({ type: "requestDeleteProject", projectId: null });
 
   const selectRun = useCallback((id: string | null) => dispatch({ type: "setRun", runId: id }), [dispatch]);
 
@@ -62,13 +64,6 @@ export function BuildView({ view }: { view: RunView }) {
         },
         ...(project
           ? [
-              {
-                id: "build.project.delete",
-                title: `Projeyi sil: ${project.name}`,
-                group: "Proje",
-                keywords: ["kaydı", "kaldır", "delete"],
-                run: () => setConfirmDelete(true),
-              },
               {
                 id: "build.runs.refresh",
                 title: "Koşu listesini yenile",
@@ -89,10 +84,10 @@ export function BuildView({ view }: { view: RunView }) {
       await api.deleteProject(project.id);
       dispatch({ type: "setProject", projectId: null });
       dispatch({ type: "refreshSidebar" });
-      setConfirmDelete(false);
+      closeDelete();
     } catch (e) {
       setErr(errText(e));
-      setConfirmDelete(false);
+      closeDelete();
     }
   };
 
@@ -170,7 +165,7 @@ export function BuildView({ view }: { view: RunView }) {
           confirmLabel="Kaydı sil"
           tone="danger"
           onConfirm={deleteProject}
-          onCancel={() => setConfirmDelete(false)}
+          onCancel={closeDelete}
         >
           <p>
             “{project.name}” proje kaydı silinsin mi? (Repo ve worktree'lere dokunulmaz.)
@@ -317,7 +312,7 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
   );
 
   // Çekmece içerikleri: Diff (eski Denetim ekranı) ve DAG bu koşuya bağlıdır.
-  const diffNode = useMemo(() => <DiffInspector runId={runId} view={view} />, [runId, view]);
+  const diffNode = useMemo(() => <DiffInspector key={runId} runId={runId} view={view} />, [runId, view]);
   const dagNode = useMemo(() => <DagInspector view={view} />, [view]);
   useInspectorContent("diff", diffNode);
   useInspectorContent("dag", dagNode);
