@@ -760,6 +760,7 @@ interface ScreenOpts {
   ledger?: DecisionLedger | null;
   critiques?: CritiqueCard[];
   mode?: "ask" | "design";
+  inFlight?: { turn_id: string; text_so_far: string; offset: number };
 }
 
 function screenSetup(opts: ScreenOpts = {}) {
@@ -776,7 +777,7 @@ function screenSetup(opts: ScreenOpts = {}) {
         turns: [],
         ledger: opts.ledger === undefined ? null : opts.ledger,
         last_seq: 0,
-        in_flight: null,
+        in_flight: opts.inFlight ?? null,
         critiques: opts.critiques ?? [],
       });
     if (u.endsWith("/ledger")) return json(200, opts.ledger ?? ledger());
@@ -1055,5 +1056,202 @@ describe("PromoteCard kapatma", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("Faz 8 C2-F düzeltmeleri", () => {
+  it("Cmd+K 'Dosya araçlarını' komutu yanıt akarken gizlenir, akış bitince yoktur/vardır", async () => {
+    const busy = screenSetup({
+      mode: "ask",
+      inFlight: { turn_id: "a1", text_so_far: "x", offset: 1 },
+    });
+    await waitFor(() => expect(busy.titles()).toContain("Oturumu sil"));
+    await screen.findByTestId("in-flight");
+    expect(busy.titles().some((x) => x.startsWith("Dosya araçlarını"))).toBe(
+      false,
+    );
+    busy.unmount();
+    const idle = screenSetup({ mode: "ask" });
+    await waitFor(() =>
+      expect(idle.titles()).toContain("Dosya araçlarını kapat"),
+    );
+  });
+
+  it("Ask'ta 'dosya araçları açık' etiketi yalnız ask_tools açıkken görünür", async () => {
+    const on = screenSetup({
+      mode: "ask",
+      session: session({ mode: "ask", ask_tools: true }),
+    });
+    expect(await screen.findByTestId("ask-tools-tag")).toHaveTextContent(
+      "dosya araçları açık",
+    );
+    on.unmount();
+    screenSetup({
+      mode: "ask",
+      session: session({ mode: "ask", ask_tools: false }),
+    });
+    await screen.findByLabelText("Mesaj");
+    expect(screen.queryByTestId("ask-tools-tag")).toBeNull();
+  });
+
+  it("arşivli ve aktarılmış Design oturumunda üst çubukta 'Koşuyu aç'; promoted-line da tıklanabilir", async () => {
+    const t = screenSetup({
+      session: session({
+        status: "archived",
+        promoted_run_id: "run9",
+        promoted_project_id: "pp",
+      }),
+      ledger: ledger(),
+    });
+    await waitFor(() => expect(t.slotButtons()).toEqual(["Koşuyu aç"]));
+    fireEvent.click(within(t.slot).getByRole("button", { name: "Koşuyu aç" }));
+    expect(t.onOpenRun).toHaveBeenCalledWith("run9", "pp");
+    fireEvent.click(
+      within(await screen.findByTestId("promoted-line")).getByRole("button"),
+    );
+    expect(t.onOpenRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("arşivli oturumda 'Eleştiri al' ve 'Build'e aktar' komutları listelenmez", async () => {
+    const t = screenSetup({
+      session: session({ status: "archived" }),
+      ledger: ledger(),
+    });
+    await waitFor(() => expect(t.titles()).toContain("Oturumu etkinleştir"));
+    expect(t.titles()).not.toContain("Eleştiri al");
+    expect(t.titles()).not.toContain("Build'e aktar");
+  });
+
+  it("defter yokken de 'Build'e aktar' komutu aktif oturumda sunulur (sunucu reddi kartta gösterilir)", async () => {
+    const t = screenSetup({ ledger: null });
+    await waitFor(() => expect(t.titles()).toContain("Build'e aktar"));
+    t.run("Build'e aktar");
+    expect(await screen.findByTestId("promote-card")).toBeInTheDocument();
+  });
+
+  it("akış başında oturum başlığı ve sağlayıcı/model tek satırda görünür", async () => {
+    screenSetup({ session: session({ title: "Kasa tasarımı" }) });
+    expect(await screen.findByTestId("session-header")).toHaveTextContent(
+      "Kasa tasarımı · claude/opus",
+    );
+  });
+
+  it("PromoteCard: koşu başlatılmadan aktarılınca 'Kapat' düğmesi kartı kapatır", async () => {
+    const onClose = vi.fn();
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.endsWith("/promote/prepare"))
+        return json(200, {
+          plan_id: "p1",
+          target_path: "/tmp/y",
+          spec_path: "/tmp/y/s.md",
+          will_init_git: false,
+          will_register_project: false,
+          will_write_project_yaml: false,
+          spec_chars: 1,
+          request_chars: 1,
+          spec_truncated: false,
+          warnings: [],
+          summary_markdown: "",
+        });
+      return json(200, {
+        spec_path: "/tmp/y/s.md",
+        project_id: null,
+        run_id: null,
+        created_repo: false,
+        spec_truncated: false,
+      });
+    });
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      token: () => "t",
+      fetch: fetchFn as typeof fetch,
+    });
+    render(
+      <ApiContext.Provider value={client}>
+        <PromoteCard
+          session={session()}
+          onOpenRun={() => {}}
+          onClose={onClose}
+        />
+      </ApiContext.Provider>,
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("/Users/siz/projeler/yeni-proje"),
+      { target: { value: "/tmp/y" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Onayla ve uygula" }),
+    );
+    const res = await screen.findByTestId("promote-result");
+    fireEvent.click(within(res).getByRole("button", { name: "Kapat" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("oturum seçici: seçenekte proje adı; Cmd+K ile proje/taslak süzgeci API parametresiyle uygulanır ve temizlenir", async () => {
+    const urls: string[] = [];
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.endsWith("/api/projects"))
+        return json(200, [{ id: "p1", name: "demo" }]);
+      if (u.includes("status=active"))
+        return json(200, [
+          session({ session_id: "a1", title: "Güncel", project_id: "p1" }),
+        ]);
+      if (u.endsWith("/providers/health"))
+        return json(200, { server_time: "x", providers: [] });
+      return json(200, []);
+    });
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      token: () => "t",
+      fetch: fetchFn as typeof fetch,
+    });
+    const registry = new CommandRegistry();
+    render(
+      <Env client={client} registry={registry}>
+        <SessionScreen
+          mode="design"
+          selected={null}
+          onSelect={() => {}}
+          onOpenRun={() => {}}
+        />
+      </Env>,
+    );
+    const select = await screen.findByRole("combobox", { name: "Oturum" });
+    await waitFor(() =>
+      expect(
+        within(select).getByRole("option", { name: /Güncel — demo/ }),
+      ).toBeInTheDocument(),
+    );
+    const ctx = { shell: initialShellState(), dispatch: vi.fn(), projects: [] };
+    const run = (title: string) =>
+      act(() =>
+        registry
+          .list(ctx)
+          .find((c) => c.title === title)!
+          .run(ctx),
+      );
+    expect(registry.list(ctx).map((c) => c.title)).not.toContain(
+      "Süzgeci temizle",
+    );
+    run("Oturumları süz: demo");
+    run("Yalnız taslaklar: aç");
+    await waitFor(() =>
+      expect(
+        urls.some(
+          (u) => u.includes("project_id=p1") && u.includes("drafts_only=true"),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.getByTestId("session-filter")).toHaveTextContent(
+      "süzgeç: demo · taslaklar",
+    );
+    run("Süzgeci temizle");
+    await waitFor(() =>
+      expect(screen.queryByTestId("session-filter")).toBeNull(),
+    );
   });
 });

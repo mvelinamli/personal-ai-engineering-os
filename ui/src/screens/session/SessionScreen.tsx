@@ -95,14 +95,71 @@ function SessionPicker({
   refreshKey: number;
 }) {
   const api = useApi();
-  const active = useLoader(() => api.listSessions({ mode, status: "active", limit: 100 }), [api, mode, refreshKey]);
-  const archived = useLoader(() => api.listSessions({ mode, status: "archived", limit: 100 }), [api, mode, refreshKey]);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [draftsOnly, setDraftsOnly] = useState(false);
+  const drafts = mode === "design" && draftsOnly;
+  const filter = {
+    mode,
+    limit: 100,
+    ...(projectId ? { project_id: projectId } : {}),
+    ...(drafts ? { drafts_only: true } : {}),
+  };
+  const active = useLoader(
+    () => api.listSessions({ ...filter, status: "active" }),
+    [api, mode, refreshKey, projectId, drafts],
+  );
+  const archived = useLoader(
+    () => api.listSessions({ ...filter, status: "archived" }),
+    [api, mode, refreshKey, projectId, drafts],
+  );
+  const projects = useLoader(() => api.listProjects(), [api]);
+  const projectList = Array.isArray(projects.data) ? projects.data : [];
+  const projectName = (id: string | null | undefined) =>
+    id ? (projectList.find((p) => p.id === id)?.name ?? id) : null;
   const activeList = Array.isArray(active.data) ? active.data : [];
   const archivedList = Array.isArray(archived.data) ? archived.data : [];
-  const label = (s: Session) => `${s.title || "(başlıksız)"} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? " · aktarıldı" : ""}`;
+  const label = (s: Session) => {
+    const proj = projectName(s.project_id);
+    return `${s.title || "(başlıksız)"}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? " · aktarıldı" : ""}`;
+  };
+  const clearFilter = () => {
+    setProjectId(null);
+    setDraftsOnly(false);
+  };
+  useRegisterCommands(
+    useCallback((): Command[] => {
+      const out: Command[] = projectList.map((p) => ({
+        id: `session.filter.project.${p.id}`,
+        title: `Oturumları süz: ${p.name}`,
+        group: "Oturum",
+        keywords: ["süz", "filtre", "proje", "filter"],
+        run: () => setProjectId(p.id),
+      }));
+      if (projectId || drafts)
+        out.push({
+          id: "session.filter.clear",
+          title: "Süzgeci temizle",
+          group: "Oturum",
+          keywords: ["süz", "filtre", "temizle", "clear"],
+          run: clearFilter,
+        });
+      if (mode === "design")
+        out.push({
+          id: "session.filter.drafts",
+          title: draftsOnly ? "Yalnız taslaklar: kapat" : "Yalnız taslaklar: aç",
+          group: "Oturum",
+          keywords: ["taslak", "drafts", "süz", "filtre"],
+          run: () => setDraftsOnly((v) => !v),
+        });
+      return out;
+      // clearFilter yalnız kararlı set* çağırır
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [projectList, projectId, drafts, draftsOnly, mode]),
+  );
   return (
-    <header className="flex items-center gap-3">
-      <h2 className="text-sm font-medium text-ink">{mode === "ask" ? "Ask" : "Design"}</h2>
+    <header className="space-y-1">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-medium text-ink">{mode === "ask" ? "Ask" : "Design"}</h2>
       <select
         aria-label="Oturum"
         value={selected ?? ""}
@@ -125,7 +182,18 @@ function SessionPicker({
           </optgroup>
         )}
       </select>
-      <ErrorNote text={active.error ?? archived.error} />
+        <ErrorNote text={active.error ?? archived.error} />
+      </div>
+      {(projectId || drafts) && (
+        <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="session-filter">
+          <span>
+            süzgeç: {[projectId ? projectName(projectId) : null, drafts ? "taslaklar" : null].filter(Boolean).join(" · ")}
+          </span>
+          <button type="button" aria-label="Süzgeci temizle" className="hover:text-ink" onClick={clearFilter}>
+            ×
+          </button>
+        </p>
+      )}
     </header>
   );
 }
@@ -207,6 +275,8 @@ export function SessionView({
 
   const startCritique = s.startCritique;
   const setAskTools = s.setAskTools;
+  const askToolsLocked = s.busy || s.state.inFlight !== null;
+  const active = session?.status === "active";
   useRegisterCommands(
     useCallback((): Command[] => {
       if (!session) return [];
@@ -221,7 +291,8 @@ export function SessionView({
         },
         { id: "session.delete", title: "Oturumu sil", group: "Oturum", keywords: ["sil", "delete", "kaldır"], run: () => setConfirmDelete(true) },
       ];
-      if (session.mode === "ask") {
+      // Yanıt sürerken ask_tools değiştirilemez (model formundaki kutu da kilitlidir).
+      if (session.mode === "ask" && !askToolsLocked) {
         out.push({
           id: "session.asktools",
           title: session.ask_tools ? "Dosya araçlarını kapat" : "Dosya araçlarını aç",
@@ -231,13 +302,14 @@ export function SessionView({
         });
       }
       if (session.mode === "design") {
-        if (canCritique)
+        if (canCritique && active)
           out.push({ id: "session.critique", title: "Eleştiri al", group: "Oturum", keywords: ["eleştiri", "critique", "review"], run: () => void startCritique() });
-        if (ledger)
+        // Defter yoksa sunucu reddeder ve PromoteCard hatayı gösterir; bu yüzden defter koşulu aranmaz.
+        if (active)
           out.push({ id: "session.promote", title: "Build'e aktar", group: "Oturum", keywords: ["promote", "aktar", "build", "spec"], run: () => setPromoteOpen(true) });
       }
       return out;
-    }, [session, archive, setAskTools, startCritique, canCritique, ledger]),
+    }, [session, archive, setAskTools, startCritique, canCritique, askToolsLocked, active]),
   );
 
   if (s.error && !session) return <ErrorNote text={s.error} />;
@@ -245,9 +317,11 @@ export function SessionView({
 
   // Tek birincil eylem (Design): aşamaya göre.
   let action: { label: string; disabled: boolean; run: () => void } | null = null;
-  if (design && session.status === "active" && !promoteOpen) {
-    if (promotedRunId) action = { label: "Koşuyu aç", disabled: false, run: () => onOpenRun(promotedRunId, promotedProject) };
-    else if (ledger && !critiqueFresh) action = { label: "Eleştiri Al", disabled: !canCritique, run: () => void startCritique() };
+  if (design && promotedRunId && !promoteOpen) {
+    // Aktarılmış oturumda koşuya geçiş durumdan bağımsızdır (arşivde de).
+    action = { label: "Koşuyu aç", disabled: false, run: () => onOpenRun(promotedRunId, promotedProject) };
+  } else if (design && session.status === "active" && !promoteOpen) {
+    if (ledger && !critiqueFresh) action = { label: "Eleştiri Al", disabled: !canCritique, run: () => void startCritique() };
     else if (ledger) action = { label: "Build'e Aktar", disabled: false, run: () => setPromoteOpen(true) };
   }
 
@@ -260,6 +334,9 @@ export function SessionView({
           </Button>
         </TopBarAction>
       )}
+      <p className="truncate text-xs text-ink-3" data-testid="session-header">
+        {session.title || "(başlıksız)"} · {session.active_provider}/{session.active_model}
+      </p>
       <ErrorNote text={opErr ?? s.error} />
       <ChatPanel
         session={session}
@@ -301,7 +378,17 @@ export function SessionView({
                 </button>
               </div>
             )}
-            {promotedRunId && !promoteOpen && <FoldedLine testId="promoted-line">Build'e aktarıldı</FoldedLine>}
+            {promotedRunId && !promoteOpen && (
+              <FoldedLine testId="promoted-line">
+                <button
+                  type="button"
+                  className="hover:text-ink hover:underline"
+                  onClick={() => onOpenRun(promotedRunId, promotedProject)}
+                >
+                  Build'e aktarıldı · Koşuyu aç
+                </button>
+              </FoldedLine>
+            )}
             {promoteOpen && (
               <PromoteCard
                 session={session}

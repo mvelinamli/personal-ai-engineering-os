@@ -196,15 +196,22 @@ export function ChatPanel(p: ChatPanelProps) {
         disabled={archived}
         error={p.actionError}
         leading={
-          <button
-            type="button"
-            className="truncate text-xs text-ink-3 hover:text-ink"
-            onClick={() => p.onModelFormOpen(!p.modelFormOpen)}
-            aria-expanded={p.modelFormOpen}
-            title="Modeli değiştir"
-          >
-            {session.active_model}
-          </button>
+          <>
+            <button
+              type="button"
+              className="truncate text-xs text-ink-3 hover:text-ink"
+              onClick={() => p.onModelFormOpen(!p.modelFormOpen)}
+              aria-expanded={p.modelFormOpen}
+              title="Modeli değiştir"
+            >
+              {session.active_model}
+            </button>
+            {session.mode === "ask" && session.ask_tools && (
+              <span className="shrink-0 text-xs text-ink-3" data-testid="ask-tools-tag">
+                dosya araçları açık
+              </span>
+            )}
+          </>
         }
         trailing={
           streaming ? (

@@ -129,7 +129,10 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
               Koşuyu aç ({result.run_id})
             </Button>
           ) : (
-            <p className="text-ink-3">Build başlatılmadı; proje kaydı hazır.</p>
+            <div className="flex items-center gap-2">
+              <p className="text-ink-3">Build başlatılmadı; proje kaydı hazır.</p>
+              {onClose && <Button onClick={onClose}>Kapat</Button>}
+            </div>
           )}
         </div>
       ) : (
