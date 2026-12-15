@@ -107,8 +107,11 @@ def select_context_files(
 
 
 def _expand_patterns(patterns: Iterable[str]) -> list[str]:
-    """BUILD ile aynı ``workspace.globs`` kuralı; her desene dizin içeriği (``/**``) ve her derinlik
-    (``**/``) eşleri eklenir. Geçersiz desen atlanır."""
+    """BUILD ile aynı ``workspace.globs`` glob dili (normalize + ``*``/``?``/``**``), ama ASK
+    BUILD'den GENİŞ hariç tutar: her desene dizin içeriği (``/**``) ve her derinlik (``**/``) eşleri
+    eklenir, eşleştirme büyük/küçük harf duyarsızdır. Geçersiz desen atlanır. ``!negation``
+    (gitignore'daki "yeniden dahil et") DESTEKLENMEZ: ``!`` düz karakterdir, desen yalnız
+    literal ``!``-önekli adlara uyar; hariç tutmayı geri almaz (güvenli taraf)."""
     out: list[str] = []
     for raw in patterns:
         if not raw.strip():
@@ -147,8 +150,26 @@ def filter_protected(files: Iterable[str], patterns: Sequence[str]) -> list[str]
     return [f for f in files if not _matches_expanded(f, expanded)]
 
 
+_FENCE_OPEN = re.compile(r"<{2,}\s*AIOS-", re.IGNORECASE)
+_FENCE_CLOSE_RUN = re.compile(r">{3,}")
+
+
+def neutralize_fence(body: str) -> str:
+    """İçerikte sınır işareti sahteciliğini etkisizleştirir; idempotent (f(f(x)) == f(x)).
+
+    Açılış: ``<<`` ve daha fazlası + (boşluk) + ``AIOS-`` → ``‹AIOS-`` (sonuçta ``<`` kalmaz, yani
+    ``<<<<AIOS-`` gibi uzatmalar tek ``<<<AIOS-`` olarak geri dönemez). Kapanış: ``AIOS-`` geçen
+    satırlardaki ``>>>`` ve uzun ``>`` dizileri ``›››`` olur (``>`` ardışık üçlüsü kalmaz)."""
+    out = _FENCE_OPEN.sub("‹AIOS-", body)
+    if "AIOS-" not in out.upper():
+        return out
+    return "\n".join(
+        _FENCE_CLOSE_RUN.sub("›››", ln) if "AIOS-" in ln.upper() else ln for ln in out.split("\n")
+    )
+
+
 def _fence(label: str, body: str, nonce: str) -> str:
-    safe = body.replace("<<<AIOS-", "<<AIOS-")  # sınır işareti içerikte geçerse etkisizleştir
+    safe = neutralize_fence(body)  # sınır işareti içerikte geçerse etkisizleştir
     return f"<<<AIOS-{label}-BEGIN {nonce}>>>\n{safe}\n<<<AIOS-{label}-END {nonce}>>>"
 
 

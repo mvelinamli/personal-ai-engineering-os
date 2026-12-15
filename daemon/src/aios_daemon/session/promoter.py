@@ -13,11 +13,12 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import AsyncGenerator, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -46,6 +47,8 @@ INITIAL_COMMIT_MESSAGE = "aios: ilk commit (Promote: .aios/project.yaml + şartn
 SPECS_PROTECTED_GLOB = ".aios/specs/**"
 PLAN_TTL = timedelta(minutes=15)
 MAX_PLANS = 64
+MAX_BACKUP_BYTES = 2 * 1024 * 1024  # force ile ezilen spec yedeği üst sınırı (bellekte tutulur)
+MAX_PROMOTED_MEMO = 1024  # confirm ile service.bağ arasındaki pencereyi kapatan bellek içi küme
 
 
 class PromoteError(Exception):
@@ -308,6 +311,10 @@ class Promoter:
         self.lookup = lookup
         self._plans: dict[str, _Plan] = {}
         self._locks: dict[str, tuple[asyncio.Lock, int]] = {}
+        self._session_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+        # Başarılı (koşu başlatılan) confirm'ler: çağıran ``promoted_run_id``'yi bağlayana dek
+        # ``session`` nesnesi bayat kalır; aynı oturumun yarışan ikinci confirm'ü bunu görür.
+        self._promoted: dict[str, None] = {}
 
     # -- doğrulama (yazmaz) --------------------------------------------------------------------
 
@@ -452,22 +459,41 @@ class Promoter:
             del self._plans[req.plan_id]
             raise PromoteError(404, "plan_not_found", "plan bulunamadı ya da süresi doldu")
         del self._plans[req.plan_id]
-        if session.promoted_run_id is not None and not req.force:
-            raise PromoteError(
-                409, "already_promoted", "oturum zaten promote edildi (yeni spec adıyla force)"
-            )
-        key = _lock_key(plan.request.target_project_path)
-        lock, n = self._locks.get(key) or (asyncio.Lock(), 0)
-        self._locks[key] = (lock, n + 1)
+        # Oturum düzeyinde kilit: aynı oturum farklı spec adı/hedefle yarışsa da already_promoted
+        # kontrolü ve yazım/başlatma tek confirm'e açıktır (ADR-008 D12 T2).
+        async with self._hold(self._session_locks, session.session_id):
+            if (
+                session.promoted_run_id is not None or session.session_id in self._promoted
+            ) and not req.force:
+                raise PromoteError(
+                    409, "already_promoted", "oturum zaten promote edildi (yeni spec adıyla force)"
+                )
+            key = _lock_key(plan.request.target_project_path)
+            async with self._hold(self._locks, key):
+                res = await self._confirm_locked(plan, req)
+            if res.run_id is not None:
+                self._promoted.pop(session.session_id, None)
+                self._promoted[session.session_id] = None
+                while len(self._promoted) > MAX_PROMOTED_MEMO:
+                    del self._promoted[next(iter(self._promoted))]
+            return res
+
+    @contextlib.asynccontextmanager
+    async def _hold(
+        self, locks: dict[str, tuple[asyncio.Lock, int]], key: str
+    ) -> AsyncGenerator[None]:
+        """Anahtar başına ``asyncio.Lock`` (sayaçla; boşalınca sözlükten silinir)."""
+        lock, n = locks.get(key) or (asyncio.Lock(), 0)
+        locks[key] = (lock, n + 1)
         try:
             async with lock:
-                return await self._confirm_locked(plan, req)
+                yield
         finally:
-            lk, n = self._locks[key]
+            lk, n = locks[key]
             if n <= 1:
-                del self._locks[key]
+                del locks[key]
             else:
-                self._locks[key] = (lk, n - 1)
+                locks[key] = (lk, n - 1)
 
     async def _confirm_locked(self, plan: _Plan, req: PromoteConfirmRequest) -> PromoteResponse:
         pr = plan.request
@@ -491,6 +517,9 @@ class Promoter:
         except (OSError, GitError) as exc:
             created.rollback()
             raise PromoteError(500, "promote_write_failed", f"yazım başarısız: {exc}") from exc
+        except BaseException:  # CancelledError/KeyboardInterrupt dahil: yarım yazım kalmaz
+            created.rollback()
+            raise
         # Bundan sonraki hatalarda dosyalar KALIR (ADR-008 D12; kullanıcı yeniden deneyebilir).
         if project_id is None and pr.register_project:
             try:
@@ -628,7 +657,7 @@ class _Created:
     def __init__(self) -> None:
         self.files: list[Path] = []
         self.dirs: list[Path] = []
-        self.backups: list[tuple[Path, bytes]] = []
+        self.backups: list[tuple[Path, bytes, int]] = []  # (yol, içerik, dosya modu)
         self.repo_root: Path | None = None  # yalnız BU çağrının kendi git init'i yarattıysa set
 
     def rollback(self) -> None:
@@ -637,12 +666,26 @@ class _Created:
         for f in reversed(self.files):
             with contextlib.suppress(OSError):
                 f.unlink()
-        for path, content in reversed(self.backups):  # force ile ezilen spec geri gelir
+        for path, content, mode in reversed(self.backups):  # force ile ezilen spec geri gelir
             with contextlib.suppress(OSError):
-                path.write_bytes(content)
+                _restore_bytes(path, content, mode)
         for d in reversed(self.dirs):
             with contextlib.suppress(OSError):
                 d.rmdir()
+
+
+def _restore_bytes(path: Path, content: bytes, mode: int) -> None:
+    """Yedeği atomik geri yazar (``tmp`` + ``os.replace``) ve özgün dosya modunu korur."""
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def _mkdirs(path: Path, created: _Created) -> None:
@@ -663,7 +706,14 @@ def atomic_write(path: Path, text: str, created: _Created | None = None) -> None
     _mkdirs(path.parent, created or _Created())
     existed = path.exists()
     if existed and created is not None:
-        created.backups.append((path, path.read_bytes()))
+        st = path.stat()
+        if st.st_size > MAX_BACKUP_BYTES:
+            raise PromoteError(
+                413,
+                "backup_too_large",
+                f"ezilecek dosya yedek sınırını aşıyor ({st.st_size} > {MAX_BACKUP_BYTES}): {path}",
+            )
+        created.backups.append((path, path.read_bytes(), stat.S_IMODE(st.st_mode)))
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

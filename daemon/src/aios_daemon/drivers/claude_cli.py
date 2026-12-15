@@ -90,11 +90,13 @@ class StreamState:
     resets_at: datetime | None = None
     texts: list[str] = field(default_factory=list[str])
     stream_text: bool = False
-    # message_delta durumu (ADR-008 D10): toplam ofset (hiç sıfırlanmaz); blok bazlı akmış metin.
+    # message_delta durumu (ADR-008 D10): toplam ofset (hiç sıfırlanmaz, geri gitmez); akmış metin
+    # mesaj kimliği -> blok indeksi -> metin. Kimlik bilinmiyorsa "" kullanılır. Mesaj bitince
+    # (message_stop / yeni message_start / result) temizlenir: bellek ve tarama maliyeti sınırlı.
     _offset: int = 0
     _msg_id: str = ""
-    _streamed: dict[tuple[str, int], str] = field(default_factory=dict[tuple[str, int], str])
-    _consumed: set[tuple[str, int]] = field(default_factory=set[tuple[str, int]])
+    _streamed: dict[str, dict[int, str]] = field(default_factory=dict[str, dict[int, str]])
+    _consumed: dict[str, set[int]] = field(default_factory=dict[str, set[int]])
 
     def feed(self, line: str) -> list[NormalizedEvent]:
         """Bir JSONL satırını işler; üretilen olayları döner. Bozuk satır atlanır."""
@@ -111,6 +113,7 @@ class StreamState:
         kind = obj.get("type")
         if kind == "result":
             self.result = obj
+            self._reset_blocks()
             return []
         if kind == "rate_limit_event":
             return self._rate_limit(_as_dict(obj.get("rate_limit_info")))
@@ -119,13 +122,21 @@ class StreamState:
                 _as_dict(obj.get("message")), subagent=obj.get("parent_tool_use_id") is not None
             )
         if kind == "stream_event" and self.stream_text and obj.get("parent_tool_use_id") is None:
-            return self._stream_event(_as_dict(obj.get("event")))
+            return self._stream_event(_as_dict(obj.get("event")), obj.get("api_message_id"))
         return []
 
-    def _stream_event(self, event: dict[str, Any]) -> list[NormalizedEvent]:
+    def _reset_blocks(self) -> None:
+        self._streamed.clear()
+        self._consumed.clear()
+
+    def _stream_event(self, event: dict[str, Any], api_message_id: Any) -> list[NormalizedEvent]:
         etype = event.get("type")
         if etype == "message_start":
+            self._reset_blocks()  # yeni mesaj: öncekinin artıkları (bayat anahtarlar) atılır
             self._msg_id = str(_as_dict(event.get("message")).get("id") or "")
+            return []
+        if etype == "message_stop":
+            self._reset_blocks()
             return []
         if etype != "content_block_delta":
             return []
@@ -135,21 +146,41 @@ class StreamState:
         chunk = delta.get("text")
         if not isinstance(chunk, str) or not chunk:
             return []
+        # Kimlik önceliği: satırın ``api_message_id``'si (message_start düşse/atlansa bile doğru
+        # mesaja bağlar), yoksa son message_start, yoksa "" (bilinmiyor).
+        if isinstance(api_message_id, str) and api_message_id:
+            self._msg_id = api_message_id
+        blocks = self._streamed.setdefault(self._msg_id, {})
         index = _int(event.get("index"))
-        key = (self._msg_id, index)
-        self._streamed[key] = self._streamed.get(key, "") + chunk
+        blocks[index] = blocks.get(index, "") + chunk
         return [self._delta(chunk)]
 
     def _tail_delta(self, msg_id: str, body: str) -> list[NormalizedEvent]:
-        """Tam metin bloğu için eksik kuyruğu delta yapar (akmamışsa tamamını); çift/kayıp yok."""
+        """Tam metin bloğu için eksik kuyruğu delta yapar (akmamışsa tamamı); çift/kayıp yok.
+
+        Aday bloklar: aynı mesaj kimliği; kimliksiz (``""``: ne message_start ne
+        ``api_message_id`` görülmüş) bloklar da aday sayılır. İlk tüketilmemiş ve ``body``'nin
+        öneki olan blok eşleşir. Önek eşleşmesi yoksa ama tüketilmemiş akmış blok varsa metin akışla
+        ÇELİŞİYOR demektir: o blok tüketilir ve HİÇ delta yayılmaz (ofset sözleşmesi: ofset geri
+        gitmez, daha önce yayılmış metin geri alınamaz; çelişen tam metin ``message`` olayında ve
+        tur sonu ``turn_completed`` yükünde kalır)."""
         if not body:
             return []
-        for key in sorted(k for k in self._streamed if k[0] == msg_id and k not in self._consumed):
-            streamed = self._streamed[key]
+        candidates = [
+            (mid, i) for mid in dict.fromkeys((msg_id, "")) for i in self._streamed.get(mid, {})
+        ]
+        pending = [(mid, i) for mid, i in candidates if i not in self._consumed.get(mid, set())]
+        pending.sort(key=lambda k: (k[0] != msg_id, k[1]))
+        for mid, i in pending:
+            streamed = self._streamed[mid][i]
             if body.startswith(streamed):
-                self._consumed.add(key)
+                self._consumed.setdefault(mid, set()).add(i)
                 tail = body[len(streamed) :]
                 return [self._delta(tail)] if tail else []
+        if pending:
+            mid, i = pending[0]
+            self._consumed.setdefault(mid, set()).add(i)
+            return []
         return [self._delta(body)]
 
     def _delta(self, chunk: str) -> NormalizedEvent:

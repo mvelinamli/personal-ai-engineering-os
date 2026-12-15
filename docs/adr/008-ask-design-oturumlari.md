@@ -276,6 +276,13 @@ sıkıştır" korunur); sıkıştırmadan sızan `SessionError` dışı istisna 
    geçmiş içerik-türevli sınır işaretleriyle sarılır; sistem istemi bunları veri sayar.
    Yol süzgeci `workspace.globs` ile BUILD'in koruma kuralıyla aynıdır (`./`, `//`, büyük/küçük
    harf; satır sonlu adlar fail-closed dışlanır).
+   **Not (T2, S1-F):** "BUILD ile aynı" yalnız glob **dilini** (`workspace.globs`) kapsar; ASK daha geniş
+   hariç tutar: her desen her derinlikte (`**/`) ve dizin içeriğiyle (`/**`) eşlenir, eşleştirme büyük/küçük
+   harf duyarsızdır, satır sonu/NUL içeren adlar fail-closed dışlanır ve `SECRET_FILE_GLOBS` + `.gitignore`
+   ayrıca uygulanır. `!negation` (gitignore'daki yeniden dahil etme) desteklenmez: `!` düz karakterdir,
+   desen yalnız literal `!`-önekli adlara uyar, hariç tutmayı geri almaz (testle sabit). Sınır işareti
+   kaçışı (`neutralize_fence`) idempotenttir: `<<`+ `AIOS-` dizisi `‹AIOS-` olur, `AIOS-` geçen
+   satırlardaki `>>>` dizileri `›››` olur.
    **Not (S1-F):** gemini + `ask_tools=true` + repoda `.env`/`.gemini` → `workspace_refusal`;
    UI bu hatada "Dosya okumayı kapat" (`ask_tools=false`) önerisini göstermelidir.
 6. Dosya içeriği **model çıktısı değil veridir**; yanıt UI'da Markdown olarak render edilir, HTML değil.
@@ -448,6 +455,11 @@ istem; birim testlenir).
     akmamışsa tamamı (çift/kayıp yok); `parent_tool_use_id` dolu (alt ajan) mesajlar delta üretmez.
     `local_http` SSE'yi satır geldikçe ayrıştırır (`stream_options.include_usage`), bozuk `data:`
     satırında önceki delta'lar yayınlanmış kalır ve sonuç `crash`; `[DONE]` sonrası satırlar yok sayılır.
+  - **T2 (A1-F kalan):** akış durumu mesaj kimliği → blok indeksi → metin olarak tutulur; kimlik önceliği
+    satırın `api_message_id`'si, yoksa son `message_start`, yoksa `""` (kimliksiz akmış bloklar da aday
+    sayılır; çift yayın yok). Durum `message_start`/`message_stop`/`result`'ta temizlenir (bellek ve tarama
+    sınırlı). Tam metin akmış metnin **öneki değilse** (çelişki) hiçbir delta yayılmaz: ofset geri gitmez,
+    yayılmış metin geri alınamaz; çelişen tam metin `message` olayında ve `turn_completed.payload`'da kalır.
   - **Ofset birimi:** `raw_meta["offset"]` Python code point sayar; tarayıcı JS `length` UTF-16 sayar
     (BMP dışı karakterlerde fark). UI ofseti yalnız sıra/boşluk tespiti için kullanmalı, metin
     birleştirmede değil (ya da `[...str]` ile code point'e göre hesaplamalı).
@@ -602,6 +614,14 @@ hatası olarak yüzeye çıkar, yazılan spec dosyası kalır (kullanıcı kayb�
   deponun `.git`'ine asla dokunmaz.
 - **Yeni repo git işlemleri:** `-c core.hooksPath=/dev/null -c core.excludesFile=/dev/null` ve
   `git add -f -- .aios` (küresel hook/excludes etkisiz).
+- **T2 (S4-F kalan):** `already_promoted` kontrolü artık **oturum düzeyindeki** kilidin içindedir (kilit sırası:
+  oturum → hedef); "aynı hedef + spec" ifadesi şu demektir: hedef-yol kilidi yalnız **aynı çözülmüş hedef
+  dizini** (spec adından bağımsız) için sıraya sokar, oturum kilidi **aynı oturumu** (hedef/spec adı ne olursa)
+  sıraya sokar. Koşusu başlayan oturum, çağıran `promoted_run_id`'yi bağlayana dek promoter'ın bellek içi
+  kümesinde (≤1024) de izlenir. Force ile ezilen spec yedeği: dosya modu korunur, geri yazım `tmp` +
+  `os.replace` ile atomiktir, yedek en çok `MAX_BACKUP_BYTES` (2 MiB); aşılırsa yedek alınmaz ve 413
+  `backup_too_large` döner (o ana dek yazılanlar geri alınır). Rollback `CancelledError`/`BaseException`
+  için de çalışır (geri alıp yeniden fırlatır).
 - **BUILD isteği ve koruma:** istek başlığı ve kırpma notu yolun "salt okunur referans; dosya worktree'de
   yoktur; oluşturma/yazma" olduğunu açıkça söyler (ajan dosyayı yeniden yaratıp merge'de çakışmasın);
   iskelet `project.yaml` `protected_paths`'e varsayılanlara ek olarak `.aios/specs/**` koyar.
@@ -948,6 +968,9 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   `after_seq` takma ad; kapanış kodları D10'a yazıldı.
 - **T3 (2026-12-15):** bayat snapshot dalı artık yerel `in_flight` stale ve snapshot aynı turun daha ilerisini taşıyorsa yalnız `in_flight`'ı alır (stale temizlenir); resync nedeni (stale ya da eksik kullanıcı turu) sürüyorsa en fazla 2 kez (`MAX_RESYNC_ATTEMPTS`) yeniden çekilir; gönderim başarısızsa token onayı sıfırlanır; hook unmount testi davranış odaklı.
 - **T1 — tamam (Faz 7.5 toparlama):** change_model iptal/500 sarmalama, redaksiyon sertleştirme, `INT_MAX` ve offset sınırı, WS token testi, sessions.db göç 2 (`promoted_project_id`), ledger bileşik zaman/emir kipi/-abil.
+- **T2 — toparlama (2026-12-15):** A1-F (claude akış: kimliksiz/bayat/çelişen metin, durum temizliği), S4-F (oturum
+  kilidi, atomik/modlu/sınırlı yedek, BaseException rollback, deterministik eşzamanlılık testi), S1-F (`_fence`
+  idempotent, `!negation` literal, ASK/BUILD hariç tutma farkı). Notlar D6/D10/D12'de.
 - **G — tamam (2026-12-15):** `daemon/tests/e2e/test_e2e_sessions.py` (5 senaryo, varsayılan koşuda; `live`
   işareti yok, gerçek LLM/CLI yok), `docs/ARCHITECTURE.md` §8c (+ §10 hiyerarşi/ağaç notları), bu bölüm,
   Rust kapısı (kod değişmedi; `fmt`/`clippy -D warnings`/`test` yeşil, ardından `cargo clean`). Üretim koduna

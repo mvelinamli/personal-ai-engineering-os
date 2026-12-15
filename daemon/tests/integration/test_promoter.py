@@ -29,9 +29,15 @@ SID = "0123456789ab"
 class FakeStarter:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        # Deterministik kapı: ``gate`` verilirse start() ``entered``'i set edip ``gate``'i bekler.
+        self.gate: asyncio.Event | None = None
+        self.entered: asyncio.Event | None = None
 
     async def start(self, project_id: str, request: str) -> str:
         self.calls.append((project_id, request))
+        if self.gate is not None and self.entered is not None:
+            self.entered.set()
+            await self.gate.wait()
         return "run-1"
 
 
@@ -396,26 +402,73 @@ def _plan(env: Env, target: Path, name: str = "tasarim.md", **kw: bool) -> str:
 
 
 def test_concurrent_confirm_same_target_keeps_first_git(env: Env) -> None:
+    """Kilit kanıtı: ilk confirm kilit altında kapıda (Event) beklerken ikincisi İLERLEYEMEZ.
+    Kilit kaldırılırsa ikinci confirm kapı açılmadan biter (``t2.done()``) ve test kırılır."""
     target = env.work / "yeni"
-    p1, p2 = _plan(env, target), _plan(env, target)
+    other = session().model_copy(update={"session_id": "ba9876543210"})  # oturum kilidi devre dışı
+    p1 = _plan(env, target)
+    p2 = run(env.promoter.prepare(other, ledger(), req(target, init_git_if_missing=True))).plan_id
 
-    async def both() -> list[Any]:
-        return list(
-            await asyncio.gather(
-                env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=p1)),
-                env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=p2)),
-                return_exceptions=True,
-            )
+    async def scenario() -> tuple[Any, BaseException | None]:
+        env.starter.gate, env.starter.entered = asyncio.Event(), asyncio.Event()
+        t1 = asyncio.create_task(
+            env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=p1, force=True))
         )
+        await env.starter.entered.wait()  # t1 yazdı, kilit altında start()'ta bekliyor
+        t2 = asyncio.create_task(
+            env.promoter.confirm(other, PromoteConfirmRequest(plan_id=p2, force=True))
+        )
+        await asyncio.wait({t2}, timeout=1.0)  # kilitsizse t2 (git alt süreci) bu sürede biter
+        assert not t2.done(), "ikinci confirm kilidi aşmış"
+        assert len(env.starter.calls) == 1
+        env.starter.gate.set()
+        r1 = await t1
+        exc: BaseException | None = None
+        try:
+            await t2
+        except BaseException as e:
+            exc = e
+        return r1, exc
 
-    results = run(both())
-    ok = [r for r in results if not isinstance(r, BaseException)]
-    errs = [r for r in results if isinstance(r, PromoteError)]
-    assert len(ok) == 1 and len(errs) == 1 and errs[0].status == 409
-    assert errs[0].code in {"spec_exists", "spec_tracked", "target_changed"}
+    r1, exc = run(scenario())
+    assert r1.run_id == "run-1"
+    assert isinstance(exc, PromoteError) and exc.status == 409
+    assert exc.code in {"spec_exists", "spec_tracked", "target_changed"}
     assert (target / ".git").is_dir()
     assert sh_git(target, "rev-list", "--count", "HEAD") == "1"
     assert env.promoter._locks == {}  # pyright: ignore[reportPrivateUsage]
+    assert env.promoter._session_locks == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_same_session_different_specs_race_one_promote(env: Env) -> None:
+    """S4-F 8: aynı oturum farklı spec adı/hedefle yarışsa da ``already_promoted`` kilit içindedir.
+    İlk confirm start()'ta beklerken ikincisi oturum kilidinde bekler; sonra 409 alır."""
+    pa = _plan(env, env.work / "a", "bir.md")
+    pb = _plan(env, env.work / "b", "iki.md")
+
+    async def scenario() -> BaseException | None:
+        env.starter.gate, env.starter.entered = asyncio.Event(), asyncio.Event()
+        t1 = asyncio.create_task(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=pa)))
+        await env.starter.entered.wait()
+        t2 = asyncio.create_task(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=pb)))
+        await asyncio.wait({t2}, timeout=1.0)  # kilitsizse t2 (git alt süreci) bu sürede biter
+        assert not t2.done()
+        env.starter.gate.set()
+        await t1
+        try:
+            await t2
+        except PromoteError as e:
+            return e
+        return None
+
+    exc = run(scenario())
+    assert isinstance(exc, PromoteError) and exc.code == "already_promoted"
+    assert len(env.starter.calls) == 1
+    assert not (env.work / "b").exists()  # ikinci hedefe hiçbir şey yazılmadı
+    # force ile bilinçli yeniden promote serbest
+    pc = _plan(env, env.work / "b", "iki.md")
+    res = run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=pc, force=True)))
+    assert res.run_id == "run-1"
 
 
 def test_rollback_never_removes_foreign_git(env: Env) -> None:
@@ -552,3 +605,86 @@ def test_case_variant_forbidden_root_rejected_in_prepare(env: Env) -> None:
                 )
             )
         assert ei.value.code == "forbidden_path"
+
+
+def test_rollback_on_cancel_and_base_exception(env: Env) -> None:
+    import aios_daemon.session.promoter as pm
+
+    orig = pm.render_project_yaml
+    for exc_type in (asyncio.CancelledError, KeyboardInterrupt):
+
+        def boom(_cfg: Any, _t: type[BaseException] = exc_type) -> str:
+            raise _t()
+
+        target = env.work / f"yeni-{exc_type.__name__}"
+        pid = _plan(env, target)
+        pm.render_project_yaml = boom
+        try:
+            with pytest.raises(exc_type):
+                run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=pid)))
+        finally:
+            pm.render_project_yaml = orig
+        assert not (target / ".git").exists()  # rollback: kendi git init'i silindi
+        assert not target.exists()
+        assert env.starter.calls == []
+    assert env.promoter._locks == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_force_backup_preserves_mode_and_restores_atomically(env: Env) -> None:
+    import os
+    import stat as st
+
+    import aios_daemon.session.promoter as pm
+
+    repo = env.work / "repo"
+    make_repo(repo)
+    (repo / ".aios/specs").mkdir(parents=True)
+    spec = repo / ".aios/specs/tasarim.md"
+    spec.write_text("ESKİ")
+    os.chmod(spec, 0o600)
+    pid = _plan(env, repo, register_project=False)
+    # project.yaml önce yazılır; spec yazıldıktan sonra hata için yaml'ı spec'ten sonra patlat
+    calls: list[str] = []
+    real_atomic = pm.atomic_write
+
+    def flaky(path: Path, text: str, created: Any = None) -> None:
+        real_atomic(path, text, created)
+        calls.append(path.name)
+        if path.name == "tasarim.md":
+            raise OSError("spec sonrası hata")
+
+    pm.atomic_write = flaky
+    try:
+        with pytest.raises(PromoteError) as ei:
+            run(
+                env.promoter.confirm(
+                    session(), PromoteConfirmRequest(plan_id=pid, force=True, start_build=False)
+                )
+            )
+    finally:
+        pm.atomic_write = real_atomic
+    assert ei.value.code == "promote_write_failed"
+    assert spec.read_text() == "ESKİ"
+    assert st.S_IMODE(spec.stat().st_mode) == 0o600  # mod korundu
+    assert not [p for p in spec.parent.iterdir() if p.name.startswith(".tasarim")]  # tmp artığı yok
+
+
+def test_force_overwrite_too_large_backup_refused(env: Env) -> None:
+    import aios_daemon.session.promoter as pm
+
+    repo = env.work / "repo"
+    make_repo(repo)
+    (repo / ".aios/specs").mkdir(parents=True)
+    spec = repo / ".aios/specs/tasarim.md"
+    big = "x" * (pm.MAX_BACKUP_BYTES + 1)
+    spec.write_text(big)
+    pid = _plan(env, repo, register_project=False)
+    with pytest.raises(PromoteError) as ei:
+        run(
+            env.promoter.confirm(
+                session(), PromoteConfirmRequest(plan_id=pid, force=True, start_build=False)
+            )
+        )
+    assert ei.value.code == "backup_too_large"
+    assert spec.read_text() == big  # dokunulmadı
+    assert not (repo / ".aios/project.yaml").exists()  # önce yazılanlar geri alındı
