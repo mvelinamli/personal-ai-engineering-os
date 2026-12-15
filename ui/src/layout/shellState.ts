@@ -2,9 +2,20 @@
 // komut paleti. Router yok; sonraki paketler bu bağlama (`useShell`) bağlanır.
 import { createContext, createElement, useContext, useEffect, useMemo, useReducer, type ReactNode } from "react";
 
-/** `audit` geçiş dönemine aittir (eski Denetim/Diff ekranı); sonraki paketlerde kalkar. */
-export type ShellView = "workspace" | "session" | "lab" | "settings" | "audit";
+export type ShellView = "workspace" | "session" | "lab" | "settings";
 export type ShellMode = "ask" | "design" | "build";
+
+/** Müfettiş çekmecesi sekmeleri (Faz 8 C1). */
+export type InspectorTab = "diff" | "dag" | "ledger" | "ast";
+export const INSPECTOR_TABS: readonly { id: InspectorTab; label: string }[] = [
+  { id: "diff", label: "Diff" },
+  { id: "dag", label: "DAG" },
+  { id: "ledger", label: "Karar Defteri" },
+  { id: "ast", label: "AST Dilimi" },
+];
+
+/** Çekmecenin neye baktığı. `null`: aktif koşu/oturum (kabuk durumundan). */
+export type InspectorTarget = { kind: "run"; runId: string } | { kind: "session"; sessionId: string };
 
 export interface ShellState {
   view: ShellView;
@@ -12,6 +23,8 @@ export interface ShellState {
   mode: ShellMode;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
+  inspectorTab: InspectorTab;
+  inspectorTarget: InspectorTarget | null;
   paletteOpen: boolean;
   /** Mod başına seçili ASK/DESIGN oturumu (mod değişince kaybolmaz). */
   selectedSession: { ask: string | null; design: string | null };
@@ -35,6 +48,9 @@ export type ShellAction =
   | { type: "setSidebar"; open: boolean }
   | { type: "toggleInspector" }
   | { type: "setInspector"; open: boolean }
+  /** Çekmeceyi verilen sekmede açar (hedef verilmezse önceki hedef/aktif bağlam kalır). */
+  | { type: "openInspector"; tab: InspectorTab; target?: InspectorTarget | null }
+  | { type: "setInspectorTab"; tab: InspectorTab }
   | { type: "setPalette"; open: boolean };
 
 export const SIDEBAR_STORAGE_KEY = "aios.shell.sidebarOpen";
@@ -54,6 +70,8 @@ export function initialShellState(overrides: Partial<ShellState> = {}): ShellSta
     mode: "build",
     sidebarOpen: readSidebarPref(),
     inspectorOpen: false,
+    inspectorTab: "diff",
+    inspectorTarget: null,
     paletteOpen: false,
     selectedSession: { ask: null, design: null },
     activeRunId: null,
@@ -69,7 +87,7 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
     case "setProject":
       return a.projectId === s.activeProjectId
         ? s
-        : { ...s, activeProjectId: a.projectId, activeRunId: null };
+        : { ...s, activeProjectId: a.projectId, activeRunId: null, inspectorTarget: null };
     case "setRun":
       return { ...s, activeRunId: a.runId };
     case "refreshSidebar":
@@ -88,6 +106,15 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, inspectorOpen: !s.inspectorOpen };
     case "setInspector":
       return { ...s, inspectorOpen: a.open };
+    case "openInspector":
+      return {
+        ...s,
+        inspectorOpen: true,
+        inspectorTab: a.tab,
+        inspectorTarget: a.target === undefined ? s.inspectorTarget : a.target,
+      };
+    case "setInspectorTab":
+      return { ...s, inspectorTab: a.tab };
     case "setPalette":
       return { ...s, paletteOpen: a.open };
   }

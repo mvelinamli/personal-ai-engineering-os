@@ -22,3 +22,23 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
+
+/* Müfettiş çekmecesi: sağdan kayma (azaltılmış harekette yok). */
+@keyframes inspector-slide-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+.inspector-drawer {
+  animation: inspector-slide-in 140ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspector-drawer {
+    animation: none;
+  }
+}

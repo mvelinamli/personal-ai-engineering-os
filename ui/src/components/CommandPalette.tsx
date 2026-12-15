@@ -1,5 +1,6 @@
 // Cmd+K komut paleti (Faz 8 B1): modal, odak tuzağı, ok tuşları + Enter + Esc, bulanık arama.
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEscapeLayer } from "../lib/escapeStack";
 import { filterCommands, type Command } from "../commands/registry";
 
 export function CommandPalette({
@@ -41,16 +42,8 @@ function PaletteDialog({
     return () => trigger?.focus?.();
   }, [trigger]);
 
-  // Esc, odak diyalog dışına düşse de paleti kapatır.
-  useEffect(() => {
-    const onDocKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      onClose();
-    };
-    document.addEventListener("keydown", onDocKey);
-    return () => document.removeEventListener("keydown", onDocKey);
-  }, [onClose]);
+  // Esc yığını: odak diyalog dışına düşse de, en üstteki katman olarak paleti kapatır.
+  useEscapeLayer(true, onClose);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {

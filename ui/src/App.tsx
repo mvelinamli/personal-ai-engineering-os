@@ -19,23 +19,16 @@ import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./des
 import { QuitGuard } from "./desktop/QuitGuard";
 import type { OSEvent } from "./api/types";
 import { ApiContext, errText, useRunView } from "./hooks";
-import { Audit } from "./screens/Audit";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
-import { Workspace } from "./screens/Workspace";
+import { BuildView } from "./screens/build/BuildView";
 import { SessionsScreen } from "./screens/session/SessionsScreen";
-import { Button } from "./components/ui";
+import { ModeSelector } from "./components/ModeSelector";
 import { AppShell } from "./layout/AppShell";
 import { ShellProvider, useShell, type ShellMode } from "./layout/shellState";
 
 /** Çalışma Alanı modu (ADR-008 D14): ASK/DESIGN oturumları ya da mevcut BUILD ekranı. */
 export type WorkMode = ShellMode;
-
-const MODES: { id: ShellMode; label: string }[] = [
-  { id: "ask", label: "Ask" },
-  { id: "design", label: "Design" },
-  { id: "build", label: "Build" },
-];
 
 /** Tauri'de token yokken gösterilen durum (TokenGate yerine). `source: "status"`: açılışta
  * `daemon_status` okunamadı (tekrar dene → banner yeniden kurulur); `"token"`: token edinilemedi. */
@@ -211,7 +204,7 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
 
 function Shell({ gen }: { gen: number }) {
   const { state, dispatch } = useShell();
-  const { view: tab, mode, activeProjectId: projectId } = state;
+  const { view: tab, mode } = state;
   const runId = state.activeRunId;
   const setRunId = useCallback((id: string | null) => dispatch({ type: "setRun", runId: id }), [dispatch]);
   const view = useRunView(runId);
@@ -225,46 +218,16 @@ function Shell({ gen }: { gen: number }) {
     }
   }, [gen, dispatch]);
 
-  const topAction =
-    tab === "workspace" && mode === "build" ? (
-      <Button onClick={() => dispatch({ type: "setView", view: "audit" })}>Denetim / Diff</Button>
-    ) : undefined;
-
   return (
-    <AppShell {...(topAction ? { topBarAction: topAction } : {})}>
+    <AppShell>
       <div key={gen}>
-        {(tab === "workspace" || tab === "session") && (
-          // GEÇİCİ (Faz 8 B1): eski çalışma alanı ekranları yeni tuvalin içinde; sonraki paketler yeniden yazar.
-          <div className="space-y-4">
-            <div role="group" aria-label="Çalışma modu" className="flex gap-1">
-              {MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={mode === m.id}
-                  onClick={() => dispatch({ type: "setMode", mode: m.id })}
-                  className={`rounded border px-3 py-1 text-sm ${
-                    mode === m.id
-                      ? "border-ink-2 bg-white/10 text-ink"
-                      : "border-line text-ink-2 hover:text-ink"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            {mode === "build" ? (
-              <Workspace
-                projectId={projectId}
-                onProject={(id) => {
-                  dispatch({ type: "setProject", projectId: id });
-                }}
-                onProjectsChanged={() => dispatch({ type: "refreshSidebar" })}
-                runId={runId}
-                onRun={setRunId}
-                view={view}
-              />
-            ) : (
+        {(tab === "workspace" || tab === "session") &&
+          (mode === "build" ? (
+            <BuildView view={view} />
+          ) : (
+            <div className="space-y-4">
+              {/* Ask/Design oturum ekranı sonraki pakette yeniden yazılır; mod seçici şimdilik burada. */}
+              <ModeSelector />
               <SessionsScreen
                 key={mode}
                 mode={mode}
@@ -272,17 +235,15 @@ function Shell({ gen }: { gen: number }) {
                 onSelect={(id) => dispatch({ type: "selectSession", mode, id })}
                 onListChanged={() => dispatch({ type: "refreshSidebar" })}
                 onOpenRun={(rid, pid) => {
-                  // Promote sonrası: mevcut BUILD ekranında koşuyu aç.
+                  // Promote sonrası: BUILD ekranında koşuyu aç.
                   if (pid) dispatch({ type: "setProject", projectId: pid });
                   setRunId(rid);
                   dispatch({ type: "setMode", mode: "build" });
                   dispatch({ type: "setView", view: "workspace" });
                 }}
               />
-            )}
-          </div>
-        )}
-        {tab === "audit" && <Audit key={runId ?? "none"} runId={runId} view={view} />}
+            </div>
+          ))}
         {tab === "lab" && <Lab />}
         {tab === "settings" && <SettingsPlaceholder events={view.events} runId={runId} />}
       </div>

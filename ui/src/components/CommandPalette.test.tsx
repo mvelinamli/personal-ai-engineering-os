@@ -127,6 +127,19 @@ describe("komut kaydı", () => {
     expect(filterCommands(all, "demo").map((c) => c.id)).toContain("project.switch.p1");
   });
 
+  it("yerleşik komutlar: Denetim ekranı komutu yok; müfettiş sekme komutları çekmeceyi açar", () => {
+    const reg = new CommandRegistry();
+    reg.register(builtinCommands);
+    const dispatch = vi.fn();
+    const ctx = { shell: { sidebarOpen: true, inspectorOpen: false } as never, dispatch, projects: [] };
+    const all = reg.list(ctx);
+    expect(all.map((c) => c.id)).not.toContain("view.audit");
+    const tabs = all.filter((c) => c.id.startsWith("inspector.open."));
+    expect(tabs.map((c) => c.id)).toEqual(["inspector.open.diff", "inspector.open.dag", "inspector.open.ledger", "inspector.open.ast"]);
+    tabs[1]!.run(ctx);
+    expect(dispatch).toHaveBeenCalledWith({ type: "openInspector", tab: "dag" });
+  });
+
   it("register/list: sağlayıcılar birleşir, aynı id tekrarlanmaz, unregister kaldırır", () => {
     const reg = new CommandRegistry();
     const ctx = { shell: {} as never, dispatch: vi.fn(), projects: [] };

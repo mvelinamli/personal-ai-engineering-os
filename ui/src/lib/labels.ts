@@ -169,29 +169,31 @@ export const INTERRUPTED_HINT =
 export const SEVERITY_ORDER: Severity[] = ["blocker", "major", "minor", "nit"];
 
 export const SEVERITY_CLASS: Record<Severity, string> = {
-  blocker: "bg-rose-600 text-white",
-  major: "bg-orange-500 text-black",
-  minor: "bg-yellow-400 text-black",
-  nit: "bg-zinc-600 text-white",
+  // Renk yalnız sinyal: engelleyiciler kırmızı/kehribar, engellemeyenler nötr (plan 1.1/4).
+  blocker: "bg-signal-red/15 text-signal-red",
+  major: "bg-signal-amber/15 text-signal-amber",
+  minor: "bg-white/10 text-ink-2",
+  nit: "bg-white/5 text-ink-3",
 };
 
+/** Renk yalnız sinyal: yeşil = bitti/onaylı, kehribar = karar bekliyor, kırmızı = iptal/yarıda; çalışan nötr. */
 export function stateTone(s: RunState | TaskState): string {
   switch (s) {
     case "COMPLETED":
     case "APPROVED":
-      return "text-emerald-400";
+      return "text-signal-green";
     case "ESCALATED":
     case "AWAITING_PLAN_APPROVAL":
     case "AWAITING_MERGE_APPROVAL":
-      return "text-amber-400";
-    case "BLOCKED_UPSTREAM":
-      return "text-orange-400";
+      return "text-signal-amber";
     case "ABORTED":
     case "INTERRUPTED":
+      return "text-signal-red";
     case "SKIPPED":
-      return "text-zinc-500";
+    case "BLOCKED_UPSTREAM":
+      return "text-ink-3";
     default:
-      return "text-sky-400";
+      return "text-ink-2";
   }
 }
 

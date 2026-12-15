@@ -119,8 +119,8 @@ describe("App (Tauri)", () => {
     act(() => tauri.emit(EVENT_DAEMON_STATUS, st("ready")));
     await waitFor(() => expect(readToken).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(seen.slice(before).filter((r) => r.url.endsWith("/api/projects") && r.auth === "Bearer T2").length).toBe(3),
-    ); // doğrulama + ekranın yeniden yüklemesi + kenar çubuğu yenilemesi
+      expect(seen.slice(before).filter((r) => r.url.endsWith("/api/projects") && r.auth === "Bearer T2").length).toBe(2),
+    ); // doğrulama + kenar çubuğu yenilemesi (ekranlar proje listesini kabuktan paylaşır)
     expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument();
     expect(notifierTokens.at(-1)).toBe("T2");
   });

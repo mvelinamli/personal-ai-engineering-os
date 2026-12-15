@@ -165,11 +165,11 @@ export function parseUnifiedDiff(text: string): DiffFile[] {
 }
 
 export const DIFF_LINE_CLASS: Record<DiffLineKind, string> = {
-  file: "bg-zinc-800 text-zinc-100 font-semibold",
-  meta: "text-zinc-500",
-  hunk: "bg-sky-950/60 text-sky-300",
+  file: "bg-white/10 text-ink font-semibold",
+  meta: "text-ink-3",
+  hunk: "bg-white/5 text-ink-2",
   add: "bg-emerald-950/60 text-emerald-300",
   del: "bg-rose-950/60 text-rose-300",
-  context: "text-zinc-300",
-  note: "text-zinc-500 italic",
+  context: "text-ink",
+  note: "text-ink-3 italic",
 };

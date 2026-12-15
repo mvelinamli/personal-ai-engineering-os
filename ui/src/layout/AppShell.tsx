@@ -4,6 +4,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import type { ProviderHealthList } from "../api/types";
 import { CircuitPill } from "../components/CircuitPill";
 import { CommandPalette } from "../components/CommandPalette";
+import { InspectorContentProvider, InspectorDrawer } from "../components/InspectorDrawer";
 import {
   builtinCommands,
   CommandRegistry,
@@ -13,6 +14,7 @@ import {
   type CommandContext,
 } from "../commands/registry";
 import { useApi, useLoader, usePageVisible } from "../hooks";
+import { ProjectsContext, type ProjectsCtx } from "./projects";
 import { useShell, type ShellView } from "./shellState";
 
 export const SHELL_HEALTH_POLL_MS = 30_000;
@@ -35,7 +37,6 @@ const VIEW_TITLE: Record<ShellView, string> = {
   session: "Oturum",
   lab: "AI Lab",
   settings: "Ayarlar / Sistem Sağlığı",
-  audit: "Denetim / Diff",
 };
 
 export function AppShell({
@@ -55,10 +56,12 @@ export function AppShell({
   const { state, dispatch } = useShell();
   const registry = useMemo(() => injected ?? new CommandRegistry(), [injected]);
   const refreshSeq = state.refreshSeq;
-  const projects = useLoader(() => api.listProjects(), [api, refreshSeq]);
+  // refreshSeq yalnız yeniden doğrulatır (revalidateKey): liste yenilenirken eski veri görünür kalır.
+  const projects = useLoader(() => api.listProjects(), [api], refreshSeq);
   const drafts = useLoader(
     () => api.listSessions({ mode: "design", drafts_only: true, status: "active", limit: 20 }),
-    [api, refreshSeq],
+    [api],
+    refreshSeq,
   );
   const health = useLoader<ProviderHealthList>(() => api.providersHealth(), [api]);
   const visible = usePageVisible();
@@ -73,6 +76,11 @@ export function AppShell({
   const draftList = Array.isArray(drafts.data) ? drafts.data : [];
   const providers = Array.isArray(health.data?.providers) ? health.data.providers : [];
 
+  const projectsCtx: ProjectsCtx = useMemo(
+    () => ({ projects: projectList, loaded: projects.data !== null, error: projects.error }),
+    [projectList, projects.data, projects.error],
+  );
+
   const ctx: CommandContext = useMemo(
     () => ({ shell: state, dispatch, projects: projectList }),
     [state, dispatch, projectList],
@@ -86,6 +94,9 @@ export function AppShell({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
+      // NOT: `e.code` (fiziksel tuş) kullanılır, `e.key` değil: Latin olmayan düzenlerde (ör. Kiril/Arapça)
+      // `key` harf değiştirir. Sonuç: Dvorak/Colemak gibi yeniden eşlenmiş Latin düzenlerinde kısayol
+      // fiziksel QWERTY konumuna bağlı kalır (K/B/I tuşlarının konumu); bilinçli bir ödünleşimdir.
       // Cmd yalnız macOS'ta, Ctrl diğer platformlarda (Ctrl+B/I/K terminal/metin kısayollarıyla çakışmasın).
       const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!mod) return;
@@ -115,6 +126,8 @@ export function AppShell({
 
   return (
     <CommandRegistryContext.Provider value={registry}>
+     <ProjectsContext.Provider value={projectsCtx}>
+     <InspectorContentProvider>
       <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen}>
         {state.sidebarOpen && (
           <nav
@@ -196,6 +209,7 @@ export function AppShell({
           </main>
         </div>
       </div>
+      <InspectorDrawer inert={state.paletteOpen} />
       <CommandPalette
         open={state.paletteOpen}
         commands={commands}
@@ -205,6 +219,8 @@ export function AppShell({
           c.run(ctx);
         }}
       />
+     </InspectorContentProvider>
+     </ProjectsContext.Provider>
     </CommandRegistryContext.Provider>
   );
 }

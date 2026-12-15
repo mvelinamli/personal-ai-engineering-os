@@ -1,5 +1,6 @@
 // Uygulama içi onay iletişim kutusu (yazan işlemler için; window.confirm içerik gösteremez).
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { useEscapeLayer } from "../lib/escapeStack";
 import { Button, ErrorNote } from "./ui";
 
 interface Props {
@@ -36,18 +37,16 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
     wasBusy.current = !!busy;
   }, [busy]);
 
-  // Açılışta odak "Vazgeç"te; kapanınca tetikleyen öğeye döner; Escape ve Tab tuzağı.
+  // Esc yığını (lib/escapeStack): çekmece/palet ile çakışmaz; meşgulken Esc yutulur ama kapatmaz.
+  useEscapeLayer(true, () => {
+    if (!busyRef.current) cancelRef.current();
+  });
+
+  // Açılışta odak "Vazgeç"te; kapanınca tetikleyen öğeye döner; Tab tuzağı.
   useEffect(() => {
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     boxRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     function onKey(ev: KeyboardEvent) {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        // Aynı düğümdeki (document) sonradan kayıtlı dinleyiciler ile üst düğümler (window) tetiklenmesin.
-        ev.stopImmediatePropagation();
-        if (!busyRef.current) cancelRef.current();
-        return;
-      }
       if (ev.key !== "Tab" || !boxRef.current) return;
       const items = Array.from(
         boxRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"),
