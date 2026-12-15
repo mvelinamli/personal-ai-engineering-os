@@ -875,4 +875,22 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   - **Yeni hata kodları:** 409 `critique_in_progress`, 409 `session_deleting` (S5 listesine eklenir).
   - **Bilinen sınır:** iptal edilen sağlayıcı çağrısı `session_calls`'a yazılmaz; çağrının gerçekten yapılıp
     yapılmadığı belirsizdir (kod değişikliği istenmedi).
-- D, E, G: bekliyor.
+- **E ve E-F — tamam (2026-12-15):** `ui/src/screens/session/*`, `ui/src/api/sessionWs.ts`, mod anahtarı (Ask/Design/Build);
+  Rust/Tauri koduna dokunulmadı. E-F (bağımsız denetim düzeltmeleri):
+  - **Bayat snapshot:** `last_seq < lastSeq` olan snapshot turları/`in_flight`'ı/defteri ezmez (yalnız eksik turları
+    birleştirir); yerelde kapanmış tura ait `in_flight` yok sayılır.
+  - **Delta boşluğu:** `offset > bilinen uç` ise delta eklenmez; `in_flight.stale` + `resync` ile snapshot yeniden çekilir
+    (arayüzde "akış eksik olabilir" notu).
+  - **D13 `session_est_tokens` onayı:** onay ihtiyacı uyarı bandından ayrı tutulur; bandı kapatmak yalnız bandı gizler.
+    Onay verilince aynı sayfa/oturum açıkken tekrar sorulmaz. **Sayfa yenilenince** onay durumu sıfırlanır: snapshot uyarı
+    taşımadığı için sunucu bir sonraki turda `limit_warning`'i yeniden yayar ve onay yeniden istenir.
+  - **Promote:** yalnız mutlak (`/…`) yol kabul edilir (`~` sunucuda `invalid_path`); "yeniden aktar" kutusu
+    `promoted_run_id` ya da `already_promoted`/`spec_exists` hatasından türetilir. **m3:** `promoted_run_id` ile açılan
+    "Koşuyu aç" `session.project_id` varsa onu iletir; yoksa (taslak) proje bilinmediğini belirten bir not gösterilir
+    (koşu ekranı proje gerektirmeden açılır). `Session.promoted_project_id` daemon işi olarak ertelendi.
+  - **DoD 11:** `App.tauri.test.tsx` Tauri token akışında Ask modu, token'lı oturum listesi/snapshot ve token'lı WS URL'ini doğrular.
+  - **Ertelenenler:** `AskContextPanel` (snapshot dilim bilgisi taşımıyor), Lab "Oturum kullanımı" kartı,
+    `Session.promoted_project_id`, elle duman listesi (kullanıcıya bırakıldı).
+  - **API notları:** model listesi yok (model alanı serbest metin); `ledger_updated` gövde taşımaz (arayüz `GET /ledger` ile
+    çeker); `turn_started` metin taşımaz (bilinmeyen kullanıcı turu için snapshot yeniden çekilir).
+- G: bekliyor (D ayrı committe uygulandı).

@@ -164,6 +164,74 @@ describe("App (Tauri)", () => {
   });
 });
 
+describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
+  it("Ask modu açılır; oturum listesi ve snapshot token ile çekilir; WS URL'i token taşır", async () => {
+    const sess = {
+      session_id: "s1",
+      mode: "ask",
+      title: "Soru oturumu",
+      project_id: "p1",
+      active_provider: "claude",
+      active_model: "opus",
+      active_family: "anthropic",
+      ask_tools: true,
+      status: "active",
+      ledger_rev: 0,
+      promoted_run_id: null,
+      created_at: "2026-12-15T10:00:00Z",
+      updated_at: "2026-12-15T10:00:00Z",
+    };
+    const seen: { url: string; auth: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? "";
+        const u = String(url);
+        seen.push({ url: u, auth });
+        if (auth !== "Bearer GIZLI_T1") return json(401, { code: "unauthorized", message: "geçersiz" });
+        if (u.includes("/api/sessions/s1/snapshot"))
+          return json(200, { session: sess, turns: [], ledger: null, last_seq: 4, in_flight: null, critiques: [] });
+        if (u.includes("/api/sessions?")) return json(200, [sess]);
+        if (u.endsWith("/api/projects"))
+          return json(200, [{ id: "p1", name: "demo", path: "/tmp/demo", added_at: "2026-12-13T10:00:00Z" }]);
+        if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [] });
+        return json(200, []);
+      }),
+    );
+    const sockets: string[] = [];
+    class FakeWs {
+      onopen: unknown = null;
+      onmessage: unknown = null;
+      onclose: unknown = null;
+      onerror: unknown = null;
+      constructor(readonly url: string) {
+        sockets.push(url);
+      }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", FakeWs);
+    tauriWith(st("ready"), ["GIZLI_T1"]);
+    render(<App />);
+    await screen.findByText("demo");
+    act(() => screen.getByRole("button", { name: "Ask" }).click());
+    expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
+    const item = await screen.findByText("Soru oturumu");
+    expect(seen.find((r) => r.url.includes("/api/sessions?"))?.auth).toBe("Bearer GIZLI_T1");
+    act(() => item.click());
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    const snapReq = seen.find((r) => r.url.includes("/api/sessions/s1/snapshot"));
+    expect(snapReq?.auth).toBe("Bearer GIZLI_T1");
+    const u = new URL(sockets[0]!);
+    expect(u.protocol).toBe("ws:");
+    expect(u.pathname).toBe("/ws/sessions/s1");
+    expect(u.searchParams.get("token")).toBe("GIZLI_T1");
+    expect(u.searchParams.get("since_seq")).toBe("4");
+    expect(seen.every((r) => r.auth === "Bearer GIZLI_T1")).toBe(true);
+    expect(screen.queryByLabelText("Token")).toBeNull();
+    expect(document.documentElement.outerHTML).not.toContain("GIZLI");
+  });
+});
+
 describe("App (tarayıcı yolu değişmedi)", () => {
   it("Tauri yokken TokenGate gösterilir ve Tauri komutu çağrılmaz", () => {
     stubDaemon({ token: "x" });

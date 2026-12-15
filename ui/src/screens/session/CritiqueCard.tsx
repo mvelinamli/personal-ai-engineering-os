@@ -51,7 +51,7 @@ export function CritiqueCardView({ card, busy, onApply }: Props) {
                     className={`text-xs ${r.added ? "text-emerald-400" : "text-amber-400"}`}
                     data-testid={`finding-result-${i}`}
                   >
-                    {r.added || /zaten/i.test(r.message) ? r.message : `Zaten var: ${r.message}`}
+                    {r.added ? r.message : `Zaten var: ${r.message}`}
                   </span>
                 )}
               </div>

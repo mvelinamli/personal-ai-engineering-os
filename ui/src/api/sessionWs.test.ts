@@ -104,12 +104,27 @@ describe("delta birleştirme", () => {
     expect(s.inFlight?.offset).toBe(3);
   });
 
-  it("applyDelta: boşluk (halka dışı) durumunda eldeki metni ekler", () => {
+  it("applyDelta: boşluk (halka dışı) durumunda metni eklemez, akışı bayat işaretler", () => {
     expect(applyDelta({ turnId: "a", text: "ab", offset: 2 }, "yz", 5)).toEqual({
       turnId: "a",
-      text: "abyz",
-      offset: 7,
+      text: "ab",
+      offset: 2,
+      stale: true,
     });
+  });
+
+  it("boşluklu delta resync ister; yeni snapshot bayatlığı giderir", () => {
+    let s = apply(withUser(), started(), delta("ab", 0));
+    s = apply(s, delta("yz", 5));
+    expect(s.inFlight).toMatchObject({ text: "ab", offset: 2, stale: true });
+    expect(s.resync).toBe(true);
+    s = sessionReducer(s, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user")], last_seq: s.lastSeq, in_flight: { turn_id: "a1", text_so_far: "abcdefg", offset: 7 } }),
+    });
+    expect(s.inFlight?.text).toBe("abcdefg");
+    expect(s.inFlight?.stale).toBeUndefined();
+    expect(s.resync).toBe(false);
   });
 
   it("snapshot in_flight'ı ile halka tekrarı birleşir", () => {
@@ -119,6 +134,78 @@ describe("delta birleştirme", () => {
     });
     s = apply(s, delta("Mer", 0), delta("haba", 3), delta(" dünya", 7));
     expect(s.inFlight?.text).toBe("Merhaba dünya");
+  });
+});
+
+describe("bayat snapshot (M1)", () => {
+  const completed = (seq: number) =>
+    ev("session.turn_completed", { turn_id: "a1", idx: 1, content: "Tam cevap" }, seq);
+
+  function afterCompletion() {
+    // Snapshot isteği uçuştayken (last_seq=3) WS turu seq 5'te tamamlar.
+    let s = sessionReducer(INITIAL_SESSION_STATE, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user")], last_seq: 3 }),
+    });
+    s = apply(s, ev("session.turn_started", { turn_id: "a1", user_idx: 0, idx: 1 }, 4), delta("Tam", 0), completed(5));
+    expect(s.inFlight).toBeNull();
+    expect(s.lastSeq).toBe(5);
+    return s;
+  }
+
+  it("eski snapshot (last_seq < lastSeq) kapanmış turu canlı yapmaz ve tamamlanmış turu silmez", () => {
+    const s0 = afterCompletion();
+    const s = sessionReducer(s0, {
+      kind: "snapshot",
+      snapshot: snap({
+        turns: [turn(0, "user")],
+        last_seq: 3,
+        in_flight: { turn_id: "a1", text_so_far: "Ta", offset: 2 },
+      }),
+    });
+    expect(s.inFlight).toBeNull();
+    expect(s.turns.map((t) => t.idx)).toEqual([0, 1]);
+    expect(s.turns[1]?.content).toBe("Tam cevap");
+    expect(s.lastSeq).toBe(5);
+  });
+
+  it("eski snapshot yalnız eksik turları birleştirir", () => {
+    const s0 = afterCompletion();
+    const s = sessionReducer(s0, {
+      kind: "snapshot",
+      snapshot: snap({ turns: [turn(0, "user"), turn(2, "user", { turn_id: "u2" })], last_seq: 4 }),
+    });
+    expect(s.turns.map((t) => t.idx)).toEqual([0, 1, 2]);
+    expect(s.turns[1]?.content).toBe("Tam cevap");
+  });
+
+  it("eşit last_seq: kapanmış tura ait in_flight yok sayılır, snapshot uygulanır", () => {
+    const s0 = afterCompletion();
+    const s = sessionReducer(s0, {
+      kind: "snapshot",
+      snapshot: snap({
+        turns: [turn(0, "user"), turn(1, "assistant", { turn_id: "a1", content: "Tam cevap" })],
+        last_seq: 5,
+        in_flight: { turn_id: "a1", text_so_far: "Ta", offset: 2 },
+      }),
+    });
+    expect(s.inFlight).toBeNull();
+    expect(s.turns).toHaveLength(2);
+  });
+
+  it("daha yeni snapshot normal uygulanır: yeni uçuştaki tur kabul edilir", () => {
+    const s0 = afterCompletion();
+    const s = sessionReducer(s0, {
+      kind: "snapshot",
+      snapshot: snap({
+        turns: [turn(0, "user"), turn(1, "assistant", { turn_id: "a1" }), turn(2, "user", { turn_id: "u2" })],
+        last_seq: 7,
+        in_flight: { turn_id: "a2", text_so_far: "Yeni", offset: 4 },
+      }),
+    });
+    expect(s.inFlight).toMatchObject({ turnId: "a2", text: "Yeni", offset: 4 });
+    expect(s.lastSeq).toBe(7);
+    expect(s.turns).toHaveLength(3);
   });
 });
 

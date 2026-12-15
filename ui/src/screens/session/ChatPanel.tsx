@@ -41,6 +41,14 @@ export function ChatPanel(p: ChatPanelProps) {
   const [sending, setSending] = useState(false);
   const [showModel, setShowModel] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  // Token sınırı onayı (D13): banner kapatılsa da ihtiyaç kalır; onaydan sonra oturum boyunca sorulmaz.
+  // Sayfa yenilenince sıfırlanır (snapshot uyarı taşımaz; sunucu sonraki turda uyarıyı yeniden yayar).
+  const [needTokenOk, setNeedTokenOk] = useState(false);
+  const [tokenOk, setTokenOk] = useState(false);
+  const hasTokenWarning = state.warnings.some((w) => w.code === "session_est_tokens");
+  useEffect(() => {
+    if (hasTokenWarning) setNeedTokenOk(true);
+  }, [hasTokenWarning]);
   const streaming = state.inFlight !== null;
 
   useEffect(() => {
@@ -50,11 +58,12 @@ export function ChatPanel(p: ChatPanelProps) {
   const submit = async () => {
     const content = text.trim();
     if (!content || sending || streaming) return;
-    if (state.warnings.some((w) => w.code === "session_est_tokens")) {
+    if (!tokenOk && (needTokenOk || hasTokenWarning)) {
       const ok = (p.confirmFn ?? ((m) => window.confirm(m)))(
         "Bu oturum tahmini token sınırını aştı. Yine de yeni tur gönderilsin mi?",
       );
       if (!ok) return;
+      setTokenOk(true);
     }
     setSending(true);
     try {
@@ -147,7 +156,14 @@ export function ChatPanel(p: ChatPanelProps) {
           ))}
           {state.inFlight && (
             <div className="rounded border border-sky-900 bg-sky-950/30 p-2 text-sm" data-testid="in-flight">
-              <div className="mb-1 text-xs text-sky-400">Yanıt yazılıyor…</div>
+              <div className="mb-1 text-xs text-sky-400">
+                Yanıt yazılıyor…
+                {state.inFlight.stale && (
+                  <span className="ml-2 text-amber-400" data-testid="in-flight-stale">
+                    (akış eksik olabilir; yeniden senkronize ediliyor)
+                  </span>
+                )}
+              </div>
               <div aria-live="polite" aria-atomic="false" className="whitespace-pre-wrap break-words text-zinc-200">
                 {state.inFlight.text}
               </div>

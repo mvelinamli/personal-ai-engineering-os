@@ -65,6 +65,8 @@ export interface InFlightState {
   text: string;
   /** Şimdiye dek alınan toplam code point (bir sonraki delta bundan itibaren eklenir). */
   offset: number;
+  /** Halka dışı boşluk görüldü: metin eksik olabilir; snapshot ile yeniden senkronize edilene dek bayat. */
+  stale?: boolean;
 }
 
 export interface TurnFailure {
@@ -171,7 +173,9 @@ export function applyDelta(
   const end = offset + n;
   if (end <= cur.offset) return cur; // tamamen tekrar
   const fresh = offset < cur.offset ? cpSlice(text, cur.offset - offset) : text;
-  // offset > cur.offset: halka dışında kalmış boşluk; elde olanı ekle (daha iyisi yok).
+  // offset > cur.offset: halka dışında kalmış boşluk. Metni boşluksuz birleştirmek akışı bozar;
+  // delta eklenmez, akış bayat işaretlenir (reducer `resync` ister; kanca snapshot'ı yeniden çeker).
+  if (offset > cur.offset) return cur.stale ? cur : { ...cur, stale: true };
   return { ...cur, text: cur.text + fresh, offset: end };
 }
 
@@ -204,7 +208,9 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
           ? state.inFlight
           : { turnId, text: "", offset: 0 };
       const next = applyDelta(cur, text, offset);
-      return next === state.inFlight ? state : { ...state, inFlight: next };
+      if (next === state.inFlight) return state;
+      const gap = next.stale === true && cur.stale !== true;
+      return { ...state, inFlight: next, resync: state.resync || gap };
     }
     case "session.turn_completed": {
       const turnId = str(p.turn_id);
@@ -319,25 +325,44 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
       const s = action.snapshot;
       const prevSame = state.session?.session_id === s.session.session_id;
       const base = prevSame ? state : INITIAL_SESSION_STATE;
+      const snapSeq = s.last_seq ?? 0;
+      if (prevSame && snapSeq < state.lastSeq) {
+        // Bayat snapshot (istek uçuştayken WS daha yeni olay işledi): turları/in_flight'ı/defteri
+        // ezmez; yalnız elde olmayan turları birleştirir.
+        const missing = s.turns.filter(
+          (t) => !state.turns.some((x) => x.turn_id === t.turn_id || x.idx === t.idx),
+        );
+        if (missing.length === 0) return state.resync ? { ...state, resync: false } : state;
+        return {
+          ...state,
+          turns: [...state.turns, ...missing].sort((a, b) => a.idx - b.idx),
+          resync: false,
+        };
+      }
       // Snapshot'taki in_flight, elimizdekinden ilerideyse kullanılır (aynı tur: daha uzun olan kazanır).
+      // Yerelde kapanmış bir tura ait in_flight yok sayılır.
       let inFlight: InFlightState | null = base.inFlight;
-      if (s.in_flight) {
+      const snapFlight = s.in_flight && !base.closedTurns.includes(s.in_flight.turn_id) ? s.in_flight : null;
+      if (snapFlight) {
         const snapIn: InFlightState = {
-          turnId: s.in_flight.turn_id,
-          text: s.in_flight.text_so_far,
-          offset: s.in_flight.offset,
+          turnId: snapFlight.turn_id,
+          text: snapFlight.text_so_far,
+          offset: snapFlight.offset,
         };
         inFlight =
-          base.inFlight && base.inFlight.turnId === snapIn.turnId && base.inFlight.offset >= snapIn.offset
+          base.inFlight &&
+          base.inFlight.turnId === snapIn.turnId &&
+          base.inFlight.offset >= snapIn.offset &&
+          !base.inFlight.stale
             ? base.inFlight
             : snapIn;
-      } else if (inFlight && !base.closedTurns.includes(inFlight.turnId)) {
+      } else if (inFlight && !s.in_flight) {
         // Snapshot'ta uçuşta tur yok ama elimizde var: tur bitmiş olabilir; snapshot'taki tur listesine bak.
         if (s.turns.some((t) => t.turn_id === inFlight!.turnId && t.status !== "streaming")) inFlight = null;
       }
       const lastFailed = [...s.turns].reverse().find((t) => t.role === "assistant");
       const failure =
-        !s.in_flight && lastFailed && (lastFailed.status === "failed" || lastFailed.status === "interrupted")
+        !snapFlight && lastFailed && (lastFailed.status === "failed" || lastFailed.status === "interrupted")
           ? {
               turnId: lastFailed.turn_id,
               errorKind: lastFailed.error_kind ?? "unknown",
@@ -354,7 +379,7 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         turns: s.turns.slice().sort((a, b) => a.idx - b.idx),
         ledger: s.ledger ?? null,
         critiques: s.critiques ?? [],
-        lastSeq: Math.max(base.lastSeq, s.last_seq ?? 0),
+        lastSeq: Math.max(base.lastSeq, snapSeq),
         inFlight,
         failure: base.failure && base.failure.turnId === failure?.turnId ? base.failure : failure,
         ledgerDirty,

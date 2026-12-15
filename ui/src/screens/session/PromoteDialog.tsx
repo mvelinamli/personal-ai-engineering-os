@@ -33,10 +33,14 @@ export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [confirmErr, setConfirmErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [needForce, setNeedForce] = useState(session.promoted_run_id != null);
+  const [forceNeeded, setNeedForce] = useState(false);
+  // Aktarılmış oturum (snapshot yenilenince de) ya da sunucu hatasından sonra zorla seçeneği gerekir.
+  const needForce = forceNeeded || session.promoted_run_id != null;
 
   const specOk = SPEC_RE.test(spec) && !spec.startsWith(".") && !spec.includes("..");
-  const canPrepare = path.trim().startsWith("/") || path.trim().startsWith("~");
+  // Sunucu `~` ile başlayan yolu `invalid_path` ile reddeder: yalnız mutlak yol (`/…`).
+  const canPrepare = path.trim().startsWith("/");
+  const tildePath = path.trim().startsWith("~");
 
   const prepare = async () => {
     setBusy(true);
@@ -52,6 +56,9 @@ export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
       );
     } catch (e) {
       setErr(errText(e));
+      if (e instanceof ApiRequestError && (e.code === "already_promoted" || e.code === "spec_exists")) {
+        setNeedForce(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -91,10 +98,16 @@ export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
           <button
             type="button"
             className="text-sky-400 underline"
-            onClick={() => onOpenRun(session.promoted_run_id!, null)}
+            onClick={() => onOpenRun(session.promoted_run_id!, session.project_id ?? null)}
           >
             Koşuyu aç
           </button>
+          {!session.project_id && (
+            <span className="mt-1 block text-xs text-zinc-500" data-testid="promoted-project-unknown">
+              Proje bilinmiyor: koşu ayrıntıları açılır ama proje seçili olmadığından sol koşu listesinde
+              görünmeyebilir; listeden görmek için projeyi elle seçin.
+            </span>
+          )}
         </p>
       )}
       {result ? (
@@ -123,6 +136,11 @@ export function PromoteDialog({ session, onOpenRun, onPromoted }: Props) {
               onChange={(e) => setPath(e.target.value)}
               placeholder="/Users/siz/projeler/yeni-proje"
             />
+            {path.trim() !== "" && !canPrepare && (
+              <span className="mt-1 block text-rose-400" data-testid="path-hint">
+                {tildePath ? "'~' desteklenmez; " : ""}Mutlak yol girin (örn. /Users/siz/projeler/yeni-proje).
+              </span>
+            )}
           </label>
           <label className="block text-xs text-zinc-400">
             Spec dosya adı (.aios/specs/ altına)

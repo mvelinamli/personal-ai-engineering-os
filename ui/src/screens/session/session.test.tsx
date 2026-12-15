@@ -148,6 +148,55 @@ describe("ChatPanel", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("session_est_tokens onayı: uyarı kapatılsa da istenir; onaydan sonra oturumda tekrar sorulmaz", async () => {
+    let st: SessionViewState = { ...INITIAL_SESSION_STATE, session: session() };
+    st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
+    const onSend = vi.fn(async () => true);
+    const confirmFn = vi.fn(() => true);
+    const { rerender } = render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    expect(screen.getByTestId("warning-session_est_tokens")).toBeInTheDocument();
+    // Kullanıcı bandı kapatır: yalnız banner gizlenir, onay ihtiyacı kalır.
+    const dismissed = sessionReducer(st, { kind: "dismissWarning", code: "session_est_tokens" });
+    rerender(<ChatPanel {...chatProps({ state: dismissed, onSend, confirmFn })} />);
+    expect(screen.queryByTestId("warning-session_est_tokens")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "bir" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("bir"));
+    expect(confirmFn).toHaveBeenCalledTimes(1);
+    // Onay verildi: aynı oturumda ikinci turda sorulmaz.
+    await waitFor(() => expect(screen.getByLabelText("Mesaj")).toHaveValue(""));
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "iki" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("iki"));
+    expect(confirmFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("session_est_tokens: onay reddedilirse (uyarı kapalıyken de) tekrar sorulur", async () => {
+    let st: SessionViewState = { ...INITIAL_SESSION_STATE, session: session() };
+    st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
+    const onSend = vi.fn(async () => true);
+    const confirmFn = vi.fn(() => false);
+    const { rerender } = render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    rerender(<ChatPanel {...chatProps({ state: sessionReducer(st, { kind: "dismissWarning", code: "session_est_tokens" }), onSend, confirmFn })} />);
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(confirmFn).toHaveBeenCalledTimes(2));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("bayat akış (halka boşluğu) göstergesi çıkar", () => {
+    let st = sessionReducer(INITIAL_SESSION_STATE, {
+      kind: "snapshot",
+      snapshot: { session: session(), turns: [], ledger: null, last_seq: 0, in_flight: { turn_id: "a1", text_so_far: "ab", offset: 2 }, critiques: [] },
+    });
+    st = sessionReducer(st, { kind: "event", event: evt("session.message_delta", { turn_id: "a1", text: "yz", offset: 9 }) });
+    render(<ChatPanel {...chatProps({ state: st })} />);
+    expect(screen.getByTestId("in-flight")).toHaveTextContent("ab");
+    expect(screen.getByTestId("in-flight")).not.toHaveTextContent("yz");
+    expect(screen.getByTestId("in-flight-stale")).toBeInTheDocument();
+  });
+
   it("model değiştirme formu sağlayıcı ve model gönderir", async () => {
     const onChangeModel = vi.fn(async () => true);
     render(<ChatPanel {...chatProps({ onChangeModel })} />);
@@ -218,6 +267,34 @@ describe("CritiqueCardView", () => {
     fireEvent.click(buttons[1]!);
     expect(await screen.findByTestId("finding-result-1")).toHaveTextContent("zaten defterde");
     expect(onApply).toHaveBeenCalledWith("c1", 1);
+  });
+});
+
+describe("CritiqueCardView ön ek", () => {
+  const card2: CritiqueCard = {
+    critique_id: "c2",
+    session_id: "s1",
+    based_on_ledger_rev: 1,
+    critic_provider: "gemini",
+    critic_model_name: "pro",
+    critic_model_family: "google",
+    summary: "s",
+    findings: [{ severity: "tradeoff", title: "A", detail: "" }, { severity: "tradeoff", title: "B", detail: "" }],
+    created_at: "2026-12-15T10:00:00Z",
+  };
+
+  it("'Zaten var:' ön eki yalnız added=false iken, mesaj metninden bağımsız eklenir", async () => {
+    const onApply = vi.fn(async (_c: string, i: number) =>
+      i === 0
+        ? { added: true, message: "Bu karar zaten düşünülmüştü ama eklendi" }
+        : { added: false, message: "Defterde mevcut" },
+    );
+    render(<CritiqueCardView card={card2} busy={false} onApply={onApply} />);
+    const buttons = screen.getAllByRole("button", { name: "Karar Defterine İşle" });
+    fireEvent.click(buttons[0]!);
+    fireEvent.click(buttons[1]!);
+    expect((await screen.findByTestId("finding-result-0")).textContent).toBe("Bu karar zaten düşünülmüştü ama eklendi");
+    expect((await screen.findByTestId("finding-result-1")).textContent).toBe("Zaten var: Defterde mevcut");
   });
 });
 
@@ -323,10 +400,56 @@ describe("PromoteDialog", () => {
     expect(screen.queryByRole("button", { name: /Koşuyu aç/ })).toBeNull();
   });
 
-  it("daha önce aktarılmış oturumda mevcut koşuya bağlantı verir", () => {
+  it("daha önce aktarılmış oturumda mevcut koşuya bağlantı verir; proje bilinmiyorsa not gösterir", () => {
     const { onOpenRun } = setup(() => json(200, {}), session({ promoted_run_id: "run1" }));
+    expect(screen.getByTestId("promoted-project-unknown")).toHaveTextContent("Proje bilinmiyor");
     fireEvent.click(screen.getByRole("button", { name: "Koşuyu aç" }));
     expect(onOpenRun).toHaveBeenCalledWith("run1", null);
+  });
+
+  it("proje kimliği biliniyorsa not çıkmaz ve project_id iletilir", () => {
+    const { onOpenRun } = setup(() => json(200, {}), session({ promoted_run_id: "run1", project_id: "pz" }));
+    expect(screen.queryByTestId("promoted-project-unknown")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Koşuyu aç" }));
+    expect(onOpenRun).toHaveBeenCalledWith("run1", "pz");
+  });
+
+  it("'~' ile başlayan yol reddedilir ve açık ipucu gösterilir", () => {
+    setup(() => json(200, plan));
+    fireEvent.change(screen.getByPlaceholderText("/Users/siz/projeler/yeni-proje"), { target: { value: "~/proje" } });
+    expect(screen.getByRole("button", { name: "Planı hazırla" })).toBeDisabled();
+    expect(screen.getByTestId("path-hint")).toHaveTextContent("'~' desteklenmez");
+    fireEvent.change(screen.getByPlaceholderText("/Users/siz/projeler/yeni-proje"), { target: { value: "proje" } });
+    expect(screen.getByTestId("path-hint")).toHaveTextContent("Mutlak yol");
+    fireEvent.change(screen.getByPlaceholderText("/Users/siz/projeler/yeni-proje"), { target: { value: "/ok" } });
+    expect(screen.queryByTestId("path-hint")).toBeNull();
+    expect(screen.getByRole("button", { name: "Planı hazırla" })).toBeEnabled();
+  });
+
+  it("spec_exists hatasından sonra 'yeniden aktar' kutusu çıkar; oturum sonradan aktarılmış olursa da çıkar", async () => {
+    let first = true;
+    const calls: unknown[] = [];
+    setup((url, init) => {
+      if (url.endsWith("/prepare")) return json(200, plan);
+      calls.push(JSON.parse(String(init?.body)));
+      if (first) {
+        first = false;
+        return json(409, { code: "spec_exists", message: "x" });
+      }
+      return json(200, { project_id: "pr1", spec_path: "/x", run_id: null, created_repo: false, spec_truncated: false });
+    });
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).queryByLabelText(/Yeniden aktar/)).toBeNull();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    const dlg2 = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg2).getByLabelText(/Yeniden aktar/));
+    fireEvent.click(within(dlg2).getByRole("button", { name: "Onayla ve uygula" }));
+    await screen.findByTestId("promote-result");
+    expect(calls[1]).toMatchObject({ force: true });
   });
 });
 
@@ -464,5 +587,71 @@ describe("SessionsScreen (snapshot + WS)", () => {
     fireEvent.click(create);
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith("new1"));
     expect(bodies[0]).toMatchObject({ mode: "ask", project_id: "p1", ask_tools: true });
+  });
+});
+
+
+describe("useSession yaşam döngüsü", () => {
+  function setupScreen() {
+    const snapshot: SessionSnapshot = {
+      session: session({ mode: "ask" }),
+      turns: [],
+      ledger: null,
+      last_seq: 0,
+      in_flight: null,
+      critiques: [],
+    };
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/snapshot")) return json(200, snapshot);
+      if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [] });
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const sockets: (FakeSocket & { closed: number[] })[] = [];
+    const view = render(
+      <ApiContext.Provider value={client}>
+        <SessionsScreen
+          mode="ask"
+          selected="s1"
+          onSelect={() => {}}
+          onOpenRun={() => {}}
+          createSocket={(url) => {
+            const s = new FakeSocket(url) as FakeSocket & { closed: number[] };
+            s.closed = [];
+            s.close = (code?: number) => void s.closed.push(code ?? -1);
+            sockets.push(s);
+            return s;
+          }}
+        />
+      </ApiContext.Provider>,
+    );
+    return { sockets, ...view };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("unmount WS'yi normal kodla kapatır ve kapanış sonrası yeniden bağlanmaz", async () => {
+    const { sockets, unmount } = setupScreen();
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    act(() => sockets[0]!.onopen?.(new Event("open")));
+    unmount();
+    expect(sockets[0]!.closed).toEqual([1000]);
+    // stop() dinleyicileri söker: geç gelen kapanış yeniden bağlanma zamanlayıcısı kurmaz.
+    expect(sockets[0]!.onclose).toBeNull();
+  });
+
+  it("unmount bekleyen yeniden bağlanma zamanlayıcısını temizler; sonra yeni soket açılmaz", async () => {
+    const { sockets, unmount } = setupScreen();
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    act(() => sockets[0]!.onopen?.(new Event("open")));
+    vi.useFakeTimers();
+    const base = vi.getTimerCount();
+    act(() => sockets[0]!.onclose?.({ code: 1006 } as CloseEvent));
+    expect(vi.getTimerCount()).toBeGreaterThan(base); // yeniden bağlanma zamanlayıcısı kuruldu
+    unmount();
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(base);
+    vi.advanceTimersByTime(120_000);
+    expect(sockets).toHaveLength(1);
   });
 });
