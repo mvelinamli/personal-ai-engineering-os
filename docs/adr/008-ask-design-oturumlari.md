@@ -65,7 +65,7 @@ yalnız `read_only`/`text_only` çalışır ve çalışma dizininde `GEMINI.md`/
 | U15 | `git init` + `project.yaml` iskeleti, spec dosyası | `Orchestrator.start_run` `refs/heads/<base_branch>` çözer → **ilk commit şart**; worktree'ler base commit'ten açılır → commit'lenmemiş spec worktree'de **yoktur**; `request` ≤ 20 000 karakter; `ProjectRegistry.validate_path` git kökü + yasak kökler (`~/.aios`, ev dizini) ister | **K3:** dosya yazılır, commit edilmez; içerik BUILD isteğine gömülür (20 000 sınırı + kırpma kuralı). **K4:** iki aşamalı promote: prepare → confirm (D12) |
 | U16 | "Tauri uygulamasında" DoD | `desktop/` ince kabuk (ADR-003); CSP `connect-src` zaten `http/ws://127.0.0.1:7337`'ye izin verir | Rust/Tauri kodu **değişmez**; DoD web arayüzü + `App.tauri.test.tsx` modeli + elle duman listesi (D14, DoD) |
 | U17 | — (mevcut boşluk) | `test_import_rules.CONCRETE_DRIVERS` `google_cli`'yi içermiyor: `core/` google_cli'yi import etse test yakalamaz | Listeye `aios_daemon.drivers.google_cli` eklenir; `session/` aynı kurala tabi (D2) |
-| U18 | WS `?after_seq=N` ile canlı akış | Delta'lar yüzlerce/bin küçük olay; kalıcı yazılması runs.db gibi bir şişme demek | Delta'lar **kalıcı değil**; `after_seq` yalnız kalıcı olaylar için, yarım tur snapshot'ta (D10) |
+| U18 | WS `?since_seq=N` (takma ad `after_seq`) ile canlı akış | Delta'lar yüzlerce/bin küçük olay; kalıcı yazılması runs.db gibi bir şişme demek | Delta'lar **kalıcı değil**; `since_seq` (takma ad `after_seq`) yalnız kalıcı olaylar için, yarım tur snapshot'ta (D10) |
 | U19 | `ask_default` profili "routing_policy.yaml'da" | Gerçek dosyada yok; politika yazımı yalnız REST + insan onayı (ADR-007 D10); `PolicyManager`/danışman profil adlarını bilmez | Kod içi varsayılan zincirler; profil tanımlıysa o kullanılır; şablona örnek eklenir (D5) |
 
 ## Kararlar
@@ -441,12 +441,18 @@ istem; birim testlenir).
 - **Neden `OSEvent` değil (U8):** `run_id` zorunlu, runs.db'ye kalıcı yazılır, `/ws/events` ve masaüstü
   bildirimleri bütün türleri tüketir; token delta'ları bunları şişirir ve `KNOWN_EVENT_TYPES`/UI
   Notifier kurallarını etkiler. `OSEvent` ve `events.gen.ts`'in mevcut içeriği **değişmez**.
-- **`SessionEvent` + `GET /ws/sessions/{id}?after_seq=N&token=T`** (yeni `api/ws_sessions.py`; aynı
-  `LocalGuardMiddleware`/token/Host/Origin kuralları; bilinmeyen oturum → accept + 4404; daemon hazır
-  değil → 1011; kuyruk taşması → 1013):
+- **`SessionEvent` + `GET /ws/sessions/{id}?since_seq=N&token=T`** (`after_seq` takma addır; ikisi de
+  verilirse `since_seq` kazanır; yeni `api/ws_sessions.py`; aynı `LocalGuardMiddleware`/token/Host/Origin
+  kuralları). **Kapanış kodları:** 4404 bilinmeyen oturum (accept + kapat) ya da oturum silindi
+  (`session_deleted`); 1013 yavaş istemci (kuyruk taşması); 1001 daemon kapanıyor (`shutting_down`);
+  1011 daemon hazır değil ya da beklenmeyen istisna (günlüğe yalnız istisna türü yazılır, gövde yok);
+  1008 reddedilen istek (token/Host/Origin hatası ya da geçersiz sorgu: negatif ya da `2**31-1`'i
+  aşan `since_seq`/`after_seq`, FastAPI `Query(ge=0, le=2**31-1)`):
   - **Kalıcı olaylar** (`turn_started`, `turn_completed`, `turn_failed`, `ledger_updated`,
     `critique_ready`, `model_changed`, `limit_warning`): `session_events`'e `seq` ile yazılır;
-    `after_seq` verilince geçmiş boşluksuz/tekrarsız oynatılır (mevcut `stream_events` kalıbı).
+    `since_seq` verilince geçmiş boşluksuz/tekrarsız oynatılır (mevcut `stream_events` kalıbı).
+    `since_seq` (ve `after_seq`) **yoksa** ilk mesaj `hello` (`{"type":"hello","last_seq":M}`) olur:
+    olay kaydı olmayan oturumda da gönderilir (`last_seq=0`); ardından yalnız yeni olaylar akar.
   - **Delta'lar kalıcı değil**, yalnız canlı kuyruğa gider (bellekte ≤ `SessionLimits.delta_ring_chars`
     halkası). Bağlantı koparsa kaybolan delta **tekrar oynatılmaz**: yeniden bağlanan istemci
     `GET /api/sessions/{id}/snapshot`'ta `in_flight = {turn_id, text_so_far, offset}` alır ve `offset`
@@ -479,6 +485,14 @@ Hepsi mevcut token/Host/Origin korumasının arkasında; hata gövdeleri `api/er
 - `POST /api/sessions/{id}/promote/prepare` {PromotePrepareRequest} → `PromotePlan` (hiçbir şey yazılmaz;
   özet + uyarılar, K4) ve `POST /api/sessions/{id}/promote/confirm` {PromoteConfirmRequest} →
   `PromoteResponse` (D12).
+- **D adımı ek uçları ve yanıt şekilleri:** `GET /api/sessions/{id}` → 200 `Session`;
+  `GET /api/sessions/{id}/ledger` → 200 `DecisionLedger` ya da defter henüz yoksa `null`;
+  `GET /api/sessions/{id}/ledger/revisions` → `[{revision, reason, created_at}]`;
+  `POST /api/sessions/{id}/ledger/revert` {revision} → 200 güncel `DecisionLedger`;
+  `POST /api/sessions/{id}/turns/cancel` → **200 `Session`** (güncel durum); `DELETE` → **204** (gövdesiz).
+  Tamsayı sınırları: sorgu/gövdedeki tüm tamsayılar (`before_idx`, `limit`, `turn_limit`, `days`,
+  `revision`, `finding_index`) üst sınırlıdır (`le=2**31-1` ya da daha dar); aşılırsa 422 (SQLite
+  `OverflowError` kaynaklı 500 olmaz).
 - `PATCH /api/sessions/{id}` {title?, status?}; `DELETE /api/sessions/{id}` → 204, taslak dizini ve
   satırlar silinir (yol `~/.aios/drafts/<id>` altında doğrulanır; Promote edilmiş oturum silinse de
   proje/koşu etkilenmez).
@@ -906,4 +920,11 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   - **API notları:** model listesi yok (model alanı serbest metin); `ledger_updated` gövde taşımaz (arayüz `GET /ledger` ile
     çeker); `turn_started` metin taşımaz (bilinmeyen kullanıcı turu için snapshot yeniden çekilir).
 - **D — tamam (2026-12-15):** oturum REST/WS API, wiring, log redaksiyonu, tipler (merge 638b065).
+- **API-F — D adımı denetim düzeltmeleri (2026-12-15):** günlük redaksiyonu pydantic repr'in
+  tırnaksız anahtarlarını (`content='x'`, `summary=`, `partial_text=`, `text_so_far=`,
+  `active_spec_markdown=`; tek/çift tırnak) ve iç içe listeleri (dengeli parantez, doğrusal tarama; ilk `]`'da
+  kesilip kuyruk sızması giderildi) maskeler; tüm tamsayı girdiler üst sınırlı (REST 422, WS 1008);
+  WS'te `SessionError` dışı istisna 1011 + gövdesiz günlük; `drafts_dir` ve `sessions_db_path`
+  `ProjectRegistry.forbidden_roots`'a da eklendi (proje olarak kaydedilemez); `since_seq` asıl ad,
+  `after_seq` takma ad; kapanış kodları D10'a yazıldı.
 - G: bekliyor.

@@ -1,16 +1,19 @@
 """`/ws/sessions/{id}` (ADR-008 D10): replay, canlı akış, since_seq, kapanış kodları, güvenlik."""
 
+import contextlib
+from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from aios_daemon.api import ws_sessions
 from aios_daemon.contracts.session import SessionEvent
 from aios_daemon.session import service as service_mod
-from tests.api.conftest import ALLOWED_ORIGIN, PORT, SessionDaemon
-from tests.api.session_support import wait_until
+from tests.api.conftest import ALLOWED_ORIGIN, BASE_URL, PORT, SessionDaemon
+from tests.api.session_support import Brain, build_session_app, wait_until
 from tests.api.test_ws import recv_json
 
 
@@ -204,3 +207,75 @@ def test_shutdown_closes_1001(sdaemon: SessionDaemon) -> None:
         with pytest.raises(WebSocketDisconnect) as ei:
             recv_json(sock)
     assert ei.value.code == 1001
+
+
+# --- büyük tamsayı, takma ad, beklenmeyen istisna, gerçek kapanış -----------------------------
+
+
+@pytest.mark.parametrize("name", ["since_seq", "after_seq"])
+def test_huge_seq_rejected_1008(sdaemon: SessionDaemon, name: str) -> None:
+    sid = sdaemon.mk()["session_id"]
+    u = f"ws://127.0.0.1:{PORT}/ws/sessions/{sid}?token={sdaemon.token}&{name}={2**70}"
+    with pytest.raises(WebSocketDisconnect) as ei, sdaemon.client.websocket_connect(u):
+        pass
+    assert ei.value.code == 1008
+
+
+def test_after_seq_alias_alone_and_since_wins(sdaemon: SessionDaemon) -> None:
+    sid = sdaemon.mk()["session_id"]
+    sdaemon.say(sid)
+    snap = sdaemon.settle(sid)
+    last = snap["last_seq"]
+    assert last >= 3
+    base = f"ws://127.0.0.1:{PORT}/ws/sessions/{sid}?token={sdaemon.token}"
+    # yalnız after_seq: hello yok, seq > after_seq oynatılır
+    with sdaemon.client.websocket_connect(f"{base}&after_seq={last - 2}") as sock:
+        assert [recv_json(sock)["seq"] for _ in range(2)] == [last - 1, last]
+    # ikisi birlikte: since_seq kazanır
+    with sdaemon.client.websocket_connect(f"{base}&since_seq={last - 1}&after_seq=0") as sock:
+        assert recv_json(sock)["seq"] == last
+
+
+def test_unexpected_exception_closes_1011_without_body_log(
+    sdaemon: SessionDaemon, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sid = sdaemon.mk()["session_id"]
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise ValueError("GIZLI-ICERIK-9917")
+
+    monkeypatch.setattr(sdaemon.state.sessions, "subscribe", boom)
+    with (
+        caplog.at_level("ERROR", logger=ws_sessions.__name__),
+        pytest.raises(WebSocketDisconnect) as ei,
+        sdaemon.client.websocket_connect(url(sdaemon, sid, 0)) as sock,
+    ):
+        recv_json(sock)
+    assert ei.value.code == 1011
+    text = "\n".join(r.getMessage() for r in caplog.records) + caplog.text
+    assert "ValueError" in text
+    assert "GIZLI-ICERIK-9917" not in text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
+def test_real_lifespan_shutdown_closes_open_ws_1001(tmp_path: Path) -> None:
+    """Gerçek lifespan kapanışı (`lifespan.shutdown` → `sessions.shutdown` adımı) açık WS'ye 1001
+    verir. Starlette TestClient, açık WS varken bağlamdan çıkamaz (WS `_run` görevi istemci
+    kapanana dek bekler); bu yüzden kapanış mesajı `wait_shutdown` ile açıkça gönderilir, çıkış
+    temizliği sonra yapılır (ikinci `wait_shutdown` hatası yutulur)."""
+    app = build_session_app(tmp_path, Brain())
+    client = TestClient(app, base_url=BASE_URL)
+    d = SessionDaemon(client=client, app=app, tmp_path=tmp_path, brain=Brain())
+    client.__enter__()
+    try:
+        sid = d.mk()["session_id"]
+        with client.websocket_connect(url(d, sid, 0)) as sock:
+            wait_until(lambda: feeds(d) == 1, what="abonelik")
+            assert client.portal is not None
+            client.portal.call(client.wait_shutdown)
+            with pytest.raises(WebSocketDisconnect) as ei:
+                recv_json(sock)
+        assert ei.value.code == 1001 and ei.value.reason == "shutting_down"
+    finally:
+        with contextlib.suppress(Exception):
+            client.__exit__(None, None, None)

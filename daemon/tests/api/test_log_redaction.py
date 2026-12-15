@@ -537,6 +537,14 @@ MARK = "GIZLI-OTURUM-ICERIGI-7431"
         f'prefix {{"content": "{MARK} kirpilmis satir',  # kapanış tırnağı yok (kırpılmış)
         f"1 validation error for Session\nsession_id\n  x [input_value='{MARK}', input_type=str]",
         f'> TEXT \'{{"payload": "{MARK}"}}\' [40 bytes]',
+        f"ChatTurn(idx=1, content='{MARK}', status='complete')",
+        f"ChatTurn(idx=1, content=\"{MARK} it's\", status='complete')",
+        f"Critique(summary='{MARK}', findings=[])",
+        f"InFlightTurn(partial_text='{MARK}', text_so_far='{MARK}')",
+        f"Ledger(active_spec_markdown='# {MARK}', revision=1)",
+        f'{{"findings": [{{"a": ["x"]}}, "{MARK}2"]}}',
+        f'{{"decided_items": ["a [b]", ["c"], "{MARK}"], "revision": 1}}',
+        f"{{'findings': [['x'], ['y', ['z']], '{MARK}']}}",
     ],
 )
 def test_session_content_patterns_masked(line: str) -> None:
@@ -544,6 +552,17 @@ def test_session_content_patterns_masked(line: str) -> None:
     assert MARK not in out
     assert MARK not in redact_token(line)
     assert "***" in out
+
+
+def test_nested_list_tail_not_leaked_and_text_after_list_kept() -> None:
+    out = redact_session_content(f'{{"findings": [{{"a": ["x"]}}, "{MARK}"], "after": "ok"}}')
+    assert MARK not in out
+    assert out.endswith('"after": "ok"}')
+
+
+def test_unquoted_key_requires_word_boundary() -> None:
+    line = "subcontent='gorunur' nocontext=1"
+    assert redact_session_content(line) == line
 
 
 def test_session_content_redaction_keeps_unrelated_text() -> None:
@@ -556,6 +575,23 @@ def test_session_content_redaction_is_linear_on_hostile_input() -> None:
     t0 = time.monotonic()
     redact_token(hostile)
     redact_token('"content": ' + '["' * 10000)
+    assert time.monotonic() - t0 < 2.0
+
+
+def test_session_content_redaction_hostile_32kb_is_fast() -> None:
+    hostile = [
+        '"findings": ' + "[" * 32768,
+        '"findings": ' + '["' * 16384,
+        "content=" + "'" * 32768,
+        '"content": ' + "\\" * 32768,
+        "content=" * 4096,
+        '"findings": [' + '{"a": ["x"]}, ' * 2000,
+        "findings=[" + "']" * 16000,
+    ]
+    t0 = time.monotonic()
+    for text in hostile:
+        redact_session_content(text)
+        redact_token(text)
     assert time.monotonic() - t0 < 2.0
 
 

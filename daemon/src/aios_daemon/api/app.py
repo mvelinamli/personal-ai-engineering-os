@@ -416,6 +416,8 @@ def create_app(
                 token_path,
                 Path(settings.routing_policy_path),
                 config_path,
+                Path(settings.drafts_dir),
+                Path(settings.sessions_db_path),
             ]
             registry = ProjectRegistry(run_store, forbidden_roots=forbidden_roots, home=home)
             # Oturumlar (ADR-008): portların gerçekleri burada bağlanır (session/ ile core/ kardeş).
@@ -431,11 +433,7 @@ def create_app(
                 providers=app_cfg.providers,
                 promoter=Promoter(
                     # Promote hedefi ~/.aios (taslak dizini ve oturum DB'si dahil) olamaz (D12/1).
-                    forbidden_roots=[
-                        *forbidden_roots,
-                        Path(settings.drafts_dir),
-                        Path(settings.sessions_db_path),
-                    ],
+                    forbidden_roots=forbidden_roots,
                     home=(home or Path.home()).expanduser(),
                     run_starter=HubRunStarter(hub),
                     registrar=RegistryRegistrar(registry),
