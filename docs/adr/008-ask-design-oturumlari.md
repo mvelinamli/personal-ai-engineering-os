@@ -805,4 +805,41 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   Read denendi). Fixture: `tests/fixtures/claude_stream_partial.jsonl` (id/oturum maskeli).
   **A1-F (2026-12-15):** `_streamed` bayrağı blok bazlı (mesaj id + `index`) akış izlemeyle değişti; alt ajan
   mesajları delta üretmez; `local_http` SSE artımlı ayrıştırılır (D10 notları). Fixture kimlik/zaman damgaları maskelendi.
-- S1–S5, D, E, G: bekliyor.
+- **S5 — tamam (2026-12-15):** `session/service.py` (`SessionService`), `tests/integration/test_session_service.py`.
+  **S5 uygulama notları / sapmalar:**
+  - **Hata modeli:** `SessionError(status, code, message, *, error_kind="")`; `PromoteError` servis sınırında
+    `SessionError`'a çevrilir (api tek tür yakalar). Kodlar: 404 `session_not_found`/`project_not_found`/
+    `critique_not_found`/`revision_not_found`; 409 `turn_in_progress`/`no_turn_in_progress`/`session_archived`/
+    `turn_limit_reached`/`project_dir_missing`/`no_cross_family`/`ledger_full`; 413 `message_too_large`;
+    422 `empty_message`/`project_required`/`unknown_provider`/`unknown_model`/`model_required`/
+    `provider_unsupported`/`no_ledger`/`not_design_session`/`finding_index_out_of_range`; 429 `too_many_turns`
+    (`max_concurrent_turns`: bekleme yok, ret); 502 `critique_failed`/`critique_schema_error`; 503
+    `shutting_down`/`promote_unavailable`.
+  - **`ProviderPool.supports_readonly_sandbox(provider)`** eklendi (D5 model doğrulaması için; havuzda yetenek
+    erişimi yoktu). Başka genel API değişmedi; migration yok.
+  - **Tur kimliği:** `turn_id` = asistan turunun kimliği (`in_flight.turn_id`, olay `turn_id`); kullanıcı turu
+    `user_turn_id`. `max_turns_per_session` kullanıcı turu sayar. `max_session_est_tokens` ve `max_calls_per_day`
+    yalnız `limit_warning` (`session_est_tokens`, `daily_calls`) üretir, engellemez ("UI onayı" API/UI işi).
+  - **Başarısız/iptal tur:** `turn_failed` payload'ı `error_kind`, `detail`, `partial_text`, `interrupted`, `hints`
+    taşır (`quota_limit`/`unavailable`/`auth` → `change_model`; `workspace_refusal` → `disable_ask_tools`,
+    `change_model`). İptal: tur `interrupted` + `error_kind="cancelled"`, kapanış `daemon_shutdown`; ikisi de
+    `turn_failed(interrupted=true)` olayıyla bildirilir (ayrı bir "interrupted" olay türü sözleşmede yok).
+  - **limit_warning kodları:** `ledger_degraded` (sıkıştırma `failed` → kayan pencere, sonraki turlarda
+    `ledger_stale`), `ledger_update_rejected`, `prompt_over_budget`, `critique_failed` (arka plan eleştiri hatası),
+    `session_est_tokens`, `daily_calls`. `window_degrade` revizyonu YAZILMAZ (içerik değişmez; depo revizyon artışı
+    ister) — yalnız uyarı + bellek içi bayrak.
+  - **Sıkıştırma:** başarısızlıktan sonra yeniden deneme engeli kullanıcı turu sayısına bağlıdır (bellek içi;
+    daemon yeniden başlayınca sıfırlanır). Tetik tur tamamlanınca arka planda, model değişiminde (aile değiştiyse)
+    değişimden ÖNCE ve beklenerek çalışır.
+  - **Eleştiri:** `critique()` (bekler) ve `start_critique()` (REST 202: 409/422 senkron, hata `limit_warning`).
+    Kart `session_critiques`'a ve ham sohbete `role="critique"` turu (`content=summary`) olarak yazılır.
+  - **Sapma — Promote olayı:** D12 "kalıcı olay" der ama `SessionEventType`'ta promote türü yok; olay
+    YAZILMAZ, yalnız `sessions.promoted_run_id` bağlanır (yalnız `run_id` dolu ise).
+  - **Sapma — `ledger_updated` için `window_degrade`:** yukarıya bakın. **`delta` halkası** oturum başına
+    `delta_ring_chars` karakter; yalnız uçuştaki tur için, tur bitince temizlenir; `in_flight.text_so_far` ayrı tam metindir.
+  - **Abonelik:** `subscribe(session_id, since_seq=0, *, replay_deltas=True) -> Subscription` (senkron kayıt+okuma;
+    `async for`, `close()`, taşmada `SubscriptionOverflowError` → WS 1013). Delta'lar sürücü `on_adapter_event`'inden
+    doğrudan alınır; başka iş parçacığından gelirse `call_soon_threadsafe`.
+  - **Mod koruması:** servis kendi çağrılarında yalnız `text_only`; ASK `run_ask` içinde `read_only`/`text_only`;
+    `workspace_write` hiçbir yolda üretilmez (testle tüm mock çağrıları denetlenir).
+- D, E, G: bekliyor.
