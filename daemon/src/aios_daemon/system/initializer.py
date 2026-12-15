@@ -114,8 +114,11 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool]:
-    """(git_initialized_now, has_commit). Depo kökü değilse ``not_git_repo``."""
+DEFAULT_BASE_BRANCH = "main"
+
+
+async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool, str]:
+    """(git_initialized_now, has_commit, geçerli dal). Depo kökü değilse ``not_git_repo``."""
     initialized = False
 
     async def toplevel() -> Path | None:
@@ -141,13 +144,23 @@ async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool]:
         has_commit = head.ok
     except OSError:
         has_commit = False
-    return initialized, has_commit
+    return initialized, has_commit, await _current_branch(path)
 
 
-def _build_config(name: str, det: Detection) -> ProjectConfig:
+async def _current_branch(path: Path) -> str:
+    """Deponun geçerli dalı (henüz commit yokken de çalışır); okunamazsa/detached ise ``main``."""
+    try:
+        name = (await git(path, "symbolic-ref", "--short", "-q", "HEAD", check=False)).stdout
+    except OSError:
+        return DEFAULT_BASE_BRANCH
+    return name.strip() or DEFAULT_BASE_BRANCH
+
+
+def _build_config(name: str, det: Detection, base_branch: str) -> ProjectConfig:
     return ProjectConfig.model_validate(
         {
             "project_name": name,
+            "base_branch": base_branch,
             "primary_language": det.language,
             "autofix": list(det.autofix),
             "gates": [g.model_dump(mode="json") for g in det.gates],
@@ -251,14 +264,14 @@ def init_project(
             raise InitError("unsafe_target", f".aios sembolik bağ, reddedildi: {aios_dir}")
         if aios_dir.exists() and not aios_dir.is_dir():
             raise InitError("unsafe_target", f".aios dizin değil: {aios_dir}")
-        git_initialized, has_commit = asyncio.run(_git_state(path, req.init_git_if_missing))
+        git_initialized, has_commit, branch = asyncio.run(_git_state(path, req.init_git_if_missing))
         names = {p.name for p in path.iterdir() if p.is_file()}
         det = detect_project(
             names,
             pyproject=_read_text(path / "pyproject.toml") if "pyproject.toml" in names else "",
             package_json=_read_text(path / "package.json") if "package.json" in names else "",
         )
-        config = _build_config(path.name, det)
+        config = _build_config(path.name, det, branch)
         result = ProjectInitResult(
             project_name=config.project_name,
             detected_language=det.language,

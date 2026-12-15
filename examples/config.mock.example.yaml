@@ -1,0 +1,20 @@
+# AI Engineering OS - mock-driver config: try the daemon WITHOUT any LLM, CLI or subscription.
+# The provider keeps the name `claude_cli` and the same model aliases as config.example.yaml, so
+# the routing policy written by `aios bootstrap` (routing_policy.yaml) validates unchanged.
+# The mock driver answers with canned replies and never starts a process or touches the network.
+# Use it only in a throwaway HOME (see README "Try it without an LLM"); it is NOT for real work.
+version: 1
+
+daemon:
+  host: "127.0.0.1"          # loopback only
+  port: 7337                 # change here if the port is busy (`aios serve` has no --port flag)
+
+providers:
+  claude_cli:
+    driver: "mock"
+    max_concurrency: 2
+    models:
+      fable: "mock-fable"
+      opus: "mock-opus"
+      sonnet: "mock-sonnet"
+      haiku: "mock-haiku"

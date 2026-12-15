@@ -544,6 +544,7 @@ async def _run(
     providers = app.providers if app is not None else {}
     cli = {n: c for n, c in providers.items() if c.driver in PROVIDER_BINARIES}
     local = {n: c for n, c in providers.items() if c.driver == "openai_compatible_http"}
+    mock = [n for n, c in providers.items() if c.driver == "mock"]
     wanted_bins = ["git", "uv"] + [b for c in cli.values() if (b := _provider_binary(c))]
 
     items: list[DoctorCheckItem] = [
@@ -560,6 +561,12 @@ async def _run(
         items.append(
             await _safe(
                 "provider", name, "warn", env, lambda n=name, c=cfg: _check_provider(ctx, n, c)
+            )
+        )
+    for name in mock:
+        items.append(
+            _item(
+                "provider", name, "pass", "mock sürücü hazır (gerçek LLM çağrılmaz; yalnız deneme)"
             )
         )
     for name, cfg in local.items():

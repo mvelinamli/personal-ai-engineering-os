@@ -147,6 +147,27 @@ def test_git_init_path(tmp_path: Path, home: Path) -> None:
     assert any("ilk commit" in h for h in r.hints)
 
 
+def test_base_branch_follows_repo_branch(tmp_path: Path, home: Path) -> None:
+    p = tmp_path / "masterrepo"
+    p.mkdir()
+    run_git(p, "init", "-q", "-b", "master")  # henüz commit yok
+    do(p, home)
+    assert load_project_config(p / ".aios" / "project.yaml").base_branch == "master"
+    assert "Temel dal: master" in (p / ".aios" / "context.md").read_text(encoding="utf-8")
+
+
+def test_base_branch_detached_falls_back_to_main(tmp_path: Path, home: Path) -> None:
+    p = tmp_path / "detached"
+    p.mkdir()
+    run_git(p, "init", "-q", "-b", "dev")
+    (p / "f").write_text("x")
+    run_git(p, "add", "-A")
+    run_git(p, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i")
+    run_git(p, "checkout", "-q", "--detach")
+    do(p, home)
+    assert load_project_config(p / ".aios" / "project.yaml").base_branch == "main"
+
+
 def test_subdir_of_repo_rejected(proj: Path, home: Path) -> None:
     sub = proj / "sub"
     sub.mkdir()

@@ -74,6 +74,26 @@ see [examples/config.example.yaml](examples/config.example.yaml) and
 The desktop app is currently macOS arm64, unsigned, debug builds only; see
 [ADR-003](docs/adr/003-tauri-ince-kabuk.md).
 
+### Try it without an LLM (mock driver)
+
+No CLI, subscription or token needed: [examples/config.mock.example.yaml](examples/config.mock.example.yaml)
+defines the provider with the built-in `mock` driver (canned replies, no processes, no network). Use
+a throwaway `HOME` so your real `~/.aios` is never touched:
+
+```bash
+cd daemon
+export AIOS_TRY_HOME="$(mktemp -d)"
+export UV_CACHE_DIR="$(uv cache dir)"              # keep uv's cache; HOME is about to change
+HOME="$AIOS_TRY_HOME" uv run aios bootstrap        # writes routing_policy.yaml (and a real-driver config)
+cp ../examples/config.mock.example.yaml "$AIOS_TRY_HOME/.aios/config.yaml"
+HOME="$AIOS_TRY_HOME" uv run aios doctor           # mock provider shows as ready
+HOME="$AIOS_TRY_HOME" uv run aios serve            # terminal 1 (stop with Ctrl+C)
+curl http://127.0.0.1:7337/api/health              # terminal 2: {"status":"ok","mode":"normal"}
+```
+
+`aios serve` has no `--port` flag; if 7337 is busy, edit `daemon.port` in the copied config. Delete
+`$AIOS_TRY_HOME` when done. The mock driver is for trying the daemon and UI only, not for real work.
+
 ### Add a project
 
 ```bash
@@ -93,7 +113,7 @@ uv run aios init /path/to/your/repo --git      # also `git init` if it is not a 
 - **Build**: describe a task; review and approve the plan; sub-agents work in isolated worktrees;
   a different model verifies; you get a **merge card** to accept or reject.
 - Shortcuts: `Cmd+K` command palette, `Cmd+B` toggle the sidebar, `Cmd+I` open the inspector
-  drawer, `Cmd+Enter` send (on non-macOS platforms `Ctrl` replaces `Cmd`).
+  drawer, `Cmd+Enter` or `Ctrl+Enter` send (both work on every platform).
 - **AI Lab**: optional shadow A/B experiments and a deterministic statistics advisor; policy
   changes are written only after your approval.
 
@@ -101,7 +121,7 @@ uv run aios init /path/to/your/repo --git      # also `git init` if it is not a 
 
 - The daemon binds to **loopback** (`127.0.0.1`) only; allowed browser origins are an explicit list.
 - Every request needs a **bearer token** that is regenerated on each start and stored in
-  `~/.aios/daemon.token` (mode 0600). The browser UI keeps it in memory only.
+  `~/.aios/daemon.token` (mode 0600). The browser UI keeps it in `sessionStorage` (cleared when the tab closes).
 - Secrets are never logged. Files under `~/.aios` are created with owner-only permissions.
 - Sub-agents work in git worktrees outside your repository (`~/.aios/worktrees/`); Ask/Design
   sessions are read-only and never open worktrees.
