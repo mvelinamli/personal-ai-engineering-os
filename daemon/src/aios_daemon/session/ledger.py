@@ -75,7 +75,25 @@ _STOPWORDS = frozenset(
     ]
 )
 _NEGATION_WORDS = frozenset(
-    ["not", "no", "never", "değil", "asla", "hayır", "yok", "without", "hiç"]
+    [
+        "not",
+        "no",
+        "never",
+        "cannot",
+        "değil",
+        "değildir",
+        "değiliz",
+        "değilim",
+        "değiller",
+        "asla",
+        "hayır",
+        "yok",
+        "yoktur",
+        "without",
+        "hiç",
+        "hiçbir",
+        "olmaz",
+    ]
 )
 _PRIVATIVE_RE = re.compile(r"^\w{3,}(sız|siz|suz|süz)$")  # "-sız" eki: olumsuz işaretçi
 _NEG_MORPH_RE = re.compile(r"^m[aeıiuü]")  # köke eklenen olumsuzluk biçimbirimi (-ma/-me/-mı/-mi…)
@@ -92,8 +110,12 @@ def empty_ledger(now: SessionTime) -> DecisionLedger:
 
 
 def normalize(text: str) -> frozenset[str]:
-    """Karşılaştırma için kelime kümesi (casefold, noktalama yok; ``n't`` → ``not``)."""
-    return frozenset(_WORD_RE.findall(text.casefold().replace("n't", " not")))
+    """Karşılaştırma için kelime kümesi (casefold, noktalama yok; ``n't`` → ``not``).
+
+    Türkçe İ/ı katlaması: ``İ``.casefold() = ``i`` + U+0307 (``\\w`` değil, kelimeyi bölerdi);
+    U+0307 silinir, ``ı`` → ``i``. İki taraf da aynı katlamadan geçtiği için tutarlıdır."""
+    folded = text.casefold().replace("\u0307", "").replace("ı", "i")
+    return frozenset(_WORD_RE.findall(folded.replace("n't", " not")))
 
 
 def _meaningful(words: frozenset[str]) -> frozenset[str]:
@@ -104,6 +126,24 @@ def _meaningful(words: frozenset[str]) -> frozenset[str]:
 
 def _neg_marker_count(words: frozenset[str]) -> int:
     return sum(1 for w in words if w in _NEGATION_WORDS or _PRIVATIVE_RE.match(w))
+
+
+def _m_overlap_flip(u: str, v: str, k: int) -> bool:
+    """Ortak önek ``m`` ile bitiyorsa (``kullanmış`` ↔ ``kullanmamış``) olumsuzluk ``m``'si ile
+    köke ait ``m`` çakışmıştır: bir harf geri alınca bir taraf ``m`` + ``a/e`` + öteki kalan olur.
+    """
+    ru0, rv0 = u[k:], v[k:]
+    # daralma: ``istiyoruz`` ↔ ``istemiyoruz`` (ortak önek sonrası ``iyor`` / ``V``+``m``+``iyor``)
+    if k >= _ROOT_MIN_SHORT and any(
+        p.startswith("iyor") and n == vowel + "m" + p
+        for n, p in ((ru0, rv0), (rv0, ru0))
+        for vowel in "ae"
+    ):
+        return True
+    if k - 1 < _ROOT_MIN or u[k - 1] != "m":
+        return False
+    ru, rv = u[k - 1 :], v[k - 1 :]
+    return any(n == "m" + vowel + p for n, p in ((ru, rv), (rv, ru)) for vowel in "ae")
 
 
 def _inflected_flip(u: str, v: str) -> bool:
@@ -124,7 +164,7 @@ def _inflected_flip(u: str, v: str) -> bool:
             return True
         if _NEG_STRONG_RE.match(neg):
             return True
-    return False
+    return _m_overlap_flip(u, v, k)
 
 
 def _negation_flipped(na: frozenset[str], nb: frozenset[str]) -> bool:
@@ -271,11 +311,17 @@ _TAG_RE = re.compile(r"<\s*(/?)\s*(tur|yeni_mesaj|turlar|karar_defteri)\b", re.I
 
 
 # Tam genişlik ASCII (U+FF01..FF5E → U+0021..007E), küçüktür işareti, sıfır genişlikli karakterler.
-# (``unicodedata`` saf-modül izin listesinde olmadığından NFKC'nin ilgili kısmı elle yapılır.)
+# (``unicodedata`` saf-modül izin listesinde olmadığından NFKC benzeri katlama elle yapılır.)
 _FOLD: dict[int, int | None] = {c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)}
 _FOLD[0xFE64] = ord("<")
 _FOLD[0x3000] = ord(" ")
+_FOLD[0x3008] = ord("<")
+_FOLD[0x3009] = ord(">")
 _FOLD.update(dict.fromkeys((0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)))
+# soft hyphen, LRM/RLM, bidi denetim karakterleri (U+202A–202E, U+2066–2069)
+_FOLD.update(
+    dict.fromkeys((0x00AD, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+)
 
 
 def neutralize(text: str) -> str:

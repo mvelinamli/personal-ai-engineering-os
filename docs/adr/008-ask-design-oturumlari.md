@@ -350,6 +350,16 @@ istem; birim testlenir).
   içerme; olumsuzlama çevrimi (çekimli Türkçe dahil: ortak kök + tek tarafta `-ma/-me/-mı…`
   biçimbirimi, "değil/yok/-sız", not/never pariteleri; yanlış "farklı" yalnız gereksiz ret doğurur) ("kullan" ↔ "kullanma", "use" ↔ "don't use") benzer sayılmaz. Güncelleme
   başarılıysa `session.ledger_updated` (kalıcı olay).
+  **Normalize/olumsuzluk bilinen sınırları (D-F2):** `casefold` sonrası U+0307 silinir ve `ı`→`i`
+  katlanır (büyük harf / İ-ı ile atlatma kapalı). Çekimli işaretçiler: `değildir/değiliz/…`, `yoktur`,
+  `cannot`, `hiçbir`, `olmaz`. Ortak önek `m` ile bitince (`kullanmış`↔`kullanmamış`) ve daralma
+  (`istiyoruz`↔`istemiyoruz`) ele alınır. *Bilinen sınır:* ünsüz yumuşaması (`ediyoruz`↔`etmiyoruz`) yakalanmaz.
+  *Bilinen sınır:* mastar/isim-fiil `-mak/-ma` olumsuz sayılabilir (`Postgres kullanmak` ≠ `kullanacağız`)
+  → gereksiz ret, sessiz kayıp değil. *Kapsam dışı:* zıt anlamlı sözcükler (avoid, disable/enable, stop
+  using); yanlış-benzer riski vardır. *Parite sınırı:* çift olumsuzlama paritesi (`değil … yok`) çift
+  sayıda işaretçiyi olumlu sayar. *m5:* sıkıştırıcı `<tur`'u `‹tur` yazsa da `normalize` noktalamayı
+  attığından karşılaştırma bunu "değişti" görmez (testli). *m6:* `_tail_pairs` sınırsız olabilir ama
+  `build_design_prompt` bütçe döngüsü en eski çifti düşürür; sabit kısım aşılırsa `over_budget`.
 - **Girdi sınırı:** kapsanmamış turlar EN ESKİDEN başlayarak sığdığı kadar alınır; `based_on_turn_idx` =
   istemde gerçekten yer alan son idx (kalanlar sonraki sıkıştırmada ele alınır). Kapsanmamış tur yoksa
   `skipped` (model çağrısı yok).
@@ -382,7 +392,7 @@ istem; birim testlenir).
   onayı = tıklamanın kendisi.
 - **S5 notları (kod yok):** `result.provider==""` ise `session_calls` satırı yazılmaz (çağrı olmadı);
   `DesignPrompt.over_budget` ise S5 uyarı (`limit_warning`) yayınlar ve yeni mesaj üst sınırı servis
-  katmanında uygulanır. Defter/eleştirmen istemindeki veri `neutralize` (NFKC + boşluklu/tam genişlik
+  katmanında uygulanır. Defter/eleştirmen istemindeki veri `neutralize` (NFKC benzeri elle katlama — `unicodedata` saf modül izin listesinde yok; tam genişlik, sıfır genişlik, soft hyphen, LRM/RLM, bidi denetimi, 〈〉 + boşluklu/tam genişlik
   ayraç dayanıklı; `tur`, `yeni_mesaj`, `turlar`, `karar_defteri`) ile etkisizleştirilir.
 - Eleştiri ham sohbette `role="critique"` turu olarak görünür (kart); sonraki turların bağlamına
   eklenmez (yalnız deftere işlenirse etkiler).

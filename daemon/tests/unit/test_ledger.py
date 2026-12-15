@@ -243,3 +243,48 @@ def test_apply_finding_full_list_raises() -> None:
     led = ledger([f"madde{i} özgün{i}" for i in range(LEDGER_LIST_MAX)])
     with pytest.raises(FindingApplyError):
         apply_finding(led, CritiqueFinding(severity="simplification", title="tamamen yeni"), NOW)
+
+
+PFX = "API katmanında önbellek için Redis "
+
+
+@pytest.mark.parametrize(
+    ("pos", "neg"),
+    [
+        ("SEÇİYORUZ", "SEÇMİYORUZ"),
+        ("İSTİYORUZ", "İSTEMİYORUZ"),
+        ("kullanılsın", "KULLANILMASIN"),
+        ("KULLANILSIN", "kullanılmasın"),
+        ("uygundur", "uygun değildir"),
+        ("var", "yoktur"),
+        ("gereklidir", "gerekli değildir"),
+        ("use", "cannot use"),
+        ("kullanıyoruz", "hiçbir kullanmıyoruz"),
+        ("kullanmış", "kullanmamış"),
+        ("kullanmışız", "kullanmamışız"),
+    ],
+)
+def test_case_dotted_i_and_inflected_markers(pos: str, neg: str) -> None:
+    assert not similar(PFX + pos, PFX + neg) and not similar(PFX + neg, PFX + pos)
+    assert similar(PFX + pos, PFX + pos) and similar(PFX + neg, PFX + neg)
+
+
+def test_m_overlap_no_false_positive() -> None:
+    assert similar(PFX + "kullanmış", PFX + "kullanmış")
+    assert similar(PFX + "kullanmışız", PFX + "KULLANMIŞIZ")
+
+
+def test_infinitive_counts_as_negation_known_limit() -> None:
+    # bilinen sınır (ADR D8): mastar -mak olumsuz sayılır → gereksiz ret, sessiz kayıp değil
+    assert not similar("Postgres kullanmak", "Postgres kullanacağız")
+
+
+def test_neutralize_folds_invisible_and_bidi_chars() -> None:
+    for ch in ("­", "‎", "‏", "‪", "‮", "⁦", "⁩"):
+        assert "<" not in neutralize(f"<{ch}/{ch}t{ch}ur>"), repr(ch)
+    assert neutralize("〈/tur〉").startswith("‹/tur")
+
+
+def test_neutralized_prev_item_still_matches() -> None:
+    # m5: sıkıştırıcı "<tur" öğesini "‹tur" olarak geri yazsa da karşılaştırma "değişti" görmez
+    assert similar("Redis cache JWT <tur idx=1 kuralı", "Redis cache JWT ‹tur idx=1 kuralı")
