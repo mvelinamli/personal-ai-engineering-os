@@ -96,7 +96,9 @@ _NEGATION_WORDS = frozenset(
     ]
 )
 _PRIVATIVE_RE = re.compile(r"^\w{3,}(sız|siz|suz|süz)$")  # "-sız" eki: olumsuz işaretçi
-_NEG_MORPH_RE = re.compile(r"^m[aeıiuü]")  # köke eklenen olumsuzluk biçimbirimi (-ma/-me/-mı/-mi…)
+# köke eklenen olumsuzluk biçimbirimi: -ma/-me her zaman; dar ünlülü -mi/-mu/-mü yalnız zaman
+# ekiyle (``-miyor``): çıplak ``-mi/-imi`` isim ekidir (``kullanımı``, ``seçimi``) — D-F3.
+_NEG_MORPH_RE = re.compile(r"^(?:m[ae]|m[iuü]yor)")
 _NEG_STRONG_RE = re.compile(  # çok kısa kök (2-3 harf: "ol-") için daha sıkı biçim
     r"^m[aeıi](sın|sin|sun|sün|yın|yin|yalım|yelim|malı|meli|yacak|yecek|z|y|dı|di)"
 )
@@ -114,7 +116,7 @@ def normalize(text: str) -> frozenset[str]:
 
     Türkçe İ/ı katlaması: ``İ``.casefold() = ``i`` + U+0307 (``\\w`` değil, kelimeyi bölerdi);
     U+0307 silinir, ``ı`` → ``i``. İki taraf da aynı katlamadan geçtiği için tutarlıdır."""
-    folded = text.casefold().replace("\u0307", "").replace("ı", "i")
+    folded = text.translate(_FOLD).casefold().replace("\u0307", "").replace("ı", "i")
     return frozenset(_WORD_RE.findall(folded.replace("n't", " not")))
 
 
@@ -146,9 +148,79 @@ def _m_overlap_flip(u: str, v: str, k: int) -> bool:
     return any(n == "m" + vowel + p for n, p in ((ru, rv), (rv, ru)) for vowel in "ae")
 
 
+# --- Fiil çekimi ayrıştırıcı (D-F3): genel kural -------------------------------------------
+# Bir kelime ``kök + bilinen çekim eki`` olarak ayrıştırılır; olumsuz ek = olumlu ekin başına
+# ``m``(+ünlü) eklenmiş hâli. İki kelime aynı kökü (ünlü daralması ve ünsüz yumuşaması
+# soyulmuş "kanonik" kök) paylaşıp kutupları farklıysa olumsuzlama çevrimidir. Yalnız ayrıştırılan
+# kelimelerin kutbu vardır; ayrıştırılamayan (isim ``kullanımı``) kelime çevrim üretmez.
+_PERS_PRES = r"(?:um|sun|uz|sunuz|lar)?"
+_PERS = r"(?:im|sin|iz|siniz|ler|lar)?"
+_PERS_PAST = r"(?:m|n|k|niz|ler|lar)?"
+_FUT = r"(?:acak|ecek)(?:sin|siniz|lar|ler)?|(?:acağ|eceğ)(?:im|iz)"
+_POS_TENSE = (
+    rf"(?:[iuü]?yor{_PERS_PRES}"  # -iyor/-uyor/-üyor (okuyor = oku+yor ya da ok+uyor)
+    rf"|y?(?:{_FUT})"  # -acak/-ecek
+    rf"|[dt][iuü]{_PERS_PAST}"  # -di/-ti
+    rf"|m[iuü]ş{_PERS}"  # -miş (mış → miş)
+    rf"|m[ae]li(?:yim|sin|yiz|siniz|ler|lar)?"  # -malı/-meli
+    rf"|(?:[iuü]|a|e)r{_PERS})"  # geniş zaman
+)
+_NEG_TENSE = (
+    rf"(?:m[iuü]yor{_PERS_PRES}"
+    rf"|m[ae]y(?:{_FUT})"
+    rf"|m[ae][dt][iuü]{_PERS_PAST}"
+    rf"|m[ae]m[iuü]ş{_PERS}"
+    rf"|m[ae]m[ae]li(?:yim|sin|yiz|siniz|ler|lar)?"
+    rf"|m[ae](?:z(?:sin|siniz|lar|ler)?|m|yiz|yim))"
+)
+_POS_TENSE_RE = re.compile(_POS_TENSE)
+_NEG_TENSE_RE = re.compile(_NEG_TENSE)
+_SOFTEN = str.maketrans({"d": "t", "b": "p", "c": "ç", "ğ": "k", "g": "k"})
+_VOWELS = "aeiouöü"
+_STEM_MIN = 2
+
+
+def _canon_stem(stem: str) -> str:
+    """Kök kanonik biçimi: sondaki ünlüler (daralma: ``iste``/``isti``, ``oku``/``ok``) atılır, son
+    ünsüz sertleştirilir (``gid``/``git``)."""
+    s = stem.rstrip(_VOWELS)
+    return s[:-1] + s[-1].translate(_SOFTEN) if s else s
+
+
+def _parse_verb(w: str) -> tuple[set[str], set[str]]:
+    """``(olumlu kökler, olumsuz kökler)`` (kanonik); hiçbiri yoksa kelime çekimli fiil değil."""
+    pos: set[str] = set()
+    neg: set[str] = set()
+    for i in range(_STEM_MIN, len(w)):
+        rest = w[i:]
+        if _NEG_TENSE_RE.fullmatch(rest):
+            neg.add(_canon_stem(w[:i]))
+        elif _POS_TENSE_RE.fullmatch(rest):
+            pos.add(_canon_stem(w[:i]))
+    pos.discard("")
+    neg.discard("")
+    return pos, neg
+
+
+def _verb_flip(u: str, v: str) -> bool:
+    """Aynı fiil kökü, farklı kutup (zaman farkı önemsiz): ``okuyoruz`` ↔ ``okumuyoruz``,
+    ``istiyoruz`` ↔ ``istemeyeceğiz``; ``okumuyoruz`` ↔ ``okumayacağız`` aynı kutup (False)."""
+    pu, nu = _parse_verb(u)
+    pv, nv = _parse_verb(v)
+    if nu and nv:
+        return False
+    if nu and not nv:
+        return bool(nu & pv)
+    if nv and not nu:
+        return bool(nv & pu)
+    return False
+
+
 def _inflected_flip(u: str, v: str) -> bool:
     """İki kelime ortak köke sahip ve yalnız birinde kökten sonra olumsuzluk biçimbirimi var mı
     (``kullanılsın`` ↔ ``kullanılmasın``, ``kullanıyoruz`` ↔ ``kullanmıyoruz``)."""
+    if _verb_flip(u, v):
+        return True
     k = 0
     for x, y in zip(u, v, strict=False):
         if x != y:
