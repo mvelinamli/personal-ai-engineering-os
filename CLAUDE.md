@@ -1,6 +1,6 @@
 # Personal AI Engineering OS — Ajan Kuralları
 
-Tek kaynak: `docs/ARCHITECTURE.md` (v0.2 planı: `docs/plan-v0.2.md`). Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`. DAG yürütücüsü ve staging: `docs/adr/005-dag-staging.md`. Google sürücüsü, kalıcı devre kesici ve mimar profili: `docs/adr/006-google-surucu-kalici-devre-kesici.md`. AI Lab (gölge A/B, istatistik, danışman): `docs/adr/007-golge-ab-istatistik-lab-danismani.md`. ASK/DESIGN oturumları: `docs/adr/008-ask-design-oturumlari.md`. Sistem teşhisi, `aios init`, kurulum modu, arayüz yeniden tasarımı ve açık kaynak paketi (Faz 8): `docs/adr/009-sistem-teshis-init-arayuz.md`.
+Tek kaynak: `docs/ARCHITECTURE.md` (v0.2 planı: `docs/plan-v0.2.md`). Kontrol döngüsü kararı: `docs/adr/001-token-optimize-kontrol-dongusu.md`. DAG yürütücüsü ve staging: `docs/adr/005-dag-staging.md`. Google sürücüsü, kalıcı devre kesici ve mimar profili: `docs/adr/006-google-surucu-kalici-devre-kesici.md`. AI Lab (gölge A/B, istatistik, danışman): `docs/adr/007-golge-ab-istatistik-lab-danismani.md`. ASK/DESIGN oturumları: `docs/adr/008-ask-design-oturumlari.md`. Sistem teşhisi, `aios init`, kurulum modu, arayüz yeniden tasarımı ve açık kaynak paketi (Faz 8): `docs/adr/009-sistem-teshis-init-arayuz.md`. IDE düzeni (sol gezinme, sekmeli orta alan, sağda kalıcı ajan paneli): `docs/adr/010-ide-duzeni.md`.
 
 ## Çalışma deseni (şema ile aynı)
 - Kullanıcı yalnızca Ana Ajan ile konuşur. Ana Ajan böler, yollar, raporu okur; kirli işe girmez.

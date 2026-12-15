@@ -3,7 +3,15 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 import { LOCALE_NAME, t, type Locale } from "../i18n";
 import type { ProjectInfo } from "../api/types";
-import type { InspectorTab, InspectorTarget, ShellAction, ShellMode, ShellState } from "../layout/shellState";
+import type {
+  ActivityView,
+  InspectorTab,
+  InspectorTarget,
+  RunSubTab,
+  ShellAction,
+  ShellMode,
+  ShellState,
+} from "../layout/shellState";
 
 export interface CommandContext {
   shell: ShellState;
@@ -51,7 +59,12 @@ export class CommandRegistry {
   }
 }
 
-const norm = (s: string) => s.toLocaleLowerCase("tr").normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i");
+const norm = (s: string) =>
+  s
+    .toLocaleLowerCase("tr")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/ı/g, "i");
 
 /** Bulanık alt dizi puanı: -1 eşleşme yok; küçük = iyi. Ardışık/başta eşleşme öne çıkar. */
 export function fuzzyScore(query: string, text: string, fuzzy = true): number {
@@ -74,7 +87,10 @@ export function fuzzyScore(query: string, text: string, fuzzy = true): number {
   return score;
 }
 
-export function filterCommands(commands: readonly Command[], query: string): Command[] {
+export function filterCommands(
+  commands: readonly Command[],
+  query: string,
+): Command[] {
   if (!query.trim()) return [...commands];
   const scored: { c: Command; s: number; i: number }[] = [];
   commands.forEach((c, i) => {
@@ -89,9 +105,14 @@ export function filterCommands(commands: readonly Command[], query: string): Com
   return scored.sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.c);
 }
 
-const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+const folderName = (path: string) =>
+  path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-const MODE_LABEL: Record<ShellMode, string> = { ask: "Ask", design: "Design", build: "Build" };
+const MODE_LABEL: Record<ShellMode, string> = {
+  ask: "Ask",
+  design: "Design",
+  build: "Build",
+};
 
 const INSPECTOR_COMMANDS: { tab: InspectorTab; keywords: string[] }[] = [
   { tab: "diff", keywords: ["diff", "denetim", "audit", "değişiklik"] },
@@ -100,9 +121,25 @@ const INSPECTOR_COMMANDS: { tab: InspectorTab; keywords: string[] }[] = [
   { tab: "ast", keywords: ["ast", "bağlam", "dilim", "slice"] },
 ];
 
-function inspectorTargetFor(tab: InspectorTab, s: ShellState): InspectorTarget | null {
+const ACTIVITY_COMMANDS: readonly Exclude<ActivityView, "lab" | "settings">[] =
+  ["explorer", "search", "changes", "runs"];
+
+const RUN_SUBTAB_COMMANDS: { tab: RunSubTab; keywords: string[] }[] = [
+  { tab: "graph", keywords: ["graph", "dag", "task"] },
+  { tab: "changes", keywords: ["changes", "diff", "audit"] },
+  { tab: "ast", keywords: ["ast", "slice", "context"] },
+  { tab: "ledger", keywords: ["ledger", "decision"] },
+];
+
+function inspectorTargetFor(
+  tab: InspectorTab,
+  s: ShellState,
+): InspectorTarget | null {
   if (tab === "ledger") {
-    const id = s.view === "session" && s.mode !== "build" ? s.selectedSession[s.mode] : null;
+    const id =
+      s.view === "session" && s.mode !== "build"
+        ? s.selectedSession[s.mode]
+        : null;
     return id ? { kind: "session", sessionId: id } : null;
   }
   return s.activeRunId ? { kind: "run", runId: s.activeRunId } : null;
@@ -137,14 +174,16 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     title: t("shell.cmd.newDraft"),
     group: t("shell.cmd.group.session"),
     keywords: ["design", "taslak", "draft", "fikir"],
-    run: ({ dispatch }) => dispatch({ type: "openSession", mode: "design", id: null }),
+    run: ({ dispatch }) =>
+      dispatch({ type: "openSession", mode: "design", id: null }),
   },
   {
     id: "session.new.ask",
     title: t("shell.cmd.newAsk"),
     group: t("shell.cmd.group.session"),
     keywords: ["ask", "soru", "oturum", "yeni", "session"],
-    run: ({ dispatch }) => dispatch({ type: "openSession", mode: "ask", id: null }),
+    run: ({ dispatch }) =>
+      dispatch({ type: "openSession", mode: "ask", id: null }),
   },
   ...(Object.keys(MODE_LABEL) as ShellMode[]).map<Command>((m) => ({
     id: `mode.${m}`,
@@ -190,18 +229,72 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     group: t("shell.cmd.group.inspector"),
     keywords: c.keywords,
     // Hedef etkin bağlamdan türetilir: Diff/DAG/AST aktif koşuyu, Karar Defteri aktif oturumu gösterir.
-    run: ({ dispatch }) => dispatch({ type: "openInspector", tab: c.tab, target: inspectorTargetFor(c.tab, shell) }),
+    run: ({ dispatch }) =>
+      dispatch({
+        type: "openInspector",
+        tab: c.tab,
+        target: inspectorTargetFor(c.tab, shell),
+      }),
   })),
   {
     id: "sidebar.toggle",
-    title: shell.sidebarOpen ? t("shell.cmd.sidebarClose") : t("shell.cmd.sidebarOpen"),
+    title: shell.sidebarOpen
+      ? t("shell.cmd.sidebarClose")
+      : t("shell.cmd.sidebarOpen"),
     group: t("shell.cmd.group.view"),
     keywords: ["sidebar", "kenar", "cmd+b"],
     run: ({ dispatch }) => dispatch({ type: "toggleSidebar" }),
   },
   {
+    id: "panel.toggle",
+    title: shell.panelOpen
+      ? t("shell.cmd.panelClose")
+      : t("shell.cmd.panelOpen"),
+    group: t("shell.cmd.group.view"),
+    keywords: ["panel", "bottom", "events", "problems", "cmd+j"],
+    run: ({ dispatch }) => dispatch({ type: "togglePanel" }),
+  },
+  {
+    id: "agent.toggle",
+    title: shell.agentOpen
+      ? t("shell.cmd.agentClose")
+      : t("shell.cmd.agentOpen"),
+    group: t("shell.cmd.group.view"),
+    keywords: ["agent", "chat", "ajan", "cmd+l"],
+    run: ({ dispatch }) => dispatch({ type: "toggleAgent" }),
+  },
+  // Sekmeyi kapatma: ⌘W kullanılmaz (Tauri'de pencereyi gizler, ADR-010 D9); × düğmesi + bu komut.
+  ...(shell.activeTabId !== null
+    ? [
+        {
+          id: "tab.close",
+          title: t("shell.cmd.tabClose"),
+          group: t("shell.cmd.group.view"),
+          keywords: ["tab", "close", "sekme", "kapat"],
+          run: ({ dispatch }: CommandContext) => dispatch({ type: "closeTab" }),
+        } satisfies Command,
+      ]
+    : []),
+  // Etkinlik görünümleri (Lab/Ayarlar için mevcut `view.lab`/`view.settings` komutları aynı işi yapar).
+  ...ACTIVITY_COMMANDS.map<Command>((c) => ({
+    id: `activity.${c}`,
+    title: t(`shell.cmd.activity.${c}`),
+    group: t("shell.cmd.group.view"),
+    keywords: ["activity", "sidebar", c],
+    run: ({ dispatch }) => dispatch({ type: "setActivity", activity: c }),
+  })),
+  ...RUN_SUBTAB_COMMANDS.map<Command>((c) => ({
+    id: `run.subtab.${c.tab}`,
+    title: t(`shell.cmd.subtab.${c.tab}`),
+    group: t("shell.cmd.group.run"),
+    keywords: c.keywords,
+    run: ({ dispatch }) => dispatch({ type: "setRunSubTab", tab: c.tab }),
+  })),
+  {
     id: "inspector.toggle",
-    title: shell.inspectorOpen ? t("shell.cmd.inspectorClose") : t("shell.cmd.inspectorOpen"),
+    title: shell.inspectorOpen
+      ? t("shell.cmd.inspectorClose")
+      : t("shell.cmd.inspectorOpen"),
     group: t("shell.cmd.group.view"),
     keywords: ["inspector", "müfettiş", "çekmece", "diff", "dag", "cmd+i"],
     run: ({ dispatch }) => dispatch({ type: "toggleInspector" }),
@@ -223,7 +316,9 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   },
 ];
 
-export const CommandRegistryContext = createContext<CommandRegistry | null>(null);
+export const CommandRegistryContext = createContext<CommandRegistry | null>(
+  null,
+);
 
 export function useCommandRegistry(): CommandRegistry {
   const r = useContext(CommandRegistryContext);

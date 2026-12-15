@@ -1,0 +1,88 @@
+# ADR-010: IDE düzeni — sol gezinme, sekmeli orta alan, sağda kalıcı ajan paneli
+
+- **Durum:** KABUL (2026-12-15, kullanıcı onayı). K-07…K-11 kapatıldı (aşağıda "Kapatılan sorular").
+- **Kapsam:** `ui/src/layout/*`, `ui/src/components/*`, `ui/src/screens/*`, `ui/src/commands/registry.ts`, `ui/src/styles/tokens.css`;
+  Aşama 6 (K-09 a) için `daemon/src/aios_daemon/api/projects.py` (salt okunur dosya ağacı / dosya / arama uçları) ve testleri.
+- **Değiştirdiği kararlar:** ADR-009 D11'in şu maddeleri:
+  - "3 derinlik katmanı (220px şerit + `max-width:780px` akış; isteğe bağlı sağ çekmece)" → beş bölgeli IDE ızgarası (D1).
+  - "Sabit sağ panel … kaldırılır" → sağda **kalıcı ajan paneli** (D3). Gerekçe: ajanla konuşma uygulamanın ana etkileşimi; ekran değiştikçe kesilmemesi gerekiyor.
+  - "`Cmd+I` sağ çekmeceyi (inspector) aç/kapa" → `Cmd+I` etkin koşunun Değişiklikler alt sekmesini açar (D5). Kısayol ayrıntıları D9'da.
+- **Değiştirmediği:** D11'in renk/token kuralları, CSP kısıtları (satır içi stil yok, `font-src 'self'`), kısayol modifikatör kuralları,
+  korunan davranışlar listesi, test taşıma kuralı; ADR-001 token kuralları; ADR-008 oturum davranışları; `desktop/` kodu.
+- **Kaynak:** Tasarım oturumu (2026-12-15); `docs/ide-duzeni/` paketi (13 ekran görüntüsü + uygulama planı).
+
+## Bağlam
+
+Faz 8 kabuğu tek sütunlu bir akış (780px) ve isteğe bağlı bir sağ çekmece üzerine kuruldu. Kullanıcı arayüzün alışık olduğu
+IDE'lere (VS Code, Cursor, JetBrains) yakın olmasını istedi; dört varyasyon karşılaştırıldı (VS Code düzeni, ajan sağda,
+araç pencereleri, odak modu) ve şu karar verildi: **ajanlarla sohbet sağ panelde; sol panel dosya yapısını görmek ve
+ekranlar arasında geçiş yapmak için.**
+
+## Kararlar
+
+### D1 — Beş bölge (K-01)
+Başlık çubuğu (36px), etkinlik çubuğu (48px), sol panel (260px, ⌘B), orta alan (sekmeler + ekran; altta 170px alt panel, ⌘J),
+ajan paneli (420px, ⌘L), durum çubuğu (24px). < 1200px sol panel, < 900px orta alan gizlenir.
+
+### D2 — Etkinlik çubuğu ekranları belirler
+Gezgin, Ara, Değişiklikler, Koşular, AI Lab, Ayarlar. Her biri sol paneldeki listeyi değiştirir; seçilen öğe orta alanda sekme
+olarak açılır. Oturumlar etkinlik çubuğunda yer almaz (D3).
+
+### D3 — Ajan paneli kalıcı ve ekrandan bağımsız (K-05)
+Oturum seçici, geçmiş ve yeni oturum düğmeleri panelin üstünde; mod seçici (Ask/Design/Build) yazma alanında (K-03).
+Ekran veya proje değişince oturum, mesajlar ve yazılmakta olan metin korunur. Eleştiri, Build'e aktar ve Danışman onayı
+gibi eylem kartları sohbetin içinde gösterilir.
+
+### D4 — Bağlam önerisi (K-06)
+Etkin sekmenin dosyası/koşusu yazma alanında kesikli bir çip olarak önerilir; kullanıcı tıklamadan bağlama eklenmez.
+Gerekçe: ADR-001'in token tutumluluğu; her ek dosya maliyet.
+
+### D5 — Müfettiş çekmecesi kalkar (K-02)
+Diff, DAG, AST Dilimi ve Karar Defteri koşu ekranının alt sekmeleri olur (Değişiklikler, Görev grafiği, AST dilimi, Karar Defteri).
+Design oturumunun Karar Defteri orta alanda ayrı sekme olarak da açılabilir. `Cmd+I` etkin koşunun Değişiklikler alt sekmesini açar.
+
+### D6 — Kalıcılık ve erişilebilirlik (K-04)
+Panel açık/kapalı durumları, boyutları ve açık sekmeler `localStorage`'da; okunamazsa varsayılanlar. F6 bölgeler arası odak.
+
+### D7 — Salt okunur dosya erişimi (K-09, K-10; onaylandı, iki adımlı)
+Adım (a): Gezgin için `tree` ve `file` uçları; adım (b): `search` ayrı pakette, sonra. Hepsi salt okunur; yalnız kayıtlı proje kökü altında,
+`.gitignore`'a uyarak, boyut ve sonuç sınırlarıyla; `git` çağrıları `workspace/git` üzerinden, `start_new_session=True`,
+stdout/stderr ayrı. UI'da dosya düzenleme yoktur.
+
+### D8 — Kapsam dışı (K-11)
+Gömülü terminal (alt panel sekmeleri yalnız **Olaylar** ve **Sorunlar**; terminal sekmesi hiç gösterilmez); dosya düzenleme; tema seçimi (yalnız koyu).
+
+### D9 — Kısayollar
+Modifikatör kuralı (D11): macOS'ta yalnız `Cmd`, diğerlerinde `Ctrl`; tuş `e.code`; Shift yalnız aşağıdaki Shift'li kısayollarda.
+⌘K palet · ⌘B sol panel · ⌘J alt panel · ⌘L ajan paneli · ⌘N yeni oturum · ⌘I etkin koşunun Değişiklikler alt sekmesi ·
+⇧⌘E Gezgin · ⇧⌘F Ara · **⇧⌘G Değişiklikler** (⌃⇧G değil) · F6 bölgeler arası odak.
+**Sekme kapatma:** sekmedeki × düğmesi ve ⌘K komutu "Sekmeyi kapat"; **⌘W kullanılmaz** (Tauri'de menü aracılığıyla pencereyi gizler).
+⌘L ve ⌘N masaüstünde çalışır; tarayıcıda tarayıcının kendi kısayoluyla çakışabileceğinden ⌘K paletinden de erişilir.
+
+### D10 — Mod adları, boyutlandırma, ek kararlar
+- **K-07:** Mod adları i18n ile: en Ask/Design/Build, tr Sor/Tasarla/İnşa; kod, enum ve ADR'lerdeki adlar (`ask|design|build`) değişmez.
+- **K-08:** Panel genişliği sürükle-boyutlandır; bağımlılıksız (pointer olayları + CSSOM `style.setProperty('--x-w', …)`), kalıcı.
+- **K-10:** Dosya görüntüleyici salt okunur.
+- **Reddet = koşuyu iptal:** Birleştirme ekranındaki "Reddet" `POST /runs/{id}/abort` çağırır; ayrı bir reject ucu yoktur.
+- **AST dilimi alt sekmesi:** daemon verisi yok; "yakında" boş durumu gösterir.
+- **ProjectInfo genişlemesi:** daemon `ProjectInfo`'ya dal, temiz/kirli durumu ve algılanan kalite kapılarını ekler (ayrı daemon paketi).
+- **UI metinleri:** tümü `ui/src/i18n` üzerinden (en + tr eşlik zorunlu; `noTurkishLiterals` bekçisi yeşil kalır).
+
+### D11 — Durum modeli uyumluluğu (Aşama 1)
+`ShellState`'e `activity`, `tabs`, `activeTabId`, `runSubTab`, `panelOpen`, `panelTab`, `agentOpen`, `sizes` eklenir; kalıcılık
+`localStorage` (try/catch). Geçiş sürecinde eski `view` **türetilmiş uyumluluk alanı** olarak kalır ve `setView` ince bir sarmalayıcıdır
+(`view` ↔ `activity` eşlemesi); `inspector*` alanları ve eylemleri Aşama 2'de `InspectorDrawer` silinene dek durur.
+
+## Kapatılan sorular
+K-07 Türkçe mod adları: i18n'de evet (kodda hayır) · K-08 sürükle-boyutlandır, bağımlılıksız · K-09 uçlar onaylandı: (a) tree+file, (b) search sonra ·
+K-10 salt okunur · K-11 terminal yok (sekme de yok).
+
+## Sonuçlar
+- (+) Tanıdık düzen; ajanla konuşma ekran geçişlerinde kesilmez; koşu ayrıntıları tek ekranda toplanır.
+- (−) Orta alan 1440px pencerede ~712px'e iner; Lab tabloları kaydırma ister.
+- (−) Gezgin/Ara daemon'a yeni yüzey ekler (salt okunur da olsa güvenlik incelemesi gerekir).
+
+## Uygulama durumu
+- Aşama 0: tamam (2026-12-15). **Taban ölçüm:** 32 UI test dosyası / 483 test (`npm run test -- --run`); her aşama sonunda sayı ≥ 483.
+- Aşama 1 (durum modeli): tamam; UI hâlâ eski düzende.
+- Aşama 2–7: bekliyor.
