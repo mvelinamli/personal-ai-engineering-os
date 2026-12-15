@@ -1,5 +1,5 @@
 // Build ekranı (Faz 8 C1): 780px ortalanmış tek akış. Üstte proje adı + sade koşu seçici; akışta
-// kronolojik olaylar ve yalnız karar anında beliren kartlar; altta giriş kutusu + 3'lü mod seçici.
+// kronolojik olaylar ve yalnız karar anında beliren kartlar. İstek giriş kutusu ajan panelindedir (ADR-010 P3).
 // İkincil eylemler (proje sil/ekle, iptal, reddet, yenile) Cmd+K komutlarındadır.
 //
 // Koşu listesi: sol şeride değil akışın üstünde kompakt bir `<select>` olarak durur. Gerekçe: B1
@@ -19,7 +19,6 @@ import {
   abortConfirmText,
   skipConfirmText,
 } from "../../components/InlineCards";
-import { Composer } from "../../components/Composer";
 import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import type { OSEvent, RunSnapshot } from "../../api/types";
 import { TERMINAL_RUN_STATES } from "../../api/types";
@@ -46,6 +45,14 @@ export function BuildView({ view }: { view: RunView }) {
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const reloadRuns = runs.reload;
+  // Ajan paneli yeni koşu başlatınca (BUILD isteği) kabuk `refreshSeq`'i artırır: koşu listesi tazelenir.
+  const refreshSeq = state.refreshSeq;
+  const seenRefresh = useRef(refreshSeq);
+  useEffect(() => {
+    if (seenRefresh.current === refreshSeq) return;
+    seenRefresh.current = refreshSeq;
+    reloadRuns();
+  }, [refreshSeq, reloadRuns]);
   // Silme isteği Cmd+K'den (shell durumu) gelir; yalnız aktif projeyle eşleşirse onay kutusu açılır.
   const confirmDelete = !!projectId && state.deleteProjectRequest === projectId;
   const closeDelete = () => dispatch({ type: "requestDeleteProject", projectId: null });
@@ -161,15 +168,6 @@ export function BuildView({ view }: { view: RunView }) {
       ) : (
         projectId && <Empty>{tx("build.view.writeRequest")}</Empty>
       )}
-      {state.mode === "build" && (
-        <BuildComposer
-          projectId={projectId}
-          onStarted={(id) => {
-            reloadRuns();
-            selectRun(id);
-          }}
-        />
-      )}
       {confirmDelete && project && (
         <ConfirmDialog
           title={tx("build.view.deleteTitle")}
@@ -236,47 +234,6 @@ function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void;
         )}
       </div>
     </form>
-  );
-}
-
-// --- giriş kutusu -----------------------------------------------------------------------------
-
-function BuildComposer({ projectId, onStarted }: { projectId: string | null; onStarted: (runId: string) => void }) {
-  const api = useApi();
-  const tx = useT();
-  const [request, setRequest] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const can = !!projectId && !busy && request.trim().length > 0;
-
-  const start = async () => {
-    if (!projectId || !can) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      const r = await api.startRun(projectId, request.trim());
-      setRequest("");
-      onStarted(r.run_id);
-    } catch (e) {
-      setErr(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Composer
-      value={request}
-      onChange={setRequest}
-      onSubmit={() => void start()}
-      placeholder={projectId ? tx("build.view.requestPlaceholder") : tx("build.view.requestNoProject")}
-      ariaLabel={tx("build.view.requestAria")}
-      submitLabel={tx("build.view.send")}
-      canSubmit={can}
-      disabled={!projectId}
-      maxLength={20000}
-      error={err}
-    />
   );
 }
 

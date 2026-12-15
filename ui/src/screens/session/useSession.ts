@@ -12,6 +12,7 @@ import type { LedgerRevisionInfo, SessionSnapshot } from "../../api/types";
 import type { ProbeResult, StreamStatus, WsLike } from "../../api/ws";
 import { errRefText, errText, useApi, type ErrRef } from "../../hooks";
 import { useT } from "../../i18n";
+import { emitLedgerChanged } from "./ledgerBus";
 
 export interface SessionApi {
   state: SessionViewState;
@@ -143,6 +144,12 @@ export function useSession(
       live = false;
     };
   }, [api, sessionId, mode, dirty, ledgerRev]);
+
+  // Orta alandaki Karar Defteri/spec sekmesi aynı oturumun defteri değişince tazelensin.
+  const ledgerRevision = state.ledger?.revision ?? null;
+  useEffect(() => {
+    if (ledgerRevision !== null) emitLedgerChanged(sessionId);
+  }, [sessionId, ledgerRevision]);
 
   const run = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T | null> => {

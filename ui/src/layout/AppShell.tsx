@@ -63,7 +63,7 @@ const REGION_ORDER = ["sidebar", "center", "panel", "agent"] as const;
 /** F6: görünür bölgeler arasında odak döngüsü (sol → orta → alt → sağ); Shift+F6 geriye. */
 export function cycleRegionFocus(root: ParentNode, back: boolean): void {
   const regions = REGION_ORDER.map((r) => root.querySelector<HTMLElement>(`[data-region="${r}"]`)).filter(
-    (el): el is HTMLElement => el !== null && el.closest(".hidden") === null,
+    (el): el is HTMLElement => el !== null && el.closest(".hidden, [hidden]") === null,
   );
   if (regions.length === 0) return;
   const cur = regions.findIndex((el) => el.contains(document.activeElement));
@@ -301,32 +301,31 @@ export function AppShell({
                 </>
               )}
             </div>
-            {showAgent && (
-              <>
-                {!narrowCenter && (
-                  <Resizer
-                    label={t("shell.resize.agent")}
-                    region="agent"
-                    axis="x"
-                    sign={-1}
-                    value={sizes.agent}
-                    target={rootRef}
-                    cssVar="--agent-w"
-                    onChange={(v) => setSize("agent", v)}
-                  />
-                )}
-                <aside
-                  aria-label={t("shell.agent.aria")}
-                  data-region="agent"
-                  tabIndex={-1}
-                  className={`min-h-0 overflow-y-auto bg-surface p-4 focus:outline-none ${
-                    narrowCenter ? "min-w-0 flex-1" : "w-[var(--agent-w)] shrink-0"
-                  }`}
-                >
-                  <TopBarSlotContext.Provider value={slotEl}>{agent}</TopBarSlotContext.Provider>
-                </aside>
-              </>
+            {showAgent && !narrowCenter && (
+              <Resizer
+                label={t("shell.resize.agent")}
+                region="agent"
+                axis="x"
+                sign={-1}
+                value={sizes.agent}
+                target={rootRef}
+                cssVar="--agent-w"
+                onChange={(v) => setSize("agent", v)}
+              />
             )}
+            {/* Ajan paneli kapalıyken DOM'da kalır (gizli + inert): yazılmakta olan mesaj ve WebSocket korunur. */}
+            <aside
+              aria-label={t("shell.agent.aria")}
+              data-region="agent"
+              tabIndex={-1}
+              hidden={!showAgent}
+              inert={!showAgent}
+              className={`min-h-0 min-w-0 overflow-y-auto overflow-x-hidden bg-surface p-4 focus:outline-none ${
+                narrowCenter ? "min-w-0 flex-1" : "w-[var(--agent-w)] shrink-0"
+              }`}
+            >
+              <TopBarSlotContext.Provider value={showAgent ? slotEl : null}>{agent}</TopBarSlotContext.Provider>
+            </aside>
           </div>
           <StatusBar>
             <CircuitPill providers={providers} onClick={() => dispatch({ type: "setView", view: "settings" })} />

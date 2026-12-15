@@ -1,31 +1,31 @@
-// ASK/DESIGN oturum ekranı (Faz 8 C2, ADR-008 D14): Build ile aynı 780px tek akış. Üstte sade oturum
-// seçici (Taslaklar sol şeritte de var); akışta mesajlar + yalnız karar anında beliren kartlar
-// (eleştiri, defter özeti, aktarma); altta ortak giriş kutusu + 3'lü mod seçici.
+// ASK/DESIGN oturum ekranı (ADR-008 D14; ADR-010 P3): sağ ajan panelinde. Üstte oturum seçici
+// (SessionPicker); akışta mesajlar + yalnız karar anında beliren kartlar (eleştiri, defter özeti,
+// aktarma); altta Composer (bağlam önerisi + mod seçici). Karar Defteri/spec orta alanda sekmedir.
 //
 // Eylem yoğunluğu: Design'da üst çubukta TEK birincil eylem aşamaya göre değişir —
 //   defter var, güncel eleştiri yok → "Eleştiri Al"; eleştiri güncel → "Build'e Aktar";
 //   aktarılmış → "Koşuyu aç". Gerekçe: tasarım akışı doğrusaldır (konuş → defter → eleştiri →
 //   aktar); her aşamada tek doğru sonraki adım vardır. Karar Defteri, akıştaki sessiz özet satırından
-//   ve satır içi açılır; diğer her şey Cmd+K'dedir (arşivle, sil, model, dosya araçları,
+//   orta alan sekmesi olarak açılır; diğer her şey Cmd+K'dedir (arşivle, sil, model, dosya araçları,
 //   eleştiri/aktarma kısayolları).
 import { useCallback, useState } from "react";
 import type { Session, SessionMode } from "../../api/types";
 import type { WsLike } from "../../api/ws";
 import { useRegisterCommands, type Command } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ModeSelector } from "../../components/ModeSelector";
+import { ModeSelector } from "./ModeSelector";
 import { FoldedLine } from "../../components/InlineCards";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
 import { useT, useTn } from "../../i18n";
-import { useProjects } from "../../layout/projects";
+import { useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
-import { fmtTime } from "../../lib/labels";
 import { ChatPanel } from "./ChatPanel";
 import { CritiqueCardView } from "./CritiqueCard";
-import { LedgerPanel } from "./LedgerPanel";
 import { NewSessionForm } from "./NewSessionForm";
 import { PromoteCard } from "./PromoteCard";
+import { ledgerTab, specTab } from "./docTabs";
+import { SessionPicker } from "./SessionPicker";
 import { useSession } from "./useSession";
 
 type WsLikeFactory = (url: string) => WsLike;
@@ -44,7 +44,7 @@ interface Props {
 export function SessionScreen({ mode, selected, onSelect, onOpenRun, createSocket, onListChanged }: Props) {
   const [refreshKey, setRefreshKey] = useState(0);
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4">
       <SessionPicker mode={mode} selected={selected} onSelect={onSelect} refreshKey={refreshKey} />
       {selected ? (
         <SessionView
@@ -82,136 +82,6 @@ export function SessionScreen({ mode, selected, onSelect, onOpenRun, createSocke
   );
 }
 
-/** Akışın üstünde kompakt oturum seçici (Build'deki koşu seçicisi gibi): aktifler, sonra arşiv. */
-function SessionPicker({
-  mode,
-  selected,
-  onSelect,
-  refreshKey,
-}: {
-  mode: SessionMode;
-  selected: string | null;
-  onSelect: (id: string | null) => void;
-  refreshKey: number;
-}) {
-  const api = useApi();
-  const t = useT();
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [draftsOnly, setDraftsOnly] = useState(false);
-  const drafts = mode === "design" && draftsOnly;
-  const filter = {
-    mode,
-    limit: 100,
-    ...(projectId ? { project_id: projectId } : {}),
-    ...(drafts ? { drafts_only: true } : {}),
-  };
-  const active = useLoader(
-    () => api.listSessions({ ...filter, status: "active" }),
-    [api, mode, refreshKey, projectId, drafts],
-  );
-  const archived = useLoader(
-    () => api.listSessions({ ...filter, status: "archived" }),
-    [api, mode, refreshKey, projectId, drafts],
-  );
-  // Kabuğun paylaştığı proje listesi (çift istek yok, bayat liste yok).
-  const projectList = useProjects().projects;
-  const projectName = (id: string | null | undefined) =>
-    id ? (projectList.find((p) => p.id === id)?.name ?? id) : null;
-  const activeList = Array.isArray(active.data) ? active.data : [];
-  const archivedList = Array.isArray(archived.data) ? archived.data : [];
-  const listed =
-    !selected || activeList.some((s) => s.session_id === selected) || archivedList.some((s) => s.session_id === selected);
-  const label = (s: Session) => {
-    const proj = projectName(s.project_id);
-    return `${s.title || t("session.untitled")}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? ` · ${t("session.picker.promoted")}` : ""}`;
-  };
-  const clearFilter = () => {
-    setProjectId(null);
-    setDraftsOnly(false);
-  };
-  useRegisterCommands(
-    useCallback((): Command[] => {
-      const out: Command[] = projectList.map((p) => ({
-        id: `session.filter.project.${p.id}`,
-        title: t("session.picker.filterBy", { name: p.name }),
-        group: t("session.cmd.group"),
-        keywords: ["süz", "filtre", "proje", "filter"],
-        run: () => setProjectId(p.id),
-      }));
-      if (projectId || drafts)
-        out.push({
-          id: "session.filter.clear",
-          title: t("session.picker.clearFilter"),
-          group: t("session.cmd.group"),
-          keywords: ["süz", "filtre", "temizle", "clear"],
-          run: clearFilter,
-        });
-      if (mode === "design")
-        out.push({
-          id: "session.filter.drafts",
-          title: draftsOnly ? t("session.picker.draftsOff") : t("session.picker.draftsOn"),
-          group: t("session.cmd.group"),
-          keywords: ["taslak", "drafts", "süz", "filtre"],
-          run: () => setDraftsOnly((v) => !v),
-        });
-      return out;
-      // clearFilter yalnız kararlı set* çağırır
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectList, projectId, drafts, draftsOnly, mode, t]),
-  );
-  return (
-    <header className="space-y-1">
-      <div className="flex items-center gap-3">
-        <h2 className="text-sm font-medium text-ink">{mode === "ask" ? "Ask" : "Design"}</h2>
-      <select
-        aria-label={t("session.picker.session")}
-        value={selected ?? ""}
-        onChange={(e) => onSelect(e.target.value || null)}
-        className="ml-auto max-w-[70%] truncate rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-2"
-      >
-        <option value="">{activeList.length + archivedList.length === 0 ? t("session.picker.none") : t("session.picker.newOrSelect")}</option>
-        {selected && !listed && (
-          <option value={selected}>
-            {active.data === null || archived.data === null
-              ? t("session.picker.loadingSelected")
-              : t("session.picker.outsideFilter")}
-          </option>
-        )}
-        {activeList.map((s) => (
-          <option key={s.session_id} value={s.session_id}>
-            {label(s)}
-          </option>
-        ))}
-        {archivedList.length > 0 && (
-          <optgroup label={t("session.picker.archive")}>
-            {archivedList.map((s) => (
-              <option key={s.session_id} value={s.session_id}>
-                {label(s)}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </select>
-        <ErrorNote text={active.error ?? archived.error} />
-      </div>
-      {(projectId || drafts) && (
-        <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="session-filter">
-          <span>
-            {t("session.picker.filter", {
-              value: [projectId ? projectName(projectId) : null, drafts ? t("session.picker.draftsWord") : null]
-                .filter(Boolean)
-                .join(" · "),
-            })}
-          </span>
-          <button type="button" aria-label={t("session.picker.clearFilter")} className="hover:text-ink" onClick={clearFilter}>
-            ×
-          </button>
-        </p>
-      )}
-    </header>
-  );
-}
-
 export function SessionView({
   sessionId,
   onOpenRun,
@@ -244,11 +114,13 @@ export function SessionView({
   const promotedRunId = session?.promoted_run_id ?? null;
   const promotedProject = session ? (session.promoted_project_id ?? session.project_id ?? null) : null;
 
-  const { revisions, busy, revert } = s;
   const lastChange = s.state.lastLedgerChange;
-  // Karar Defteri akıştaki özet satırından satır içi açılır (yalnız Design; orta alan "Karar Defteri"
-  // sekmesi Aşama 3'te).
-  const [ledgerOpen, setLedgerOpen] = useState(false);
+  // Karar Defteri ve spec orta alanda editör sekmesi olarak açılır (ön izleme sekmesi; ADR-010 P3).
+  const { dispatch } = useShell();
+  const openDoc = (tab: ReturnType<typeof ledgerTab>) => {
+    dispatch({ type: "openTab", tab });
+    dispatch({ type: "setView", view: "workspace" });
+  };
 
   const archive = useCallback(async () => {
     if (!session) return;
@@ -329,7 +201,7 @@ export function SessionView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {action && (
         <TopBarAction>
           <Button tone="primary" disabled={action.disabled} onClick={action.run}>
@@ -337,7 +209,7 @@ export function SessionView({
           </Button>
         </TopBarAction>
       )}
-      <p className="truncate text-xs text-ink-3" data-testid="session-header">
+      <p className="truncate text-xs text-ink-3" data-testid="session-header" title={`${session.title || t("session.untitled")}`}>
         {session.title || t("session.untitled")} · {session.active_provider}/{session.active_model}
       </p>
       <ErrorNote text={opErr ?? s.error} />
@@ -367,8 +239,8 @@ export function SessionView({
               </p>
             )}
             {ledger && (
-              <div className="flex items-center gap-2 text-sm text-ink-3" data-testid="ledger-line">
-                <span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-3" data-testid="ledger-line">
+                <span className="min-w-0 break-words">
                   {t("session.view.ledgerLine", {
                     rev: ledger.revision,
                     decided: tn("session.view.ledgerDecided", (ledger.decided_items ?? []).length),
@@ -377,22 +249,28 @@ export function SessionView({
                 </span>
                 <button
                   type="button"
-                  aria-expanded={ledgerOpen}
-                  className="ml-auto text-xs hover:text-ink"
-                  onClick={() => setLedgerOpen((v) => !v)}
+                  className="ml-auto shrink-0 text-xs hover:text-ink"
+                  onClick={() => openDoc(ledgerTab(session))}
                 >
                   {t("session.view.open")}
                 </button>
+                <button
+                  type="button"
+                  className="shrink-0 text-xs hover:text-ink"
+                  onClick={() => openDoc(specTab(session))}
+                >
+                  {t("session.view.openSpec")}
+                </button>
               </div>
             )}
-            {ledger && ledgerOpen && (
-              <LedgerPanel
-                ledger={ledger}
-                revisions={revisions}
-                lastChange={lastChange}
-                busy={busy}
-                onRevert={(r) => void revert(r)}
-              />
+            {ledger && lastChange && (lastChange.added.length > 0 || lastChange.removed.length > 0) && (
+              <p className="text-xs text-ink-3" data-testid="ledger-change">
+                {t("session.ledger.lastUpdate", {
+                  rev: lastChange.revision,
+                  added: lastChange.added.length,
+                  removed: lastChange.removed.length,
+                })}
+              </p>
             )}
             {promotedRunId && !promoteOpen && (
               <FoldedLine testId="promoted-line">
