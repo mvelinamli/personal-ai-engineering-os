@@ -345,3 +345,22 @@ def test_subdir_rejected_writes_nothing(proj: Path, home: Path) -> None:
     assert ei.value.code == "not_git_repo" and "kök" in ei.value.message
     assert list(sub.iterdir()) == []  # ne .aios ne .git
     assert not (proj / ".aios").exists() and not (proj / ".gitignore").exists()
+
+
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize("kind", ["gitdir", "hooks", "bare"])
+def test_git_dir_and_bare_rejected_writes_nothing(
+    proj: Path, home: Path, tmp_path: Path, kind: str, flag: bool
+) -> None:
+    if kind == "bare":
+        target = tmp_path / "bare.git"
+        target.mkdir()
+        run_git(target, "init", "-q", "--bare")
+    else:
+        target = proj / ".git" if kind == "gitdir" else proj / ".git" / "hooks"
+    before = sorted(p.name for p in target.iterdir())
+    with pytest.raises(InitError) as ei:
+        do(target, home, init_git_if_missing=flag)
+    assert ei.value.code == "not_git_repo" and "çalışma ağacı" in ei.value.message
+    assert sorted(p.name for p in target.iterdir()) == before  # ne .aios ne iç içe .git
+    assert not (target / ".git").exists() and not (target / ".aios").exists()
