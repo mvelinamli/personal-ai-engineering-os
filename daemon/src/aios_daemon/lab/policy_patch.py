@@ -120,7 +120,7 @@ def parse_value(text: str) -> object:
         return cast(object, json.loads(text))
     except ValueError as exc:
         raise PolicyPatchError(
-            "invalid_value", f"değer YAML akış (JSON) metni değil: {text!r}"
+            "invalid_value", f"value is not YAML flow (JSON) text: {text!r}"
         ) from exc
 
 
@@ -142,13 +142,13 @@ def to_plain(value: object) -> object:
         return {str(k): to_plain(v) for k, v in items}
     if isinstance(value, list | tuple):
         return [to_plain(v) for v in cast("Sequence[object]", value)]
-    raise PolicyPatchError("invalid_value", f"desteklenmeyen değer türü: {type(value).__name__}")
+    raise PolicyPatchError("invalid_value", f"unsupported value type: {type(value).__name__}")
 
 
 def parse_path(yaml_path: str) -> tuple[str, ...]:
     parts = tuple(yaml_path.split("."))
     if not parts or any(not _SEGMENT_RE.fullmatch(p) for p in parts):
-        raise PolicyPatchError("bad_path", f"geçersiz yol: {yaml_path!r}")
+        raise PolicyPatchError("bad_path", f"invalid path: {yaml_path!r}")
     return parts
 
 
@@ -184,13 +184,14 @@ def check_allowed(
             return parts
         raise PolicyPatchError(
             "forbidden_path",
-            f"{yaml_path}: gölge anahtarı yalnız lab_experiments."
-            f"{{{', '.join(sorted(MANUAL_TOGGLE_KEYS))}}} yazabilir",
+            f"{yaml_path}: shadow key can only write lab_experiments."
+            f"{{{', '.join(sorted(MANUAL_TOGGLE_KEYS))}}}",
         )
     for never in NEVER_MUTATED:
         if yaml_path == never or yaml_path.startswith(never + "."):
             raise PolicyPatchError(
-                "forbidden_path", f"{yaml_path}: danışman bu alanı asla değiştiremez (ADR-007 D9)"
+                "forbidden_path",
+                f"{yaml_path}: the advisor can never change this field (ADR-007 D9)",
             )
     head = parts[0]
     if head == "routing_rules":
@@ -206,16 +207,16 @@ def check_allowed(
             if not LAB_PROFILE_RE.fullmatch(name):
                 raise PolicyPatchError(
                     "forbidden_path",
-                    f"{yaml_path}: yalnız yeni 'lab_*' profili bütün olarak eklenebilir",
+                    f"{yaml_path}: only a new 'lab_*' profile can be added, as a whole",
                 )
             if profile_exists:
-                raise PolicyPatchError("bad_path", f"{yaml_path}: profil zaten var")
+                raise PolicyPatchError("bad_path", f"{yaml_path}: profile already exists")
             return parts
         if len(parts) == 3 and parts[2] in ADVISOR_PROFILE_KEYS:
             if not profile_exists:
-                raise PolicyPatchError("bad_path", f"{yaml_path}: profil '{name}' yok")
+                raise PolicyPatchError("bad_path", f"{yaml_path}: profile '{name}' does not exist")
             return parts
-    raise PolicyPatchError("forbidden_path", f"{yaml_path}: izin listesi dışında (ADR-007 D9)")
+    raise PolicyPatchError("forbidden_path", f"{yaml_path}: not in the allow list (ADR-007 D9)")
 
 
 # --- uygulama ------------------------------------------------------------------------------------
@@ -236,26 +237,29 @@ def apply_in_place(
     seen: set[str] = set()
     for ch in changes:
         if ch.yaml_path in seen:
-            raise PolicyPatchError("bad_path", f"{ch.yaml_path}: aynı yol bir yamada iki kez")
+            raise PolicyPatchError(
+                "bad_path", f"{ch.yaml_path}: the same path appears twice in one patch"
+            )
         seen.add(ch.yaml_path)
         parts = check_allowed(doc, ch.yaml_path, scope=scope)
         found, current = _lookup(doc, parts)
         if ch.old_value is None:
             if found:
                 raise PolicyPatchError(
-                    "stale_value", f"{ch.yaml_path}: yol yok sanılıyordu ama artık var"
+                    "stale_value", f"{ch.yaml_path}: path was expected not to exist but now does"
                 )
         else:
             expected = parse_value(ch.old_value)
             if not found or to_plain(current) != expected:
                 raise PolicyPatchError(
                     "stale_value",
-                    f"{ch.yaml_path}: güncel değer önerinin dayandığı değerden farklı "
-                    "(dosya değişmiş; yeniden analiz edin)",
+                    f"{ch.yaml_path}: the current value differs from the one the "
+                    "suggestion was based on "
+                    "(file changed; re-run the analysis)",
                 )
         parent_found, parent = _lookup(doc, parts[:-1])
         if not parent_found or not isinstance(parent, MutableMapping):
-            raise PolicyPatchError("bad_path", f"{ch.yaml_path}: üst düğüm bir eşleme değil")
+            raise PolicyPatchError("bad_path", f"{ch.yaml_path}: parent node is not a mapping")
         planned.append((parts, parse_value(ch.new_value)))
     diff: list[PolicyDiffEntry] = []
     for (parts, new), ch in zip(planned, changes, strict=True):
@@ -291,14 +295,12 @@ def validate(
         policy = RoutingPolicy.model_validate(plain)
     except ValueError as exc:  # pydantic.ValidationError, ValueError alt sınıfıdır
         raise PolicyPatchError(
-            "invalid_policy", "politika şemaya uymuyor", errors=str(exc).splitlines()
+            "invalid_policy", "policy does not match the schema", errors=str(exc).splitlines()
         ) from exc
     if cross_check is not None:
         errors = cross_check(policy)
         if errors:
-            raise PolicyPatchError(
-                "invalid_policy", "politika çapraz denetimi geçmedi", errors=errors
-            )
+            raise PolicyPatchError("invalid_policy", "policy failed the cross-check", errors=errors)
     return policy
 
 

@@ -131,7 +131,7 @@ def apply_schema_check(result: InvokeResult, req: InvokeRequest) -> InvokeResult
         return result.model_copy(
             update={
                 "error_kind": "schema_error",
-                "error_detail": "çıktıdan JSON nesnesi ayrıştırılamadı",
+                "error_detail": "could not parse a JSON object from the output",
             }
         )
     missing = missing_required(req.output_schema, parsed)

@@ -5,7 +5,7 @@ Protokol:
   gerçek sunucuda el sıkışma HTTP 403).
 * Geçersiz `since_seq`/`after_seq` (negatif, sayı değil ya da `MAX_SEQ`'i aşan) guard'ta DEĞİL,
   FastAPI `Query(ge=0, le=MAX_SEQ)` doğrulamasında reddedilir: WS 1008 ile kapanır.
-* Bilinmeyen oturum → kabul edilip 4404 ile kapatılır; daemon hazır değil ya da beklenmeyen
+* Bilinmeyen oturum → kabul edilip 4404 ile kapatılır; daemon not ready ya da beklenmeyen
   istisna → 1011 (günlüğe yalnız istisna türü yazılır; gövde/içerik yazılmaz).
 * Her mesaj bir `SessionEvent` JSON'udur (`model_dump(mode="json")`). KALICI olaylarda `seq` oturum
   başına artandır; `message_delta`'da `seq` null'dır (kalıcı değil).
@@ -69,7 +69,7 @@ async def _next_event(sub: Subscription) -> SessionEvent | None:
 
 async def _close_internal(ws: WebSocket, exc: BaseException) -> None:
     """Beklenmeyen istisna: gövdesiz günlük (yalnız tür; içerik sızmaz) + 1011 ile kapanış."""
-    log.error("oturum WS beklenmeyen hata: %s", type(exc).__name__)
+    log.error("session WS unexpected error: %s", type(exc).__name__)
     with contextlib.suppress(Exception):
         await ws.close(CLOSE_INTERNAL, "internal_error")
 
@@ -93,7 +93,7 @@ async def session_events(
     state: DaemonState | None = getattr(ws.app.state, "aios", None)
     await ws.accept()
     if state is None:
-        await ws.close(CLOSE_INTERNAL, "daemon hazır değil")
+        await ws.close(CLOSE_INTERNAL, "daemon not ready")
         return
     svc = state.sessions
     since = since_seq if since_seq is not None else after_seq
@@ -139,9 +139,7 @@ async def session_events(
             try:
                 event = getter.result()
             except SubscriptionOverflowError:
-                await ws.close(
-                    CLOSE_TRY_AGAIN_LATER, "geride kalındı; since_seq ile yeniden bağlan"
-                )
+                await ws.close(CLOSE_TRY_AGAIN_LATER, "fell behind; reconnect with since_seq")
                 return
             finally:
                 getter = None

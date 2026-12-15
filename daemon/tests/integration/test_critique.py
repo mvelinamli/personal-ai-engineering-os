@@ -173,7 +173,7 @@ def test_unregistered_cross_provider_is_no_cross_family(tmp_path: Path) -> None:
 def test_unresolvable_active_family_is_conflict_with_own_detail(tmp_path: Path) -> None:
     g = MockAdapter("g", "google", script=[GOOD])
     out = asyncio.run(_run(_pool(g, None), "bilinmeyen_sag", tmp_path))
-    assert out.status == "no_cross_family" and "çözülemedi" in out.detail and not g.calls
+    assert out.status == "no_cross_family" and "could not resolve" in out.detail and not g.calls
 
 
 def test_pool_without_any_call_maps_to_no_cross_family(tmp_path: Path) -> None:

@@ -221,7 +221,7 @@ def _parse_rows[M: BaseModel](
             out.append(model.model_validate(dict(r)))
         except ValueError as exc:
             skipped += 1
-            log.warning("%s satırı yok sayıldı: %s", table, exc)
+            log.warning("%s row ignored: %s", table, exc)
     return out, skipped
 
 
@@ -529,7 +529,8 @@ class LabStore:
             or placeholder.finished_at is not None
         ):
             raise ValueError(
-                "yer tutucu status='error', status_reason='interrupted', finished_at=None olmalı"
+                "placeholder must have status='error', status_reason='interrupted', "
+                "finished_at=None"
             )
         values = _values(placeholder, SHADOW_COLUMNS)
         sql = (
@@ -548,11 +549,11 @@ class LabStore:
                     or prev["status"] != "error"
                     or prev["status_reason"] != SHADOW_REASON_INTERRUPTED
                 ):
-                    raise ValueError("terminal deney kaydının üzerine yer tutucu yazılamaz")
+                    raise ValueError("cannot write a placeholder over a terminal experiment record")
                 if placeholder.llm_calls < int(prev["llm_calls"]):
-                    raise ValueError("yer tutucu llm_calls azalamaz")
+                    raise ValueError("placeholder llm_calls cannot decrease")
                 if _iso(placeholder.created_at) != prev["created_at"]:
-                    raise ValueError("yer tutucu created_at (başlama anı) değişemez")
+                    raise ValueError("placeholder created_at (start time) cannot change")
             self._db.execute(sql, values)
 
     @staticmethod

@@ -10,7 +10,7 @@ Protokol:
   Starlette `TestClient` bu durumu `WebSocketDisconnect(code=1008)` olarak gösterir; gerçek
   sunucuda 403'tür (ADR-003 §8).
 * Accept SONRASI kapanış (istemci kodu gerçekten görür): bilinmeyen/boş `types` → 1008,
-  daemon hazır değil → 1011, kuyruk taşması → 1013.
+  daemon not ready → 1011, kuyruk taşması → 1013.
 * `after_seq` YOKSA: ilk mesaj `StreamHello{"type":"hello","last_seq":M}` (M = o anki en büyük
   küresel `seq_id`), ardından yalnız `seq_id > M` olan yeni olaylar akar (geçmiş gönderilmez).
 * `after_seq` VARSA: önce `seq_id > after_seq` geçmişi (`HISTORY_PAGE` olayluk sayfalarla), sonra
@@ -19,7 +19,7 @@ Protokol:
   boş tür → kabul edilip 1008 (`unknown_event_type`) ile kapatılır.
 * `/ws/runs` ile aynı kurallar ve aynı uygulama (`ws.stream_events`): boşluk/tekrar yok
   (abonelik → başlangıç noktası → kuyruk; `seq_id <= son` atılır), boşta `StreamPing`, kuyruk
-  taşarsa 1013, daemon hazır değilse 1011. Ping'teki `last_seq` son GÖNDERİLEN olaydır (süzülen
+  taşarsa 1013, daemon not readyse 1011. Ping'teki `last_seq` son GÖNDERİLEN olaydır (süzülen
   türler ilerletmez; yeniden bağlanırken `after_seq=last_seq` güvenlidir).
 """
 
@@ -51,7 +51,7 @@ def parse_types(raw: str | None) -> frozenset[str] | None:
     items = [t.strip() for t in raw.split(",")]
     unknown = sorted({t for t in items if t not in KNOWN_EVENT_TYPES})
     if unknown:
-        raise ValueError(f"bilinmeyen olay türü: {', '.join(repr(t) for t in unknown)}")
+        raise ValueError(f"unknown event type: {', '.join(repr(t) for t in unknown)}")
     return frozenset(items)
 
 
@@ -64,7 +64,7 @@ async def all_events(
     state: DaemonState | None = getattr(ws.app.state, "aios", None)
     await ws.accept()
     if state is None:
-        await ws.close(CLOSE_INTERNAL, "daemon hazır değil")
+        await ws.close(CLOSE_INTERNAL, "daemon not ready")
         return
     try:
         wanted = parse_types(types)

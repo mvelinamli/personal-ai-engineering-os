@@ -128,7 +128,7 @@ def test_ff_parent_mismatch_is_explicit_error(mgr: WorktreeManager) -> None:
         _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/a.py": "A = 10\n"})
         _, c2 = await _task_commit(mgr, "r1", "W2", c1, {"src/b.py": "B = 20\n"})
         # c2'nin ebeveyni c1; görev tabanı base iddia ediliyor → ff yapılamaz.
-        with pytest.raises(StagingError, match="ebeveyn"):
+        with pytest.raises(StagingError, match="parent"):
             await apply_to_staging(st, base, base, c2)
         assert _head(st.path) == base and _status(st.path) == ""
 
@@ -293,7 +293,7 @@ def test_remove_daemon_owned_rejects_task_worktree(mgr: WorktreeManager) -> None
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "W1", base)
         (Path(wt.path) / "src" / "a.py").write_text("işçi işi\n")
-        with pytest.raises(ValueError, match="daemon'a ait"):
+        with pytest.raises(ValueError, match="daemon-owned"):
             await mgr.remove_daemon_owned(wt)
         assert (Path(wt.path) / "src" / "a.py").read_text() == "işçi işi\n"
         with pytest.raises(GitError):
@@ -506,14 +506,14 @@ def test_commit_work_rejects_head_off_base(mgr: WorktreeManager) -> None:
         sh_git(p, "reset", "-q", "--hard", base)
         moved = await _worker_commit(wt, {"src/z.py": "Z\n"})
         (p / "src" / "b.py").write_text("B = 1\n")
-        with pytest.raises(WorkCommitError, match="soyundan"):
+        with pytest.raises(WorkCommitError, match="descend"):
             await mgr.commit_work(wt, "W2")
         assert _head(p) == moved  # sessiz ezme yok, dal olduğu gibi
         assert (p / "src" / "b.py").read_text() == "B = 1\n"
         # Ayrık HEAD / başka dal → açık hata.
         wt3 = await mgr.create("r1", "W3", base)
         sh_git(Path(wt3.path), "checkout", "-q", "--detach")
-        with pytest.raises(WorkCommitError, match="görev dalında değil"):
+        with pytest.raises(WorkCommitError, match="task branch"):
             await mgr.commit_work(wt3, "W3")
 
     asyncio.run(scenario())
@@ -528,7 +528,7 @@ def test_pick_parent_mismatch_is_explicit_error(mgr: WorktreeManager) -> None:
         _, c3 = await _task_commit(mgr, "r1", "W3", c2, {"src/d.py": "D = 4\n"})
         r1 = await apply_to_staging(st, base, base, c1)
         # c3'ün ebeveyni c2; görev tabanı base iddia ediliyor → pick yolunda da StagingError.
-        with pytest.raises(StagingError, match="ebeveyn"):
+        with pytest.raises(StagingError, match="parent"):
             await apply_to_staging(st, r1.head, base, c3)
         assert _head(st.path) == r1.head and _status(st.path) == ""
         assert not (Path(st.path) / "src" / "c.py").exists()
@@ -548,12 +548,12 @@ def test_merge_commit_rejected_on_both_paths(mgr: WorktreeManager) -> None:
         await _worker_commit(wt, {"t.txt": "t\n"})
         sh_git(p, "merge", "-q", "--no-edit", "side")
         merge = _head(p)
-        with pytest.raises(StagingError, match="ebeveyn"):
+        with pytest.raises(StagingError, match="parent"):
             await apply_to_staging(st, base, base, merge)  # ff yolu
         assert _head(st.path) == base
         _, c1 = await _task_commit(mgr, "r1", "W2", base, {"src/a.py": "A = 10\n"})
         r1 = await apply_to_staging(st, base, base, c1)
-        with pytest.raises(StagingError, match="ebeveyn"):
+        with pytest.raises(StagingError, match="parent"):
             await apply_to_staging(st, r1.head, base, merge)  # pick yolu
         assert _head(st.path) == c1 and _status(st.path) == ""
         assert not _has_cherry_pick_head(st.path)
@@ -668,13 +668,13 @@ def test_remove_daemon_owned_requires_exact_registration(repo: Path, mgr: Worktr
             branch="aios/r9/_staging",
             base_commit=base,
         )
-        with pytest.raises(ValueError, match="kayıtlı"):
+        with pytest.raises(ValueError, match="registered"):
             await mgr.remove_daemon_owned(info)
         assert (stray / "f").exists()
         # Kayıtlı ama başka dalda → reddedilir.
         st = await open_staging(mgr, "r1", base)
         sh_git(Path(st.path), "checkout", "-q", "-b", "baska")
-        with pytest.raises(ValueError, match="beklenen dalda"):
+        with pytest.raises(ValueError, match="expected branch"):
             await mgr.remove_daemon_owned(st)
         assert Path(st.path).exists()
         sh_git(Path(st.path), "checkout", "-q", st.branch)

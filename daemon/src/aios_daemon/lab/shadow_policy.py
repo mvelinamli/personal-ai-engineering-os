@@ -46,7 +46,7 @@ def sample_fraction(salt: str, run_id: str, task_id: str) -> float:
 def pick_candidate(eligible: list[ModelRef], salt: str, run_id: str, task_id: str) -> ModelRef:
     """D1 tek tanım: ``uygunlar[sha256(f"{salt}:{run_id}:{task_id}:candidate")[:8] mod n]``."""
     if not eligible:
-        raise ValueError("uygun aday yok")
+        raise ValueError("no eligible candidate")
     return eligible[_hash32(f"{salt}:{run_id}:{task_id}:candidate") % len(eligible)]
 
 
@@ -193,7 +193,9 @@ def evaluation_tier(
     taşır (``ShadowExperimentRecord.tier_mismatch``)."""
     passed = candidate_gate_passed is True
     if passed and candidate_tier is None:
-        raise ValueError("kapıyı geçen adayın choose_verification kademesi verilmeli")
+        raise ValueError(
+            "the choose_verification tier must be given for a candidate that passed the gate"
+        )
     would_be = candidate_tier if passed else None
     primary_tier = job.primary.verify_tier
     tier: VerifyTier | None
@@ -206,7 +208,7 @@ def evaluation_tier(
         tier, source = None, None
     verifier = job.tier_verifiers.get(tier) if tier in ("light", "full") else None
     if tier in ("light", "full") and verifier is None:
-        raise ValueError(f"{tier} kademesinin dondurulmuş denetçisi yok")
+        raise ValueError(f"no frozen verifier for the {tier} tier")
     return EvalTier(tier, source, would_be, verifier)
 
 

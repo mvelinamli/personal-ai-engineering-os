@@ -47,7 +47,7 @@ class DaemonState:
 def get_state(conn: HTTPConnection) -> DaemonState:
     state = getattr(conn.app.state, "aios", None)
     if state is None:
-        raise HTTPException(503, "daemon hazır değil")
+        raise HTTPException(503, "daemon not ready")
     return cast(DaemonState, state)
 
 

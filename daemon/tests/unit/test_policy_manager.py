@@ -168,7 +168,7 @@ def test_comments_order_and_quotes_preserved(env: Env) -> None:
     env.manager.apply(env.req(["list"]))
     text = env.path.read_text("utf-8")
     assert comment_lines(text) == comment_lines(original)
-    assert "  coder_light:  # docs/chore: yerel model yok, Sonnet" in text
+    assert "  coder_light:  # docs/chore: no local model, Sonnet" in text
     assert 'docs: "coder_reasoning"' in text  # tırnak biçimi korunur
     assert 'skip_categories: ["docs"]' in text  # akış biçimi korunur
     assert 'policy_revision: "lab-v2"' in text

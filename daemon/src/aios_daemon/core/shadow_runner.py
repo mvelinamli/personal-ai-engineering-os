@@ -292,7 +292,7 @@ class ShadowRunner:
                 if probe():
                     return False
             except Exception:
-                logger.exception("gölge etkinlik yoklayıcısı hata verdi")
+                logger.exception("shadow activity poller failed")
                 return False
         return True
 
@@ -339,7 +339,7 @@ class ShadowRunner:
             return await self._offer(o)
         except Exception:
             logger.exception(
-                "gölge önerisi işlenemedi (koşu %s, görev %s)", o.run_id, o.contract.task_id
+                "could not process shadow proposal (run %s, task %s)", o.run_id, o.contract.task_id
             )
             return None
 
@@ -382,13 +382,13 @@ class ShadowRunner:
                 enqueued_at=now,
             )
         except ValidationError as exc:
-            logger.warning("gölge işi kurulamadı (görev %s): %s", o.contract.task_id, exc)
+            logger.warning("could not set up shadow job (task %s): %s", o.contract.task_id, exc)
             self.last_skip_reason = "invalid_job"
             return None
         try:
             await o.wt.pin_lab_ref(experiment_id, o.task_base)
         except (GitError, OSError, ValueError) as exc:
-            logger.warning("gölge tabanı sabitlenemedi (%s): %s", experiment_id, exc)
+            logger.warning("could not pin shadow base (%s): %s", experiment_id, exc)
             self._record_final(
                 shadow_stub_record(job, status="dropped", status_reason=REASON_PIN_FAILED, at=now)
             )
@@ -424,7 +424,7 @@ class ShadowRunner:
             except asyncio.CancelledError:
                 raise
             except Exception:  # savunma: arka plan döngüsü ölmez
-                logger.exception("gölge döngüsü hatası")
+                logger.exception("shadow loop error")
 
     async def aclose(self) -> None:
         """Kapanış: döngü ve çalışan iş iptal edilir (yer tutucu ``error``/``interrupted`` kalır,
@@ -464,7 +464,7 @@ class ShadowRunner:
             await self._unpin(entry)  # görev hiç çalışmadan iptal: ref sızmasın
             return None
         if (exc := task.exception()) is not None:  # savunma: döngü ölmesin, birincil etkilenmez
-            logger.error("gölge deney beklenmedik biçimde bitti", exc_info=exc)
+            logger.error("shadow experiment ended unexpectedly", exc_info=exc)
             return None
         return task.result()
 
@@ -474,13 +474,13 @@ class ShadowRunner:
         try:
             self._lab.record_shadow_experiment(rec)
         except Exception:
-            logger.exception("gölge deney kaydı yazılamadı (%s)", rec.experiment_id)
+            logger.exception("could not write shadow experiment record (%s)", rec.experiment_id)
 
     async def _unpin(self, entry: _Entry) -> None:
         try:
             await entry.offer.wt.unpin_lab_ref(entry.job.experiment_id)
         except (GitError, OSError, ValueError) as exc:
-            logger.warning("gölge ref'i silinemedi (%s): %s", entry.job.experiment_id, exc)
+            logger.warning("could not delete shadow ref (%s): %s", entry.job.experiment_id, exc)
 
     def _notify(self, entry: _Entry, kind: str, **extra: Any) -> None:
         notify = entry.offer.notify
@@ -574,7 +574,7 @@ class ShadowRunner:
         try:
             early = self._start_check(job, now)
         except Exception as exc:
-            logger.exception("gölge başlangıç denetimi başarısız (%s)", job.experiment_id)
+            logger.exception("shadow start check failed (%s)", job.experiment_id)
             early = shadow_stub_record(
                 job, status="dropped", status_reason=f"exception:{type(exc).__name__}", at=now
             )
@@ -587,7 +587,7 @@ class ShadowRunner:
         rec: ShadowExperimentRecord | None = None
         try:
             self._placeholder(job, prog)
-            self._notify(entry, "shadow_started", summary="gölge deney başladı")
+            self._notify(entry, "shadow_started", summary="shadow experiment started")
             rec = await self._evaluate(entry, info, prog)
         except (_Preempted, asyncio.CancelledError) as exc:
             if isinstance(exc, asyncio.CancelledError) and not self._preempt_requested:
@@ -598,7 +598,7 @@ class ShadowRunner:
                 cur.uncancel()
             rec = self._final(job, prog, "preempted", REASON_PREEMPTED)
         except Exception as exc:
-            logger.exception("gölge deney hatası (%s)", job.experiment_id)
+            logger.exception("shadow experiment error (%s)", job.experiment_id)
             rec = self._safe_error(job, prog, f"exception:{type(exc).__name__}")
         # Sonuç temizlikten ÖNCE yazılır: temizlik sırasında önalım gelse de kayıt kaybolmaz.
         self._record_final(rec)
@@ -606,7 +606,7 @@ class ShadowRunner:
         self._notify(
             entry,
             "shadow_finished",
-            summary=f"gölge deney bitti: {rec.status}",
+            summary=f"shadow experiment finished: {rec.status}",
             status=rec.status,
             winner=rec.winner,
         )
@@ -645,10 +645,10 @@ class ShadowRunner:
             await entry.offer.wt.remove_lab(info)
         except (GitError, OSError, ValueError) as exc:
             # Kalan ağacı açılış GC'si (reconciler) alır.
-            logger.warning("gölge ağacı kaldırılamadı (%s): %s", info.path, exc)
+            logger.warning("could not remove shadow tree (%s): %s", info.path, exc)
         except Exception:
             # Kayıt zaten yazılı; olay yine yayınlanır (çağıran), kalanı GC alır.
-            logger.exception("gölge temizliği beklenmeyen hata verdi (%s)", info.path)
+            logger.exception("shadow cleanup raised an unexpected error (%s)", info.path)
         await self._unpin(entry)
 
     async def _evaluate(
@@ -670,7 +670,7 @@ class ShadowRunner:
             )
             await restore_tree_if_changed(workdir, tree)
         except (BaselineTreeError, TreeSnapshotError, GitError, OSError) as exc:
-            logger.warning("gölge baseline alınamadı (%s): %s", exp, exc)
+            logger.warning("could not obtain shadow baseline (%s): %s", exp, exc)
             return self._final(job, prog, "error", "baseline")
 
         agents = AgentRunner(

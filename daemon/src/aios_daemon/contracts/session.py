@@ -152,13 +152,13 @@ class Session(BaseModel):
     @classmethod
     def _id_shape(cls, v: str) -> str:
         if not SESSION_ID_RE.fullmatch(v):
-            raise ValueError("session_id 12 haneli küçük harf onaltılık olmalı")
+            raise ValueError("session_id must be 12 lowercase hex digits")
         return v
 
     @model_validator(mode="after")
     def _ask_needs_project(self) -> Self:
         if self.mode == "ask" and self.project_id is None:
-            raise ValueError("ask oturumu project_id gerektirir")
+            raise ValueError("an ask session requires project_id")
         return self
 
 
@@ -220,7 +220,7 @@ class DecisionLedger(BaseModel):
     @classmethod
     def _item_len(cls, v: list[str]) -> list[str]:
         if any(len(x) > LEDGER_ITEM_MAX_CHARS for x in v):
-            raise ValueError(f"defter öğesi {LEDGER_ITEM_MAX_CHARS} karakteri aşamaz")
+            raise ValueError(f"ledger item must not exceed {LEDGER_ITEM_MAX_CHARS} characters")
         return v
 
     @classmethod
@@ -235,7 +235,7 @@ class DecisionLedger(BaseModel):
                 items = [x for x in raw if isinstance(x, str)]  # pyright: ignore[reportUnknownVariableType]
                 dropped = len(raw) - len(items)  # pyright: ignore[reportUnknownArgumentType]
                 if dropped:
-                    _log.warning("defter: %s alanında %d str-olmayan öğe atıldı", key, dropped)
+                    _log.warning("ledger: dropped %d non-str item(s) in field %s", dropped, key)
                 out[key] = [clamp_text(x, LEDGER_ITEM_MAX_CHARS) for x in items[:LEDGER_LIST_MAX]]
         spec = out.get("active_spec_markdown")
         if spec is None:
@@ -308,7 +308,7 @@ class SessionEvent(BaseModel):
     @model_validator(mode="after")
     def _seq_matches_persistence(self) -> Self:
         if (self.type in PERSISTENT_EVENT_TYPES) != (self.seq is not None):
-            raise ValueError("kalıcı olayın seq'i olmalı; message_delta'nın olmamalı")
+            raise ValueError("a persistent event must have a seq; message_delta must not")
         return self
 
 
@@ -381,7 +381,9 @@ class PromotePrepareRequest(BaseModel):
     @classmethod
     def _spec_name(cls, v: str) -> str:
         if not SPEC_FILENAME_RE.fullmatch(v) or v.startswith(".") or ".." in v:
-            raise ValueError("spec_filename yalnız [A-Za-z0-9._-]+.md olabilir (dizin ayracı yok)")
+            raise ValueError(
+                "spec_filename may only be [A-Za-z0-9._-]+.md (no directory separator)"
+            )
         return v
 
 

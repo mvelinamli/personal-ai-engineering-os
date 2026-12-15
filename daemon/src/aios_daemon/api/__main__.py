@@ -75,11 +75,11 @@ def _setup_mode(config_path: Path) -> int:
             return _report_already_running(running)
         runtime = AppRuntime(settings=settings, config_path=config_path)
     except (InsecureBindError, ValueError) as exc:
-        print(f"aios-daemon açılamadı: {exc}", file=sys.stderr)
+        print(f"aios-daemon failed to start: {exc}", file=sys.stderr)
         return EXIT_STARTUP_ERROR
     print(
-        f"aios-daemon: {config_path} yok; kurulum modunda açılıyor "
-        "(POST /api/system/bootstrap ya da `aios bootstrap`)",
+        f"aios-daemon: {config_path} missing; starting in setup mode "
+        "(POST /api/system/bootstrap or `aios bootstrap`)",
         file=sys.stderr,
     )
     try:
@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     except DaemonAlreadyRunning as exc:
         return _report_already_running(exc)
     except (ConfigError, InsecureBindError, ValueError) as exc:
-        print(f"aios-daemon açılamadı: {exc}", file=sys.stderr)
+        print(f"aios-daemon failed to start: {exc}", file=sys.stderr)
         return EXIT_STARTUP_ERROR
     try:
         _run_uvicorn(app, bind, settings.port)

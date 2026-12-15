@@ -460,7 +460,9 @@ def test_e_combined_red_staging_gate_then_retry_reopens_from_staging_head(tmp_pa
             count = sh_git(h.repo, "rev-list", "--count", f"{w2_staged}..{db['W3'].branch}")
             assert count == "1"  # görev dalında yalnız kendi tek commit'i
             await merge_and_finish(h, run_id)
-            assert "korunuyor" in worker_prompts(h)[-1]  # FixPacket staging digest'iyle
+            assert (
+                "is kept in the working tree" in worker_prompts(h)[-1]
+            )  # FixPacket staging digest'iyle
             # İkinci deneme ff ile indi: yeni staging kapısı yok, yalnız son kapı (task_id'siz).
             assert [(e.task_id, e.payload["passed"]) for e in staging_gates(h, run_id)] == [
                 ("W3", False),
@@ -643,7 +645,7 @@ def test_h_abort_mid_run_removes_staging_and_keeps_target(tmp_path: Path) -> Non
             assert last.payload == {
                 "from": "EXECUTING_TASKS",
                 "to": "ABORTED",
-                "reason": "kullanıcı iptali",
+                "reason": "aborted by user",
             }
             assert sh_git(h.repo, "rev-parse", "main") == base  # hedef dal değişmedi
             assert not (h.wt.root / run_id).exists()
@@ -916,7 +918,7 @@ def test_k_switch_profile_retry_reopens_from_current_staging_head(
             assert working[0]["profile"] == "coder_standard"
             assert working[-1]["profile"] == "coder_light"
             assert db["T2"].base_commit == t1_staged and db["T2"].state is TaskState.APPROVED
-            assert "korunuyor" in worker_prompts(h)[-1]
+            assert "is kept in the working tree" in worker_prompts(h)[-1]
             # Eski iş (b.py) taşındı + yeni deneme (c.py); ikisi de hedef dalda.
             assert sh_git(h.repo, "show", "main:src/b.py") + "\n" == B2
             assert sh_git(h.repo, "show", "main:src/c.py") + "\n" == C3

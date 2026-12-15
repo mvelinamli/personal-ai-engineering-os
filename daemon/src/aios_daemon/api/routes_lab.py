@@ -302,7 +302,7 @@ async def lab_advisor_analyze(
 async def lab_advisor_report(report_id: str, store: Store) -> AdvisorReport:
     report = await asyncio.to_thread(store.load_advisor_report, report_id)
     if report is None:
-        raise ApiException(404, "not_found", f"rapor bulunamadı: {report_id}")
+        raise ApiException(404, "not_found", f"report not found: {report_id}")
     return report
 
 

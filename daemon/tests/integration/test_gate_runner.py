@@ -351,7 +351,7 @@ def test_dirty_tree_problem_lists_paths(tmp_path: Path) -> None:
         (repo / f"junk{i}.txt").write_text("x")
     why = _run(baseline_tree_problem(repo, base))
     assert why is not None and "junk0.txt" in why and "junk4.txt" in why
-    assert "junk5.txt" not in why and "+2 daha" in why
+    assert "junk5.txt" not in why and "+2 more" in why
     with pytest.raises(BaselineTreeError, match=r"junk0\.txt"):
         _run(BaselineCache().get_or_compute(base, repo, [_gate("lint", "pass")]))
 

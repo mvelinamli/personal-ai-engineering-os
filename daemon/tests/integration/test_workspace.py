@@ -415,7 +415,7 @@ def test_read_only_diff_survives_unreadable_untracked_file(mgr: WorktreeManager)
         by_path = {f.path: f.added for f in ro.files}
         assert by_path == {"acik.txt": 1, "gizli.txt": 0, "src/a.py": 1}
         assert "+    return 7" in ro.text and "+bir" in ro.text
-        assert "+++ b/gizli.txt\n\\ aios: dosya okunamadı" in ro.text
+        assert "+++ b/gizli.txt\n\\ aios: file unreadable" in ro.text
         assert "sir" not in ro.text
 
     asyncio.run(scenario())
@@ -440,7 +440,7 @@ def test_read_only_diff_survives_unreadable_tracked_file(mgr: WorktreeManager) -
         by_path = {f.path: f.added for f in ro.files}
         assert by_path == {"src/a.py": 1, "src/b.py": 0, "yeni.txt": 1}
         assert "+    return 7" in ro.text and "+bir" in ro.text
-        assert "diff --git a/src/b.py b/src/b.py\n\\ aios: dosya okunamadı" in ro.text
+        assert "diff --git a/src/b.py b/src/b.py\n\\ aios: file unreadable" in ro.text
         assert "return 8" not in ro.text
         assert not ro.truncated
 
@@ -511,7 +511,7 @@ def test_unchanged_unreadable_tracked_file_note_is_soft(mgr: WorktreeManager) ->
         return lambda: os.chmod(root / "src" / "b.py", 0o644)
 
     ro = asyncio.run(_unreadable_scenario(mgr, setup))
-    assert "dosya okunamadı; değişmiş olabilir" in ro.text
+    assert "file unreadable; it may have changed" in ro.text
     assert {f.path: f.added for f in ro.files}["src/b.py"] == 0
     assert "+    return 7" in ro.text
 
@@ -531,7 +531,7 @@ def test_tracked_files_in_unreadable_directory_detected(mgr: WorktreeManager) ->
         paths = {f.path for f in ro.files}
         assert {"src/a.py", "src/b.py", "yeni.txt"} <= paths
         assert "+bir" in ro.text
-        assert "diff --git a/src/b.py b/src/b.py\n\\ aios: dosya okunamadı" in ro.text
+        assert "diff --git a/src/b.py b/src/b.py\n\\ aios: file unreadable" in ro.text
 
     asyncio.run(scenario())
 
@@ -563,7 +563,7 @@ def test_many_unreadable_files_give_clear_error_not_argv_failure(mgr: WorktreeMa
 
         return undo
 
-    with pytest.raises(GitError, match="üst sınır"):
+    with pytest.raises(GitError, match="limit"):
         asyncio.run(_unreadable_scenario(mgr, setup))
 
 

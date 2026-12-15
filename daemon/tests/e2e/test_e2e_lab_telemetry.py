@@ -230,7 +230,7 @@ def test_outcome_write_error_is_swallowed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     run_async(lambda: _outcome_write_error(tmp_path, monkeypatch))
-    assert "task_outcomes yazılamadı" in caplog.text
+    assert "could not write task_outcomes" in caplog.text
 
 
 async def _outcome_write_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,7 +312,7 @@ def test_first_attempt_validation_error_gives_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     run_async(lambda: _first_attempt_invalid(tmp_path, monkeypatch))
-    assert "1. deneme özeti kurulamadı" in caplog.text
+    assert "could not build first-attempt summary" in caplog.text
 
 
 async def _first_attempt_invalid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

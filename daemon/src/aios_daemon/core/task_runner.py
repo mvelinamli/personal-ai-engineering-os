@@ -316,7 +316,9 @@ class TaskRunner:
                 lines_changed=t.lines_changed,
             )
         except ValidationError as exc:  # savunma: ölçüm görevi asla düşürmez
-            logger.warning("görev %s: 1. deneme özeti kurulamadı: %s", self.contract.task_id, exc)
+            logger.warning(
+                "task %s: could not build first-attempt summary: %s", self.contract.task_id, exc
+            )
             return None
 
     def lab_outcome(self) -> LabTaskOutcome | None:
@@ -353,7 +355,7 @@ class TaskRunner:
             if outcome is not None:
                 store.record_task_outcome(outcome)
         except Exception as exc:
-            logger.warning("görev %s: task_outcomes yazılamadı: %s", self.contract.task_id, exc)
+            logger.warning("task %s: could not write task_outcomes: %s", self.contract.task_id, exc)
 
     def _telemetry(self, tel: ExecutionTelemetry) -> None:
         self.record.telemetry_event_ids.append(tel.event_id)
@@ -424,7 +426,7 @@ class TaskRunner:
             "task.progress",
             {
                 "kind": "warning",
-                "summary": f"{where} dosyaları değiştirdi/üretti, geri alındı",
+                "summary": f"{where} modified/produced files; reverted",
                 "gate_modified_tracked": paths,
             },
         )
@@ -440,9 +442,9 @@ class TaskRunner:
             self._baseline = await self.deps.baseline(workdir)
             changed = await restore_tree_if_changed(workdir, tree)
         except TreeSnapshotError as exc:
-            return _infra_failure("baseline anlık görüntüsü", exc)
+            return _infra_failure("baseline snapshot", exc)
         if changed:
-            self._warn_gate_modified(changed, "Baseline kapısı")
+            self._warn_gate_modified(changed, "Baseline gate")
         self._baseline_ready = True
         return None
 
@@ -467,10 +469,10 @@ class TaskRunner:
         Görev `STAGING`'de düştüyse (çakışma / staging kapısı / staging altyapısı) ADR-005 D9:
         worktree güncel `staging_head`'den yeniden açılır, eski commit taşınmaya çalışılır."""
         if self.record.state is not TaskState.ESCALATED or self.info is None:
-            raise ValueError(f"görev yeniden denenemez: {self.record.state.value}")
+            raise ValueError(f"task cannot be retried: {self.record.state.value}")
         if profile_override is not None:
             if profile_override not in self.deps.policy.profiles:
-                raise ValueError(f"profil tanımlı değil: {profile_override}")
+                raise ValueError(f"profile not defined: {profile_override}")
             self._profile = profile_override
             self._profile_spec = None
         if self.record.base_commit and self.info.base_commit != self.record.base_commit:
@@ -535,7 +537,7 @@ class TaskRunner:
                 "task.progress",
                 {
                     "kind": "warning",
-                    "summary": f"yeniden açılış (ADR-005 D9) başarısız: {exc}"[:500],
+                    "summary": f"reopen (ADR-005 D9) failed: {exc}"[:500],
                 },
             )
             return self.outcome()
@@ -570,20 +572,24 @@ class TaskRunner:
         try:
             conflicts = await carry_over(info, old_commit)
         except (GitError, OSError) as exc:
-            failure = _infra_failure("önceki commit yeni tabana taşınamadı", exc)
+            failure = _infra_failure("could not carry previous commit onto the new base", exc)
             self._last_failure = failure
             return self._escalate(failure, EscalationReason.INFRA)
         self._pending_carry = None
         new_base = info.base_commit[:12]
-        head = f"Önceki deneme staging'e inemedi; iş güncel staging HEAD'inden ({new_base})"
+        head = (
+            "The previous attempt could not land on staging; "
+            f"work reopened from the current staging HEAD ({new_base})"
+        )
         if conflicts:
             shown = ", ".join(conflicts[:10])
             self._last_failure = FailureDigest(
                 source="gate",
                 fingerprint=fingerprint("gate", ["integration_conflict", *conflicts]),
                 summary=(
-                    f"{head} BOŞ başlıyor: önceki commit yeni tabana çakışmasız uygulanamadı. "
-                    f"Çakışan dosyalar: {shown}. Değişikliği güncel kod üzerine yeniden yap."
+                    f"{head} and starts EMPTY: the previous commit could not be applied to the "
+                    f"new base without conflicts. Conflicting files: {shown}. "
+                    "Redo the change on top of the current code."
                 )[:1500],
                 focus_files=conflicts[:10],
             )
@@ -591,8 +597,8 @@ class TaskRunner:
             self._last_failure = prior.model_copy(
                 update={
                     "summary": (
-                        f"{head} yeniden açıldı; önceki değişiklik çalışma ağacında korunuyor. "
-                        f"Staging hatası:\n{prior.summary}"
+                        f"{head}; the previous change is kept in the working tree. "
+                        f"Staging error:\n{prior.summary}"
                     )[:1500]
                 }
             )
@@ -667,7 +673,7 @@ class TaskRunner:
                         gate = await self._gate(workdir, attempt)
                     except TreeSnapshotError as exc:
                         # Görüntü olmadan kapı sonucu kullanılamaz (ADR-005 D4/M2): infra.
-                        failure = _infra_failure("kapı anlık görüntüsü", exc)
+                        failure = _infra_failure("gate snapshot", exc)
                         self._telemetry(tel.model_copy(update={"failure_tag": "infra_error"}))
                         self._close_trace()
                         self.record.fingerprints.append(failure.fingerprint)
@@ -730,7 +736,7 @@ class TaskRunner:
             "task.progress",
             {
                 "kind": "fallback",
-                "summary": f"sonraki deneme yedek adayla: {rest[0].provider}/{rest[0].model}",
+                "summary": f"next attempt uses fallback: {rest[0].provider}/{rest[0].model}",
                 "from_provider": provider,
                 "chain": [f"{r.provider}/{r.model}" for r in rest],
             },
@@ -746,7 +752,7 @@ class TaskRunner:
         self._gate_tree = tree
         self._emit_gate(gate, attempt)
         if changed:
-            self._warn_gate_modified(changed, "Kapı")
+            self._warn_gate_modified(changed, "Gate")
         return gate
 
     def _emit_gate(self, gate: GateOutcome, attempt: int) -> None:
@@ -839,7 +845,7 @@ class TaskRunner:
                 FailureDigest(
                     source="infra",
                     fingerprint=fingerprint("infra", ["verifier", vcall.result.error_kind]),
-                    summary=f"Denetleyici çağrısı başarısız: {vcall.result.error_kind}. "
+                    summary=f"Verifier call failed: {vcall.result.error_kind}. "
                     f"{vcall.result.error_detail}"[:1500],
                 ),
                 None,
@@ -885,14 +891,14 @@ class TaskRunner:
             if self._gate_tree is not None:
                 late = await restore_tree_if_changed(workdir, self._gate_tree)
                 if late:
-                    self._warn_gate_modified(late, "Kapı (kapı bittikten sonra)")
+                    self._warn_gate_modified(late, "Gate (after the gate finished)")
             commit = await self.deps.wt.commit_work(
                 self.info, f"aios: {self.contract.task_id} {self.contract.title}"[:200]
             )
         except (TreeSnapshotError, WorkCommitError, GitError, OSError) as exc:
             # İşçi dalı/tabanı değiştirdi, görüntü doğrulanamadı ya da git/OS commit'i yazamadı
             # (ADR-005 D3): görev STAGING'e girmeden ESCALATED(infra); ağaç olduğu gibi kalır.
-            failure = _infra_failure("görev commit'i yazılamadı", exc)
+            failure = _infra_failure("could not write task commit", exc)
             self._last_failure = failure
             return self._escalate(failure, EscalationReason.INFRA)
         self._work_commit = commit
@@ -917,12 +923,12 @@ class TaskRunner:
                     )
                 except Exception as exc:  # analitik veri görevi düşürmez
                     logger.warning(
-                        "görev %s: işçi satırı güncellenemedi: %s", self.contract.task_id, exc
+                        "task %s: could not update worker row: %s", self.contract.task_id, exc
                     )
         failure = res.failure or FailureDigest(
             source="infra",
             fingerprint=fingerprint("infra", ["staging", reason.value]),
-            summary=f"staging'e uygulanamadı: {reason.value}",
+            summary=f"could not apply to staging: {reason.value}",
         )
         self._last_failure = failure
         self._last_verdict = None

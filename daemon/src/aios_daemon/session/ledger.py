@@ -327,8 +327,8 @@ def check_ledger_update(
             accepted=False,
             dropped=tuple(dropped),
             reason=(
-                f"{len(dropped)} karar düştü, {covered}'i gerekçeli; "
-                f"{unjustified} gerekçesiz, sessizce düşen (izin: {max_dropped})"
+                f"{len(dropped)} decisions dropped, {covered} justified; "
+                f"{unjustified} silently dropped without justification (allowed: {max_dropped})"
             ),
         )
     return LedgerCheck(accepted=True, dropped=tuple(dropped))

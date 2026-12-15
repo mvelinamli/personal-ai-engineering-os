@@ -758,7 +758,7 @@ async def _cleanup_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         warn = [
             e
             for e in h.events
-            if e.event_type == "task.progress" and "temizlik hatası" in str(e.payload)
+            if e.event_type == "task.progress" and "cleanup error" in str(e.payload)
         ]
         assert warn
     finally:

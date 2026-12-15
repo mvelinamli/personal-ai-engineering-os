@@ -94,8 +94,8 @@ def test_percentile_nearest_rank() -> None:
 
 
 def test_policy_revision_label() -> None:
-    assert policy_revision_label(POLICY_REVISION_UNKNOWN) == "bilinmiyor"
-    assert policy_revision_label(None) == "tüm revizyonlar"
+    assert policy_revision_label(POLICY_REVISION_UNKNOWN) == "unknown"
+    assert policy_revision_label(None) == "all revisions"
     assert policy_revision_label("r7") == "r7"
 
 
@@ -400,7 +400,7 @@ def test_metadata_and_skipped_rows_passthrough() -> None:
     assert snap.params == StatsParams()
     unknown = compute(StatsInput(policy_revision=POLICY_REVISION_UNKNOWN))
     assert unknown.policy_revision == POLICY_REVISION_UNKNOWN
-    assert policy_revision_label(unknown.policy_revision) == "bilinmiyor"
+    assert policy_revision_label(unknown.policy_revision) == "unknown"
 
 
 def test_params_threshold_changes_flags() -> None:
@@ -574,5 +574,5 @@ def test_empty_provider_goes_to_unknown_slice() -> None:
     snap = compute(StatsInput(telemetry=rows))
     assert not any(s.provider == "" for s in snap.slices)
     unk = next(s for s in snap.slices if s.role == "compressor")
-    assert (unk.provider, unk.model_name, unk.calls) == ("bilinmiyor", "bilinmiyor", 1)
-    assert {r.provider for r in snap.provider_calls} == {"bilinmiyor", "claude"}
+    assert (unk.provider, unk.model_name, unk.calls) == ("unknown", "unknown", 1)
+    assert {r.provider for r in snap.provider_calls} == {"unknown", "claude"}

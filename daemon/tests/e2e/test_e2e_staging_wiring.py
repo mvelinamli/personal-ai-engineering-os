@@ -288,7 +288,9 @@ def test_conflict_escalates_then_retry_reopens_from_staging_head(
             reopened = [p for p in transitions(h, "T1") if p.get("reopened")]
             assert len(reopened) == 1 and reopened[0]["from"] == "ESCALATED"
             worker_calls = [c for c in h.adapters["claude"].calls if c.mode == "workspace_write"]
-            assert "korunuyor" in worker_calls[1].prompt  # FixPacket: eski iş taşındı
+            assert (
+                "is kept in the working tree" in worker_calls[1].prompt
+            )  # FixPacket: eski iş taşındı
             # Eski commit (taşındı) + ikinci denemenin işi birlikte indi.
             assert sh_git(h.repo, "show", "main:src/a.py") + "\n" == NEW_A
             assert sh_git(h.repo, "show", "main:src/b.py").endswith("return 9")
@@ -391,7 +393,7 @@ def test_gate_snapshot_failure_is_infra(tmp_path: Path, monkeypatch: pytest.Monk
             t1 = snap.tasks[0]
             assert t1.escalation_reason is EscalationReason.INFRA
             esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
-            assert esc[-1]["from"] == "GATE_CHECKING" and "anlık görüntü" in esc[-1]["summary"]
+            assert esc[-1]["from"] == "GATE_CHECKING" and "snapshot" in esc[-1]["summary"]
             assert h.adapters["codex"].calls == []  # kapı sonucu kullanılmadı
         finally:
             h.close()
@@ -567,7 +569,9 @@ def test_reopen_keeps_pending_carry_when_baseline_or_carry_fails(
             assert carried == [old_commit] * tries
             assert len([p for p in transitions(h, "T1") if p.get("reopened")]) == 1
             workers = [c for c in h.adapters["claude"].calls if c.mode == "workspace_write"]
-            assert "korunuyor" in workers[1].prompt  # FixPacket: staging digest'i korundu
+            assert (
+                "is kept in the working tree" in workers[1].prompt
+            )  # FixPacket: staging digest'i korundu
             assert sh_git(h.repo, "show", "main:src/a.py") + "\n" == NEW_A  # eski iş kaybolmadı
             assert sh_git(h.repo, "show", "main:src/b.py").endswith("return 9")
             assert_clean(h)
@@ -607,7 +611,7 @@ def test_raw_commit_error_escalates_task_infra(
             assert [t.state for t in stored] == [TaskState.ESCALATED]
             assert "STAGING" not in [p["to"] for p in transitions(h, "T1")]
             esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
-            assert "görev commit'i yazılamadı" in esc[-1]["summary"]
+            assert "could not write task commit" in esc[-1]["summary"]
             assert (Path(t1.worktree_path or "") / "src/a.py").read_text() == NEW_A
             await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
             await h.orch.join(run_id)

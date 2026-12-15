@@ -10,7 +10,7 @@ class InvalidTransition(Exception):
     """Tabloda olmayan durum geçişi."""
 
     def __init__(self, kind: str, source: str, target: str) -> None:
-        super().__init__(f"geçersiz {kind} geçişi: {source} -> {target}")
+        super().__init__(f"invalid {kind} transition: {source} -> {target}")
         self.kind = kind
         self.source = source
         self.target = target

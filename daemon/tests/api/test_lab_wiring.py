@@ -106,7 +106,7 @@ def test_load_or_create_salt_regenerates_empty_and_rejects_symlink(tmp_path: Pat
     real.write_text("abc\n")
     link = tmp_path / "link"
     link.symlink_to(real)
-    with pytest.raises(ValueError, match="sembolik"):
+    with pytest.raises(ValueError, match="symlink"):
         load_or_create_salt(link)
 
 
@@ -170,7 +170,7 @@ def test_policy_apply_runs_on_event_loop_thread(caplog: pytest.LogCaptureFixture
         hub.fail = True
         with caplog.at_level(logging.ERROR):
             await asyncio.to_thread(cb, pol, None)  # type: ignore[arg-type]
-        assert any("canlıya geçirilemedi" in r.message for r in caplog.records)
+        assert any("could not be applied live" in r.message for r in caplog.records)
 
     asyncio.run(main(caplog))
 
@@ -253,7 +253,7 @@ def test_startup_cleanup_closes_stores_even_if_circuit_writer_close_fails(
     ):
         pass
     assert closed == ["run_store", "lab_store"]
-    assert any("yazıcı" in r.message and r.exc_info for r in caplog.records)
+    assert any("circuit writer" in r.message and r.exc_info for r in caplog.records)
 
 
 def test_startup_cleanup_survives_unsubscribe_failure(
@@ -268,7 +268,7 @@ def test_startup_cleanup_survives_unsubscribe_failure(
     ):
         pass
     assert closed == ["run_store", "lab_store"]
-    assert any("aboneliği" in r.message and r.exc_info for r in caplog.records)
+    assert any("circuit subscription" in r.message and r.exc_info for r in caplog.records)
 
 
 def test_load_or_create_salt_closes_tmp_fd_when_fchmod_fails(

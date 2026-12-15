@@ -126,7 +126,7 @@ def assert_never_forbidden(report: AdvisorReport) -> None:
         for attr in ("rule_id", "supporting_metric", "risk", "rollback_hint", "expected_impact"):
             assert getattr(m, attr)
         assert m.based_on_policy_revision == POLICY.policy_revision
-        assert m.window == "son 30 gün"
+        assert m.window == "last 30 days"
 
 
 # --- R1 / R1b -----------------------------------------------------------------------------------
@@ -208,7 +208,7 @@ def test_r1_skips_stale_experiment_against_old_primary() -> None:
 def test_r1b_equal_quality_cheaper() -> None:
     r = row(cand="opus", cand_k=12, prim_k=12, p=1.0, parity=0.95, ratio=0.6)
     [m] = advise(snap(shadow=[r]), POLICY).mutations
-    assert m.rule_id == "R1b" and "kota tasarrufu" in m.expected_impact
+    assert m.rule_id == "R1b" and "quota savings" in m.expected_impact
     assert advise(snap(shadow=[row(p=1.0, parity=0.95, ratio=0.8)]), POLICY).mutations == []
     assert advise(snap(shadow=[row(p=1.0, parity=0.85, ratio=0.5)]), POLICY).mutations == []
     assert advise(snap(shadow=[row(p=1.0, parity=0.95, ratio=None)]), POLICY).mutations == []
@@ -266,7 +266,7 @@ def test_r2_quiet_full_category_added_to_light() -> None:
     [m] = report.mutations
     assert m.yaml_path == "verification.light_categories" and m.rule_id == "R2"
     assert json.loads(m.new_value) == ["test", "refactor", "docs", "chore", "feature"]
-    assert "denetim seyrekleşir" in m.risk
+    assert "verification becomes sparser" in m.risk
 
 
 def test_r2_quiet_not_triggered() -> None:
@@ -472,10 +472,10 @@ def test_r4_warnings_never_mutate() -> None:
     assert report.mutations == []
     msgs = [w.message for w in report.warnings]
     assert all(w.rule_id == "R4" for w in report.warnings)
-    assert any("şema güvenilirliği" in m and "google_cli" in m for m in msgs)
+    assert any("low schema reliability" in m and "google_cli" in m for m in msgs)
     assert not any("claude_cli/None" in m for m in msgs)  # %80 eşikte uyarı yok
-    assert any("token ölçümü" in m and "google_cli" in m for m in msgs)
-    assert any("max_attempts" in m and "danışman değiştirmez" in m for m in msgs)
+    assert any("token measurement" in m and "google_cli" in m for m in msgs)
+    assert any("max_attempts" in m and "the advisor does not change" in m for m in msgs)
     assert any("architect_wide_context" in m for m in msgs)
 
 
@@ -529,14 +529,14 @@ def test_report_is_deterministic_and_id_from_snapshot_revision_params() -> None:
     other = advise(s, POLICY, AdvisorParams(r1_max_p=0.05))
     assert other.report_id != a.report_id
     assert len({m.mutation_id for m in a.mutations}) == len(a.mutations)
-    assert a.executive_summary.startswith("2 öneri (3 değişiklik")
+    assert a.executive_summary.startswith("2 suggestions (3 changes")
     assert a.context_suggestions == []
 
 
 def test_empty_report_summary() -> None:
     report = advise(snap(), POLICY)
     assert report.mutations == [] and report.warnings == []
-    assert report.executive_summary.startswith("Uygulanabilir öneri yok.")
+    assert report.executive_summary.startswith("No applicable suggestions.")
 
 
 def test_every_mutation_applies_individually_or_as_group() -> None:

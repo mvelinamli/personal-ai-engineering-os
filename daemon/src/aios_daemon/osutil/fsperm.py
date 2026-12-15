@@ -39,24 +39,24 @@ def ensure_private_dir(path: Path) -> str | None:
     dizin olmayan hedef izlenmez/değiştirilmez; sahibi başkasıysa ya da `chmod` başarısızsa
     uyarılır."""
     if path.is_symlink():
-        return f"{path} sembolik bağ; izin sıkılaştırılmadı"
+        return f"{path} is a symlink; permissions not tightened"
     if not path.exists():
         try:
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.chmod(path, 0o700)  # umask / mkdir(parents) üst dizin modları
         except OSError as exc:
-            return f"{path} oluşturulamadı: {exc.strerror or exc}"
+            return f"{path} could not be created: {exc.strerror or exc}"
         return None
     if not path.is_dir():
-        return f"{path} dizin değil"
+        return f"{path} is not a directory"
     st = path.stat()
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
-        return f"{path} başka bir kullanıcıya ait; izin değiştirilmedi"
+        return f"{path} belongs to another user; permissions not changed"
     if st.st_mode & 0o077:
         try:
             os.chmod(path, 0o700)
         except OSError as exc:
-            return f"{path} 0700'e sıkılaştırılamadı: {exc.strerror or exc}"
+            return f"{path} could not be tightened to 0700: {exc.strerror or exc}"
     return None
 
 

@@ -112,7 +112,7 @@ async def stream_events(
         receiver = asyncio.create_task(_drain_client(ws))
         if after_seq is None:
             if latest_seq is None:
-                raise ValueError("after_seq yoksa latest_seq gerekli")
+                raise ValueError("latest_seq required when after_seq is absent")
             last = await asyncio.to_thread(latest_seq)
             await ws.send_json(StreamHello(last_seq=last).model_dump(mode="json"))
         else:
@@ -129,9 +129,7 @@ async def stream_events(
                     break
         while True:
             if feed.overflowed:
-                await ws.close(
-                    CLOSE_TRY_AGAIN_LATER, "geride kalındı; after_seq ile yeniden bağlan"
-                )
+                await ws.close(CLOSE_TRY_AGAIN_LATER, "fell behind; reconnect with after_seq")
                 return
             getter = asyncio.create_task(feed.queue.get())
             done, _ = await asyncio.wait(
@@ -168,7 +166,7 @@ async def run_events(
     state: DaemonState | None = getattr(ws.app.state, "aios", None)
     await ws.accept()
     if state is None:
-        await ws.close(CLOSE_INTERNAL, "daemon hazır değil")
+        await ws.close(CLOSE_INTERNAL, "daemon not ready")
         return
     store = state.run_store
     if store.load_run(run_id) is None and store.project_of_run(run_id) is None:

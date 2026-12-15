@@ -86,5 +86,5 @@ class BinaryCache:
         try:
             return bool(await self._checks[name]())
         except Exception as exc:  # zaman aşımı / beklenmeyen hata → bulunamadı say
-            log.warning("sağlayıcı %s: ikili denetimi başarısız: %s", name, exc)
+            log.warning("provider %s: binary check failed: %s", name, exc)
             return False

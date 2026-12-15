@@ -156,7 +156,7 @@ def test_session_crud_and_listing(store: SessionStore) -> None:
     )
     assert [s.session_id for s in store.list_sessions(status="archived")] == ["aaaaaaaaaaaa"]
     assert store.update_session("cccccccccccc", later, title="x") is False
-    with pytest.raises(ValueError, match="güncellenemeyen"):
+    with pytest.raises(ValueError, match="non-updatable"):
         store.update_session("aaaaaaaaaaaa", later, ledger_rev=9)
     assert store.get_session("zzzzzzzzzzzz") is None
 
@@ -189,7 +189,7 @@ def test_turns_order_paging_unique_and_interrupt(store: SessionStore) -> None:
     assert t5 is not None and (t5.status, t5.content, t5.tokens_out) == ("interrupted", "yarım", 7)
     assert store.interrupt_streaming_turns() == 0
     assert store.update_turn(f"{sid}-t5", referenced_files=["x.py"])
-    with pytest.raises(ValueError, match="güncellenemeyen"):
+    with pytest.raises(ValueError, match="non-updatable"):
         store.update_turn(f"{sid}-t5", idx=9)
 
 
@@ -209,7 +209,7 @@ def test_ledger_revisions_roundtrip_and_monotonic(store: SessionStore) -> None:
     old = store.get_ledger_revision(sid, 1)
     assert old is not None and old.decided_items == ["a", "b"] and old.based_on_turn_idx == 3
     assert store.get_ledger_revision(sid, 9) is None
-    with pytest.raises(ValueError, match="artmalı"):
+    with pytest.raises(ValueError, match="must increase"):
         store.save_ledger(sid, _ledger(2), "llm")
     with pytest.raises(KeyError):
         store.save_ledger("cccccccccccc", _ledger(0), "llm")

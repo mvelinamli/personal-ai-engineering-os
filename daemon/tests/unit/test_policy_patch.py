@@ -285,4 +285,4 @@ def test_session_paths_never_mutated(doc: dict[str, Any], path: str) -> None:
     with pytest.raises(PolicyPatchError) as exc:
         policy_patch.check_allowed(doc, path)
     assert exc.value.code == "forbidden_path"
-    assert "danışman bu alanı asla" in str(exc.value)
+    assert "the advisor can never change this field" in str(exc.value)

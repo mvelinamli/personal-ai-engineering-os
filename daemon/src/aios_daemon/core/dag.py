@@ -60,28 +60,30 @@ def validate_task_ids(tasks: Sequence[TaskContract]) -> None:
     """
     ids = [t.task_id for t in tasks]
     if reserved := sorted({i for i in ids if i.startswith(RESERVED_TASK_PREFIX)}):
-        raise PlanError(f"ayrılmış task_id ('{RESERVED_TASK_PREFIX}' öneki): {reserved}")
+        raise PlanError(f"reserved task_id ('{RESERVED_TASK_PREFIX}' prefix): {reserved}")
     if bad := sorted({i for i in ids if TASK_ID_PATTERN.fullmatch(i) is None}):
-        raise PlanError(f"geçersiz task_id (desen {TASK_ID_PATTERN.pattern}): {bad!r}")
+        raise PlanError(f"invalid task_id (pattern {TASK_ID_PATTERN.pattern}): {bad!r}")
     if bad := sorted({i for i in ids if _ref_unsafe(i)}):
-        raise PlanError(f"geçersiz task_id ('..' içeremez, '.' ya da '.lock' ile bitemez): {bad!r}")
+        raise PlanError(
+            f"invalid task_id (must not contain '..' or end with '.' or '.lock'): {bad!r}"
+        )
     folded = [i.casefold() for i in ids]
     if dupes := sorted({i for i in ids if folded.count(i.casefold()) > 1}):
-        raise PlanError(f"yinelenen task_id (büyük/küçük harf duyarsız): {dupes}")
+        raise PlanError(f"duplicate task_id (case-insensitive): {dupes}")
     known = set(ids)
     for t in tasks:
         invalid = set(t.depends_on) - known
         if t.task_id in t.depends_on:
             invalid.add(t.task_id)
         if invalid:
-            raise PlanError(f"{t.task_id}: geçersiz bağımlılık {sorted(invalid)}")
+            raise PlanError(f"{t.task_id}: invalid dependency {sorted(invalid)}")
 
 
 def validate_plan(tasks: Sequence[TaskContract]) -> None:
     """Planın yapısal doğrulaması (orkestratörün `_validate_plan`'ındaki saf kısım): boş plan,
     kimlikler ve bağımlılıklar, döngü, `allowed_paths` desenleri. Profil seçimi burada değildir."""
     if not tasks:
-        raise PlanError("plan boş")
+        raise PlanError("plan is empty")
     validate_task_ids(tasks)
     topo_order(tasks)  # döngü varsa PlanError
     for t in tasks:  # mutlak / kökten kaçan / boş desenler kapsamı delebilir
@@ -89,7 +91,7 @@ def validate_plan(tasks: Sequence[TaskContract]) -> None:
             try:
                 normalize_pattern(pat)
             except ValueError as e:
-                raise PlanError(f"{t.task_id}: geçersiz allowed_paths: {e}") from e
+                raise PlanError(f"{t.task_id}: invalid allowed_paths: {e}") from e
 
 
 # --- topolojik sıra ----------------------------------------------------------------------------
@@ -118,14 +120,14 @@ def topo_order(tasks: Sequence[TaskContract]) -> list[TaskContract]:
     known = {t.task_id for t in tasks}
     for t in tasks:
         if missing := set(t.depends_on) - known:
-            raise PlanError(f"{t.task_id}: geçersiz bağımlılık {sorted(missing)}")
+            raise PlanError(f"{t.task_id}: invalid dependency {sorted(missing)}")
     done: set[str] = set()
     out: list[TaskContract] = []
     remaining = list(tasks)
     while remaining:
         ready = [t for t in remaining if set(t.depends_on) <= done]
         if not ready:
-            raise PlanError("bağımlılık döngüsü: " + ", ".join(_cycle_members(remaining)))
+            raise PlanError("dependency cycle: " + ", ".join(_cycle_members(remaining)))
         out.extend(ready)
         done.update(t.task_id for t in ready)
         remaining = [t for t in remaining if t.task_id not in done]
@@ -296,9 +298,9 @@ def schedule(
     sırada, `max_parallel - active_count` kadar.
     """
     if max_parallel < 1:
-        raise ValueError("max_parallel en az 1 olmalı")
+        raise ValueError("max_parallel must be at least 1")
     if missing := set(graph.order) - set(states):
-        raise ValueError(f"durumu verilmeyen görevler: {sorted(missing)}")
+        raise ValueError(f"tasks with no state given: {sorted(missing)}")
     recorded = blocked_by or {}
 
     skip: list[str] = []

@@ -95,7 +95,7 @@ class MockAdapter(ProviderAdapter):
         self.max_active = max(self.max_active, self.active)
         try:
             if on_event is not None:
-                on_event(NormalizedEvent(kind="message", summary=f"{self.name}: mock çağrı"))
+                on_event(NormalizedEvent(kind="message", summary=f"{self.name}: mock call"))
             if self._delay > 0:
                 await asyncio.sleep(self._delay)
             if on_event is not None and req.stream_text:

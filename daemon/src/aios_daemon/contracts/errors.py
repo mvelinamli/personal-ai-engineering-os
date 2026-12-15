@@ -9,7 +9,7 @@ class NotFoundError(KeyError):
     """Bilinmeyen kimlik (→ 404 not_found)."""
 
     def __str__(self) -> str:  # KeyError str()'i tırnaklı anahtar verir
-        return f"bulunamadı: {self.args[0]}" if self.args else "bulunamadı"
+        return f"not found: {self.args[0]}" if self.args else "not found"
 
 
 class RunNotFound(NotFoundError):

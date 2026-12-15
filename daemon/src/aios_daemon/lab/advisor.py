@@ -102,7 +102,7 @@ def _pct(x: float | None) -> str:
 def _rate_text(r: Rate) -> str:
     ci = ""
     if r.ci_low is not None and r.ci_high is not None:
-        ci = f", %95 GA {round(r.ci_low * 100)}–{round(r.ci_high * 100)}"
+        ci = f", 95% CI {round(r.ci_low * 100)}–{round(r.ci_high * 100)}"
     return f"{r.k}/{r.n} ({_pct(r.value)}{ci})"
 
 
@@ -112,12 +112,12 @@ def _ratio(k: int, n: int) -> float:
 
 def _window(snapshot: LabStatsSnapshot) -> str:
     if snapshot.policy_revision is not None:
-        base = f"revizyon {snapshot.policy_revision}"
+        base = f"revision {snapshot.policy_revision}"
     elif snapshot.window_days is not None:
-        base = f"son {snapshot.window_days} gün"
+        base = f"last {snapshot.window_days} days"
     else:
-        base = "tüm kayıtlar"
-    return f"{base} · proje {snapshot.project}" if snapshot.project else base
+        base = "all records"
+    return f"{base} · project {snapshot.project}" if snapshot.project else base
 
 
 def _ref(provider: str, model: str) -> dict[str, object]:
@@ -204,9 +204,9 @@ def _shadow_metric(row: ShadowLeaderboardRow) -> str:
     p = f"{row.mcnemar_p:.3f}" if row.mcnemar_p is not None else "?"
     ratio = f"{row.median_token_ratio:.2f}" if row.median_token_ratio is not None else "?"
     return (
-        f"{row.primary_model}→{row.candidate_model} gölge ({row.task_category}): aday FPY "
-        f"{_rate_text(row.candidate_fpy)} vs birincil {_rate_text(row.primary_fpy)}; parity "
-        f"{_pct(row.parity.value)}; McNemar p={p}; medyan token oranı {ratio}; n={row.n}"
+        f"{row.primary_model}→{row.candidate_model} shadow ({row.task_category}): candidate FPY "
+        f"{_rate_text(row.candidate_fpy)} vs primary {_rate_text(row.primary_fpy)}; parity "
+        f"{_pct(row.parity.value)}; McNemar p={p}; median token ratio {ratio}; n={row.n}"
     )
 
 
@@ -286,14 +286,14 @@ def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
         cand = ModelRef(provider=row.candidate_provider, model=row.candidate_model)
         metric = _shadow_metric(row)
         impact = (
-            f"{cat} görevlerinde ilk deneme başarısı artar "
-            f"(aday FPY {_pct(row.candidate_fpy.value)})"
+            f"first-attempt success rises for {cat} tasks "
+            f"(candidate FPY {_pct(row.candidate_fpy.value)})"
             if rule == "R1"
-            else f"kota tasarrufu: eşit kalite (parity {_pct(row.parity.value)}), medyan token "
-            f"oranı {row.median_token_ratio:.2f}"
+            else f"quota savings: equal quality (parity {_pct(row.parity.value)}), median token "
+            f"ratio {row.median_token_ratio:.2f}"
         )
         route_path = f"routing_rules.by_category.{cat}"
-        rollback = f"{route_path} değerini '{current_name}' yapın ya da önceki revizyona dönün"
+        rollback = f"set {route_path} back to '{current_name}' or revert to the previous revision"
         target = _profile_with_primary(policy, cand)
         if target is not None:
             out.append(
@@ -304,8 +304,8 @@ def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
                     new_value=target,
                     supporting_metric=metric,
                     expected_impact=impact,
-                    risk=f"'{target}' profilinin yedek zinciri farklı olabilir; tek kategoride "
-                    "gölge ölçümüne dayanır",
+                    risk=f"the fallback chain of profile '{target}' may differ; based on shadow "
+                    "measurement in a single category",
                     rollback_hint=rollback,
                 )
             )
@@ -322,8 +322,8 @@ def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
         new_profile: dict[str, object] = {"primary": _ref_dump(cand), "fallback": fallback}
         gid = _group_id(rule, cat, name)
         risk = (
-            f"yeni '{name}' profili eklenir (yedek zinciri '{current_name}' profilinden); aday "
-            "tek kategoride gölge ölçümüne dayanır"
+            f"new profile '{name}' is added (fallback chain from profile '{current_name}'); the "
+            "candidate is based on shadow measurement in a single category"
         )
         out.append(
             _mutation(
@@ -334,7 +334,9 @@ def _rule_r1(ctx: _Ctx) -> list[PolicyMutation]:
                 supporting_metric=metric,
                 expected_impact=impact,
                 risk=risk,
-                rollback_hint=f"önceki revizyona dönün (profil '{name}' ve yönlendirme birlikte)",
+                rollback_hint=(
+                    f"revert to the previous revision (profile '{name}' and routing together)"
+                ),
                 group_id=gid,
             )
         )
@@ -410,7 +412,7 @@ def _rule_r2(ctx: _Ctx) -> list[PolicyMutation]:
         path = f"verification.{tier}_max_changed_lines"
         cur = thresholds[tier]
         rate = _ratio(k, n)
-        metric = f"{tier} kademesinde staging kaçırma {k}/{n} ({_pct(rate)})"
+        metric = f"{tier} tier staging misses {k}/{n} ({_pct(rate)})"
         new: int | None = None
         if rate > prm.r2_max_miss_rate:
             new = max(1, cur // 2)
@@ -418,16 +420,16 @@ def _rule_r2(ctx: _Ctx) -> list[PolicyMutation]:
                 if t != tier or cat not in lists[tier] or cn < ctx.min_n:
                     continue
                 if _ratio(ck, cn) > prm.r2_max_miss_rate:
-                    note = f"{cat}: {tier} kaçırma {ck}/{cn} ({_pct(_ratio(ck, cn))})"
+                    note = f"{cat}: {tier} misses {ck}/{cn} ({_pct(_ratio(ck, cn))})"
                     removes[tier].append((cat, note))
-            impact = f"{tier} kademesine daha az görev düşer; kaçırma azalır"
-            risk = "daha çok görev üst kademede denetlenir (token artar)"
+            impact = f"fewer tasks fall into the {tier} tier; misses decrease"
+            risk = "more tasks are verified at a higher tier (token usage rises)"
             if new >= cur:
                 new = None  # zaten en küçük eşik: düşürme önerisi yok
         elif k == 0 and n >= max(prm.r2_raise_min_n, ctx.min_n):
             new = min(ceilings[tier], math.floor(cur * prm.r2_raise_factor))
-            impact = f"daha büyük diff'ler {tier} kademesinde denetlenir (token tasarrufu)"
-            risk = "denetim seyrekleşir"
+            impact = f"larger diffs are verified at the {tier} tier (token savings)"
+            risk = "verification becomes sparser"
             if new <= cur:
                 new = None  # tavanda ya da üstünde: "artır" önerisi düşüş olamaz
         else:
@@ -442,7 +444,7 @@ def _rule_r2(ctx: _Ctx) -> list[PolicyMutation]:
                     supporting_metric=metric,
                     expected_impact=impact,
                     risk=risk,
-                    rollback_hint=f"{path} değerini {cur} yapın",
+                    rollback_hint=f"set {path} back to {cur}",
                 )
             )
     for tier in ("skip", "light"):
@@ -455,11 +457,11 @@ def _rule_r2(ctx: _Ctx) -> list[PolicyMutation]:
         impacts: list[str] = []
         hints: list[str] = []
         if added:
-            impacts.append(f"{', '.join(added)} küçük diff'lerde {tier} denetimle geçer")
-            hints.append(f"{', '.join(added)} kategorisini çıkarın")
+            impacts.append(f"{', '.join(added)} pass with {tier} verification on small diffs")
+            hints.append(f"remove {', '.join(added)} from the list")
         if gone:
-            impacts.append(f"{', '.join(sorted(gone))} artık {tier} kademesine düşmez")
-            hints.append(f"{', '.join(sorted(gone))} kategorisini geri ekleyin")
+            impacts.append(f"{', '.join(sorted(gone))} no longer fall into the {tier} tier")
+            hints.append(f"add {', '.join(sorted(gone))} back to the list")
         out.append(
             _mutation(
                 ctx,
@@ -468,7 +470,9 @@ def _rule_r2(ctx: _Ctx) -> list[PolicyMutation]:
                 new_value=new_list,
                 supporting_metric="; ".join(n for _, n in [*adds[tier], *removes[tier]]),
                 expected_impact="; ".join(impacts),
-                risk="eklenen kategorilerde denetim seyrekleşir; çıkarılanlarda maliyet artar",
+                risk=(
+                    "verification becomes sparser for added categories; cost rises for removed ones"
+                ),
                 rollback_hint=f"{list_path}: " + "; ".join(hints),
             )
         )
@@ -530,11 +534,11 @@ def _rule_r3(ctx: _Ctx) -> list[PolicyMutation]:
                     yaml_path=path,
                     new_value=value,
                     supporting_metric=metric,
-                    expected_impact="ilk çağrı sağlıklı sağlayıcıya gider; bekleme/yeniden "
-                    "deneme azalır",
-                    risk="yedek sağlayıcının kalite/maliyet profili farklı olabilir",
-                    rollback_hint=f"profiles.{name} primary ile fallback[0]'ı yeniden yer "
-                    "değiştirin",
+                    expected_impact=(
+                        "the first call goes to the healthy provider; waiting/retries decrease"
+                    ),
+                    risk="the fallback provider may have a different quality/cost profile",
+                    rollback_hint=f"swap primary and fallback[0] of profiles.{name} back",
                     group_id=gid,
                 )
             )
@@ -556,14 +560,14 @@ def _rule_r4(ctx: _Ctx) -> list[AdvisorWarning]:
             out.append(
                 AdvisorWarning(
                     rule_id="R4",
-                    message=f"{who}: şema güvenilirliği düşük",
+                    message=f"{who}: low schema reliability",
                     metric=f"schema_valid {_rate_text(r)} < {_pct(prm.r4_min_schema_reliability)}",
                 )
             )
     known: Counter[str] = Counter()
     unknown: Counter[str] = Counter()
     for s in ctx.snapshot.slices:
-        key = s.provider or "bilinmiyor"
+        key = s.provider or "unknown"
         known[key] += s.tokens_known
         unknown[key] += s.tokens_unknown
     for prov in sorted(set(known) | set(unknown)):
@@ -572,9 +576,8 @@ def _rule_r4(ctx: _Ctx) -> list[AdvisorWarning]:
             out.append(
                 AdvisorWarning(
                     rule_id="R4",
-                    message=f"{prov}: token ölçümü güvenilmez (çağrıların çoğunda bilinmiyor)",
-                    metric=f"bilinmeyen token {unknown[prov]}/{n} "
-                    f"({_pct(_ratio(unknown[prov], n))})",
+                    message=f"{prov}: token measurement is unreliable (unknown for most calls)",
+                    metric=f"unknown tokens {unknown[prov]}/{n} ({_pct(_ratio(unknown[prov], n))})",
                 )
             )
     for esc in sorted(ctx.snapshot.escalation_by_category, key=lambda e: e.task_category):
@@ -585,11 +588,11 @@ def _rule_r4(ctx: _Ctx) -> list[AdvisorWarning]:
             share = _ratio(k, n)
             if share <= prm.r4_escalation_share:
                 continue
-            msg = f"{cat}: '{reason}' eskalasyonu tekrarlıyor"
+            msg = f"{cat}: '{reason}' escalation keeps recurring"
             if reason == EscalationReason.MAX_ATTEMPTS.value:
                 msg += (
-                    f" (verification.max_attempts={ctx.policy.verification.max_attempts} sert "
-                    "tavandır, danışman değiştirmez — ADR-001; görev bölme/bağlam iyileştirin)"
+                    f" (verification.max_attempts={ctx.policy.verification.max_attempts} is a hard "
+                    "cap the advisor does not change — ADR-001; split tasks/improve context)"
                 )
             out.append(AdvisorWarning(rule_id="R4", message=msg, metric=f"{k}/{n} ({_pct(share)})"))
     arch = ctx.snapshot.architect_timeout
@@ -597,7 +600,9 @@ def _rule_r4(ctx: _Ctx) -> list[AdvisorWarning]:
         out.append(
             AdvisorWarning(
                 rule_id="R4",
-                message=f"{ARCHITECT_PROFILE}: zaman aşımı sık (ADR-006 D10 'izlenecek')",
+                message=(
+                    f"{ARCHITECT_PROFILE}: timeouts are frequent (ADR-006 D10 'to be monitored')"
+                ),
                 metric=f"timeout {_rate_text(arch)}",
             )
         )
@@ -619,7 +624,9 @@ def _assert_safe(ctx: _Ctx, mutations: Sequence[PolicyMutation]) -> None:
     politika üretir; aksi programlama hatasıdır (``PolicyPatchError``)."""
     paths = [m.yaml_path for m in mutations]
     if len(paths) != len(set(paths)):
-        raise policy_patch.PolicyPatchError("bad_path", "raporda aynı yol iki kez önerildi")
+        raise policy_patch.PolicyPatchError(
+            "bad_path", "the same path was proposed twice in the report"
+        )
     for unit in _groups(mutations):
         policy_patch.validate(policy_patch.apply(ctx.doc, unit))
 
@@ -634,16 +641,17 @@ def _summary(
     if mutations:
         rules = ", ".join(sorted({m.rule_id for m in mutations}))
         units = len(_groups(mutations))
-        parts.append(f"{units} öneri ({len(mutations)} değişiklik; kurallar: {rules}).")
+        parts.append(f"{units} suggestions ({len(mutations)} changes; rules: {rules}).")
     else:
-        parts.append("Uygulanabilir öneri yok.")
+        parts.append("No applicable suggestions.")
     if warnings:
-        parts.append(f"{len(warnings)} uyarı.")
+        parts.append(f"{len(warnings)} warnings.")
     if insufficient:
         parts.append(
-            f"{insufficient} dilim yetersiz veri (n < {min_n}); bunlardan öneri üretilmedi."
+            f"{insufficient} slices have insufficient data (n < {min_n}); "
+            "no suggestions were produced from them."
         )
-    parts.append("Öneriler yalnız açık onayla, tek tek uygulanır.")
+    parts.append("Suggestions are applied one at a time, only with explicit approval.")
     return " ".join(parts)
 
 

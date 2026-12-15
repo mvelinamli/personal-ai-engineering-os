@@ -170,7 +170,7 @@ def test_bootstrap_unreadable_root_gives_hint_not_exception(tmp_path: Path) -> N
     finally:
         locked.chmod(0o700)
     assert r.blocked and r.created_files == []
-    assert "denetlenemedi" in r.hints[0] and "root" in r.hints[0]
+    assert "could not be checked" in r.hints[0] and "root" in r.hints[0]
     assert not (locked / ".aios").exists()
 
 
@@ -183,6 +183,6 @@ def test_bootstrap_foreign_owner_hint_mentions_root(
     home.mkdir()
     monkeypatch.setattr(os, "getuid", lambda: os.stat(home).st_uid + 1)
     r = bootstrap(home)
-    assert r.blocked and "başka bir kullanıcıya ait" in r.hints[0]
-    assert "root veya farklı bir kullanıcıyla çalıştırmayın" in r.hints[0]
+    assert r.blocked and "belongs to another user" in r.hints[0]
+    assert "do not run aios as root or as a different user" in r.hints[0]
     assert r.created_files == []

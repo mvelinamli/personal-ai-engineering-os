@@ -56,7 +56,7 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_doctor_exit_codes(status: str, code: int, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["doctor"], doctor=_doctor(status)) == code
     out = capsys.readouterr().out
-    assert f"Genel durum: {status}" in out and f"çıkış kodu {code}" in out
+    assert f"Overall status: {status}" in out and f"exit code {code}" in out
     assert "\x1b[" not in out  # pytest stdout tty değil → renksiz
 
 
@@ -64,7 +64,7 @@ def test_doctor_table_contents(capsys: pytest.CaptureFixture[str]) -> None:
     cli.main(["doctor"], doctor=_doctor("degraded"))
     out = capsys.readouterr().out
     assert "[PASS] provider.claude" in out and "[WARN] daemon.health" in out
-    assert "çözüm: aios serve" in out
+    assert "fix: aios serve" in out
 
 
 def test_doctor_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -133,7 +133,7 @@ def test_init_passes_flags_and_prints(
         skipped_files=[".gitignore"],
         detected_gates=["uv run pytest"],
         git_initialized=True,
-        hints=["ilk commit gerekli"],
+        hints=["initial commit required"],
     )
     monkeypatch.chdir(tmp_path)
     assert cli.main(["init", "--git", "--overwrite"], init=_fake_init(result, seen)) == 0
@@ -142,7 +142,7 @@ def test_init_passes_flags_and_prints(
     assert req.init_git_if_missing and req.overwrite
     out = capsys.readouterr().out
     assert "Proje: p (python)" in out and ".aios/project.yaml" in out
-    assert "ipucu: ilk commit gerekli" in out and "git deposu başlatıldı" in out
+    assert "hint: initial commit required" in out and "git repository initialized" in out
 
 
 def test_init_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -152,10 +152,10 @@ def test_init_json(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_init_error_goes_to_stderr_with_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
-    err = InitError("not_git_repo", "git reposu değil")
+    err = InitError("not_git_repo", "not a git repository")
     assert cli.main(["init", "/abs/x"], init=_fake_init(err, [])) == 2
     cap = capsys.readouterr()
-    assert cap.out == "" and "not_git_repo" in cap.err and "git reposu değil" in cap.err
+    assert cap.out == "" and "not_git_repo" in cap.err and "not a git repository" in cap.err
 
 
 def test_init_real_engine_in_tmp_repo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -214,7 +214,7 @@ def test_serve_without_args_and_exec_failure(capsys: pytest.CaptureFixture[str])
         raise OSError(2, "No such file")
 
     assert cli.main(["serve"], execv=fail) == 2
-    assert "başlatılamadı" in capsys.readouterr().err
+    assert "failed to start" in capsys.readouterr().err
 
 
 def test_unknown_command_is_usage_error() -> None:
@@ -251,4 +251,4 @@ def test_doctor_total_timeout_exits_2(
     monkeypatch.setattr(cli, "DOCTOR_TIMEOUT_SEC", 0.05)
     assert cli.main(["doctor"], doctor=hang) == 2
     out = capsys.readouterr()
-    assert "zaman aşımı" in out.err and out.out == ""
+    assert "timeout" in out.err and out.out == ""

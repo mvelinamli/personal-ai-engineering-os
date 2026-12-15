@@ -128,7 +128,7 @@ async def task_diff(run_id: str, task_id: str, hub: Hub, store: Store) -> TaskDi
         raise TaskNotFound(task_id)
     project_id = store.project_of_run(run_id)
     if project_id is None or not record.worktree_path or not Path(record.worktree_path).is_dir():
-        raise ApiException(404, "worktree_not_found", f"görev worktree'si yok: {task_id}")
+        raise ApiException(404, "worktree_not_found", f"no worktree for task: {task_id}")
     info = WorktreeInfo(
         run_id=run_id,
         task_id=task_id,
@@ -142,7 +142,7 @@ async def task_diff(run_id: str, task_id: str, hub: Hub, store: Store) -> TaskDi
         # Salt okunur: görev WORKING iken bile çekirdeğin indeksine/index.lock'una dokunmaz.
         diff = await wt.read_only_diff(info, MAX_DIFF_BYTES)
     except (GitError, OSError) as exc:  # worktree temizlenirken yarışırsa
-        raise ApiException(404, "worktree_not_found", f"worktree okunamadı: {task_id}") from exc
+        raise ApiException(404, "worktree_not_found", f"worktree unreadable: {task_id}") from exc
     return TaskDiffResponse(
         diff=diff.text,
         files=[TaskFileStat(path=f.path, added=f.added, deleted=f.deleted) for f in diff.files],

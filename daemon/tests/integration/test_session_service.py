@@ -1073,7 +1073,7 @@ def test_background_task_exception_is_logged(
         sid = await _design_with_three_turns(env)
         with caplog.at_level("ERROR"):
             await env.turn(sid, "m3")  # 4. tur → sıkıştırma tetiklenir ve patlar
-        msgs = [r.getMessage() for r in caplog.records if "arka plan görevi" in r.getMessage()]
+        msgs = [r.getMessage() for r in caplog.records if "background task" in r.getMessage()]
         assert len(msgs) == 1
         assert sid in msgs[0] and "RuntimeError" in msgs[0] and "gizli-icerik" not in msgs[0]
         assert env.svc.in_flight(sid) is None

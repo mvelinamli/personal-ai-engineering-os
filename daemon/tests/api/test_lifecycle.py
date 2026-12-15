@@ -45,7 +45,7 @@ def test_second_instance_refused_and_first_untouched(tmp_path: Path) -> None:
 
         second = build_app(tmp_path)
         with (
-            pytest.raises(DaemonAlreadyRunning, match="zaten çalışıyor"),
+            pytest.raises(DaemonAlreadyRunning, match="already running"),
             TestClient(second, base_url=BASE_URL),
         ):
             pass
@@ -184,7 +184,7 @@ def test_restart_without_projects_interrupts_half_runs(tmp_path: Path) -> None:
         assert client.post(f"/api/runs/{run_id}/abort", headers=_auth(state)).status_code == 202
         assert state.hub.snapshot(run_id).state is RunState.ABORTED
         last = state.run_store.events_since(run_id, 0)[-1]
-        assert last.event_type == "task.progress" and "proje kaydı yok" in last.payload["summary"]
+        assert last.event_type == "task.progress" and "no project record" in last.payload["summary"]
 
 
 # --- 9: start_run ile DELETE project yarışı -----------------------------------------------------

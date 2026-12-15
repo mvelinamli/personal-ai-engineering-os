@@ -50,7 +50,7 @@ def test_python_uv(proj: Path, home: Path) -> None:
         "typecheck",
         "test",
     ]
-    assert r.registered is False and any("ilk commit" in h for h in r.hints)
+    assert r.registered is False and any("initial commit" in h for h in r.hints)
     assert "proj" in (proj / ".aios/context.md").read_text()
     assert (proj / ".aios/project.yaml").stat().st_mode & 0o777 == 0o644
 
@@ -78,7 +78,7 @@ def test_rust_go_empty(proj: Path, home: Path, tmp_path: Path) -> None:
     run_git(e, "init", "-q", "-b", "main")
     r = do(e, home)
     assert r.detected_language == "unknown" and r.detected_gates == []
-    assert any("kapı" in h for h in r.hints)
+    assert any("gate commands" in h for h in r.hints)
     assert yaml.safe_load((e / ".aios/project.yaml").read_text())["gates"] == []
 
 
@@ -123,7 +123,7 @@ def test_no_commit_made(proj: Path, home: Path) -> None:
 
 def test_no_hint_when_commit_exists(proj: Path, home: Path) -> None:
     run_git(proj, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "i")
-    assert not any("ilk commit" in h for h in do(proj, home).hints)
+    assert not any("initial commit" in h for h in do(proj, home).hints)
 
 
 def test_symlinked_aios_rejected(proj: Path, home: Path, tmp_path: Path) -> None:
@@ -144,7 +144,7 @@ def test_git_init_path(tmp_path: Path, home: Path) -> None:
     assert ei.value.code == "not_git_repo" and not (p / ".git").exists()
     r = do(p, home, init_git_if_missing=True)
     assert r.git_initialized and (p / ".git").is_dir()
-    assert any("ilk commit" in h for h in r.hints)
+    assert any("initial commit" in h for h in r.hints)
 
 
 def test_base_branch_follows_repo_branch(tmp_path: Path, home: Path) -> None:
@@ -153,7 +153,7 @@ def test_base_branch_follows_repo_branch(tmp_path: Path, home: Path) -> None:
     run_git(p, "init", "-q", "-b", "master")  # henüz commit yok
     do(p, home)
     assert load_project_config(p / ".aios" / "project.yaml").base_branch == "master"
-    assert "Temel dal: master" in (p / ".aios" / "context.md").read_text(encoding="utf-8")
+    assert "Base branch: master" in (p / ".aios" / "context.md").read_text(encoding="utf-8")
 
 
 def test_base_branch_detached_falls_back_to_main(tmp_path: Path, home: Path) -> None:
@@ -342,7 +342,7 @@ def test_subdir_rejected_writes_nothing(proj: Path, home: Path) -> None:
     sub.mkdir()
     with pytest.raises(InitError) as ei:
         do(sub, home, init_git_if_missing=True)
-    assert ei.value.code == "not_git_repo" and "kök" in ei.value.message
+    assert ei.value.code == "not_git_repo" and "root" in ei.value.message
     assert list(sub.iterdir()) == []  # ne .aios ne .git
     assert not (proj / ".aios").exists() and not (proj / ".gitignore").exists()
 
@@ -361,6 +361,6 @@ def test_git_dir_and_bare_rejected_writes_nothing(
     before = sorted(p.name for p in target.iterdir())
     with pytest.raises(InitError) as ei:
         do(target, home, init_git_if_missing=flag)
-    assert ei.value.code == "not_git_repo" and "çalışma ağacı" in ei.value.message
+    assert ei.value.code == "not_git_repo" and "worktree root" in ei.value.message
     assert sorted(p.name for p in target.iterdir()) == before  # ne .aios ne iç içe .git
     assert not (target / ".git").exists() and not (target / ".aios").exists()

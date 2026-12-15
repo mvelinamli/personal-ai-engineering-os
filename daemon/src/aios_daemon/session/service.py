@@ -283,7 +283,7 @@ class SessionService:
     def _require(self, session_id: str) -> Session:
         s = self.store.get_session(session_id)
         if s is None:
-            raise SessionError(404, "session_not_found", "oturum bulunamadı")
+            raise SessionError(404, "session_not_found", "session not found")
         return s
 
     def _track(self, task: "asyncio.Task[Any]") -> None:
@@ -311,7 +311,7 @@ class SessionService:
             exc = t.exception()
             if exc is not None:
                 logger.error(
-                    "arka plan görevi başarısız (oturum=%s, istisna=%s)",
+                    "background task failed (session=%s, exception=%s)",
                     session_id or "-",
                     type(exc).__name__,
                 )
@@ -411,7 +411,7 @@ class SessionService:
                         )
                     )
                 except ValidationError:
-                    logger.warning("oturum olayı atlandı (%s #%s)", session_id, seq)
+                    logger.warning("session event skipped (%s #%s)", session_id, seq)
             if len(rows) < 1000:
                 break
             cursor = rows[-1][0]
@@ -442,14 +442,14 @@ class SessionService:
     def _validate_model(self, provider: str, model: str) -> None:
         cfg = self._providers.get(provider)
         if cfg is None:
-            raise SessionError(422, "unknown_provider", f"bilinmeyen sağlayıcı: {provider}")
+            raise SessionError(422, "unknown_provider", f"unknown provider: {provider}")
         if model not in cfg.models:
-            raise SessionError(422, "unknown_model", f"{provider} için bilinmeyen model: {model}")
+            raise SessionError(422, "unknown_model", f"unknown model for {provider}: {model}")
         if not self.pool.supports_readonly_sandbox(provider):
             raise SessionError(
                 422,
                 "provider_unsupported",
-                f"{provider} salt okunur/yalnız metin kipini desteklemiyor",
+                f"{provider} does not support read-only/text-only mode",
             )
 
     def create_session(
@@ -465,12 +465,12 @@ class SessionService:
         if mode == "ask" and project_id is None:
             raise SessionError(422, "project_required", "ask oturumu project_id gerektirir")
         if project_id is not None and self._resolver.resolve(project_id) is None:
-            raise SessionError(404, "project_not_found", f"proje kayıtlı değil: {project_id}")
+            raise SessionError(404, "project_not_found", f"project not registered: {project_id}")
         d_provider, d_model = self._default_model(mode)
         prov = provider or d_provider
         mod = model or (d_model if provider is None else None)
         if mod is None:
-            raise SessionError(422, "model_required", "provider verildiğinde model de verilmeli")
+            raise SessionError(422, "model_required", "model is required when provider is given")
         self._validate_model(prov, mod)
         now = self._now()
         s = Session(
@@ -541,7 +541,9 @@ class SessionService:
             fields["status"] = status
         if ask_tools is not None:
             if session_id in self._active:
-                raise SessionError(409, "turn_in_progress", "uçuşta tur varken ask_tools değişmez")
+                raise SessionError(
+                    409, "turn_in_progress", "ask_tools cannot change while a turn is in flight"
+                )
             fields["ask_tools"] = ask_tools
         if fields:
             self.store.update_session(session_id, self._now(), **fields)
@@ -578,7 +580,7 @@ class SessionService:
             return self._drafts.remove(session_id)
         except (DraftPathError, OSError):
             logger.warning("taslak dizini silinemedi (%s)", session_id)
-            logger.debug("taslak dizini silme ayrıntısı (%s)", session_id, exc_info=True)
+            logger.debug("draft directory deletion detail (%s)", session_id, exc_info=True)
             return []
 
     async def startup(self) -> int:
@@ -620,37 +622,39 @@ class SessionService:
         project_dir_missing, 404 project_not_found, 413 message_too_large, 422 empty_message,
         409 session_deleting, 429 too_many_turns, 503 shutting_down."""
         if self._closing:
-            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+            raise SessionError(503, "shutting_down", "daemon is shutting down")
         self._loop = asyncio.get_running_loop()
         session = self._require(session_id)
         limits = self._limits()
         if session_id in self._deleting:
             raise SessionError(409, "session_deleting", "oturum siliniyor")
         if session.status != "active":
-            raise SessionError(409, "session_archived", "oturum arşivlenmiş")
+            raise SessionError(409, "session_archived", "session is archived")
         if session_id in self._active or session_id in self._busy:
-            raise SessionError(409, "turn_in_progress", "bu oturumda bir tur zaten sürüyor")
+            raise SessionError(409, "turn_in_progress", "a turn is already running in this session")
         if not content.strip():
-            raise SessionError(422, "empty_message", "mesaj boş")
+            raise SessionError(422, "empty_message", "message is empty")
         if len(content) > limits.max_user_turn_chars:
             raise SessionError(
                 413,
                 "message_too_large",
-                f"mesaj {limits.max_user_turn_chars} karakteri aşamaz ({len(content)})",
+                f"message exceeds {limits.max_user_turn_chars} characters ({len(content)})",
             )
         if len(self._active) >= limits.max_concurrent_turns:
-            raise SessionError(429, "too_many_turns", "eşzamanlı tur sınırına ulaşıldı")
+            raise SessionError(429, "too_many_turns", "concurrent turn limit reached")
         if self.store.count_turns(session_id, "user") >= limits.max_turns_per_session:
             raise SessionError(
-                409, "turn_limit_reached", f"oturum tur sınırı: {limits.max_turns_per_session}"
+                409, "turn_limit_reached", f"session turn limit: {limits.max_turns_per_session}"
             )
         if session.mode == "ask":
             assert session.project_id is not None
             proj = self._resolver.resolve(session.project_id)
             if proj is None:
-                raise SessionError(404, "project_not_found", "oturumun projesi kayıtlı değil")
+                raise SessionError(404, "project_not_found", "session's project is not registered")
             if not Path(proj.path).is_dir():
-                raise SessionError(409, "project_dir_missing", f"proje dizini yok: {proj.path}")
+                raise SessionError(
+                    409, "project_dir_missing", f"project directory missing: {proj.path}"
+                )
 
         history = self.store.list_turns(session_id, limit=HISTORY_FETCH_LIMIT)
         now = self._now()
@@ -709,7 +713,7 @@ class SessionService:
             self._warn(
                 session_id,
                 "session_est_tokens",
-                "oturum tahmini token sınırını aştı; yeni tur için onay gerekir",
+                "session estimated token limit exceeded; confirmation required for a new turn",
                 est_tokens=est,
                 limit=limits.max_session_est_tokens,
             )
@@ -719,7 +723,7 @@ class SessionService:
             self._warn(
                 session_id,
                 "daily_calls",
-                "günlük çağrı uyarı sınırı aşıldı",
+                "daily call warning limit exceeded",
                 calls=calls,
                 limit=limits.max_calls_per_day,
             )
@@ -742,11 +746,11 @@ class SessionService:
             raise
         except Exception as exc:
             logger.error(
-                "oturum turu beklenmedik hata verdi (oturum=%s, istisna=%s)",
+                "session turn raised an unexpected error (session=%s, exception=%s)",
                 fl.session_id,
                 type(exc).__name__,
             )
-            logger.debug("oturum turu hata ayrıntısı (%s)", fl.session_id, exc_info=True)
+            logger.debug("session turn error detail (%s)", fl.session_id, exc_info=True)
             out = _Outcome(ok=False, error_kind="internal_error", detail=type(exc).__name__)
         self._finalize(fl, session, out)
 
@@ -762,7 +766,9 @@ class SessionService:
             stream_text=True,
         )
         if req.mode not in ALLOWED_MODES:  # pragma: no cover - sabit; D15 savunması
-            raise SessionError(500, "forbidden_mode", f"oturum çağrısı için yasak kip: {req.mode}")
+            raise SessionError(
+                500, "forbidden_mode", f"mode forbidden for session call: {req.mode}"
+            )
         return req
 
     async def _exec_design(
@@ -787,7 +793,7 @@ class SessionService:
             self._warn(
                 session.session_id,
                 "prompt_over_budget",
-                "tasarım istemi bütçeyi aşıyor (defter/mesaj çok büyük)",
+                "design prompt exceeds the budget (ledger/message too large)",
                 chars=dp.chars,
                 limit=limits.design_prompt_chars,
             )
@@ -816,7 +822,9 @@ class SessionService:
         assert session.project_id is not None
         project = self._resolver.resolve(session.project_id)
         if project is None:
-            return _Outcome(ok=False, error_kind="project_not_found", detail="proje kayıtlı değil")
+            return _Outcome(
+                ok=False, error_kind="project_not_found", detail="project not registered"
+            )
         neutral = (
             self._drafts.path_for(session.session_id)
             if session.ask_tools
@@ -892,8 +900,8 @@ class SessionService:
             self._finalize_body(fl, session, out)
             ok = out.ok
         except Exception as exc:
-            logger.error("tur kapatılamadı (oturum=%s, istisna=%s)", sid, type(exc).__name__)
-            logger.debug("tur kapatılamadı ayrıntı (%s)", sid, exc_info=True)
+            logger.error("could not close turn (session=%s, exception=%s)", sid, type(exc).__name__)
+            logger.debug("could not close turn detail (%s)", sid, exc_info=True)
             self._mark_internal_failure(fl)
         finally:
             if self._active.get(sid) is fl:
@@ -917,9 +925,9 @@ class SessionService:
             )
         except Exception as exc:
             logger.error(
-                "tur failed işaretlenemedi (oturum=%s, istisna=%s)", sid, type(exc).__name__
+                "could not mark turn failed (session=%s, exception=%s)", sid, type(exc).__name__
             )
-            logger.debug("tur failed ayrıntı (%s)", sid, exc_info=True)
+            logger.debug("turn failed detail (%s)", sid, exc_info=True)
             return
         try:
             self._emit(
@@ -929,15 +937,17 @@ class SessionService:
                     "turn_id": fl.turn_id,
                     "idx": fl.idx,
                     "error_kind": "internal_error",
-                    "detail": "tur kapatılırken iç hata",
+                    "detail": "internal error while closing turn",
                     "partial_text": fl.text,
                     "interrupted": False,
                     "hints": _hints_for("internal_error"),
                 },
             )
         except Exception as exc:
-            logger.error("turn_failed yayılamadı (oturum=%s, istisna=%s)", sid, type(exc).__name__)
-            logger.debug("turn_failed ayrıntı (%s)", sid, exc_info=True)
+            logger.error(
+                "could not emit turn_failed (session=%s, exception=%s)", sid, type(exc).__name__
+            )
+            logger.debug("turn_failed detail (%s)", sid, exc_info=True)
 
     def _finalize_body(self, fl: _InFlight, session: Session, out: _Outcome) -> None:
         sid = fl.session_id
@@ -1027,7 +1037,7 @@ class SessionService:
         self._require(session_id)
         fl = self._active.get(session_id)
         if fl is None:
-            raise SessionError(409, "no_turn_in_progress", "iptal edilecek tur yok")
+            raise SessionError(409, "no_turn_in_progress", "no turn to cancel")
         await self._interrupt_turn(fl, "cancelled")
 
     # --- model değiştirme ----------------------------------------------------------------------
@@ -1037,12 +1047,14 @@ class SessionService:
         409; geçersiz sağlayıcı/model 422; kapanışta 503 shutting_down; silinirken 409
         session_deleting."""
         if self._closing:
-            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+            raise SessionError(503, "shutting_down", "daemon is shutting down")
         s = self._require(session_id)
         if session_id in self._deleting:
             raise SessionError(409, "session_deleting", "oturum siliniyor")
         if session_id in self._active or session_id in self._busy:
-            raise SessionError(409, "turn_in_progress", "uçuşta tur varken model değişmez")
+            raise SessionError(
+                409, "turn_in_progress", "model cannot change while a turn is in flight"
+            )
         self._validate_model(provider, model)
         if (provider, model) == (s.active_provider, s.active_model):
             return self._with_family(s)
@@ -1071,17 +1083,17 @@ class SessionService:
                     raise
                 self._check_alive(session_id)
                 if task.cancelled():
-                    raise SessionError(503, "shutting_down", "sıkıştırma iptal edildi")
+                    raise SessionError(503, "shutting_down", "compression cancelled")
                 try:
                     task.result()
                 except SessionError:
                     raise
                 except Exception as exc:
                     logger.error(
-                        "sıkıştırma beklenmeyen hata (%s): %s", session_id, type(exc).__name__
+                        "compression unexpected error (%s): %s", session_id, type(exc).__name__
                     )
-                    logger.debug("sıkıştırma hata ayrıntısı (%s)", session_id, exc_info=True)
-                    raise SessionError(500, "internal_error", "sıkıştırma başarısız") from None
+                    logger.debug("compression error detail (%s)", session_id, exc_info=True)
+                    raise SessionError(500, "internal_error", "compression failed") from None
             self.store.update_session(
                 session_id, self._now(), active_provider=provider, active_model=model
             )
@@ -1107,11 +1119,11 @@ class SessionService:
     def _check_alive(self, session_id: str) -> None:
         """Bekleme sonrası: kapanış 503, silinme 409, silinmiş 404."""
         if self._closing:
-            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+            raise SessionError(503, "shutting_down", "daemon is shutting down")
         if session_id in self._deleting:
             raise SessionError(409, "session_deleting", "oturum siliniyor")
         if self.store.get_session(session_id) is None:
-            raise SessionError(404, "session_not_found", "oturum bulunamadı")
+            raise SessionError(404, "session_not_found", "session not found")
 
     def _compressor_profile(self) -> Profile:
         profiles = self._policy.current().profiles
@@ -1126,8 +1138,8 @@ class SessionService:
             self._drafts.write_spec(session_id, ledger.active_spec_markdown)
             self._drafts.write_ledger(session_id, ledger.model_dump_json(indent=2))
         except (OSError, DraftPathError):
-            logger.warning("taslak dosyaları yazılamadı (%s)", session_id)
-            logger.debug("taslak yazma ayrıntısı (%s)", session_id, exc_info=True)
+            logger.warning("could not write draft files (%s)", session_id)
+            logger.debug("draft write detail (%s)", session_id, exc_info=True)
 
     async def _compress(self, session_id: str, *, family_changed_: bool) -> CompressOutcome | None:
         """Tetik denetimi + tek sıkıştırma denemesi. ``None`` → denenmedi. Oturum başına tek
@@ -1173,7 +1185,7 @@ class SessionService:
             except (
                 ValueError
             ):  # araya başka revizyon girdi (ör. bulgu işlendi): sonraki tetikte yeniden
-                logger.info("defter çakışması, sıkıştırma sonucu atıldı (%s)", session_id)
+                logger.info("ledger conflict, compression result discarded (%s)", session_id)
                 return
             except KeyError:
                 return
@@ -1199,14 +1211,14 @@ class SessionService:
             self._warn(
                 session_id,
                 "ledger_degraded",
-                "defter sıkıştırması başarısız; kayan pencereye düşüldü",
+                "ledger compression failed; fell back to sliding window",
                 detail=out.detail,
             )
         elif out.status == "rejected":
             self._warn(
                 session_id,
                 "ledger_update_rejected",
-                "sıkıştırma kararları sessizce düşüreceği için reddedildi; eski defter korundu",
+                "rejected because compression would silently drop decisions; old ledger kept",
                 dropped=list(out.dropped),
             )
         # invalid / skipped: eski defter korunur, olay yok (D8 bozulma koruması 1)
@@ -1225,7 +1237,7 @@ class SessionService:
         current = self.store.get_ledger(session_id)
         target = self.store.get_ledger_revision(session_id, revision)
         if current is None or target is None:
-            raise SessionError(404, "revision_not_found", f"revizyon yok: {revision}")
+            raise SessionError(404, "revision_not_found", f"revision not found: {revision}")
         new = revert_to(current, target, self._now())
         self.store.save_ledger(session_id, new, "manual")
         self._persist_draft(session_id, new)
@@ -1248,33 +1260,35 @@ class SessionService:
     def _begin_critique(self, session_id: str) -> None:
         if session_id in self._critiquing:
             raise SessionError(
-                409, "critique_in_progress", "bu oturumda bir eleştiri zaten sürüyor"
+                409, "critique_in_progress", "a critique is already running in this session"
             )
         self._critiquing.add(session_id)
 
     def _preflight_critique(self, session: Session) -> DecisionLedger:
         if self._closing:
-            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+            raise SessionError(503, "shutting_down", "daemon is shutting down")
         if session.session_id in self._deleting:
             raise SessionError(409, "session_deleting", "oturum siliniyor")
         if session.mode != "design":
-            raise SessionError(422, "not_design_session", "eleştiri yalnız design oturumunda")
+            raise SessionError(
+                422, "not_design_session", "critique is only available in a design session"
+            )
         ledger = self.store.get_ledger(session.session_id)
         if ledger is None:
-            raise SessionError(422, "no_ledger", "eleştirilecek Karar Defteri henüz yok")
+            raise SessionError(422, "no_ledger", "no Decision Ledger to critique yet")
         profile = critic_profile(self._policy.current().profiles)
         active = self._family(session.active_provider, session.active_model)
         registered = [r for r in profile.chain() if self.pool.family_of(r.provider) is not None]
         cands = resolve_candidates(registered, self.pool.family_of)
         if pick_cross_family(active, cands) is None:
-            raise SessionError(409, "no_cross_family", "çapraz aile eleştirmeni yok")
+            raise SessionError(409, "no_cross_family", "no cross-family critic available")
         return ledger
 
     async def _do_critique(self, session: Session, ledger: DecisionLedger) -> CritiqueCard:
         sid = session.session_id
         limits = self._limits()
         if self.store.get_session(sid) is None:  # silinmiş oturum için taslak dizini yaratılmaz
-            raise SessionError(404, "session_not_found", "oturum bulunamadı")
+            raise SessionError(404, "session_not_found", "session not found")
         out = await run_critique(
             self.pool,
             critic_profile(self._policy.current().profiles),
@@ -1290,10 +1304,12 @@ class SessionService:
         if out.result is not None:
             self._record_call(sid, None, "design_critique", out.result)
         if out.conflict:
-            raise SessionError(409, "no_cross_family", out.detail or "çapraz aile eleştirmeni yok")
+            raise SessionError(
+                409, "no_cross_family", out.detail or "no cross-family critic available"
+            )
         if out.status == "schema_error":
             raise SessionError(
-                502, "critique_schema_error", out.detail or "eleştirmen geçersiz çıktı verdi"
+                502, "critique_schema_error", out.detail or "critic returned invalid output"
             )
         if out.status != "ok" or out.card is None:
             raise SessionError(
@@ -1349,12 +1365,12 @@ class SessionService:
                 self._warn(session_id, "critique_failed", exc.message, error_code=exc.code)
             except Exception as exc:
                 logger.error(
-                    "eleştiri beklenmedik hata verdi (oturum=%s, istisna=%s)",
+                    "critique raised an unexpected error (session=%s, exception=%s)",
                     session_id,
                     type(exc).__name__,
                 )
-                logger.debug("eleştiri hata ayrıntısı (%s)", session_id, exc_info=True)
-                self._warn(session_id, "critique_failed", "beklenmedik hata", error_code="internal")
+                logger.debug("critique error detail (%s)", session_id, exc_info=True)
+                self._warn(session_id, "critique_failed", "unexpected error", error_code="internal")
 
         # temizlik done-callback'te: görev ilk adımdan önce iptal edilse de çalışır
         coro = _bg()
@@ -1374,19 +1390,19 @@ class SessionService:
         self._require(session_id)
         card = self.store.get_critique(session_id, critique_id)
         if card is None:
-            raise SessionError(404, "critique_not_found", "eleştiri bulunamadı")
+            raise SessionError(404, "critique_not_found", "critique not found")
         if not 0 <= finding_index < len(card.findings):
-            raise SessionError(422, "finding_index_out_of_range", "bulgu indeksi geçersiz")
+            raise SessionError(422, "finding_index_out_of_range", "invalid finding index")
         ledger = self.store.get_ledger(session_id)
         if ledger is None:
-            raise SessionError(422, "no_ledger", "Karar Defteri yok")
+            raise SessionError(422, "no_ledger", "no Decision Ledger")
         now = self._now()
         try:
             new, added = apply_finding(ledger, card.findings[finding_index], now)
         except FindingApplyError as exc:
             raise SessionError(409, "ledger_full", str(exc)) from exc
         if not added:
-            return ApplyFindingResult(ledger, False, "Bu madde defterde zaten var")
+            return ApplyFindingResult(ledger, False, "This item is already in the ledger")
         self.store.save_ledger(session_id, new, "finding")
         self._persist_draft(session_id, new)
         self._emit(
@@ -1403,13 +1419,13 @@ class SessionService:
                 "finding_index": finding_index,
             },
         )
-        return ApplyFindingResult(new, True, "Bulgu deftere işlendi")
+        return ApplyFindingResult(new, True, "Finding applied to the ledger")
 
     # --- Promote -------------------------------------------------------------------------------
 
     def _need_promoter(self) -> Promoter:
         if self._promoter is None:
-            raise SessionError(503, "promote_unavailable", "Promote yapılandırılmamış")
+            raise SessionError(503, "promote_unavailable", "Promote is not configured")
         return self._promoter
 
     async def promote_prepare(self, session_id: str, req: PromotePrepareRequest) -> PromotePlan:

@@ -286,14 +286,14 @@ class SessionStore:
             try:
                 out.append(self._session_from(row))
             except ValidationError:
-                _log.warning("sessions: bozuk oturum satırı atlandı: %s", row["session_id"])
+                _log.warning("sessions: corrupt session row skipped: %s", row["session_id"])
         return out
 
     def update_session(self, session_id: str, updated_at: datetime, **fields: Any) -> bool:
         """İzinli alanları günceller (``ledger_rev`` yalnız ``save_ledger``). Satır yoksa False."""
         unknown = set(fields) - _UPDATABLE_SESSION
         if unknown:
-            raise ValueError(f"güncellenemeyen oturum alanı: {sorted(unknown)}")
+            raise ValueError(f"non-updatable session field: {sorted(unknown)}")
         sets = [f"{k}=?" for k in fields] + ["updated_at=?"]
         params = [int(v) if isinstance(v, bool) else v for v in fields.values()]
         with self._lock:
@@ -363,7 +363,7 @@ class SessionStore:
     def update_turn(self, turn_id: str, **fields: Any) -> bool:
         unknown = set(fields) - _UPDATABLE_TURN
         if unknown:
-            raise ValueError(f"güncellenemeyen tur alanı: {sorted(unknown)}")
+            raise ValueError(f"non-updatable turn field: {sorted(unknown)}")
         cols: list[str] = []
         params: list[Any] = []
         for k, v in fields.items():
@@ -407,7 +407,7 @@ class SessionStore:
             try:
                 out.append(self._turn_from(row))
             except (ValidationError, ValueError):
-                _log.warning("sessions: bozuk tur satırı atlandı: %s", row["turn_id"])
+                _log.warning("sessions: corrupt turn row skipped: %s", row["turn_id"])
         return out
 
     def count_turns(self, session_id: str, role: str | None = None) -> int:
@@ -455,7 +455,7 @@ class SessionStore:
                     raise KeyError(session_id)
                 if row["ledger_json"] is not None and ledger.revision <= row["ledger_rev"]:
                     raise ValueError(
-                        f"defter revizyonu artmalı (mevcut {row['ledger_rev']}, gelen "
+                        f"ledger revision must increase (current {row['ledger_rev']}, incoming "
                         f"{ledger.revision})"
                     )
                 self._db.execute(
@@ -532,7 +532,7 @@ class SessionStore:
             try:
                 out.append(CritiqueCard.model_validate_json(r["payload_json"]))
             except ValueError:  # ValidationError dahil
-                _log.warning("sessions: bozuk eleştiri satırı atlandı (%s)", session_id)
+                _log.warning("sessions: corrupt critique row skipped (%s)", session_id)
         return out
 
     # --- kullanım (K5) ------------------------------------------------------------------------
@@ -593,7 +593,7 @@ class SessionStore:
         """Oturum başına monotonik ``seq`` (1'den) atayıp yazar; ``seq`` döner. Kalıcı olmayan tür
         (``session.message_delta``) ``ValueError``; oturum yoksa ``KeyError``."""
         if type_ not in PERSISTENT_EVENT_TYPES:
-            raise ValueError(f"kalıcı olmayan olay türü yazılamaz: {type_}")
+            raise ValueError(f"non-persistent event type cannot be written: {type_}")
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -638,7 +638,7 @@ class SessionStore:
                     )
                 )
             except ValueError:
-                _log.warning("sessions: bozuk olay satırı atlandı (%s #%s)", session_id, r["seq"])
+                _log.warning("sessions: corrupt event row skipped (%s #%s)", session_id, r["seq"])
         return out
 
     def last_seq(self, session_id: str) -> int:

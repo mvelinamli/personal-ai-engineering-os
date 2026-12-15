@@ -86,8 +86,8 @@ from aios_daemon.contracts.run import TaskState
 from aios_daemon.contracts.telemetry import ExecutionTelemetry
 
 # "bilinmiyor" dilimi (ADR-007 D7/A): revizyonu ya da profili bilinmeyen eski satırlar.
-UNKNOWN_LABEL = "bilinmiyor"
-ALL_REVISIONS_LABEL = "tüm revizyonlar"
+UNKNOWN_LABEL = "unknown"
+ALL_REVISIONS_LABEL = "all revisions"
 # Kademe kaçırma yalnız denetimin seyreldiği kademelerde ölçülür (ADR-001 "Sonuçlar").
 TIER_MISS_TIERS = ("skip", "light")
 
@@ -102,7 +102,7 @@ def wilson(k: int, n: int, z: float) -> tuple[float, float]:
     """Wilson skor aralığı (n > 0). ``z`` tek kaynaktan (``StatsParams.z``) gelir. Sınırlar
     [0, 1]'e kırpılır; k = 0 → alt 0, k = n → üst 1."""
     if n <= 0:
-        raise ValueError("n > 0 olmalı")
+        raise ValueError("n must be > 0")
     p = k / n
     z2 = z * z
     denom = 1.0 + z2 / n
@@ -126,7 +126,7 @@ def mcnemar_exact(b: int, c: int) -> float:
     """Eşleştirilmiş kesin işaret testi (çift yönlü): ``min(1, 2·P(X ≤ min(b, c)))``,
     ``X ~ Bin(b + c, 0.5)``. Kesin kesirle hesaplanır (``math.comb``)."""
     if b < 0 or c < 0:
-        raise ValueError("b, c >= 0 olmalı")
+        raise ValueError("b and c must be >= 0")
     m = b + c
     if m == 0:
         return 1.0

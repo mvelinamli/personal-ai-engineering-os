@@ -56,14 +56,18 @@ class ProviderHealth(BaseModel):
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         if self.state == "closed" and self.cooldown_until is not None:
-            raise ValueError("closed durumda cooldown_until boş olmalı")
+            raise ValueError("cooldown_until must be empty when state is closed")
         if self.quota_scope is not None and self.reason != "quota_limit":
-            raise ValueError("quota_scope yalnız reason == 'quota_limit' iken dolu olabilir")
+            raise ValueError("quota_scope may only be set when reason == 'quota_limit'")
         if self.state == "open":
             if self.reason not in CIRCUIT_OPENING_KINDS:
-                raise ValueError(f"open durumda reason devre açan bir tür olmalı: {self.reason}")
+                raise ValueError(
+                    f"when state is open, reason must be a circuit-opening kind: {self.reason}"
+                )
             if self.cooldown_until is None and self.reason != "auth_error":
-                raise ValueError("süresiz açık (cooldown_until boş) yalnız auth_error için")
+                raise ValueError(
+                    "open without expiry (empty cooldown_until) is only allowed for auth_error"
+                )
         return self
 
     def evolve(self, **changes: Any) -> Self:

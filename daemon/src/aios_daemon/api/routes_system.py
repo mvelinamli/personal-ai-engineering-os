@@ -110,7 +110,7 @@ def default_doctor(
 def get_system(request: Request) -> SystemContext:
     ctx = getattr(request.app.state, "system", None)
     if ctx is None:
-        raise ApiException(503, "unavailable", "sistem uçları hazır değil")
+        raise ApiException(503, "unavailable", "system endpoints not ready")
     return cast(SystemContext, ctx)
 
 
@@ -120,7 +120,7 @@ async def system_doctor(request: Request) -> DoctorReport:
     try:
         return await asyncio.wait_for(ctx.doctor(), DOCTOR_TIMEOUT_SEC)
     except TimeoutError:
-        raise ApiException(504, "doctor_timeout", "teşhis zaman aşımına uğradı") from None
+        raise ApiException(504, "doctor_timeout", "diagnosis timed out") from None
 
 
 @router.post("/api/system/bootstrap")
@@ -128,7 +128,7 @@ async def system_bootstrap(request: Request) -> BootstrapResult:
     ctx = get_system(request)
     result = await asyncio.to_thread(run_bootstrap, ctx.aios_root, running=ctx.settings)
     if result.blocked:
-        hint = result.hints[0] if result.hints else "~/.aios güvenli değil"
+        hint = result.hints[0] if result.hints else "~/.aios is not safe"
         raise ApiException(409, "unsafe_home", mask_paths(hint))
     if ctx.after_bootstrap is not None:
         result = await ctx.after_bootstrap(result)

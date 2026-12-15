@@ -74,7 +74,7 @@ def _cooldown(result: InvokeResult, cfg: ProviderConfig, now: datetime, n: int) 
     if kind == "unavailable":
         return UNAVAILABLE_COOLDOWN
     if kind != "quota_limit":
-        raise ValueError(f"devre açmayan hata türü için bekleme yok: {kind}")
+        raise ValueError(f"no cooldown for an error kind that does not open the circuit: {kind}")
     r = _until_reset_sec(result, now)
     base = cfg.rate_backoff_base_sec
     if result.quota_scope == "rate":

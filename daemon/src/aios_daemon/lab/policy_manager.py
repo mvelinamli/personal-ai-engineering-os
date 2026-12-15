@@ -338,7 +338,7 @@ class PolicyManager:
         try:
             raw = self._path.read_bytes()
         except FileNotFoundError as exc:
-            raise PolicyNotFoundError(f"{self._path}: politika dosyası yok") from exc
+            raise PolicyNotFoundError(f"{self._path}: policy file not found") from exc
         doc = self._parse(raw, str(self._path))
         rev = doc.get("policy_revision")
         return _Current(raw=raw, sha256=_sha256(raw), revision=str(rev or ""), doc=doc)
@@ -348,9 +348,9 @@ class PolicyManager:
         try:
             doc: object = _yaml().load(raw.decode("utf-8"))  # pyright: ignore[reportUnknownMemberType]
         except Exception as exc:  # ruamel ayrıştırma hataları ortak taban sınıfı taşımaz
-            raise PolicyValidationError(f"{where}: geçersiz YAML: {exc}") from exc
+            raise PolicyValidationError(f"{where}: invalid YAML: {exc}") from exc
         if not isinstance(doc, CommentedMap):
-            raise PolicyValidationError(f"{where}: kök öğe bir eşleme (mapping) olmalı")
+            raise PolicyValidationError(f"{where}: the root element must be a mapping")
         return cast(Doc, doc)
 
     def current(self) -> PolicyDocument:
@@ -370,9 +370,9 @@ class PolicyManager:
         if report is None:
             report = self._load_report(req.report_id) if self._load_report else None
         if report is None:
-            raise PolicyNotFoundError(f"rapor bulunamadı: {req.report_id}")
+            raise PolicyNotFoundError(f"report not found: {req.report_id}")
         if report.report_id != req.report_id:
-            raise PolicyValidationError("rapor kimliği istekle eşleşmiyor")
+            raise PolicyValidationError("report id does not match the request")
         mutations = self._select(report, req)
         with self._lock:
             cur = self._read()
@@ -401,19 +401,20 @@ class PolicyManager:
             m = by_id[req.mutation_ids[0]]
             if m.group_id is not None:
                 raise PolicyValidationError(
-                    f"{m.mutation_id} '{m.group_id}' grubunun parçası; grup bütün olarak "
-                    "uygulanır (group_id verin)"
+                    f"{m.mutation_id} is part of group '{m.group_id}'; the group must be applied "
+                    "as a whole (provide group_id)"
                 )
             return [m]
         members = [m for m in report.mutations if m.group_id == req.group_id]
         if not members:
-            raise PolicyValidationError(f"raporda '{req.group_id}' grubu yok")
+            raise PolicyValidationError(f"group '{req.group_id}' is not in the report")
         want = {m.mutation_id for m in members}
         got = set(req.mutation_ids)
         if got != want:
             missing, extra = sorted(want - got), sorted(got - want)
             raise PolicyValidationError(
-                f"'{req.group_id}' grubu birebir uygulanmalı (eksik: {missing}, fazla: {extra})"
+                f"group '{req.group_id}' must be applied exactly "
+                f"(missing: {missing}, extra: {extra})"
             )
         return members
 
@@ -430,7 +431,7 @@ class PolicyManager:
             cur = self._read()
             self._check_base(cur, base_revision, base_sha256)
             if revision == cur.revision:
-                raise PolicyValidationError(f"'{revision}' zaten güncel revizyon")
+                raise PolicyValidationError(f"'{revision}' is already the current revision")
             backup = self._backup_of(revision)
             backup_raw = backup.read_bytes()
             restored = self._parse(backup_raw, str(backup))
@@ -444,7 +445,7 @@ class PolicyManager:
                 source="rollback",
                 report_id=None,
                 diff=diff,
-                summary=f"{revision} revizyonuna geri dönüş",
+                summary=f"rollback to revision {revision}",
                 new_doc=restored,
                 reference=backup_raw,
                 allowed_paths=[d.yaml_path for d in diff],
@@ -463,7 +464,7 @@ class PolicyManager:
             if str(doc.get("policy_revision")) != revision:
                 continue
             return path
-        raise PolicyNotFoundError(f"'{revision}' revizyonunun yedeği bulunamadı")
+        raise PolicyNotFoundError(f"backup of revision '{revision}' not found")
 
     def toggle_shadow(self, req: ShadowToggleRequest) -> ApplyResult:
         """UI "Gölge deneyleri" anahtarı (D10.9, ``source="manual_toggle"``): yalnız
@@ -493,7 +494,9 @@ class PolicyManager:
                     )
                 )
             if not changes:
-                raise PolicyValidationError("değişiklik yok (gölge ayarları zaten istenen değerde)")
+                raise PolicyValidationError(
+                    "no changes (shadow settings already have the requested values)"
+                )
             diff = self._patch(cur.doc, changes, scope="manual_toggle")
             summary = ", ".join(f"{d.yaml_path}={d.new_value}" for d in diff)
             return self._commit(
@@ -511,8 +514,8 @@ class PolicyManager:
     def _check_base(cur: _Current, base_revision: str | None, base_sha256: str | None) -> None:
         if base_sha256 != cur.sha256 or base_revision != cur.revision:
             raise PolicyConflictError(
-                "politika dosyası değişmiş (elle düzenleme ya da başka bir uygulama); "
-                f"güncel revizyon {cur.revision}, sha256 {cur.sha256[:8]}"
+                "the policy file has changed (manual edit or another apply); "
+                f"current revision {cur.revision}, sha256 {cur.sha256[:8]}"
             )
 
     @staticmethod
@@ -549,9 +552,11 @@ class PolicyManager:
         try:
             reread: object = yaml.safe_load(text)
         except yaml.YAMLError as exc:
-            raise PolicyValidationError(f"üretilen YAML okunamadı: {exc}") from exc
+            raise PolicyValidationError(f"could not read the generated YAML: {exc}") from exc
         if reread != policy_patch.to_plain(doc):
-            raise PolicyValidationError("üretilen YAML PyYAML ile farklı okunuyor; yazılmadı")
+            raise PolicyValidationError(
+                "the generated YAML reads differently with PyYAML; not written"
+            )
         return policy
 
     @staticmethod
@@ -562,7 +567,7 @@ class PolicyManager:
             before: object = yaml.safe_load(before_raw.decode("utf-8"))
             after: object = yaml.safe_load(after_text)
         except yaml.YAMLError as exc:
-            raise PolicyValidationError(f"kapsam denetimi için YAML okunamadı: {exc}") from exc
+            raise PolicyValidationError(f"could not read YAML for the scope check: {exc}") from exc
         changed: list[str] = []
         _leaf_diff(before, after, "", changed)
         prefixes = tuple(f"{p}." for p in allowed)
@@ -573,15 +578,16 @@ class PolicyManager:
         ]
         if extra:
             raise PolicyValidationError(
-                "değişiklik onaylanmayan yolları da etkiliyor (YAML anchor/alias ya da merge-key "
-                f"paylaşımı?): {', '.join(extra)}; yazılmadı",
-                errors=[f"onaylanmayan değişiklik: {p}" for p in extra],
+                "the change also affects unapproved paths (YAML anchor/alias or merge-key "
+                f"sharing?): {', '.join(extra)}; not written",
+                errors=[f"unapproved change: {p}" for p in extra],
             )
 
     def _write_backup(self, cur: _Current) -> Path:
         if self._history.is_symlink():
             raise PolicyValidationError(
-                f"{self._history}: yedek dizini bir sembolik bağ; reddedildi (gerçek dizini verin)"
+                f"{self._history}: the backup directory is a symlink; "
+                "rejected (provide the real directory)"
             )
         self._history.mkdir(parents=True, exist_ok=True, mode=_DIR_MODE)
         os.chmod(self._history, _DIR_MODE)
@@ -645,5 +651,5 @@ class PolicyManager:
             try:
                 self._on_applied(policy, rev)
             except Exception:  # dosya yazıldı; geri çağırma hatası yazımı geri almaz
-                log.exception("politika geri çağırması başarısız (revizyon %s)", new_rev)
+                log.exception("policy callback failed (revision %s)", new_rev)
         return ApplyResult(revision=rev, policy=policy, sha256=rev.file_sha256, text=text)

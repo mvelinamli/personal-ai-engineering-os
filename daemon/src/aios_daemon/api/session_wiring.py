@@ -94,7 +94,7 @@ class RegistryResolver:
         try:
             cfg = load_project_config(Path(info.path) / PROJECT_CONFIG_REL)
         except (ConfigError, OSError):
-            log.warning("proje yapılandırması okunamadı, varsayılanlar (proje %s)", project_id)
+            log.warning("project config unreadable, using defaults (project %s)", project_id)
         return ProjectRef(
             project_id=info.id,
             path=info.path,

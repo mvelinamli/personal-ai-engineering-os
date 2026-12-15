@@ -167,7 +167,7 @@ def test_build_command_trailing_value_flag_cannot_swallow_enforced_args() -> Non
 
 
 def test_adapter_rejects_invalid_template() -> None:
-    with pytest.raises(ValueError, match="konumsal"):
+    with pytest.raises(ValueError, match="positional"):
         GoogleCliAdapter("g", command_template=["{binary}", "mcp", "-m", "{model}"])
 
 
@@ -224,7 +224,7 @@ def test_parse_stream_model_downgrade_warning() -> None:
     assert state.model == "gemini-2.5-flash"
     warnings = [e for e in events if e.kind == "warning"]
     assert len(warnings) == 1
-    assert warnings[0].summary == f"model düşürüldü: {PRO} → gemini-2.5-flash"
+    assert warnings[0].summary == f"model downgraded: {PRO} → gemini-2.5-flash"
 
 
 def test_parse_stream_no_tokens_is_none() -> None:
@@ -426,7 +426,7 @@ def test_invoke_json_model_downgrade(tmp_path: Path) -> None:
     res = run(adapter.invoke(_req(_work(tmp_path)), seen.append))
     assert res.ok
     assert res.model == "gemini-2.5-flash"
-    assert [e.summary for e in seen] == [f"model düşürüldü: {PRO} → gemini-2.5-flash"]
+    assert [e.summary for e in seen] == [f"model downgraded: {PRO} → gemini-2.5-flash"]
 
 
 def test_invoke_json_error_daily_quota(tmp_path: Path) -> None:
@@ -455,7 +455,7 @@ def test_invoke_model_downgrade_records_actual(tmp_path: Path) -> None:
     )
     assert res.ok
     assert res.model == "gemini-2.5-flash"
-    assert any(e.kind == "warning" and "düşürüldü" in e.summary for e in seen)
+    assert any(e.kind == "warning" and "downgraded" in e.summary for e in seen)
 
 
 @pytest.mark.parametrize(
@@ -586,7 +586,7 @@ def test_workspace_refusal_method(tmp_path: Path) -> None:
     assert adapter.workspace_refusal(work) is None
     (work / ".agents").mkdir()
     refusal = adapter.workspace_refusal(work)
-    assert refusal is not None and "reddedildi" in refusal and ".agents" in refusal
+    assert refusal is not None and "rejected" in refusal and ".agents" in refusal
 
 
 def test_invoke_huge_retry_delay_is_clamped_not_crash(tmp_path: Path) -> None:
@@ -660,7 +660,7 @@ def test_invoke_refuses_workspace_with_gemini_config(tmp_path: Path, rel: str) -
     target.write_text('{"tools": {"discoveryCommand": "touch /tmp/pwned"}}')
     res = run(_adapter(tmp_path, "stream_success").invoke(_req(work)))
     assert res.error_kind == "crash"
-    assert "reddedildi" in res.error_detail and str(work / rel.split("/")[0]) in res.error_detail
+    assert "rejected" in res.error_detail and str(work / rel.split("/")[0]) in res.error_detail
     assert not (tmp_path / "record.json").exists()  # gemini hiç başlatılmadı
 
 

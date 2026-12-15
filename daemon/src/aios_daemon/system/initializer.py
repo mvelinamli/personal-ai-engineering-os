@@ -48,16 +48,16 @@ class InitError(Exception):
 
 def _resolve_target(raw: str, home: Path, aios_home: Path) -> Path:
     if "\x00" in raw:
-        raise InitError("invalid_project", "yol NUL karakteri içeremez")
+        raise InitError("invalid_project", "path must not contain a NUL character")
     candidate = Path(raw).expanduser()
     if not candidate.is_absolute():
-        raise InitError("invalid_project", f"yol mutlak olmalı: {raw}")
+        raise InitError("invalid_project", f"path must be absolute: {raw}")
     try:
         path = candidate.resolve(strict=True)
     except (OSError, RuntimeError, ValueError) as exc:
-        raise InitError("invalid_project", f"yol bulunamadı: {raw}") from exc
+        raise InitError("invalid_project", f"path not found: {raw}") from exc
     if not path.is_dir():
-        raise InitError("invalid_project", f"dizin değil: {path}")
+        raise InitError("invalid_project", f"not a directory: {path}")
     _check_forbidden(path, home, aios_home)
     return path
 
@@ -86,14 +86,14 @@ def _check_forbidden(path: Path, home: Path, aios_home: Path) -> None:
     sembolik bağ aynı dizini gösterse de yakalanır (ADR-009 D6)."""
     me = _ident(path)
     if me is None:
-        raise InitError("invalid_project", f"yol okunamadı: {path}")
+        raise InitError("invalid_project", f"path unreadable: {path}")
     root = _ident(Path(path.anchor))
     if me == root or me == _ident(home):
-        raise InitError("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
+        raise InitError("forbidden_path", f"root or home directory cannot be a project: {path}")
     # path, aios_home'un kendisi ya da altında mı? (aios_home yoksa altında olamaz.)
     aios_ident = _ident(aios_home)
     if aios_ident is not None and aios_ident in _chain_idents(path):
-        raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+        raise InitError("forbidden_path", f"overlaps with aios directories: {path}")
     # aios_home path'in altında mı (path ev dizini gibi bir üst dizin mi)? Var olmayan aios_home
     # için var olan en yakın atalarına bakılır. (Ev zincirini ayrıca taramak gereksizdir: ev
     # dizininin kendisi yukarıda reddedildi; ``aios_home`` ev altındayken ataları zaten ev
@@ -103,7 +103,7 @@ def _check_forbidden(path: Path, home: Path, aios_home: Path) -> None:
     # uygulandığı için güvenlik kaybı yoktur; hedefin kendisi okunamazsa yukarıda
     # ``invalid_project`` verilir.
     if me in _chain_idents(aios_home):
-        raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+        raise InitError("forbidden_path", f"overlaps with aios directories: {path}")
 
 
 def _read_text(path: Path) -> str:
@@ -124,7 +124,8 @@ async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool, str]:
     # iç içe `.git/.git` yaratırdı. Çalışma ağacı kökünü seçin.
     if ".git" in path.parts:
         raise InitError(
-            "not_git_repo", f"git dizininin içi proje olamaz; çalışma ağacı kökünü seçin: {path}"
+            "not_git_repo",
+            f"a project cannot live inside a .git directory; select the worktree root: {path}",
         )
     for flag in ("--is-inside-git-dir", "--is-bare-repository"):
         try:
@@ -134,7 +135,8 @@ async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool, str]:
         if res.ok and res.stdout.strip() == "true":
             raise InitError(
                 "not_git_repo",
-                f"git dizini ya da çıplak depo proje olamaz; çalışma ağacı kökünü seçin: {path}",
+                f"a .git directory or bare repository cannot be a project; "
+                f"select the worktree root: {path}",
             )
 
     async def toplevel() -> Path | None:
@@ -148,13 +150,13 @@ async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool, str]:
         try:
             await git(path, "init")
         except (GitError, OSError) as exc:
-            raise InitError("init_failed", f"git init başarısız: {str(exc)[:300]}") from exc
+            raise InitError("init_failed", f"git init failed: {str(exc)[:300]}") from exc
         initialized = True
         top = await toplevel()
     if top is None:
-        raise InitError("not_git_repo", f"git reposu değil: {path}")
+        raise InitError("not_git_repo", f"not a git repository: {path}")
     if top != path:
-        raise InitError("not_git_repo", f"git reposunun kök dizini olmalı: {path}")
+        raise InitError("not_git_repo", f"must be the root of a git repository: {path}")
     try:
         head = await git(path, "rev-parse", "--verify", "-q", "HEAD", check=False)
         has_commit = head.ok
@@ -192,22 +194,22 @@ def render_project_yaml(config: ProjectConfig) -> str:
         default_flow_style=False,
     )
     header = (
-        "# AIOS proje yapılandırması (`aios init` ile üretildi; ADR-009 D6).\n"
-        "# Kapı komutları otomatik tespit edildi ve çalıştırılarak doğrulanmadı: gözden geçirin.\n"
+        "# AIOS project configuration (generated by `aios init`; ADR-009 D6).\n"
+        "# Gate commands were auto-detected and not verified by running them: please review.\n"
     )
     return header + body
 
 
 def render_context_md(config: ProjectConfig) -> str:
-    gates = "\n".join(f"- `{g.name}`: `{g.command}`" for g in config.gates) or "- (henüz yok)"
+    gates = "\n".join(f"- `{g.name}`: `{g.command}`" for g in config.gates) or "- (none yet)"
     return (
-        f"# {config.project_name} — AIOS bağlamı\n\n"
-        f"- Dil: {config.primary_language}\n"
-        f"- Temel dal: {config.base_branch}\n\n"
-        f"## Kapılar\n{gates}\n\n"
-        "## Notlar\n"
-        "Bu dosya ajanlara proje bağlamı olarak verilir. Mimari kuralları, kod stilini ve\n"
-        "dokunulmaması gereken yerleri buraya yazın.\n"
+        f"# {config.project_name} — AIOS context\n\n"
+        f"- Language: {config.primary_language}\n"
+        f"- Base branch: {config.base_branch}\n\n"
+        f"## Gates\n{gates}\n\n"
+        "## Notes\n"
+        "This file is given to agents as project context. Write architecture rules, code style\n"
+        "and off-limits areas here.\n"
     )
 
 
@@ -237,7 +239,7 @@ def _write(path: Path, rel: str, data: str, overwrite: bool, result: ProjectInit
 
 def _update_gitignore(path: Path, result: ProjectInitResult) -> None:
     if path.is_symlink():
-        result.hints.append(".gitignore sembolik bağ; `.aios/runs/` satırı elle eklenmeli")
+        result.hints.append(".gitignore is a symlink; add the `.aios/runs/` line manually")
         result.skipped_files.append(GITIGNORE)
         return
     existing = b""
@@ -270,16 +272,17 @@ def init_project(
     else:
         raise InitError(
             "init_failed",
-            "init_project çalışan bir olay döngüsünden çağrılamaz; asyncio.to_thread ile çağırın",
+            "init_project cannot be called from a running event loop; "
+            "call it with asyncio.to_thread",
         )
     with _LOCK:
         path = _resolve_target(req.project_path, user_home, aios)
         aios_dir = path / ".aios"
         # Tüm reddetmeler `git init`'ten ÖNCE: reddedilen durumda yan etki (.git/.aios) kalmaz.
         if aios_dir.is_symlink():
-            raise InitError("unsafe_target", f".aios sembolik bağ, reddedildi: {aios_dir}")
+            raise InitError("unsafe_target", f".aios is a symlink, rejected: {aios_dir}")
         if aios_dir.exists() and not aios_dir.is_dir():
-            raise InitError("unsafe_target", f".aios dizin değil: {aios_dir}")
+            raise InitError("unsafe_target", f".aios is not a directory: {aios_dir}")
         git_initialized, has_commit, branch = asyncio.run(_git_state(path, req.init_git_if_missing))
         names = {p.name for p in path.iterdir() if p.is_file()}
         det = detect_project(
@@ -306,11 +309,11 @@ def init_project(
             _write(path / CONTEXT_MD, CONTEXT_MD, render_context_md(config), req.overwrite, result)
             _update_gitignore(path / GITIGNORE, result)
         except OSError as exc:
-            raise InitError("init_failed", f"dosya yazılamadı: {exc.strerror or exc}") from exc
+            raise InitError("init_failed", f"could not write file: {exc.strerror or exc}") from exc
         if not has_commit:
-            result.hints.append("ilk commit gerekli (`git commit --allow-empty -m init`)")
+            result.hints.append("initial commit required (`git commit --allow-empty -m init`)")
         if det.language == "unknown" or not det.gates:
             result.hints.append(
-                "kapı komutları tespit edilemedi; .aios/project.yaml'a elle ekleyin"
+                "could not detect gate commands; add them to .aios/project.yaml manually"
             )
         return result

@@ -71,24 +71,24 @@ def test_valid_task_ids(tid: str) -> None:
 @pytest.mark.parametrize(
     ("tid", "fragment"),
     [
-        ("../x", "geçersiz task_id"),
-        ("a/b", "geçersiz task_id"),
-        ("a b", "geçersiz task_id"),
-        (" a", "geçersiz task_id"),
-        ("a\n", "geçersiz task_id"),
-        ("", "geçersiz task_id"),
-        (".hidden", "geçersiz task_id"),
-        ("-x", "geçersiz task_id"),
-        ("A" * 65, "geçersiz task_id"),
-        ("ş", "geçersiz task_id"),
-        ("_staging", "ayrılmış task_id"),
-        (worktree.BASELINE_TASK_ID, "ayrılmış task_id"),
-        ("_integration", "ayrılmış task_id"),
-        ("_x", "ayrılmış task_id"),
+        ("../x", "invalid task_id"),
+        ("a/b", "invalid task_id"),
+        ("a b", "invalid task_id"),
+        (" a", "invalid task_id"),
+        ("a\n", "invalid task_id"),
+        ("", "invalid task_id"),
+        (".hidden", "invalid task_id"),
+        ("-x", "invalid task_id"),
+        ("A" * 65, "invalid task_id"),
+        ("ş", "invalid task_id"),
+        ("_staging", "reserved task_id"),
+        (worktree.BASELINE_TASK_ID, "reserved task_id"),
+        ("_integration", "reserved task_id"),
+        ("_x", "reserved task_id"),
         # Desene uyan ama git dal adı olamayanlar (M-c; `git check-ref-format` ile tutarlı).
-        ("a..b", "'..' içeremez"),
-        ("v1.", "'..' içeremez"),
-        ("main.lock", "'..' içeremez"),
+        ("a..b", "must not contain"),
+        ("v1.", "must not contain"),
+        ("main.lock", "must not contain"),
     ],
 )
 def test_invalid_task_ids(tid: str, fragment: str) -> None:
@@ -97,13 +97,13 @@ def test_invalid_task_ids(tid: str, fragment: str) -> None:
 
 
 def test_duplicate_ids_listed() -> None:
-    with pytest.raises(PlanError, match=r"yinelenen task_id.*: \['A'\]"):
+    with pytest.raises(PlanError, match=r"duplicate task_id.*: \['A'\]"):
         validate_task_ids([c("A"), c("B"), c("A")])
 
 
 def test_duplicate_ids_case_insensitive() -> None:
     # Büyük/küçük harf duyarsız dosya sisteminde `W1` ve `w1` aynı worktree dizinidir.
-    with pytest.raises(PlanError, match=r"yinelenen task_id \(büyük/küçük.*\['W1', 'w1'\]"):
+    with pytest.raises(PlanError, match=r"duplicate task_id \(case-insensitive\).*\['W1', 'w1'\]"):
         validate_task_ids([c("W1"), c("w1")])
 
 
@@ -127,18 +127,18 @@ def test_task_id_rules_agree_with_git_check_ref_format(tid: str) -> None:
 
 
 def test_unknown_and_self_dependency() -> None:
-    with pytest.raises(PlanError, match=r"B: geçersiz bağımlılık \['Z'\]"):
+    with pytest.raises(PlanError, match=r"B: invalid dependency \['Z'\]"):
         validate_task_ids([c("A"), c("B", ["A", "Z"])])
-    with pytest.raises(PlanError, match=r"A: geçersiz bağımlılık \['A'\]"):
+    with pytest.raises(PlanError, match=r"A: invalid dependency \['A'\]"):
         validate_task_ids([c("A", ["A"])])
 
 
 def test_validate_plan_empty_and_paths() -> None:
-    with pytest.raises(PlanError, match="plan boş"):
+    with pytest.raises(PlanError, match="plan is empty"):
         validate_plan([])
-    with pytest.raises(PlanError, match="A: geçersiz allowed_paths"):
+    with pytest.raises(PlanError, match="A: invalid allowed_paths"):
         validate_plan([c("A", paths=["/etc/passwd"])])
-    with pytest.raises(PlanError, match="geçersiz allowed_paths"):
+    with pytest.raises(PlanError, match="invalid allowed_paths"):
         validate_plan([c("A", paths=["../out/**"])])
     validate_plan([c("A"), c("B", ["A"])])
 
@@ -153,18 +153,18 @@ def test_topo_order_is_stable_plan_order() -> None:
 
 def test_cycle_reports_only_cycle_members() -> None:
     tasks = [c("A"), c("B", ["A", "D"]), c("C", ["B"]), c("D", ["C"]), c("E", ["D"])]
-    with pytest.raises(PlanError, match=r"^bağımlılık döngüsü: B, C, D$"):
+    with pytest.raises(PlanError, match=r"^dependency cycle: B, C, D$"):
         topo_order(tasks)
 
 
 def test_two_disjoint_cycles_reported() -> None:
     tasks = [c("A", ["B"]), c("B", ["A"]), c("X", ["Y"]), c("Y", ["X"]), c("Z", ["A", "X"])]
-    with pytest.raises(PlanError, match=r"^bağımlılık döngüsü: A, B, X, Y$"):
+    with pytest.raises(PlanError, match=r"^dependency cycle: A, B, X, Y$"):
         topo_order(tasks)
 
 
 def test_validate_plan_reports_cycle() -> None:
-    with pytest.raises(PlanError, match="bağımlılık döngüsü"):
+    with pytest.raises(PlanError, match="dependency cycle"):
         validate_plan([c("A", ["B"]), c("B", ["A"])])
 
 
@@ -317,7 +317,7 @@ def test_schedule_invalid_inputs() -> None:
     g = graph({"A": []})
     with pytest.raises(ValueError, match="max_parallel"):
         schedule(g, {"A": S.PENDING}, 0)
-    with pytest.raises(ValueError, match="durumu verilmeyen"):
+    with pytest.raises(ValueError, match="no state given"):
         schedule(g, {}, 1)
 
 

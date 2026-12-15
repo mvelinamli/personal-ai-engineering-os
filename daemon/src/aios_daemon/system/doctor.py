@@ -122,25 +122,25 @@ class _Ctx:
         binary = str(_expand(binary, self.home)) if binary.startswith("~") else binary
         found = self.which(binary, self.search_path)
         if found is None:
-            return None, "bulunamadı"
+            return None, "not found"
         res = await self.runner.run(
             [found, "--version"], timeout=CMD_TIMEOUT_SEC, cwd=self.home, env=self.run_env
         )
         if res.timed_out:
-            return found, f"--version {CMD_TIMEOUT_SEC:g} sn içinde yanıt vermedi"
+            return found, f"--version did not respond within {CMD_TIMEOUT_SEC:g} s"
         if not res.ok:
-            return found, f"--version çıkış kodu {res.returncode}"
-        line = _first_line(res.stdout) or _first_line(res.stderr) or "sürüm okunamadı"
+            return found, f"--version exit code {res.returncode}"
+        line = _first_line(res.stdout) or _first_line(res.stderr) or "version unreadable"
         return found, _scrub(line, self.env)
 
 
 async def _check_git(ctx: _Ctx) -> DoctorCheckItem:
     found, text = await ctx.version_of("git")
     if found is None:
-        return _item("core", "git", "fail", "git bulunamadı", "brew install git")
+        return _item("core", "git", "fail", "git not found", "brew install git")
     ver = _parse_version(text)
     if ver is None:
-        return _item("core", "git", "fail", f"git sürümü okunamadı: {text}", "git --version")
+        return _item("core", "git", "fail", f"git version unreadable: {text}", "git --version")
     if ver < MIN_GIT:
         return _item(
             "core",
@@ -156,10 +156,10 @@ async def _check_uv(ctx: _Ctx) -> DoctorCheckItem:
     found, text = await ctx.version_of("uv")
     if found is None:
         return _item(
-            "core", "uv", "fail", "uv bulunamadı", "curl -LsSf https://astral.sh/uv/install.sh | sh"
+            "core", "uv", "fail", "uv not found", "curl -LsSf https://astral.sh/uv/install.sh | sh"
         )
     if _parse_version(text) is None:
-        return _item("core", "uv", "fail", f"uv sürümü okunamadı: {text}", "uv --version")
+        return _item("core", "uv", "fail", f"uv version unreadable: {text}", "uv --version")
     return _item("core", "uv", "pass", text)
 
 
@@ -184,8 +184,8 @@ def _check_login_path(
             "core",
             "login_path",
             "warn",
-            "login-shell PATH çözülemedi; GUI PATH'i kullanılıyor",
-            "echo $PATH  # kabuk profilinde PATH'i ayarlayın",
+            "could not resolve login-shell PATH; using GUI PATH",
+            "echo $PATH  # set PATH in your shell profile",
         )
     missing = [
         b
@@ -197,18 +197,18 @@ def _check_login_path(
             "core",
             "login_path",
             "warn",
-            "GUI PATH'inde yok, login-shell PATH'inde var: " + ", ".join(missing),
-            "daemon'u terminalden başlatın: aios serve",
+            "missing from GUI PATH, present in login-shell PATH: " + ", ".join(missing),
+            "start the daemon from a terminal: aios serve",
         )
-    return _item("core", "login_path", "pass", "login-shell PATH ile GUI PATH uyumlu")
+    return _item("core", "login_path", "pass", "login-shell PATH and GUI PATH match")
 
 
 def _check_dir(name: str, label: str, path: Path) -> DoctorCheckItem:
     if not path.is_dir():
-        return _item("config", name, "fail", f"{label} yok: {path}", HINT_BOOTSTRAP)
+        return _item("config", name, "fail", f"{label} missing: {path}", HINT_BOOTSTRAP)
     if not os.access(path, os.W_OK | os.X_OK):
-        return _item("config", name, "fail", f"{label} yazılamıyor: {path}", f"chmod u+rwx {path}")
-    return _item("config", name, "pass", f"{label} hazır: {path}")
+        return _item("config", name, "fail", f"{label} not writable: {path}", f"chmod u+rwx {path}")
+    return _item("config", name, "pass", f"{label} ready: {path}")
 
 
 def _check_lab_db(path: Path) -> DoctorCheckItem:
@@ -218,14 +218,14 @@ def _check_lab_db(path: Path) -> DoctorCheckItem:
             "config",
             "lab_db",
             "fail",
-            f"lab.db üst dizini yazılamıyor/yok: {parent}",
+            f"lab.db parent directory not writable/missing: {parent}",
             HINT_BOOTSTRAP,
         )
     if path.exists() and not os.access(path, os.W_OK):
         return _item(
-            "config", "lab_db", "fail", f"lab.db yazılamıyor: {path}", f"chmod u+rw {path}"
+            "config", "lab_db", "fail", f"lab.db not writable: {path}", f"chmod u+rw {path}"
         )
-    return _item("config", "lab_db", "pass", f"lab.db yolu yazılabilir: {path}")
+    return _item("config", "lab_db", "pass", f"lab.db path is writable: {path}")
 
 
 def _config_error_detail(exc: ConfigError, env: Mapping[str, str]) -> str:
@@ -239,12 +239,14 @@ def _check_config_files(
     app: AppConfig | None = None
     if not app_path.is_file():
         items.append(
-            _item("config", "app_config", "fail", f"config.yaml yok: {app_path}", HINT_BOOTSTRAP)
+            _item(
+                "config", "app_config", "fail", f"config.yaml missing: {app_path}", HINT_BOOTSTRAP
+            )
         )
     else:
         try:
             app = load_app_config(app_path)
-            items.append(_item("config", "app_config", "pass", f"config.yaml geçerli: {app_path}"))
+            items.append(_item("config", "app_config", "pass", f"config.yaml valid: {app_path}"))
         except ConfigError as exc:
             items.append(
                 _item(
@@ -252,7 +254,7 @@ def _check_config_files(
                     "app_config",
                     "fail",
                     _config_error_detail(exc, env),
-                    f"düzenleyin: {app_path}",
+                    f"edit: {app_path}",
                 )
             )
     if not routing_path.is_file():
@@ -261,7 +263,7 @@ def _check_config_files(
                 "config",
                 "routing_policy",
                 "fail",
-                f"routing_policy.yaml yok: {routing_path}",
+                f"routing_policy.yaml missing: {routing_path}",
                 HINT_BOOTSTRAP,
             )
         )
@@ -275,7 +277,7 @@ def _check_config_files(
                 "routing_policy",
                 "fail",
                 _config_error_detail(exc, env),
-                f"düzenleyin: {routing_path}",
+                f"edit: {routing_path}",
             )
         )
         return items, app
@@ -285,7 +287,7 @@ def _check_config_files(
                 "config",
                 "routing_policy",
                 "pass",
-                "routing_policy.yaml şeması geçerli (config.yaml geçersiz: çapraz denetim atlandı)",
+                "routing_policy.yaml schema valid (config.yaml invalid: cross-check skipped)",
             )
         )
         return items, app
@@ -297,14 +299,12 @@ def _check_config_files(
                 "routing_policy",
                 "fail",
                 _scrub("; ".join(errors[:3]), env),
-                f"düzenleyin: {routing_path}",
+                f"edit: {routing_path}",
             )
         )
     else:
         items.append(
-            _item(
-                "config", "routing_policy", "pass", f"routing_policy.yaml geçerli: {routing_path}"
-            )
+            _item("config", "routing_policy", "pass", f"routing_policy.yaml valid: {routing_path}")
         )
     return items, app
 
@@ -323,7 +323,7 @@ async def _check_provider(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCh
     hint = _INSTALL_HINTS.get(base, f"{base} komutunu kurup PATH'e ekleyin")
     found, text = await ctx.version_of(binary)
     if found is None:
-        return _item("provider", name, "warn", f"{base} bulunamadı", hint)
+        return _item("provider", name, "warn", f"{base} not found", hint)
     if _parse_version(text) is None:
         return _item("provider", name, "warn", f"{base}: {text}", f"{base} --version")
     return _item("provider", name, "pass", f"{base} {text}")
@@ -354,9 +354,7 @@ def _model_present(model: str, ids: set[str]) -> bool:
 
 async def _check_local(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCheckItem:
     if not cfg.base_url:
-        return _item(
-            "local_llm", name, "warn", "base_url tanımlı değil", "config.yaml'a base_url ekleyin"
-        )
+        return _item("local_llm", name, "warn", "base_url not set", "add base_url to config.yaml")
     url = cfg.base_url.rstrip("/") + "/models"
     try:
         resp = await ctx.http.get(url, timeout=LOCAL_TIMEOUT_SEC)
@@ -365,36 +363,34 @@ async def _check_local(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCheck
             "local_llm",
             name,
             "warn",
-            f"yerel sunucuya ulaşılamadı: {cfg.base_url} ({exc})",
-            "yerel sunucuyu başlatın: ollama serve",
+            f"local server unreachable: {cfg.base_url} ({exc})",
+            "start the local server: ollama serve",
         )
     if resp.status != 200:
         hint = "yerel sunucuyu denetleyin: ollama serve"
         if resp.status == 404 and not cfg.base_url.rstrip("/").endswith("/v1"):
-            hint = "base_url'e /v1 ekleyin (örn. http://127.0.0.1:11434/v1)"
-        return _item("local_llm", name, "warn", f"{url} HTTP {resp.status} döndü", hint)
+            hint = "append /v1 to base_url (e.g. http://127.0.0.1:11434/v1)"
+        return _item("local_llm", name, "warn", f"{url} returned HTTP {resp.status}", hint)
     try:
         payload: Any = json.loads(resp.body)
         ids = _model_ids(payload)
     except (ValueError, AttributeError):
-        return _item("local_llm", name, "warn", f"{url} geçerli JSON döndürmedi", None)
+        return _item("local_llm", name, "warn", f"{url} did not return valid JSON", None)
     ids.discard("")
     wanted = sorted(set(cfg.models.values()))
     missing = [m for m in wanted if not _model_present(m, ids)]
     if not ids:
         first = wanted[0] if wanted else "<model>"
-        return _item(
-            "local_llm", name, "warn", "sunucu hiç model listelemiyor", f"ollama pull {first}"
-        )
+        return _item("local_llm", name, "warn", "server lists no models", f"ollama pull {first}")
     if missing:
         return _item(
             "local_llm",
             name,
             "warn",
-            "yüklü olmayan modeller: " + ", ".join(missing),
+            "models not installed: " + ", ".join(missing),
             f"ollama pull {missing[0]}",
         )
-    return _item("local_llm", name, "pass", f"{len(wanted)} model hazır ({url})")
+    return _item("local_llm", name, "pass", f"{len(wanted)} model(s) ready ({url})")
 
 
 async def _check_daemon(ctx: _Ctx, settings: DaemonSettings) -> DoctorCheckItem:
@@ -404,9 +400,9 @@ async def _check_daemon(ctx: _Ctx, settings: DaemonSettings) -> DoctorCheckItem:
     try:
         resp = await ctx.http.get(url, timeout=DAEMON_TIMEOUT_SEC)
     except ProbeError:
-        return _item("daemon", "health", "warn", f"daemon çalışmıyor ({url})", "aios serve")
+        return _item("daemon", "health", "warn", f"daemon not running ({url})", "aios serve")
     if resp.status != 200:
-        return _item("daemon", "health", "warn", f"{url} HTTP {resp.status} döndü", "aios serve")
+        return _item("daemon", "health", "warn", f"{url} returned HTTP {resp.status}", "aios serve")
     mode = ""
     is_aios = False
     try:
@@ -422,19 +418,19 @@ async def _check_daemon(ctx: _Ctx, settings: DaemonSettings) -> DoctorCheckItem:
             "daemon",
             "health",
             "warn",
-            f"{url} aios health şemasında yanıt vermedi; port başka bir servis tarafından "
-            "kullanılıyor olabilir",
-            "config.yaml'daki daemon.port değerini denetleyin",
+            f"{url} did not respond with the aios health schema; "
+            "the port may be used by another service",
+            "check daemon.port in config.yaml",
         )
     if mode == "setup":
         return _item(
             "daemon",
             "health",
             "warn",
-            "daemon kurulum modunda (config.yaml yok)",
+            "daemon in setup mode (config.yaml missing)",
             HINT_BOOTSTRAP,
         )
-    return _item("daemon", "health", "pass", f"daemon çalışıyor ({url})")
+    return _item("daemon", "health", "pass", f"daemon running ({url})")
 
 
 async def _safe(
@@ -448,7 +444,7 @@ async def _safe(
     try:
         return await make()
     except Exception as exc:
-        detail = _scrub(f"denetim başarısız: {type(exc).__name__}: {exc}", env)
+        detail = _scrub(f"check failed: {type(exc).__name__}: {exc}", env)
         return _item(category, name, fail_status, detail[:300])
 
 
@@ -473,7 +469,7 @@ async def run_doctor(
             home, env, runner, http, which, python_version or _runtime_python(), login_env_resolver
         )
     except Exception as exc:  # son çare: beklenmedik iç hata da rapor olur
-        detail = _scrub(f"doctor beklenmedik hata: {type(exc).__name__}: {exc}", env)
+        detail = _scrub(f"doctor unexpected error: {type(exc).__name__}: {exc}", env)
         return aggregate([_item("core", "doctor", "fail", detail[:300])])
 
 
@@ -565,9 +561,7 @@ async def _run(
         )
     for name in mock:
         items.append(
-            _item(
-                "provider", name, "pass", "mock sürücü hazır (gerçek LLM çağrılmaz; yalnız deneme)"
-            )
+            _item("provider", name, "pass", "mock driver ready (no real LLM calls; trial only)")
         )
     for name, cfg in local.items():
         items.append(

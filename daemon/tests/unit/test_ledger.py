@@ -64,7 +64,7 @@ def test_delete_guard_threshold_and_justification() -> None:
     two_lost = ledger(["alfa karar"])
     assert check_ledger_update(prev, one_lost, 1).accepted  # eşik 1: izinli
     rej = check_ledger_update(prev, two_lost, 1)
-    assert not rej.accepted and len(rej.dropped) == 2 and "sessizce" in rej.reason
+    assert not rej.accepted and len(rej.dropped) == 2 and "silently" in rej.reason
     # gerekçeli düşüş: revised_decisions payı
     justified = ledger(
         ["alfa karar"], revised=["beta karar kapsam dışı", "gamma karar kapsam dışı"]

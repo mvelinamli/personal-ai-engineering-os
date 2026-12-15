@@ -70,7 +70,7 @@ class ExecutionTelemetry(BaseModel):
     @model_validator(mode="after")
     def _lane_matches_experiment(self) -> Self:
         if (self.lane == "shadow") != (self.experiment_id is not None):
-            raise ValueError("experiment_id yalnız ve her zaman lane='shadow' satırında olur")
+            raise ValueError("experiment_id is present if and only if the row has lane='shadow'")
         return self
 
 

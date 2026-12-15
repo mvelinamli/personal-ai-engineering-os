@@ -180,7 +180,7 @@ def test_transition_failure_stays_in_setup_with_setup_failed(setup: Setup) -> No
     r = setup.client.post("/api/system/bootstrap", headers=setup.auth)
     assert r.status_code == 200
     body = r.json()
-    assert body["mode"] == "setup" and any("çıkılamadı" in h for h in body["hints"])
+    assert body["mode"] == "setup" and any("could not leave setup mode" in h for h in body["hints"])
     assert setup.client.get("/api/health").json()["mode"] == "setup"
     r2 = setup.client.get("/api/projects", headers=setup.auth)
     assert r2.status_code == 503 and r2.json()["code"] == "setup_failed"
@@ -329,7 +329,7 @@ def test_setup_mode_refuses_start_when_daemon_running(
 
         asyncio.run(drive())
         assert [m["type"] for m in sent] == ["lifespan.startup.failed"]
-        assert "zaten çalışıyor" in str(sent[0]["message"])
+        assert "already running" in str(sent[0]["message"])
         assert token.read_text() == "diger-daemon-tokeni"  # ezilmedi
     finally:
         import os
@@ -356,7 +356,7 @@ def test_main_setup_mode_exits_3_when_daemon_running(
     finally:
         os.close(fd)
     assert code == entry.EXIT_ALREADY_RUNNING
-    assert "zaten çalışıyor" in capsys.readouterr().err
+    assert "already running" in capsys.readouterr().err
 
 
 # --- m4: geçiş korumaları ----------------------------------------------------------------------
@@ -420,7 +420,7 @@ def test_activate_direct_respects_restart_required(
         async def go() -> None:
             await runtime.activate()
 
-        with pytest.raises(SetupTransitionError, match="yeniden başlatın"):
+        with pytest.raises(SetupTransitionError, match="restart the daemon"):
             client.portal.call(go)
         assert runtime.full is None and calls == []
         assert runtime.mode == "setup" and runtime.failure is not None
