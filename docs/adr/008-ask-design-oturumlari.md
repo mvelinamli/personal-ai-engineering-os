@@ -825,11 +825,11 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   **S5 uygulama notları / sapmalar:**
   - **Hata modeli:** `SessionError(status, code, message, *, error_kind="")`; `PromoteError` servis sınırında
     `SessionError`'a çevrilir (api tek tür yakalar). Kodlar: 404 `session_not_found`/`project_not_found`/
-    `critique_not_found`/`revision_not_found`; 409 `turn_in_progress`/`no_turn_in_progress`/`session_archived`/
+    `critique_not_found`/`revision_not_found`; 409 `turn_in_progress`/`session_deleting`/`critique_in_progress`/`no_turn_in_progress`/`session_archived`/
     `turn_limit_reached`/`project_dir_missing`/`no_cross_family`/`ledger_full`; 413 `message_too_large`;
     422 `empty_message`/`project_required`/`unknown_provider`/`unknown_model`/`model_required`/
     `provider_unsupported`/`no_ledger`/`not_design_session`/`finding_index_out_of_range`; 429 `too_many_turns`
-    (`max_concurrent_turns`: bekleme yok, ret); 502 `critique_failed`/`critique_schema_error`; 503
+    (`max_concurrent_turns`: bekleme yok, ret); 500 `forbidden_mode` (iç koruma: `workspace_write` üretilmez); 502 `critique_failed`/`critique_schema_error`; 503
     `shutting_down`/`promote_unavailable`.
   - **`ProviderPool.supports_readonly_sandbox(provider)`** eklendi (D5 model doğrulaması için; havuzda yetenek
     erişimi yoktu). Başka genel API değişmedi; migration yok.
@@ -875,4 +875,16 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   - **Yeni hata kodları:** 409 `critique_in_progress`, 409 `session_deleting` (S5 listesine eklenir).
   - **Bilinen sınır:** iptal edilen sağlayıcı çağrısı `session_calls`'a yazılmaz; çağrının gerçekten yapılıp
     yapılmadığı belirsizdir (kod değişikliği istenmedi).
+- **S5-F2 — ikinci denetim düzeltmeleri (2026-12-15):**
+  - **`change_model` iptali (m1):** aile değişimi sıkıştırması artık `_spawn` ile oturuma bağlı izlenen görevdir
+    (shutdown/`delete_session` iptal eder); bg sıkıştırma beklemesinden ve kendi görevinden sonra `_check_alive`:
+    kapanışta 503 `shutting_down`, silinirken 409 `session_deleting`, silinmişse 404 `session_not_found`.
+    İptal edilen görev "sıkıştırma yapıldı" sayılmaz; ikinci LLM çağrısı başlamaz.
+  - **`_critiquing` temizliği (m2):** done-callback'e taşındı (görev ilk adımdan önce iptal edilse de çalışır);
+    `_spawn` öncesi hata da temizler.
+  - **Loglama (n1):** ERROR seviyesinde yalnız oturum id'si + istisna türü; traceback yalnız `debug`.
+  - **Yarım metin (n2):** `_mark_internal_failure` `content=fl.text` yazar.
+  - **`_compress_tasks` (n4):** görev bitince done-callback ile silinir.
+  - **Hata kodu listesi (n3):** S5 listesine 409 `critique_in_progress` ve 409 `session_deleting` eklendi
+    (tam liste koddaki `SessionError` kodlarıyla karşılaştırıldı; eksik olan 500 `forbidden_mode` da eklendi).
 - D, E, G: bekliyor.

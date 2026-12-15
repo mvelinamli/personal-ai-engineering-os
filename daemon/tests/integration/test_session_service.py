@@ -1227,3 +1227,82 @@ def test_closing_rejects_critique_and_change_model(tmp_path: Path) -> None:
             assert (e.value.status, e.value.code) == (503, "shutting_down")
 
     run(body, tmp_path)
+
+
+async def _change_model_waiting(env: Env) -> tuple[str, "asyncio.Future[Any]", list[int]]:
+    """Süren (kapıda bekleyen) arka plan sıkıştırması varken change_model başlatır."""
+    sid = await _design_with_three_turns(env)
+    gate = asyncio.Event()
+    calls = [0]
+    orig = env.brain.__call__
+
+    async def slow(req: InvokeRequest) -> InvokeResult:
+        if "Karar Defteri sıkıştırıcısı" in (req.system_prompt or ""):
+            calls[0] += 1
+            await gate.wait()
+        return await orig(req)
+
+    _set_script(env.claude, slow)
+    env.svc.send_turn(sid, "m3")
+    await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
+    change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+    await asyncio.sleep(0.05)
+    assert not change.done()
+    return sid, change, calls
+
+
+def test_change_model_waiting_then_shutdown_returns_503_without_second_call(
+    tmp_path: Path,
+) -> None:
+    async def body(env: Env) -> None:
+        sid, change, calls = await _change_model_waiting(env)
+        await env.svc.shutdown()
+        with pytest.raises(SessionError) as ei:
+            await asyncio.wait_for(change, 5)
+        assert (ei.value.status, ei.value.code) == (503, "shutting_down")
+        assert calls[0] == 1  # ikinci LLM çağrısı yok
+        assert env.store.get_session(sid).active_provider == "claude_cli"  # pyright: ignore
+        assert not env.svc._bg  # pyright: ignore[reportPrivateUsage]
+
+    run(body, tmp_path)
+
+
+def test_change_model_waiting_then_delete_returns_409_without_second_call(
+    tmp_path: Path,
+) -> None:
+    async def body(env: Env) -> None:
+        sid, change, calls = await _change_model_waiting(env)
+        await asyncio.wait_for(env.svc.delete_session(sid), 5)
+        with pytest.raises(SessionError) as ei:
+            await asyncio.wait_for(change, 5)
+        assert ei.value.status in (404, 409)
+        assert ei.value.code in ("session_deleting", "session_not_found")
+        assert calls[0] == 1
+        assert env.store.get_session(sid) is None
+        assert not (tmp_path / "drafts" / sid).exists()
+        assert not env.svc._bg  # pyright: ignore[reportPrivateUsage]
+        assert not env.svc._compress_tasks  # pyright: ignore[reportPrivateUsage]
+
+    run(body, tmp_path)
+
+
+def test_start_critique_then_immediate_delete_clears_critiquing(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        s = env.design()
+        _seed_ledger(env, s.session_id)
+        env.svc.start_critique(s.session_id)
+        await env.svc.delete_session(s.session_id)  # görev ilk adımdan önce iptal edilir
+        assert not env.svc._critiquing  # pyright: ignore[reportPrivateUsage]
+        assert not env.svc._bg  # pyright: ignore[reportPrivateUsage]
+
+    run(body, tmp_path)
+
+
+def test_compress_tasks_cleared_when_done(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        sid = await _design_with_three_turns(env)
+        await env.turn(sid, "m3")
+        assert env.brain.compress_calls == 1
+        assert not env.svc._compress_tasks  # pyright: ignore[reportPrivateUsage]
+
+    run(body, tmp_path)

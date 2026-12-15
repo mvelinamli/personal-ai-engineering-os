@@ -739,7 +739,12 @@ class SessionService:
             self._finalize_interrupted(fl, fl.cancel_reason or "cancelled")
             raise
         except Exception as exc:
-            logger.exception("oturum turu beklenmedik hata verdi (%s)", fl.session_id)
+            logger.error(
+                "oturum turu beklenmedik hata verdi (oturum=%s, istisna=%s)",
+                fl.session_id,
+                type(exc).__name__,
+            )
+            logger.debug("oturum turu hata ayrıntısı (%s)", fl.session_id, exc_info=True)
             out = _Outcome(ok=False, error_kind="internal_error", detail=type(exc).__name__)
         self._finalize(fl, session, out)
 
@@ -885,21 +890,34 @@ class SessionService:
             self._finalize_body(fl, session, out)
             ok = out.ok
         except Exception as exc:
-            logger.exception("tur kapatılamadı (%s, %s)", sid, type(exc).__name__)
+            logger.error("tur kapatılamadı (oturum=%s, istisna=%s)", sid, type(exc).__name__)
+            logger.debug("tur kapatılamadı ayrıntı (%s)", sid, exc_info=True)
             self._mark_internal_failure(fl)
         finally:
             if self._active.get(sid) is fl:
                 del self._active[sid]
         if ok and session.mode == "design" and not self._closing:
-            self._compress_tasks[sid] = self._spawn(self._compress(sid, family_changed_=False), sid)
+            ctask = self._spawn(self._compress(sid, family_changed_=False), sid)
+            self._compress_tasks[sid] = ctask
+
+            def _forget(t: "asyncio.Task[Any]", sid: str = sid) -> None:
+                if self._compress_tasks.get(sid) is t:
+                    del self._compress_tasks[sid]
+
+            ctask.add_done_callback(_forget)
 
     def _mark_internal_failure(self, fl: _InFlight) -> None:
         """En iyi çaba: tur ``failed``/``internal_error`` yazılır, olay yayılır; hatalar yutulur."""
         sid = fl.session_id
         try:
-            self.store.update_turn(fl.turn_id, status="failed", error_kind="internal_error")
-        except Exception:
-            logger.warning("tur failed işaretlenemedi (%s)", sid, exc_info=True)
+            self.store.update_turn(
+                fl.turn_id, status="failed", error_kind="internal_error", content=fl.text
+            )
+        except Exception as exc:
+            logger.error(
+                "tur failed işaretlenemedi (oturum=%s, istisna=%s)", sid, type(exc).__name__
+            )
+            logger.debug("tur failed ayrıntı (%s)", sid, exc_info=True)
             return
         try:
             self._emit(
@@ -915,8 +933,9 @@ class SessionService:
                     "hints": _hints_for("internal_error"),
                 },
             )
-        except Exception:
-            logger.warning("turn_failed yayılamadı (%s)", sid, exc_info=True)
+        except Exception as exc:
+            logger.error("turn_failed yayılamadı (oturum=%s, istisna=%s)", sid, type(exc).__name__)
+            logger.debug("turn_failed ayrıntı (%s)", sid, exc_info=True)
 
     def _finalize_body(self, fl: _InFlight, session: Session, out: _Outcome) -> None:
         sid = fl.session_id
@@ -1035,7 +1054,15 @@ class SessionService:
                 bg = self._compress_tasks.get(session_id)
                 if bg is not None and not bg.done():
                     await asyncio.wait({bg})
-                await self._compress(session_id, family_changed_=True)
+                    self._check_alive(session_id)  # iptal edilen bg "sıkıştırma yapıldı" sayılmaz
+                # izlenen görev: shutdown/delete_session iptal edebilir (yarış penceresi yok:
+                # _check_alive ile _spawn arasında await yok)
+                task = self._spawn(self._compress(session_id, family_changed_=True), session_id)
+                await asyncio.wait({task})
+                self._check_alive(session_id)
+                if task.cancelled():
+                    raise SessionError(503, "shutting_down", "sıkıştırma iptal edildi")
+                task.result()
             self.store.update_session(
                 session_id, self._now(), active_provider=provider, active_model=model
             )
@@ -1057,6 +1084,15 @@ class SessionService:
         return self.get_session(session_id)
 
     # --- Karar Defteri -------------------------------------------------------------------------
+
+    def _check_alive(self, session_id: str) -> None:
+        """Bekleme sonrası: kapanış 503, silinme 409, silinmiş 404."""
+        if self._closing:
+            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+        if session_id in self._deleting:
+            raise SessionError(409, "session_deleting", "oturum siliniyor")
+        if self.store.get_session(session_id) is None:
+            raise SessionError(404, "session_not_found", "oturum bulunamadı")
 
     def _compressor_profile(self) -> Profile:
         profiles = self._policy.current().profiles
@@ -1291,13 +1327,24 @@ class SessionService:
                 await self._do_critique(session, ledger)
             except SessionError as exc:
                 self._warn(session_id, "critique_failed", exc.message, error_code=exc.code)
-            except Exception:
-                logger.exception("eleştiri beklenmedik hata verdi (%s)", session_id)
+            except Exception as exc:
+                logger.error(
+                    "eleştiri beklenmedik hata verdi (oturum=%s, istisna=%s)",
+                    session_id,
+                    type(exc).__name__,
+                )
+                logger.debug("eleştiri hata ayrıntısı (%s)", session_id, exc_info=True)
                 self._warn(session_id, "critique_failed", "beklenmedik hata", error_code="internal")
-            finally:
-                self._critiquing.discard(session_id)
 
-        self._spawn(_bg(), session_id)
+        # temizlik done-callback'te: görev ilk adımdan önce iptal edilse de çalışır
+        coro = _bg()
+        try:
+            task = self._spawn(coro, session_id)
+        except BaseException:
+            coro.close()
+            self._critiquing.discard(session_id)
+            raise
+        task.add_done_callback(lambda _t: self._critiquing.discard(session_id))
 
     def apply_critique_finding(
         self, session_id: str, critique_id: str, finding_index: int
