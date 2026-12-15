@@ -1,0 +1,62 @@
+# AI Engineering OS - daemon configuration (copy to ~/.aios/config.yaml).
+# `aios bootstrap` writes this file for you; it enables only the drivers found on your PATH.
+# Keep it private (chmod 600): it points at the token file and the local databases.
+version: 1
+
+daemon:
+  host: "127.0.0.1"          # loopback only; do not expose the daemon on a network interface
+  port: 7337
+  worktree_root: "~/.aios/worktrees"          # git worktrees live OUTSIDE your repositories
+  lab_db_path: "~/.aios/lab.db"               # AI Lab experiment store (SQLite)
+  runs_db_path: "~/.aios/runs.db"             # run history (SQLite)
+  sessions_db_path: "~/.aios/sessions.db"     # ASK/DESIGN sessions (ADR-008), mode 0600
+  drafts_dir: "~/.aios/drafts"                # neutral scratch dirs for sessions (mode 0700)
+  token_path: "~/.aios/daemon.token"          # regenerated on every start (mode 0600)
+  routing_policy_path: "~/.aios/routing_policy.yaml"
+  # Browser origins allowed to talk to the daemon (Vite dev server and the Tauri shell).
+  allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173", "tauri://localhost"]
+
+# Providers: one entry per CLI or local server. Model "aliases" (left) are what the routing
+# policy refers to; the values (right) are the real model ids passed to the provider.
+providers:
+  claude_cli:
+    driver: "claude_code_cli"
+    binary: "claude"              # executable name or absolute path
+    max_concurrency: 2            # parallel calls allowed for this provider
+    cooldown_on_quota_sec: 900    # back-off after a quota/limit error
+    models:
+      fable: "claude-fable-5-2"
+      opus: "claude-opus-5-5"
+      sonnet: "claude-sonnet-5-5"
+      haiku: "claude-haiku-5-5"
+  # Optional: enable if the Codex CLI is installed.
+  # codex_cli:
+  #   driver: "openai_codex_cli"
+  #   binary: "codex"
+  #   max_concurrency: 2
+  #   cooldown_on_quota_sec: 900
+  #   models: { default: "gpt-5.3-codex" }
+  # Optional: enable if the Gemini CLI is installed (ADR-006). It runs only in read-only modes
+  # (planner / verifier / architect / triage) and can never be a worker. Your personal ~/.gemini
+  # settings are loaded; extensions and MCP servers are OFF unless listed by name below (they can
+  # run their own processes and hooks even in plan mode - see ADR-006 K9). The driver always adds
+  # the safety flags itself (--approval-mode plan, --skip-trust, ...); a command_template that
+  # tries to set them (or -y/--yolo, -s/--sandbox, --policy) is rejected. The prompt always goes
+  # through stdin. GEMINI_CLI_HOME is honoured only when it is an absolute path.
+  # google_cli:
+  #   driver: "google_gemini_cli"
+  #   binary: "gemini"
+  #   parser_mode: "stream_json"        # stream_json | json | text (text: no token accounting)
+  #   max_concurrency: 1
+  #   cooldown_on_quota_sec: 900        # minimum back-off on a window quota
+  #   rate_backoff_base_sec: 60         # per-minute rate limit: 60 -> 120 s
+  #   rate_backoff_max_sec: 120
+  #   models: { pro: "gemini-2.5-pro", flash: "gemini-2.5-flash" }  # example ids
+  #   gemini_extensions: ["conductor"]   # empty/absent -> `-e none` (no extensions)
+  #   gemini_mcp_servers: ["github"]     # empty/absent -> no MCP servers
+  # Optional: a local OpenAI-compatible server (Ollama, llama.cpp, LM Studio, ...).
+  # local_ollama:
+  #   driver: "openai_compatible_http"
+  #   base_url: "http://127.0.0.1:11434/v1"
+  #   max_concurrency: 1
+  #   models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }
