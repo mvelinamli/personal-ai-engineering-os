@@ -364,3 +364,16 @@ def test_shadow_lane_single_slot_provider_is_not_used() -> None:
     r = _runner({"a": ad}, {"p": ["a"]}, max_concurrency=1)
     call = _run(r.work(TASK, Path("."), lane="shadow", experiment_id="E1"))
     assert call.result.error_kind == "unavailable" and not ad.calls
+
+
+def test_bridge_drops_message_delta() -> None:
+    from aios_daemon.contracts.drivers import NormalizedEvent
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    r = _runner({"a": _one(REPORT)}, {"p": ["a"]}, events)
+    cb = r._bridge("worker", "W1")  # type: ignore[reportPrivateUsage]
+    assert cb is not None
+    cb(NormalizedEvent(kind="message_delta", summary="x", raw_meta={"offset": 0}))
+    assert events == []
+    cb(NormalizedEvent(kind="message", summary="y"))
+    assert [p["kind"] for _, p in events] == ["message"]

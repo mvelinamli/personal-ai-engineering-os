@@ -980,3 +980,21 @@ def test_invoke_emits_permissive_config_warning(tmp_path: Path) -> None:
     assert len(warnings) == 1 and "tools.allowed" in warnings[0].summary
     assert "write_file" not in warnings[0].summary
     assert warnings[0].raw_meta == {"user_permissive_config": ["settings.json tools.allowed"]}
+
+
+def test_parse_stream_delta_events_only_with_stream_text() -> None:
+    _, plain = parse_stream(_lines("gemini_stream_delta.jsonl"), PRO)
+    assert all(e.kind != "message_delta" for e in plain)
+    state, events = parse_stream(_lines("gemini_stream_delta.jsonl"), PRO, stream_text=True)
+    deltas = [e for e in events if e.kind == "message_delta"]
+    assert [d.summary for d in deltas] == ["Dosyaya ", "bakıyorum.", '{"ok": ', 'true, "n": 2}']
+    assert [d.raw_meta["offset"] for d in deltas] == [0, 8, 18, 25]
+    assert [e.kind for e in events if e.kind != "message_delta"] == [e.kind for e in plain]
+    assert state.segments == ["Dosyaya bakıyorum.", '{"ok": true, "n": 2}']
+
+
+def test_parse_stream_full_message_degrades_to_one_delta() -> None:
+    line = '{"type": "message", "role": "assistant", "content": "tam"}'
+    _, events = parse_stream([line], PRO, stream_text=True)
+    assert [e.kind for e in events] == ["message_delta", "message"]
+    assert events[0].summary == "tam" and events[0].raw_meta["offset"] == 0

@@ -527,6 +527,8 @@ class StreamState:
     errors: list[str] = field(default_factory=list[str])
     downgrade_reported: bool = False
     delta_open: bool = False
+    stream_text: bool = False
+    _offset: int = 0
 
     @property
     def text(self) -> str:
@@ -587,10 +589,22 @@ class StreamState:
             else:
                 self.segments.append(content)
                 self.delta_open = True
-            return []
+            return self._delta(content)
         new = self._flush_delta()
         self.segments.append(content)
-        return [*new, NormalizedEvent(kind="message", summary=_clip(content))]
+        # Delta'sız tam mesaj: stream_text iken tek delta (degrade, ADR-008 D10).
+        return [
+            *new,
+            *self._delta(content),
+            NormalizedEvent(kind="message", summary=_clip(content)),
+        ]
+
+    def _delta(self, chunk: str) -> list[NormalizedEvent]:
+        if not self.stream_text or not chunk:
+            return []
+        ev = NormalizedEvent(kind="message_delta", summary=chunk, raw_meta={"offset": self._offset})
+        self._offset += len(chunk)
+        return [ev]
 
     def _flush_delta(self) -> list[NormalizedEvent]:
         """Biriken delta parçasını tek bir ``message`` olayı olarak yayınlar."""
@@ -611,10 +625,10 @@ class StreamState:
 
 
 def parse_stream(
-    lines: Sequence[str], requested_model: str = ""
+    lines: Sequence[str], requested_model: str = "", *, stream_text: bool = False
 ) -> tuple[StreamState, list[NormalizedEvent]]:
     """Saf yardımcı: tüm satırları işler (testler ve toplu ayrıştırma için)."""
-    state = StreamState(requested_model=requested_model)
+    state = StreamState(requested_model=requested_model, stream_text=stream_text)
     events: list[NormalizedEvent] = []
     for line in lines:
         events.extend(state.feed(line))
@@ -836,7 +850,7 @@ class GoogleCliAdapter(ProviderAdapter):
             if warning is not None:
                 on_event(warning)
         prompt = f"{req.system_prompt}\n\n{req.prompt}" if req.system_prompt else req.prompt
-        state = StreamState(requested_model=model)
+        state = StreamState(requested_model=model, stream_text=req.stream_text)
         streaming = self.parser_mode == "stream_json"
 
         def on_line(line: str) -> None:

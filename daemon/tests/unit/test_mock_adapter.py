@@ -75,3 +75,16 @@ async def _test_max_active() -> None:
     a = MockAdapter("x", delay=0.05)
     await asyncio.gather(*(a.invoke(_req()) for _ in range(3)))
     assert a.max_active == 3 and a.active == 0
+
+
+def test_deltas_only_when_stream_text() -> None:
+    a = MockAdapter("a", script=[{"ok": 1}], deltas=["ab", "cde"])
+    seen: list[NormalizedEvent] = []
+    _run(a.invoke(_req(), seen.append))
+    assert [e.kind for e in seen] == ["message"]
+    seen.clear()
+    res = _run(a.invoke(_req().model_copy(update={"stream_text": True}), seen.append))
+    deltas = [e for e in seen if e.kind == "message_delta"]
+    assert [d.summary for d in deltas] == ["ab", "cde"]
+    assert [d.raw_meta["offset"] for d in deltas] == [0, 2]
+    assert res.parsed_json == {"ok": 1}

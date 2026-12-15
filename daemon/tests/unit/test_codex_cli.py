@@ -255,3 +255,14 @@ def test_workspace_write_rejected_without_process_or_circuit(tmp_path: Path) -> 
     assert res.error_kind == "crash"  # "unavailable" değil: havuz devre açmaz
     assert "workspace_write" in res.error_detail
     assert _adapter("codex").capabilities.can_edit_files is False
+
+
+def test_message_item_becomes_single_delta_only_with_stream_text() -> None:
+    text = (FIX / "codex_success.jsonl").read_text()
+    plain = parse_stream(text)
+    assert all(e.kind != "message_delta" for e in plain.events)
+    st = parse_stream(text, stream_text=True)
+    deltas = [e for e in st.events if e.kind == "message_delta"]
+    assert len(deltas) == 1
+    assert deltas[0].summary == st.last_message and deltas[0].raw_meta["offset"] == 0
+    assert st.last_message == plain.last_message

@@ -699,4 +699,17 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   drafts_dir`, `session/{ports,store}.py` (sessions.db göç 1), import kuralları testleri, CLAUDE.md /
   ARCHITECTURE.md referansları. Gerçek claude/gemini çağrısı yapılmadı; `--disallowedTools` yalnız `--help`
   ve `--version` ile sözdizimi düzeyinde doğrulandı.
-- A1, S1–S5, D, E, G: bekliyor.
+- **A1 — tamam (2026-12-15):** `message_delta` tüm sürücülerde (`stream_text=True` iken; `False` iken hiç yok),
+  claude `--disallowedTools` + `deny_read_globs`, `core/agents._bridge` delta'yı düşürür. **Canlı doğrulama
+  (claude 2.1.346, `claude-haiku-5-5`, boş geçici dizin, 2 küçük çağrı):** `--include-partial-messages` ile
+  stdout JSONL'de `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":
+  {"type":"text_delta","text":"..."}}}` satırları geldi; tam `assistant` mesajı delta'lardan **sonra**,
+  `content_block_stop`'tan önce gelir (aynı metin; `message` olayı korunur). Araç çağrısı için
+  `input_json_delta`, düşünme için `thinking_delta`/`signature_delta` gelir — bunlar `message_delta` olmaz
+  (yalnız `text_delta`). Degrade yolu (delta'sız tam mesaj → tek delta) fixture ile test edildi.
+  **`--disallowedTools "Read(**/.env*)" "Read(**/*.pem)"` (boşlukla ayrı argümanlar) ayrıştı ve çalıştı:**
+  `Read` ile `.env.example` okuma denemesi `<tool_use_error>File is in a directory that is denied by your
+  permission settings.</tool_use_error>` ile reddedildi (içerik modele ulaşmadı; ileti "directory" der ama
+  kural dosya desenidir). **Doğrulanmadı:** Grep/Glob araçlarının aynı `Read` kuralını uygulaması (yalnız
+  Read denendi). Fixture: `tests/fixtures/claude_stream_partial.jsonl` (id/oturum maskeli).
+- S1–S5, D, E, G: bekliyor.

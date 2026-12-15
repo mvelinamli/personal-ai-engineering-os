@@ -1,6 +1,7 @@
 """OpenAI uyumlu yerel HTTP sunucusu (Ollama / LM Studio) sürücüsü."""
 
 import contextlib
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -20,6 +21,40 @@ from aios_daemon.drivers.base import (
     apply_schema_check,
     extract_json,
 )
+
+
+def _parse_sse(lines: list[str], on_event: EventCallback | None) -> tuple[str, dict[str, Any]]:
+    """OpenAI uyumlu SSE akışı → (tam metin, usage). Her ``delta.content`` bir ``message_delta``."""
+    parts: list[str] = []
+    usage: dict[str, Any] = {}
+    offset = 0
+    for line in lines:
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        chunk = cast("dict[str, Any]", json.loads(data))
+        u = chunk.get("usage")
+        if isinstance(u, dict):
+            usage = cast("dict[str, Any]", u)
+        choices = chunk.get("choices")
+        if not isinstance(choices, list) or not choices:
+            continue
+        first = cast("dict[str, Any]", choices[0])
+        piece = cast("dict[str, Any]", first.get("delta") or {}).get("content")
+        if not isinstance(piece, str) or not piece:
+            continue
+        parts.append(piece)
+        if on_event is not None:
+            with contextlib.suppress(Exception):
+                on_event(
+                    NormalizedEvent(
+                        kind="message_delta", summary=piece, raw_meta={"offset": offset}
+                    )
+                )
+        offset += len(piece)
+    return "".join(parts), usage
 
 
 class OpenAICompatibleHttpAdapter(ProviderAdapter):
@@ -104,7 +139,7 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         if req.system_prompt:
             messages.append({"role": "system", "content": req.system_prompt})
         messages.append({"role": "user", "content": req.prompt})
-        payload: dict[str, Any] = {"model": model, "messages": messages, "stream": False}
+        payload: dict[str, Any] = {"model": model, "messages": messages, "stream": req.stream_text}
         if self._json_mode:
             if req.output_schema is not None:
                 payload["response_format"] = {
@@ -114,11 +149,28 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
             else:
                 payload["response_format"] = {"type": "json_object"}
 
+        sse_lines: list[str] = []
         try:
             async with self._client(float(req.timeout_sec)) as client:
-                resp = await client.post(
-                    f"{self._base_url}/chat/completions", json=payload, headers=self._headers()
-                )
+                if req.stream_text:
+                    async with client.stream(
+                        "POST",
+                        f"{self._base_url}/chat/completions",
+                        json=payload,
+                        headers=self._headers(),
+                    ) as sresp:
+                        if sresp.status_code < 400:
+                            sse_lines = [ln async for ln in sresp.aiter_lines()]
+                            resp = httpx.Response(
+                                sresp.status_code, headers=sresp.headers, content=b""
+                            )
+                        else:
+                            await sresp.aread()
+                            resp = sresp
+                else:
+                    resp = await client.post(
+                        f"{self._base_url}/chat/completions", json=payload, headers=self._headers()
+                    )
         except httpx.ConnectError as e:
             return self._fail(model, start, "unavailable", f"bağlantı kurulamadı: {e}")
         except httpx.ConnectTimeout as e:
@@ -142,10 +194,14 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         if code >= 400:
             return self._fail(model, start, "crash", f"HTTP {code}: {resp.text[:200]}")
 
+        content: Any
         try:
-            body = cast("dict[str, Any]", resp.json())
-            content: Any = body["choices"][0]["message"]["content"]
-            usage = cast("dict[str, Any]", body.get("usage") or {})
+            if req.stream_text:
+                content, usage = _parse_sse(sse_lines, on_event)
+            else:
+                body = cast("dict[str, Any]", resp.json())
+                content = body["choices"][0]["message"]["content"]
+                usage = cast("dict[str, Any]", body.get("usage") or {})
             tin = usage.get("prompt_tokens")
             tout = usage.get("completion_tokens")
             tokens_in = tin if isinstance(tin, int) else None
