@@ -144,6 +144,8 @@ async def projects_init(body: ProjectInitRequest, request: Request) -> ProjectIn
     # git'i kendisi kurar); yol/yasak denetimi her durumda.
     try:
         path = state.projects.validate_location(body.project_path)
+        # init_git_if_missing=True: yalnız git İÇİNDE OLMAYAN dizinde git init yapılır; mevcut bir
+        # deponun alt dizini (kök değil) dosya yazılmadan reddedilir (initializer `not_git_repo`).
         if not body.init_git_if_missing:
             await state.projects.require_git_root(path)
     except ApiException as exc:  # init'in belgelenmiş durum kodlarıyla (400/403) tutarlı kal

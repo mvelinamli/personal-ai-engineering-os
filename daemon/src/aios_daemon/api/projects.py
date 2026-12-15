@@ -75,6 +75,11 @@ class ProjectRegistry:
             raise _invalid("invalid_project", f"yol bulunamadı: {raw}") from exc
         if not path.is_dir():
             raise _invalid("invalid_project", f"dizin değil: {path}")
+        if ".git" in path.parts:
+            raise _invalid(
+                "not_git_repo",
+                f"git dizininin içi proje olamaz; çalışma ağacı kökünü seçin: {path}",
+            )
         if path == Path(path.anchor) or path == self.home:
             raise _invalid("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
         for root in self.forbidden:

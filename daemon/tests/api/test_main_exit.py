@@ -14,7 +14,11 @@ from typing import Any, NoReturn
 import pytest
 
 from aios_daemon.api import __main__ as main_mod
-from aios_daemon.api.app import acquire_instance_lock, release_instance_lock
+from aios_daemon.api.app import (
+    DaemonAlreadyRunning,
+    acquire_instance_lock,
+    release_instance_lock,
+)
 
 _FAKE_TOKEN = "ZZ-fake-token-should-never-appear"
 
@@ -156,3 +160,28 @@ def test_existing_but_broken_config_is_not_setup_mode(
     bad.write_text("version: [")
     assert main_mod.main(["--config", str(bad)]) == 2
     assert called == []
+
+
+def test_lock_pid_cleared_on_release_and_never_blocks(tmp_path: Path) -> None:
+    aios = tmp_path / ".aios"
+    fd = acquire_instance_lock(aios)
+    lock = aios / "daemon.lock"
+    assert lock.read_text().strip() == str(os.getpid())  # kilit alındıktan sonra yazılır
+    release_instance_lock(fd)
+    assert lock.read_text() == ""  # bırakınca pid kalmaz (sonda/probe izi yok)
+    fd2 = acquire_instance_lock(aios)  # ikinci kez sorunsuz
+    release_instance_lock(fd2)
+
+
+def test_stale_pid_without_lock_does_not_block_and_is_overwritten(tmp_path: Path) -> None:
+    aios = tmp_path / ".aios"
+    aios.mkdir(mode=0o700)
+    (aios / "daemon.lock").write_text("99999\n")  # çökmüş süreçten kalan pid
+    fd = acquire_instance_lock(aios)  # OS kilidi serbest → engellemez
+    try:
+        assert (aios / "daemon.lock").read_text().strip() == str(os.getpid())
+        with pytest.raises(DaemonAlreadyRunning) as ei:
+            acquire_instance_lock(aios)
+        assert f"pid {os.getpid()}" in str(ei.value)
+    finally:
+        release_instance_lock(fd)

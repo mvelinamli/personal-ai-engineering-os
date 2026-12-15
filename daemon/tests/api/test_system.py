@@ -1,5 +1,6 @@
 """``/api/system/*`` ve ``POST /api/projects/init`` (ADR-009 D9): koruma, doctor, bootstrap."""
 
+import subprocess
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -324,3 +325,34 @@ def test_init_uses_single_resolved_path(sysd: Daemon, monkeypatch: pytest.Monkey
     monkeypatch.setattr(routes_system, "init_project", spy)
     assert _init(sysd, link).status_code == 200
     assert seen == [str(repo.resolve())]
+
+
+def test_init_subdir_of_repo_rejected_nothing_written(sysd: Daemon) -> None:
+    repo = git_repo(sysd.tmp_path / "repo", project_yaml=False)
+    sub = repo / "sub"
+    sub.mkdir()
+    for flag in (True, False):
+        r = _init(sysd, sub, init_git_if_missing=flag)
+        assert r.status_code in (400, 422), r.text
+        assert r.json()["code"] == "not_git_repo"
+    assert list(sub.iterdir()) == []
+    assert not (repo / ".aios").exists()
+    assert sysd.client.get("/api/projects", headers=sysd.auth).json() == []
+
+
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize("kind", ["gitdir", "hooks", "bare"])
+def test_init_git_dir_and_bare_rejected(sysd: Daemon, kind: str, flag: bool) -> None:
+    repo = git_repo(sysd.tmp_path / "repo", project_yaml=False)
+    if kind == "bare":
+        target = sysd.tmp_path / "bare.git"
+        target.mkdir()
+        subprocess.run(["git", "init", "-q", "--bare"], cwd=target, check=True)
+    else:
+        target = repo / ".git" if kind == "gitdir" else repo / ".git" / "hooks"
+    before = sorted(p.name for p in target.iterdir())
+    r = _init(sysd, target, init_git_if_missing=flag)
+    assert r.status_code == 400 and r.json()["code"] == "not_git_repo", r.text
+    assert sorted(p.name for p in target.iterdir()) == before
+    assert not (target / ".git").exists() and not (target / ".aios").exists()
+    assert sysd.client.get("/api/projects", headers=sysd.auth).json() == []

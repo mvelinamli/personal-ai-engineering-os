@@ -120,6 +120,22 @@ DEFAULT_BASE_BRANCH = "main"
 async def _git_state(path: Path, init_git: bool) -> tuple[bool, bool, str]:
     """(git_initialized_now, has_commit, geçerli dal). Depo kökü değilse ``not_git_repo``."""
     initialized = False
+    # git dizininin içi (`.git`, `.git/hooks`) ya da çıplak (bare) depo proje olamaz: `git init`
+    # iç içe `.git/.git` yaratırdı. Çalışma ağacı kökünü seçin.
+    if ".git" in path.parts:
+        raise InitError(
+            "not_git_repo", f"git dizininin içi proje olamaz; çalışma ağacı kökünü seçin: {path}"
+        )
+    for flag in ("--is-inside-git-dir", "--is-bare-repository"):
+        try:
+            res = await git(path, "rev-parse", flag, check=False)
+        except OSError:
+            continue
+        if res.ok and res.stdout.strip() == "true":
+            raise InitError(
+                "not_git_repo",
+                f"git dizini ya da çıplak depo proje olamaz; çalışma ağacı kökünü seçin: {path}",
+            )
 
     async def toplevel() -> Path | None:
         try:
