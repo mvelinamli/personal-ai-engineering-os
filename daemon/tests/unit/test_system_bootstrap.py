@@ -110,3 +110,48 @@ def test_two_processes_no_overwrite(tmp_path: Path) -> None:
         "routing_policy.yaml",
         "worktrees",
     ]
+
+
+def test_bootstrap_symlink_root_writes_nothing(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / ".aios"
+    link.symlink_to(real)
+    r = bootstrap(link)
+    assert r.hints and r.created_files == [] and r.skipped_files == []
+    assert list(real.iterdir()) == []
+
+
+def test_bootstrap_root_is_file_writes_nothing(tmp_path: Path) -> None:
+    f = tmp_path / ".aios"
+    f.write_text("x")
+    r = bootstrap(f)
+    assert r.hints and r.created_files == [] and f.read_text() == "x"
+
+
+def test_bootstrap_foreign_owner_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / ".aios"
+    home.mkdir()
+    monkeypatch.setattr("os.getuid", lambda: home.stat().st_uid + 1)
+    r = bootstrap(home)
+    assert r.hints and r.created_files == [] and list(home.iterdir()) == []
+
+
+def test_bootstrap_uncreatable_dir_gives_hint(tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    r = bootstrap(blocker / "sub" / ".aios")
+    assert r.hints and r.created_files == []
+
+
+def test_bootstrap_write_oserror_becomes_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*a: object, **k: object) -> bool:
+        raise PermissionError(13, "izin yok")
+
+    monkeypatch.setattr("aios_daemon.system.bootstrap.write_private_new", boom)
+    r = bootstrap(tmp_path / ".aios")
+    assert r.created_files == [] and len(r.hints) == 2

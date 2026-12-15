@@ -115,3 +115,31 @@ def test_threads_exactly_one_writer(tmp_path: Path) -> None:
         ]
     assert res.count(True) == 1
     assert len(set(target.read_bytes())) == 1
+
+
+@pytest.mark.parametrize("umask", [0o000, 0o022, 0o077])
+def test_write_private_new_mode_independent_of_umask(tmp_path: Path, umask: int) -> None:
+    old = os.umask(umask)
+    try:
+        write_private_new(tmp_path / "a", b"x")
+        write_private_new(tmp_path / "b", b"x", 0o640)
+    finally:
+        os.umask(old)
+    assert mode(tmp_path / "a") == 0o600
+    # umask 0o077 olsa bile istenen mod (0640 değil 0600'e kırpılmış hali) beklenir: chmod uygulanır
+    assert mode(tmp_path / "b") == 0o640
+
+
+def test_excl_fallback_mode_independent_of_umask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_link(*a: object, **k: object) -> None:
+        raise OSError(errno.EPERM, "yok")
+
+    monkeypatch.setattr(os, "link", no_link)
+    old = os.umask(0o077)
+    try:
+        write_private_new(tmp_path / "c", b"x", 0o640)
+    finally:
+        os.umask(old)
+    assert mode(tmp_path / "c") == 0o640

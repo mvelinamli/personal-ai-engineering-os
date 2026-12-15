@@ -58,11 +58,46 @@ def _resolve_target(raw: str, home: Path, aios_home: Path) -> Path:
         raise InitError("invalid_project", f"yol bulunamadı: {raw}") from exc
     if not path.is_dir():
         raise InitError("invalid_project", f"dizin değil: {path}")
-    if path == Path(path.anchor) or path == home:
-        raise InitError("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
-    if path.is_relative_to(aios_home) or aios_home.is_relative_to(path):
-        raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+    _check_forbidden(path, home, aios_home)
     return path
+
+
+def _ident(p: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _chain_idents(p: Path) -> set[tuple[int, int]]:
+    """``p`` ve tüm atalarının (var olanların) dosya sistemi kimlikleri."""
+    out: set[tuple[int, int]] = set()
+    for q in (p, *p.parents):
+        ident = _ident(q)
+        if ident is not None:
+            out.add(ident)
+    return out
+
+
+def _check_forbidden(path: Path, home: Path, aios_home: Path) -> None:
+    """Kök, ev, ``aios_home`` (altı/üstü) reddi. Karşılaştırma yol metniyle değil dosya sistemi
+    kimliğiyle (st_dev, st_ino) yapılır: büyük/küçük harf duyarsız FS'te farklı harfli yol ya da
+    sembolik bağ aynı dizini gösterse de yakalanır (ADR-009 D6)."""
+    me = _ident(path)
+    if me is None:
+        raise InitError("invalid_project", f"yol okunamadı: {path}")
+    root = _ident(Path(path.anchor))
+    if me == root or me == _ident(home):
+        raise InitError("forbidden_path", f"kök ya da ev dizini proje olamaz: {path}")
+    # path, aios_home'un kendisi ya da altında mı? (aios_home yoksa altında olamaz.)
+    aios_ident = _ident(aios_home)
+    if aios_ident is not None and aios_ident in _chain_idents(path):
+        raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
+    # aios_home path'in altında mı (path ev dizini gibi bir üst dizin mi)? Var olmayan aios_home
+    # için var olan en yakın atalarına bakılır.
+    if me in _chain_idents(aios_home) or me in _chain_idents(home):
+        raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
 
 
 def _read_text(path: Path) -> str:
@@ -193,12 +228,24 @@ def init_project(
     (varsayılan: ``~`` ve ``~/.aios``)."""
     user_home = (home if home is not None else Path("~").expanduser()).resolve()
     aios = (aios_home if aios_home is not None else user_home / ".aios").resolve()
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise InitError(
+            "init_failed",
+            "init_project çalışan bir olay döngüsünden çağrılamaz; asyncio.to_thread ile çağırın",
+        )
     with _LOCK:
         path = _resolve_target(req.project_path, user_home, aios)
-        git_initialized, has_commit = asyncio.run(_git_state(path, req.init_git_if_missing))
         aios_dir = path / ".aios"
+        # Tüm reddetmeler `git init`'ten ÖNCE: reddedilen durumda yan etki (.git/.aios) kalmaz.
         if aios_dir.is_symlink():
             raise InitError("unsafe_target", f".aios sembolik bağ, reddedildi: {aios_dir}")
+        if aios_dir.exists() and not aios_dir.is_dir():
+            raise InitError("unsafe_target", f".aios dizin değil: {aios_dir}")
+        git_initialized, has_commit = asyncio.run(_git_state(path, req.init_git_if_missing))
         names = {p.name for p in path.iterdir() if p.is_file()}
         det = detect_project(
             names,
@@ -214,8 +261,6 @@ def init_project(
         )
         try:
             aios_dir.mkdir(exist_ok=True)
-            if not aios_dir.is_dir():
-                raise InitError("unsafe_target", f".aios dizin değil: {aios_dir}")
             _write(
                 path / PROJECT_YAML,
                 PROJECT_YAML,

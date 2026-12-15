@@ -138,7 +138,10 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
 
 ### D6 — `aios init` (`system/initializer.py`; K5)
 - Hedef: mutlak, var olan dizin; `~/.aios`, ev dizininin kendisi ve kök yasak (ADR-008 D12/`validate_path`
-  kuralları). `init_git_if_missing=True` iken git deposu yoksa yalnız `git init` çalışır; **commit atılmaz**.
+  kuralları). Karşılaştırma yol metniyle değil **dosya sistemi kimliğiyle** (`st_dev`,`st_ino`) yapılır (APFS'te
+  farklı harfli yol / sembolik bağ ev dizinini aşamaz); tüm reddetmeler (`forbidden_path`, `.aios` sembolik bağ/dizin
+  değil) `git init`'ten ÖNCE yapılır, reddedilen çağrı yan etki bırakmaz. Çalışan olay döngüsünden doğrudan çağrı
+  `InitError("init_failed")` verir (`asyncio.to_thread` ile çağırın). `init_git_if_missing=True` iken git deposu yoksa yalnız `git init` çalışır; **commit atılmaz**.
   Depoda ilk commit yoksa `hints`'e "ilk commit gerekli (`git commit --allow-empty -m init`)" eklenir.
 - Yazılanlar: `.aios/project.yaml` (D4 çıktısı + `project_name` = dizin adı), `.aios/context.md` (iskelet),
   `.gitignore`'a idempotent `.aios/runs/` satırı (tekrar çalıştırmak çift satır eklemez; satır sonu yoksa korunur).
@@ -155,6 +158,8 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
   `config_templates/project.yaml` yalnız biçim/yorum başvurusudur, `init` tarafından okunmaz ve pakete girmez.
 - UI yolu (`POST /api/projects/init`): aynı motor + `ProjectRegistry.add` (yalnız `api/`'de, port ile);
   `registered=true`. CLI yolu kayıt yapmaz (daemon çalışmayabilir).
+- **Kabul edilen sınırlama:** `.gitignore` ekleme süreçler arası kilitsizdir; iki süreç aynı anda eklerse `.aios/runs/`
+  satırı yinelenebilir (zararsız).
 - `ProjectInitResult.created_files` yalnız gerçekten yazılanları, `skipped_files` atlananları listeler.
 
 ### D7 — CLI (`aios_daemon/cli.py`)
@@ -175,7 +180,8 @@ loopback/yapılandırılmış `base_url`), `Which` (ikili çözümü; login-shel
   sıralanır (API yolu `asyncio.to_thread` ile çağırır; süreçler arası koruma `O_EXCL`/`os.link`'tir); ikincisi dosyaları `skipped_files`'ta görür, hiçbir dosya ezilmez.
 - **İzinler** (mevcut `osutil/fsperm` yaklaşımına atıfla: dizin 0700, dosya 0600): `~/.aios` yoksa 0700
   açılır; **varsa modu denetlenir ve grup/diğer biti açıksa 0700'e sıkılaştırılır** (`os.chmod`; başarısızsa
-  `hints`'e uyarı). `config.yaml`, `routing_policy.yaml` ve token dosyası `0600` üretilir. A2'de bunun için
+  `hints`'e uyarı). `~/.aios` sembolik bağ, dizin olmayan ya da başka kullanıcıya ait ise **hiçbir şey yazılmaz**
+  (`hints`'e açıklama, boş `created_files`); dizin yaratılamaz/yazma `OSError` ise `hints`'e çevrilir, istisna fırlatılmaz. `config.yaml`, `routing_policy.yaml` ve token dosyası `0600` üretilir. A2'de bunun için
   `osutil/fsperm`'e küçük bir yardımcı (`ensure_private_dir`, `write_private_new`) eklenir; `osutil` en alt
   katman olduğundan `system/` onu import edebilir. `write_private_new` önce tam içeriği geçici dosyaya
   yazar, `os.link` ile yayımlar (hedef yarım içerikle görünmez), geçici dosyayı her durumda siler.

@@ -1,6 +1,9 @@
+import asyncio
 import json
 import multiprocessing as mp
+import os
 import subprocess
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -203,3 +206,111 @@ def test_two_processes_single_creator(proj: Path, home: Path) -> None:
         assert sum(f in r.created_files for r in results) == 1
         assert sum(f in r.skipped_files for r in results) == 1
     load_project_config(proj / ".aios/project.yaml")
+
+
+def _case_insensitive(tmp_path: Path) -> bool:
+    probe = tmp_path / "CaseProbe"
+    probe.mkdir()
+    return (tmp_path / "caseprobe").exists()
+
+
+def test_case_variant_home_forbidden_no_side_effects(tmp_path: Path) -> None:
+    if not _case_insensitive(tmp_path):
+        pytest.skip("büyük/küçük harf duyarlı dosya sistemi")
+    h = tmp_path / "MyHome"
+    h.mkdir()
+    variant = tmp_path / "myhome"
+    with pytest.raises(InitError) as ei:
+        init_project(
+            ProjectInitRequest(project_path=str(variant), init_git_if_missing=True), home=h
+        )
+    assert ei.value.code == "forbidden_path"
+    assert not (h / ".git").exists() and not (h / ".aios").exists()
+
+
+def test_case_variant_aios_home_forbidden(tmp_path: Path) -> None:
+    if not _case_insensitive(tmp_path):
+        pytest.skip("büyük/küçük harf duyarlı dosya sistemi")
+    h = tmp_path / "home"
+    (h / ".aios" / "Sub").mkdir(parents=True)
+    for raw in (h / ".AIOS", h / ".aios" / "sub"):
+        with pytest.raises(InitError) as ei:
+            do(raw, h, init_git_if_missing=True)
+        assert ei.value.code == "forbidden_path"
+    assert not (h / ".aios" / "Sub" / ".git").exists()
+
+
+def test_symlink_to_home_forbidden(tmp_path: Path, home: Path) -> None:
+    link = tmp_path / "lnk"
+    link.symlink_to(home)
+    with pytest.raises(InitError) as ei:
+        do(link, home, init_git_if_missing=True)
+    assert ei.value.code == "forbidden_path"
+    assert not (home / ".git").exists() and not (home / ".aios").exists()
+
+
+def test_parent_of_home_and_nonexistent_aios_home_forbidden(tmp_path: Path, home: Path) -> None:
+    # home yok sayılan aios_home ile: ev dizininin üst dizini de yasak (aios_home onun altında)
+    with pytest.raises(InitError) as ei:
+        do(tmp_path, home)
+    assert ei.value.code == "forbidden_path"
+
+
+def test_rejections_leave_no_side_effects(tmp_path: Path, home: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / ".aios").write_text("file")
+    with pytest.raises(InitError) as ei:
+        do(plain, home, init_git_if_missing=True)
+    assert ei.value.code == "unsafe_target" and not (plain / ".git").exists()
+    other = tmp_path / "other"
+    other.mkdir()
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (other / ".aios").symlink_to(target)
+    with pytest.raises(InitError):
+        do(other, home, init_git_if_missing=True)
+    assert not (other / ".git").exists() and list(target.iterdir()) == []
+    with pytest.raises(InitError):
+        do(tmp_path / "missing", home, init_git_if_missing=True)
+    assert not (tmp_path / "missing").exists()
+
+
+def test_running_loop_gives_clear_error(proj: Path, home: Path) -> None:
+    async def inner() -> InitError:
+        with pytest.raises(InitError) as ei:
+            do(proj, home)
+        return ei.value
+
+    err = asyncio.run(inner())
+    assert err.code == "init_failed" and "asyncio.to_thread" in err.message
+    assert not (proj / ".aios").exists()
+
+
+def test_running_loop_no_unawaited_warning(proj: Path, home: Path) -> None:
+    async def inner() -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(InitError):
+                do(proj, home)
+
+    asyncio.run(inner())
+
+
+def test_to_thread_works_from_loop(proj: Path, home: Path) -> None:
+    async def inner() -> ProjectInitResult:
+        return await asyncio.to_thread(do, proj, home)
+
+    assert ".aios/project.yaml" in asyncio.run(inner()).created_files
+
+
+def test_gitignore_symlink_untouched(proj: Path, home: Path, tmp_path: Path) -> None:
+    real = tmp_path / "real_ignore"
+    real.write_text("node_modules\n")
+    (proj / ".gitignore").symlink_to(real)
+    r = do(proj, home)
+    assert real.read_text() == "node_modules\n"
+    assert (proj / ".gitignore").is_symlink()
+    assert ".gitignore" in r.skipped_files and ".gitignore" not in r.created_files
+    assert any(".gitignore" in h for h in r.hints)
+    assert os.path.islink(proj / ".gitignore")

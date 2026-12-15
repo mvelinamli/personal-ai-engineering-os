@@ -1,10 +1,12 @@
 """İlk kurulum: ``~/.aios`` dizini + varsayılan config/yönlendirme dosyaları (ADR-009 D8).
 
+``root`` sembolik bağ/başka sahibe ait/dizin değilse hiçbir şey yazılmaz (``hints``).
 Var olan hiçbir dosyaya yazılmaz (``write_private_new``: ``os.link``/``O_EXCL``). Süreç içi
 ``threading.Lock`` aynı süreçteki çağrıları sıralar; süreçler arası koruma ``O_EXCL``/``link``'tir.
 Eşzamanlı (zaman uyumsuz) çağıranlar ``asyncio.to_thread`` ile gelir. Saf değildir (dosya I/O).
 """
 
+import os
 import threading
 from importlib import resources
 from pathlib import Path
@@ -53,26 +55,50 @@ def bootstrap(
     root = (home if home is not None else default_home()).expanduser()
     result = BootstrapResult()
     with _LOCK:
+        unsafe = _unsafe_root(root)
+        if unsafe is not None:
+            result.hints.append(unsafe)
+            return result
         for directory in (root, root / "worktrees"):
             warning = ensure_private_dir(directory)
             if warning is not None:
                 result.hints.append(warning)
+        if root.is_symlink() or not root.is_dir():
+            return result
         for template, target_name in TEMPLATE_FILES:
             target = root / target_name
-            if write_private_new(target, read_template(template)):
-                result.created_files.append(str(target))
-            else:
-                result.skipped_files.append(str(target))
+            try:
+                if write_private_new(target, read_template(template)):
+                    result.created_files.append(str(target))
+                else:
+                    result.skipped_files.append(str(target))
+            except OSError as exc:
+                result.hints.append(f"{target} yazılamadı: {exc.strerror or exc}")
     if running is not None:
-        try:
-            loaded = load_app_config(root / "config.yaml").daemon
-        except ConfigError as exc:
-            result.hints.append(f"config.yaml okunamadı: {str(exc)[:200]}")
-        else:
-            if restart_required(running, loaded):
-                result.restart_required = True
-                result.mode = "setup"
-                result.hints.append(
-                    "host/port/token_path/aios_home değişti; daemon'u yeniden başlatın"
-                )
+        _check_restart(result, root, running)
     return result
+
+
+def _unsafe_root(root: Path) -> str | None:
+    """Güvenlik niteliğindeki durumlar (sembolik bağ, dizin değil, başka sahip): içine yazılmaz."""
+    if root.is_symlink():
+        return f"{root} sembolik bağ; içine yazılmadı"
+    if not root.exists():
+        return None
+    if not root.is_dir():
+        return f"{root} dizin değil; içine yazılmadı"
+    if hasattr(os, "getuid") and root.stat().st_uid != os.getuid():
+        return f"{root} başka bir kullanıcıya ait; içine yazılmadı"
+    return None
+
+
+def _check_restart(result: BootstrapResult, root: Path, running: DaemonSettings) -> None:
+    try:
+        loaded = load_app_config(root / "config.yaml").daemon
+    except ConfigError as exc:
+        result.hints.append(f"config.yaml okunamadı: {str(exc)[:200]}")
+        return
+    if restart_required(running, loaded):
+        result.restart_required = True
+        result.mode = "setup"
+        result.hints.append("host/port/token_path/aios_home değişti; daemon'u yeniden başlatın")
