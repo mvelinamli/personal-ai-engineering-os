@@ -5,11 +5,10 @@
 // Koşu listesi: sol şeride değil akışın üstünde kompakt bir `<select>` olarak durur. Gerekçe: B1
 // şeridi yalnız Projeler/Taslaklar taşır; koşu listesi canlı güncellenen (yoklanan) ve proje-içi
 // bir veridir, şeridi kalabalıklaştırır ve şerit gizliyken (Cmd+B) koşu değiştirmeyi imkânsız kılar.
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Command } from "../../commands/registry";
 import { useRegisterCommands } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { Composer } from "../../components/Composer";
 import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import { errText, useApi, type RunView } from "../../hooks";
 import { t, useT } from "../../i18n";
@@ -37,6 +36,14 @@ export function BuildView({ view }: { view: RunView }) {
   const activeTab = state.tabs.find((x) => x.id === state.activeTabId) ?? null;
   const tabKind = state.view === "workspace" ? activeTab?.kind : undefined;
   const reloadRuns = runs.reload;
+  // Ajan paneli yeni koşu başlatınca (BUILD isteği) kabuk `refreshSeq`'i artırır: koşu listesi tazelenir.
+  const refreshSeq = state.refreshSeq;
+  const seenRefresh = useRef(refreshSeq);
+  useEffect(() => {
+    if (seenRefresh.current === refreshSeq) return;
+    seenRefresh.current = refreshSeq;
+    reloadRuns();
+  }, [refreshSeq, reloadRuns]);
   // Silme isteği Cmd+K'den (shell durumu) gelir; yalnız aktif projeyle eşleşirse onay kutusu açılır.
   const confirmDelete = !!projectId && state.deleteProjectRequest === projectId;
   const closeDelete = () => dispatch({ type: "requestDeleteProject", projectId: null });
@@ -153,15 +160,6 @@ export function BuildView({ view }: { view: RunView }) {
           project={project}
           // TODO(ProjectInfo branch/clean/gates): daemon alanları üretilmiş tiplere girince `meta` buradan bağlanır.
           meta={undefined}
-          requestSlot={
-            <BuildComposer
-              projectId={projectId}
-              onStarted={(id) => {
-                reloadRuns();
-                selectRun(id);
-              }}
-            />
-          }
           error={err}
         />
       )}
@@ -170,16 +168,22 @@ export function BuildView({ view }: { view: RunView }) {
       ) : runId ? (
         <RunScreen key={runId} runId={runId} view={view} />
       ) : (
-        projectId && <Empty>{tx("build.view.writeRequest")}</Empty>
-      )}
-      {state.mode === "build" && tabKind !== "project" && (
-        <BuildComposer
-          projectId={projectId}
-          onStarted={(id) => {
-            reloadRuns();
-            selectRun(id);
-          }}
-        />
+        projectId &&
+        (state.agentOpen ? (
+          <Empty>{tx("build.view.writeRequest")}</Empty>
+        ) : (
+          <div className="space-y-2" data-testid="open-agent-hint">
+            <Empty>{tx("build.view.openAgentHint")}</Empty>
+            <Button
+              onClick={() => {
+                dispatch({ type: "setMode", mode: "build" });
+                dispatch({ type: "setAgent", open: true });
+              }}
+            >
+              {tx("build.view.openAgent")}
+            </Button>
+          </div>
+        ))
       )}
       {confirmDelete && project && (
         <ConfirmDialog
@@ -249,45 +253,3 @@ function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void;
     </form>
   );
 }
-
-// --- giriş kutusu -----------------------------------------------------------------------------
-
-function BuildComposer({ projectId, onStarted }: { projectId: string | null; onStarted: (runId: string) => void }) {
-  const api = useApi();
-  const tx = useT();
-  const [request, setRequest] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const can = !!projectId && !busy && request.trim().length > 0;
-
-  const start = async () => {
-    if (!projectId || !can) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      const r = await api.startRun(projectId, request.trim());
-      setRequest("");
-      onStarted(r.run_id);
-    } catch (e) {
-      setErr(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Composer
-      value={request}
-      onChange={setRequest}
-      onSubmit={() => void start()}
-      placeholder={projectId ? tx("build.view.requestPlaceholder") : tx("build.view.requestNoProject")}
-      ariaLabel={tx("build.view.requestAria")}
-      submitLabel={tx("build.view.send")}
-      canSubmit={can}
-      disabled={!projectId}
-      maxLength={20000}
-      error={err}
-    />
-  );
-}
-

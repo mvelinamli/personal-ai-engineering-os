@@ -6,7 +6,7 @@ import type { ChatTurn, ProviderHealthView, Session } from "../../api/types";
 import type { SessionViewState } from "../../api/sessionWs";
 import { hintsFor } from "../../api/sessionWs";
 import type { StreamStatus } from "../../api/ws";
-import { Composer } from "../../components/Composer";
+import { Composer } from "./Composer";
 import { Button, inputCls } from "../../components/ui";
 import { useT } from "../../i18n";
 import {

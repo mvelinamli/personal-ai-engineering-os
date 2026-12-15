@@ -51,22 +51,26 @@ describe("çalışma modu (Ask | Design | Build)", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(<App client={client} />);
     const group = await screen.findByRole("group", { name: "Çalışma modu" });
-    expect(group.querySelector("[aria-pressed=true]")).toHaveTextContent("Build");
+    expect(group.querySelector("[aria-pressed=true]")).toHaveTextContent("İnşa");
     const main = within(screen.getByRole("main"));
-    expect(await main.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
+    const agent = within(screen.getByRole("complementary", { name: "Ajan paneli" }));
+    // BUILD isteği ajan panelindedir (ADR-010 P3); orta alanda istek kutusu yok.
+    expect(await agent.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
+    expect(main.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
+    expect(screen.getAllByRole("group", { name: "Çalışma modu" })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tasarla" }));
     expect(await screen.findByText("Yeni Design oturumu")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Oturum" })).toBeInTheDocument();
-    expect(main.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
+    expect(agent.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
     await waitFor(() => expect(urls.some((u) => u.includes("/api/sessions?") && u.includes("mode=design"))).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sor" }));
     expect(await screen.findByText("Yeni Ask oturumu")).toBeInTheDocument();
     await waitFor(() => expect(urls.some((u) => u.includes("mode=ask"))).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: "Build" }));
-    expect(await main.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "İnşa" }));
+    expect(await agent.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
   });
 });
 

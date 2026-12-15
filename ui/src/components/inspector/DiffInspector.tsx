@@ -8,6 +8,7 @@ import { useT, useTn } from "../../i18n";
 import { isFinalGate, isTaskStagingGate } from "../../lib/dag";
 import { readyToMerge, type MinorFinding } from "../../lib/runInfo";
 import { DIFF_LINE_CLASS, parseUnifiedDiff, type DiffFile } from "../../lib/diff";
+import { clearDiffFocus } from "../../screens/build/diffFocus";
 import { SEVERITY_CLASS, SEVERITY_ORDER, TASK_STATE_LABEL, fmtMs } from "../../lib/labels";
 
 export interface DiffFocusTarget {
@@ -299,14 +300,19 @@ function FileDiff({ file, added, deleted, focusNonce = null }: { file: DiffFile;
   const big = body.length > DIFF_COLLAPSE_LINES;
   const [open, setOpen] = useState(!big);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Odak tüketilince (kaydırma + vurgu) mağazadan silinir: koşu sekmesine dönüşte eski odak yeniden uygulanmaz.
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
-    if (focusNonce !== null) rootRef.current?.scrollIntoView?.({ block: "start" });
+    if (focusNonce === null) return;
+    rootRef.current?.scrollIntoView?.({ block: "start" });
+    setFocused(true);
+    clearDiffFocus();
   }, [focusNonce]);
   return (
     <div
       ref={rootRef}
-      data-focused={focusNonce !== null ? "true" : undefined}
-      className={`overflow-hidden rounded border ${focusNonce !== null ? "border-ink-2" : "border-line"}`}
+      data-focused={focused ? "true" : undefined}
+      className={`overflow-hidden rounded border ${focused ? "border-ink-2" : "border-line"}`}
     >
       <div className="flex items-center justify-between gap-2 bg-white/10 px-2 py-1 text-xs">
         <code className="min-w-0 break-all">{file.path}</code>

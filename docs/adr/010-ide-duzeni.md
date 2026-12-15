@@ -89,6 +89,8 @@ K-10 salt okunur · K-11 terminal yok (sekme de yok).
 ## Uygulama durumu
 - Aşama 0: tamam (2026-12-15). **Taban ölçüm:** 32 UI test dosyası / 483 test (`npm run test -- --run`); her aşama sonunda sayı ≥ 483.
 - Aşama 1 (durum modeli): tamam; UI hâlâ eski düzende.
+- Aşama 3 (ajan paneli): tamam. `SessionScreen` parçalandı (`SessionPicker`, `Composer`+`ModeSelector` ajan paneline taşındı, mod adları i18n: Ask/Design/Build · Sor/Tasarla/İnşa); bağlam önerisi (`ContextChip`, tıklanınca mesaja `@run:`/`@file:`/`@spec:` yazar, otomatik eklenmez); Karar Defteri/spec orta alanda `spec` türü ön izleme sekmesi (`SessionDocTab`, `ref.projectId` proje bağlıysa); BUILD isteği kutusu ajan panelinde (`BuildRequestPanel`; koşu sekmesi açar); kapalı ajan paneli DOM'da gizli+inert kalır (yazılan metin ve WebSocket korunur). UI testleri: 39 dosya / 554 test. Ertelenen: spec dosya içeriği için okuma ucu yok (spec sekmesi defterin `active_spec_markdown` ön izlemesini gösterir).
 - Aşama 4A (P4, koşu/merge/proje ekranları): tamam; `RunScreen` (alt sekmeler), `MergeView` (reddet = koşuyu iptal), `ChangesPanel` (⇧⌘G, görev diff'lerinden), `ProjectOverview` (`ProjectInfo` branch/clean/gates için `meta` yuvası hazır, bağlanmadı); dar pencerede karar bekleyen BUILD koşusunda orta alan öne geçer. UI: 37 dosya / 551 test.
 - Aşama 6 P6a: tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (daemon + üretilmiş tipler); `search` (P6b) bekliyor.
-- Aşama 3, 4B, 5, 6b, 7: diğer paketlerde / bekliyor.
+- Aşama P3-F (entegrasyon): tamam; ajan paneli ile P4 birleşti (spec sekmesi koşu/merge/proje yönlendirmesinden önceliklidir; `ProjectOverview` istek yuvası "istek panelini aç" düğmesine döndü; kapalı ajan panelinde BUILD ipucu).
+- Aşama 4B, 5, 6b, 7: diğer paketlerde / bekliyor.

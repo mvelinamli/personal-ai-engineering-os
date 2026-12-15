@@ -151,10 +151,12 @@ describe("ChangesPanel (Sidebar, ⇧⌘G etkinliği)", () => {
 
 describe("ProjectOverview", () => {
   it("ad, yol, son koşular; koşuya tıklayınca koşu sekmesi; kaydı sil isteği", async () => {
-    wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} requestSlot={<p>istek kutusu</p>} />);
+    wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} />);
     expect(screen.getByRole("heading", { name: "demo" })).toBeInTheDocument();
     expect(screen.getByText("/tmp/demo")).toBeInTheDocument();
-    expect(screen.getByText("istek kutusu")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "İstek panelini aç" }));
+    expect(st.agentOpen).toBe(true);
+    expect(st.mode).toBe("build");
     fireEvent.click(await screen.findByRole("button", { name: "A" }));
     expect(st.activeTabId).toBe("run:A");
     fireEvent.click(screen.getByRole("button", { name: "Kaydı sil" }));
@@ -162,11 +164,11 @@ describe("ProjectOverview", () => {
   });
 
   it("meta verilirse dal ve kalite kapıları görünür; verilmezse görünmez", async () => {
-    const { unmount } = wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} requestSlot={null} meta={{ branch: "main", clean: true, gates: [{ name: "ui", commands: ["vitest"] }] }} />);
+    const { unmount } = wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} meta={{ branch: "main", clean: true, gates: [{ name: "ui", commands: ["vitest"] }] }} />);
     expect(screen.getByText(/main · temiz/)).toBeInTheDocument();
     expect(screen.getByText("vitest")).toBeInTheDocument();
     unmount();
-    wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} requestSlot={null} />);
+    wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} />);
     expect(screen.queryByText("Algılanan kalite kapıları")).toBeNull();
   });
 });

@@ -12,6 +12,7 @@ import type { LedgerRevisionInfo, SessionSnapshot } from "../../api/types";
 import type { ProbeResult, StreamStatus, WsLike } from "../../api/ws";
 import { errRefText, errText, useApi, type ErrRef } from "../../hooks";
 import { useT } from "../../i18n";
+import { emitLedgerChanged, onLedgerReverted } from "./ledgerBus";
 
 export interface SessionApi {
   state: SessionViewState;
@@ -126,10 +127,19 @@ export function useSession(
   const ledgerRev = state.session?.ledger_rev ?? 0;
   const dirty = state.ledgerDirty;
   const mode = state.session?.mode;
+  // Orta alan sekmesinde yapılan geri alma: gövde yeniden çekilir (`ledger_updated` gelmeyebilir).
+  const [revertTick, setRevertTick] = useState(0);
+  useEffect(
+    () =>
+      onLedgerReverted((sid) => {
+        if (sid === sessionId) setRevertTick((n) => n + 1);
+      }),
+    [sessionId],
+  );
   useEffect(() => {
     if (mode !== "design") return;
     let live = true;
-    if (dirty !== null) {
+    if (dirty !== null || revertTick > 0) {
       api
         .sessionLedger(sessionId)
         .then((l) => live && dispatch({ kind: "ledgerLoaded", ledger: l }))
@@ -142,7 +152,13 @@ export function useSession(
     return () => {
       live = false;
     };
-  }, [api, sessionId, mode, dirty, ledgerRev]);
+  }, [api, sessionId, mode, dirty, ledgerRev, revertTick]);
+
+  // Orta alandaki Karar Defteri/spec sekmesi aynı oturumun defteri değişince tazelensin.
+  const ledgerRevision = state.ledger?.revision ?? null;
+  useEffect(() => {
+    if (ledgerRevision !== null) emitLedgerChanged(sessionId);
+  }, [sessionId, ledgerRevision]);
 
   const run = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T | null> => {

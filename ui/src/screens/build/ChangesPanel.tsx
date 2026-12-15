@@ -19,6 +19,8 @@ export function ChangesPanel() {
   const groups = changes.data ?? [];
   const total = groups.reduce((n, g) => n + g.stats.length, 0);
   const loading = snap.loading || changes.loading;
+  const loadErr = snap.error ?? changes.error;
+  const taskErrs = groups.filter((g) => g.error);
 
   const open = (taskId: string, path: string) => {
     if (!runId || !projectId) return;
@@ -36,7 +38,18 @@ export function ChangesPanel() {
       </div>
       {!runId && <p className="px-2 text-xs text-ink-3">{t("build.changes.noRun")}</p>}
       {runId && loading && groups.length === 0 && <p className="px-2 text-xs text-ink-3">{t("build.changes.loading")}</p>}
-      {runId && !loading && total === 0 && (
+      {runId && loadErr && (
+        <p role="alert" className="px-2 text-xs text-signal-red">
+          {t("build.changes.error", { error: loadErr })}
+        </p>
+      )}
+      {runId &&
+        taskErrs.map((g) => (
+          <p key={g.taskId} role="alert" className="px-2 text-xs text-signal-red">
+            {t("build.changes.taskError", { id: g.taskId, error: g.error ?? "" })}
+          </p>
+        ))}
+      {runId && !loading && !loadErr && taskErrs.length === 0 && total === 0 && (
         <p className="px-2 text-xs text-ink-3">
           {groups.length > 0 && groups.every((g) => g.cleaned) ? t("build.changes.cleaned") : t("build.changes.none")}
         </p>

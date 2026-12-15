@@ -1,8 +1,10 @@
-// Ortak giriş kutusu (Faz 8 C1/C2): Build ve Ask/Design aynı çerçeveyi kullanır. Altta yapışık form:
-// yazı alanı + sol altta 3'lü mod seçici (+ isteğe bağlı nötr ek öğe) + sağ altta gönder düğmesi.
+// Ajan paneli giriş kutusu (Faz 8; ADR-010 P3): Ask/Design/Build aynı çerçeveyi kullanır. Altta yapışık form:
+// bağlam önerisi çipi + yazı alanı + mod seçici (+ nötr ek öğe) + gönder düğmesi. 320–640px panele sığar
+// (öğeler sarılır, uzun metin taşmaz).
 import type { KeyboardEvent, ReactNode } from "react";
+import { Button, ErrorNote, inputCls } from "../../components/ui";
+import { ContextChip } from "./ContextChip";
 import { ModeSelector } from "./ModeSelector";
-import { Button, ErrorNote, inputCls } from "./ui";
 
 export function Composer({
   value,
@@ -45,7 +47,7 @@ export function Composer({
   };
   return (
     <form
-      className="sticky bottom-0 -mx-1 space-y-2 bg-canvas px-1 pb-1 pt-3"
+      className="sticky bottom-0 -mx-1 min-w-0 space-y-2 bg-canvas px-1 pb-1 pt-3"
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit();
@@ -53,6 +55,7 @@ export function Composer({
     >
       <ErrorNote text={error} />
       {banner}
+      <ContextChip text={value} onInsert={(ins) => onChange(value.trim() ? `${value.trimEnd()} ${ins} ` : `${ins} `)} />
       <textarea
         className={`${inputCls} min-h-16`}
         placeholder={placeholder}
@@ -63,12 +66,12 @@ export function Composer({
         maxLength={maxLength}
         disabled={disabled}
       />
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <ModeSelector />
           {leading}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {trailing}
           <Button tone="primary" type="submit" disabled={!canSubmit}>
             {submitLabel}

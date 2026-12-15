@@ -1,5 +1,4 @@
-// Proje sekmesi (Gezgin'den açılır): ad, yol, yeni Build isteği, son koşular ve hızlı eylemler.
-import type { ReactNode } from "react";
+// Proje sekmesi (Gezgin'den açılır): ad, yol, yeni Build isteği (ajan panelini açar), son koşular ve hızlı eylemler.
 import type { ProjectInfo } from "../../api/types";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { useT } from "../../i18n";
@@ -19,13 +18,10 @@ export interface ProjectMeta {
 export function ProjectOverview({
   project,
   meta,
-  requestSlot,
   error = null,
 }: {
   project: ProjectInfo;
   meta?: ProjectMeta | undefined;
-  /** Yeni Build isteği giriş kutusu (BuildView verir; koşu başlatınca koşu sekmesi açılır). */
-  requestSlot: ReactNode;
   error?: string | null;
 }) {
   const t = useT();
@@ -56,7 +52,14 @@ export function ProjectOverview({
       <section aria-label={t("build.project.requestTitle")} className="space-y-1">
         <h3 className="text-sm font-medium text-ink">{t("build.project.requestTitle")}</h3>
         <p className="text-xs text-ink-3">{t("build.project.requestHint")}</p>
-        {requestSlot}
+        <Button
+          onClick={() => {
+            dispatch({ type: "setMode", mode: "build" });
+            dispatch({ type: "setAgent", open: true });
+          }}
+        >
+          {t("build.project.openAgent")}
+        </Button>
       </section>
       <section aria-label={t("build.project.recentRuns")} className="space-y-2">
         <h3 className="text-sm font-medium text-ink">{t("build.project.recentRuns")}</h3>

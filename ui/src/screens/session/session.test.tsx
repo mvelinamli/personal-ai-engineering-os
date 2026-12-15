@@ -17,7 +17,7 @@ import { ApiContext } from "../../hooks";
 import { builtinCommands, CommandRegistry, CommandRegistryContext } from "../../commands/registry";
 import { ProjectsContext } from "../../layout/projects";
 import { TopBarSlotContext } from "../../layout/topBarSlot";
-import { initialShellState, ShellProvider } from "../../layout/shellState";
+import { initialShellState, ShellProvider, useShell, type ShellState } from "../../layout/shellState";
 import { expectEnglishUi, useEnglish } from "../../test/en";
 import { ChatPanel, type ChatPanelProps } from "./ChatPanel";
 import { CritiqueCardView } from "./CritiqueCard";
@@ -514,6 +514,12 @@ class FakeSocket implements WsLike {
   }
 }
 
+let shellSnapshot: ShellState;
+function ShellCapture() {
+  shellSnapshot = useShell().state;
+  return null;
+}
+
 function Env({
   client,
   children,
@@ -533,6 +539,7 @@ function Env({
       <CommandRegistryContext.Provider value={reg}>
         <ProjectsContext.Provider value={{ projects, loaded: true, error: null }}>
           <ShellProvider initial={{ selectedSession: { ask: "s1", design: "s1" } }}>
+            <ShellCapture />
             <TopBarSlotContext.Provider value={slot}>
               {children}
             </TopBarSlotContext.Provider>
@@ -586,8 +593,6 @@ describe("SessionScreen (snapshot + WS)", () => {
       </Env>,
     );
     await waitFor(() => expect(sockets).toHaveLength(1));
-    // Karar Defteri satır içi: akıştaki özet satırından açılır.
-    fireEvent.click(await screen.findByRole("button", { name: "Aç ▸" }));
     const snapIdx = order.findIndex((u) => u.includes("/snapshot"));
     const wsIdx = order.findIndex((u) => u.startsWith("WS "));
     expect(snapIdx).toBeGreaterThanOrEqual(0);
@@ -615,7 +620,8 @@ describe("SessionScreen (snapshot + WS)", () => {
     });
     await waitFor(() => expect(screen.queryByTestId("in-flight")).toBeNull());
     expect(screen.getByTestId("turn-1")).toHaveTextContent("Cevap devam tam");
-    expect(await screen.findByText("Yeni karar")).toBeInTheDocument();
+    // Defter güncellemesi akışta özetlenir (gövde orta alan sekmesindedir).
+    expect(await screen.findByTestId("ledger-change")).toHaveTextContent("+1");
   });
 
   it("snapshot 404 ise hata gösterir ve WS açmaz", async () => {
@@ -875,28 +881,41 @@ describe("Design: üst çubuktaki tekil bağlamsal eylem", () => {
     expect(t.titles()).not.toContain("Build'e aktar");
   });
 
-  it("eleştiri kartı akışta görünür; Karar Defteri özeti defteri satır içi açar/kapar (çekmece yok)", async () => {
-    screenSetup({ ledger: ledger({ revision: 2 }), critiques: [critiqueCard()] });
+  it("eleştiri kartı akışta görünür; Karar Defteri özeti defteri ORTA ALAN sekmesi olarak açar (satır içi değil)", async () => {
+    screenSetup({ ledger: ledger({ revision: 2 }), critiques: [critiqueCard()], session: session({ project_id: "pp" }) });
     const card = await screen.findByTestId("critique-c1");
     expect(within(card).getByText("Yarış durumu")).toBeInTheDocument();
     const line = await screen.findByTestId("ledger-line");
     expect(line).toHaveTextContent("r2");
     expect(line).toHaveTextContent("1 karar");
     expect(screen.queryByText("SQLite kullan")).toBeNull();
-    const toggle = within(line).getByRole("button", { name: "Aç ▸" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(await screen.findByText("SQLite kullan")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Müfettiş çekmecesi")).toBeNull();
-    fireEvent.click(toggle);
+    fireEvent.click(within(line).getByRole("button", { name: "Aç ▸" }));
+    // Panelde satır içi defter yok; kabuk durumunda ön izleme sekmesi (ref.projectId'li) açıldı.
     expect(screen.queryByText("SQLite kullan")).toBeNull();
+    expect(screen.queryByLabelText("Müfettiş çekmecesi")).toBeNull();
+    expect(shellSnapshot.tabs).toHaveLength(1);
+    expect(shellSnapshot.tabs[0]).toMatchObject({
+      id: "ledger:s1",
+      kind: "spec",
+      preview: true,
+      ref: { sessionId: "s1", view: "ledger", projectId: "pp" },
+    });
+    expect(shellSnapshot.activeTabId).toBe("ledger:s1");
+    fireEvent.click(within(line).getByRole("button", { name: "Spec ▸" }));
+    expect(shellSnapshot.tabs.map((x) => x.id)).toContain("spec:s1");
+  });
+
+  it("taslak oturumda (proje yok) defter sekmesi ref.projectId taşımaz", async () => {
+    screenSetup({ ledger: ledger(), session: session({ project_id: null }) });
+    const line = await screen.findByTestId("ledger-line");
+    fireEvent.click(within(line).getByRole("button", { name: "Aç ▸" }));
+    expect(shellSnapshot.tabs[0]!.ref).toEqual({ sessionId: "s1", view: "ledger" });
   });
 
   it("oturum ekranında mod seçici giriş kutusunun yanında 3'lü (Ask · Design · Build)", async () => {
     screenSetup();
     const group = await screen.findByRole("group", { name: "Çalışma modu" });
-    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Ask", "Design", "Build"]);
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Sor", "Tasarla", "İnşa"]);
     expect(group.closest("form")).toContainElement(screen.getByLabelText("Mesaj"));
   });
 });

@@ -21,6 +21,8 @@ import { ApiContext, errRefText, useRunView, type ErrRef } from "./hooks";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { BuildView } from "./screens/build/BuildView";
+import { BuildRequestPanel } from "./screens/session/BuildRequestPanel";
+import { SessionDocTab } from "./screens/session/SessionDocTab";
 import { SessionCommands } from "./screens/session/SessionCommands";
 import { SettingsScreen } from "./screens/system/SettingsScreen";
 import { SetupGate } from "./screens/system/SetupGate";
@@ -222,8 +224,9 @@ function needsAttention(state: string | undefined): boolean {
   return state === "AWAITING_PLAN_APPROVAL" || state === "AWAITING_MERGE_APPROVAL" || state === "ESCALATED" || state === "INTERRUPTED";
 }
 
-function Shell({ gen }: { gen: number }) {
-  const t = useT();
+/** Kabuk içeriği (test için dışa açık). */
+export function Shell({ gen }: { gen: number }) {
+  useT(); // dil değişince yeniden çiz
   const { state, dispatch } = useShell();
   const { view: tab, mode } = state;
   const runId = state.activeRunId;
@@ -239,11 +242,11 @@ function Shell({ gen }: { gen: number }) {
     }
   }, [gen, dispatch]);
 
+  // Ajan paneli (sağ): BUILD'de istek kutusu; ASK/DESIGN'da oturum. Panel kapanınca da bağlı kalır
+  // (AppShell gizler); bu yüzden ekran/görünüm değişiminde sohbet, yazılan metin ve WebSocket korunur.
   const agentPane =
     mode === "build" ? (
-      <p className="text-sm text-ink-3" data-testid="agent-build-hint">
-        {t("shell.agent.buildHint")}
-      </p>
+      <BuildRequestPanel />
     ) : (
       <SessionScreen
         key={`${mode}-${gen}`}
@@ -264,11 +267,16 @@ function Shell({ gen }: { gen: number }) {
       />
     );
 
+  // Orta alan: Karar Defteri/spec sekmesi etkinse o; aksi halde mevcut ekran (Aşama 4'te sekme türüne göre).
+  const activeTab = state.tabs.find((x) => x.id === state.activeTabId) ?? null;
+  const docTab = tab === "workspace" && activeTab?.kind === "spec" ? activeTab : null;
+
   return (
     <AppShell agent={agentPane} centerFirst={mode === "build" && tab === "workspace" && needsAttention(view.snapshot?.state)}>
       <SessionCommands />
       <div key={gen}>
-        {tab === "workspace" && <BuildView view={view} />}
+        {docTab && <SessionDocTab key={docTab.id} tab={docTab} />}
+        {tab === "workspace" && !docTab && <BuildView view={view} />}
         {tab === "lab" && <Lab />}
         {tab === "settings" && <SettingsScreen events={view.events} runId={runId} />}
       </div>
