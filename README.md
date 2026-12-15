@@ -93,7 +93,7 @@ uv run aios init /path/to/your/repo --git      # also `git init` if it is not a 
 - **Build**: describe a task; review and approve the plan; sub-agents work in isolated worktrees;
   a different model verifies; you get a **merge card** to accept or reject.
 - Shortcuts: `Cmd+K` command palette, `Cmd+B` toggle the sidebar, `Cmd+I` open the inspector
-  drawer, `Cmd+Enter` send (on non-macOS platforms `Ctrl` replaces `Cmd`).
+  drawer, `Cmd+Enter` or `Ctrl+Enter` send (both work on every platform).
 - **AI Lab**: optional shadow A/B experiments and a deterministic statistics advisor; policy
   changes are written only after your approval.
 
@@ -101,7 +101,7 @@ uv run aios init /path/to/your/repo --git      # also `git init` if it is not a 
 
 - The daemon binds to **loopback** (`127.0.0.1`) only; allowed browser origins are an explicit list.
 - Every request needs a **bearer token** that is regenerated on each start and stored in
-  `~/.aios/daemon.token` (mode 0600). The browser UI keeps it in memory only.
+  `~/.aios/daemon.token` (mode 0600). The browser UI keeps it in `sessionStorage` (cleared when the tab closes).
 - Secrets are never logged. Files under `~/.aios` are created with owner-only permissions.
 - Sub-agents work in git worktrees outside your repository (`~/.aios/worktrees/`); Ask/Design
   sessions are read-only and never open worktrees.

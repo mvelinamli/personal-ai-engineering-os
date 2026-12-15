@@ -93,7 +93,7 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
 - **Build**: görevi tarif edin; planı inceleyip onaylayın; alt ajanlar yalıtılmış worktree'lerde
   çalışır; farklı bir model denetler; kabul ya da reddetmeniz için bir **merge kartı** gelir.
 - Kısayollar: `Cmd+K` komut paleti, `Cmd+B` kenar çubuğunu aç/kapat, `Cmd+I` müfettiş çekmecesi,
-  `Cmd+Enter` gönder (macOS dışında `Cmd` yerine `Ctrl`).
+  `Cmd+Enter` ya da `Ctrl+Enter` gönder (her platformda ikisi de çalışır).
 - **AI Lab**: isteğe bağlı gölge A/B deneyleri ve deterministik istatistik danışmanı; politika
   değişiklikleri yalnız onayınızdan sonra yazılır.
 
@@ -101,7 +101,7 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
 
 - Daemon yalnızca **loopback**'e (`127.0.0.1`) bağlanır; izinli tarayıcı kökenleri açık bir listedir.
 - Her istek, her açılışta yeniden üretilen ve `~/.aios/daemon.token` dosyasında (mod 0600) tutulan
-  bir **bearer token** ister. Tarayıcı UI'ı onu yalnızca bellekte tutar.
+  bir **bearer token** ister. Tarayıcı UI'ı onu `sessionStorage` içinde tutar (sekme kapanınca silinir).
 - Sırlar loglanmaz. `~/.aios` altındaki dosyalar yalnız sahibine açık izinlerle oluşturulur.
 - Alt ajanlar deponuzun dışındaki git worktree'lerinde (`~/.aios/worktrees/`) çalışır; Ask/Design
   oturumları salt okunurdur ve worktree açmaz.
