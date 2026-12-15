@@ -1,5 +1,5 @@
 // Uygulama içi onay iletişim kutusu (yazan işlemler için; window.confirm içerik gösteremez).
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { useEscapeLayer } from "../lib/escapeStack";
 import { Button, ErrorNote } from "./ui";
 
@@ -42,9 +42,12 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
     if (!busyRef.current) cancelRef.current();
   });
 
-  // Açılışta odak "Vazgeç"te; kapanınca tetikleyen öğeye döner; Tab tuzağı.
-  useEffect(() => {
-    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // Açılışta odak "Vazgeç"te; kapanınca tetikleyen öğeye döner; Tab tuzağı. useLayoutEffect: kutu DOM'a
+  // girdiği commit'te odak + Tab tuzağı hazırdır; pasif efekt gecikirse (yük altında) kutu görünür ama
+  // odaksız/tuzaksız bir an kalırdı (LabTabs "Vazgeç" testindeki aralıklı hatanın kök nedeni).
+  const triggerRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     boxRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     function onKey(ev: KeyboardEvent) {
       if (ev.key !== "Tab" || !boxRef.current) return;
@@ -73,9 +76,17 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      if (trigger?.isConnected) trigger.focus();
     };
   }, []);
+  // Odağı tetikleyene geri verme PASİF efektte kalır: layout temizliği DOM güncellemesinden önce koşar ve
+  // az sonra devre dışı kalacak ("Uygulandı") düğmeye odak verirdi.
+  useEffect(
+    () => () => {
+      const trigger = triggerRef.current;
+      if (trigger?.isConnected) trigger.focus();
+    },
+    [],
+  );
 
   function handleConfirm() {
     if (busy || lockRef.current) return;
@@ -104,10 +115,10 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-900 p-4 shadow-xl"
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-line bg-elevated p-4 shadow-xl"
       >
-        <h2 id={titleId} className="mb-3 text-base font-semibold text-zinc-100">{title}</h2>
-        <div className="space-y-3 text-sm text-zinc-300">{children}</div>
+        <h2 id={titleId} className="mb-3 text-base font-semibold text-ink">{title}</h2>
+        <div className="space-y-3 text-sm text-ink">{children}</div>
         <div className="mt-3">
           <ErrorNote text={error} />
         </div>

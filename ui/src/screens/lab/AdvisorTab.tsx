@@ -13,10 +13,22 @@ type Pending =
   | { kind: "apply"; mutations: PolicyMutation[]; groupId: string | null; base: PolicyDocument }
   | { kind: "rollback"; revision: PolicyRevision; base: PolicyDocument };
 
-export function AdvisorTab({ filter }: { filter: LabFilter }) {
+export function AdvisorTab({
+  filter,
+  refresh = 0,
+  analyzeRequested = false,
+  onAnalyzeHandled,
+}: {
+  filter: LabFilter;
+  /** Artınca politika geçmişi/güncel revizyon yeniden okunur (Cmd+K "Yenile"). */
+  refresh?: number;
+  /** true olunca analiz bir kez çalışır (Cmd+K "Analizi çalıştır"); sonra `onAnalyzeHandled` çağrılır. */
+  analyzeRequested?: boolean;
+  onAnalyzeHandled?: () => void;
+}) {
   const api = useApi();
-  const revisions = useLoader(() => api.labPolicyRevisions(), [api]);
-  const live = useLoader(() => api.labPolicy(), [api]);
+  const revisions = useLoader(() => api.labPolicyRevisions(), [api], refresh);
+  const live = useLoader(() => api.labPolicy(), [api], refresh);
   const [report, setReport] = useState<AdvisorReport | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeErr, setAnalyzeErr] = useState<string | null>(null);
@@ -40,6 +52,16 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
       setAnalyzing(false);
     }
   }
+
+  const analyzeRef = useRef(analyze);
+  analyzeRef.current = analyze;
+  const handledRef = useRef(onAnalyzeHandled);
+  handledRef.current = onAnalyzeHandled;
+  useEffect(() => {
+    if (!analyzeRequested) return;
+    handledRef.current?.();
+    void analyzeRef.current();
+  }, [analyzeRequested]);
 
   // Başarıdan sonra tetikleyen düğme devre dışı kalmış olabilir ("Uygulandı"): odak gövdeye düşmesin,
   // sonuç bildirimine (tabIndex=-1) taşınır. Tetikleyen hâlâ odaklanabiliyorsa dokunulmaz.
@@ -106,6 +128,7 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
     if (m.group_id) groups.set(m.group_id, [...(groups.get(m.group_id) ?? []), m]);
     else singles.push(m);
   }
+  const pendingCount = mutations.filter((m) => !applied.has(m.mutation_id)).length;
   const currentRevision = live.data?.revision;
 
   return (
@@ -118,38 +141,43 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
           </Button>
         }
       >
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-ink-3">
           Danışman yalnızca ölçümlere bakıp öneri üretir; hiçbir şeyi kendiliğinden değiştirmez. Her öneriyi (ya da bir
           grubu) siz tek tek onaylarsınız.
         </p>
         <ErrorNote text={analyzeErr ?? prepErr} />
         {notice && (
-          <p ref={noticeRef} tabIndex={-1} role="status" className="mt-2 text-sm text-emerald-400 outline-none">
+          <p ref={noticeRef} tabIndex={-1} role="status" className="mt-2 text-sm text-signal-green outline-none">
             {notice}
           </p>
         )}
         {!report && !analyzing && !analyzeErr && <Empty>Henüz analiz yapılmadı.</Empty>}
         {report && (
           <div className="mt-3 space-y-3">
-            <p className="text-sm text-zinc-200">{report.executive_summary}</p>
+            <p className="text-sm text-ink">{report.executive_summary}</p>
             {report.insufficient_data_slices > 0 && (
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-ink-3">
                 {report.insufficient_data_slices} dilimde veri yetersiz olduğu için öneri üretilmedi.
               </p>
             )}
             {(report.warnings ?? []).map((w, i) => (
-              <p key={i} className="rounded border border-amber-800 bg-amber-950/40 px-2 py-1 text-xs text-amber-300">
-                {w.message} <span className="text-amber-500">({w.metric})</span>
+              <p key={i} className="rounded border border-signal-amber/40 bg-signal-amber/10 px-2 py-1 text-xs text-signal-amber">
+                {w.message} <span className="text-signal-amber/70">({w.metric})</span>
               </p>
             ))}
             {mutations.length === 0 && <Empty>Değişiklik önerisi yok.</Empty>}
+            {mutations.length > 0 && pendingCount > 0 && (
+              <p className="text-xs text-signal-amber" data-testid="pending-count">
+                {pendingCount} öneri onayınızı bekliyor.
+              </p>
+            )}
 
             {[...groups.entries()].map(([gid, ms]) => {
               const done = ms.every((m) => applied.has(m.mutation_id));
               return (
-                <div key={gid} className="space-y-2 rounded border border-sky-900 p-2" data-testid="mutation-group">
+                <div key={gid} className={`space-y-2 rounded border p-2 ${done ? "border-line" : "border-signal-amber/40"}`} data-testid="mutation-group">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-sky-300">
+                    <span className="text-xs font-medium text-ink-2">
                       Birlikte uygulanması gereken öneri grubu ({ms.length} değişiklik)
                     </span>
                     <Button
@@ -170,7 +198,7 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
             {singles.map((m) => {
               const done = applied.has(m.mutation_id);
               return (
-                <div key={m.mutation_id} className="space-y-2 rounded border border-zinc-800 p-2" data-testid="mutation-single">
+                <div key={m.mutation_id} className={`space-y-2 rounded border p-2 ${done ? "border-line" : "border-signal-amber/40"}`} data-testid="mutation-single">
                   <MutationCard m={m} />
                   <div className="flex justify-end">
                     <Button
@@ -187,12 +215,12 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
 
             {(report.context_suggestions ?? []).length > 0 && (
               <div>
-                <h3 className="mb-1 text-xs font-semibold text-zinc-400">Bağlam önerileri (yalnızca bilgi)</h3>
-                <ul className="list-disc space-y-1 pl-5 text-xs text-zinc-300">
+                <h3 className="mb-1 text-xs font-semibold text-ink-2">Bağlam önerileri (yalnızca bilgi)</h3>
+                <ul className="list-disc space-y-1 pl-5 text-xs text-ink">
                   {(report.context_suggestions ?? []).map((c, i) => (
                     <li key={i}>
                       <b>{c.target_project}</b>: {c.reason}
-                      {(c.paths ?? []).length > 0 && <span className="text-zinc-500"> ({(c.paths ?? []).join(", ")})</span>}
+                      {(c.paths ?? []).length > 0 && <span className="text-ink-3"> ({(c.paths ?? []).join(", ")})</span>}
                     </li>
                   ))}
                 </ul>
@@ -207,15 +235,15 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
         {(revisions.data?.items ?? []).length === 0 && !revisions.error && <Empty>Henüz revizyon yok.</Empty>}
         <ul className="space-y-2">
           {(revisions.data?.items ?? []).map((r) => (
-            <li key={r.revision} className="rounded border border-zinc-800 p-2 text-sm" data-testid="revision-row">
+            <li key={r.revision} className="rounded border border-line p-2 text-sm" data-testid="revision-row">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <code>{r.revision}</code>{" "}
-                  <span className="text-zinc-500">
+                  <span className="text-ink-3">
                     · {fmtTime(r.applied_at)} · {POLICY_SOURCE_LABEL[r.source] ?? r.source}
                   </span>
-                  {r.revision === currentRevision && <span className="ml-2 text-xs text-emerald-400">(güncel)</span>}
-                  {r.summary && <div className="text-xs text-zinc-400">{r.summary}</div>}
+                  {r.revision === currentRevision && <span className="ml-2 text-xs text-ink-2">(güncel)</span>}
+                  {r.summary && <div className="text-xs text-ink-2">{r.summary}</div>}
                 </div>
                 <Button
                   disabled={r.revision === currentRevision}
@@ -263,8 +291,8 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
             <code>{pending.revision.revision}</code> revizyonunun içeriği yeni bir revizyon olarak geri yazılacak. Geçmiş
             silinmez.
           </p>
-          {pending.revision.summary && <p className="text-xs text-zinc-400">{pending.revision.summary}</p>}
-          <p className="text-xs text-zinc-500">
+          {pending.revision.summary && <p className="text-xs text-ink-2">{pending.revision.summary}</p>}
+          <p className="text-xs text-ink-3">
             Şu anki politika: <code>{pending.base.revision}</code>
           </p>
         </ConfirmDialog>
@@ -276,7 +304,7 @@ export function AdvisorTab({ filter }: { filter: LabFilter }) {
 function RevisionNote({ pending, report }: { pending: Extract<Pending, { kind: "apply" }>; report: AdvisorReport | null }) {
   const stale = report && report.based_on_policy_revision !== pending.base.revision;
   return (
-    <p className={`text-xs ${stale ? "text-amber-400" : "text-zinc-500"}`}>
+    <p className={`text-xs ${stale ? "text-signal-amber" : "text-ink-3"}`}>
       Şu anki politika: <code>{pending.base.revision}</code>
       {stale && " — bu öneri başka bir revizyona dayanıyor; politika değişmişse uygulama reddedilebilir."}
     </p>
@@ -290,15 +318,15 @@ function MutationCard({ m }: { m: PolicyMutation }) {
         <DiffLine path={m.yaml_path} oldValue={m.old_value} newValue={m.new_value} />
       </ul>
       <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
-        <dt className="text-zinc-500">Gerekçe</dt>
+        <dt className="text-ink-3">Gerekçe</dt>
         <dd>
-          {m.supporting_metric} <span className="text-zinc-500">({m.window})</span>
+          {m.supporting_metric} <span className="text-ink-3">({m.window})</span>
         </dd>
-        <dt className="text-zinc-500">Beklenen etki</dt>
+        <dt className="text-ink-3">Beklenen etki</dt>
         <dd>{m.expected_impact}</dd>
-        <dt className="text-zinc-500">Risk</dt>
+        <dt className="text-ink-3">Risk</dt>
         <dd>{m.risk}</dd>
-        <dt className="text-zinc-500">Nasıl geri alınır</dt>
+        <dt className="text-ink-3">Nasıl geri alınır</dt>
         <dd>{m.rollback_hint}</dd>
       </dl>
     </div>

@@ -15,14 +15,14 @@ import {
   shadowReasonLabel,
   TIER_LABEL,
 } from "../../lib/labels";
-import { Insufficient, RateCell, td, th, writeErrText } from "./shared";
+import { Insufficient, RateCell, significance, td, th, writeErrText } from "./shared";
 
 export const SHADOW_PAGE_SIZE = 25;
 
-export function ShadowTab({ filter }: { filter: LabFilter }) {
+export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?: number }) {
   const api = useApi();
-  const status = useLoader(() => api.labShadowStatus(), [api]);
-  const policy = useLoader(() => api.labPolicy(), [api]);
+  const status = useLoader(() => api.labShadowStatus(), [api], refresh);
+  const policy = useLoader(() => api.labPolicy(), [api], refresh);
   // Ofset süzgeçle birlikte tutulur: süzgeç değişince (yeni nesne) ofset kendiliğinden 0 olur, fazladan istek gitmez.
   const [pos, setPos] = useState<{ filter: LabFilter; offset: number }>({ filter, offset: 0 });
   const offset = pos.filter === filter ? pos.offset : 0;
@@ -30,6 +30,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
   const page = useLoader(
     () => api.labShadow({ ...filter, limit: SHADOW_PAGE_SIZE, offset }),
     [api, filter, offset],
+    refresh,
   );
   const [confirming, setConfirming] = useState(false);
   const [base, setBase] = useState<PolicyDocument | null>(null);
@@ -87,7 +88,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
         actions={
           st && (
             <Button
-              tone={st.enabled ? "danger" : "success"}
+              tone={st.enabled ? "danger" : "neutral"}
               disabled={!policy.data || busy}
               onClick={() => void openConfirm()}
             >
@@ -97,28 +98,28 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
         }
       >
         <ErrorNote text={status.error ?? policy.error ?? (confirming ? null : toggleErr)} />
-        {done && <p className="mb-2 text-sm text-emerald-400">{done}</p>}
+        {done && <p role="status" className="mb-2 text-sm text-signal-green">{done}</p>}
         {!st && !status.error && <Empty>Yükleniyor…</Empty>}
         {st && (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
-            <dt className="text-zinc-500">Durum</dt>
-            <dd className={st.enabled ? "text-emerald-400" : "text-zinc-400"}>{st.enabled ? "açık" : "kapalı"}</dd>
+            <dt className="text-ink-3">Durum</dt>
+            <dd className={st.enabled ? "text-ink" : "text-ink-3"}>{st.enabled ? "açık" : "kapalı"}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-zinc-500">Bugünkü deney</dt>
+            <dt className="text-ink-3">Bugünkü deney</dt>
             <dd>
               {st.today_count} / {st.max_per_day} (günlük sınır)
             </dd>
             <dd className="hidden sm:block" />
-            <dt className="text-zinc-500">Bugünkü model çağrısı</dt>
+            <dt className="text-ink-3">Bugünkü model çağrısı</dt>
             <dd>{st.today_llm_calls}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-zinc-500">Sırada bekleyen</dt>
+            <dt className="text-ink-3">Sırada bekleyen</dt>
             <dd>{st.queue_len}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-zinc-500">Şu an çalışan</dt>
+            <dt className="text-ink-3">Şu an çalışan</dt>
             <dd>{st.running ?? "yok"}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-zinc-500">Son atlama nedeni</dt>
+            <dt className="text-ink-3">Son atlama nedeni</dt>
             <dd>{shadowReasonLabel(st.last_skip_reason)}</dd>
           </dl>
         )}
@@ -136,7 +137,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
       <Panel
         title="Gölge deneyleri"
         actions={
-          <div className="flex items-center gap-2 text-xs text-zinc-400">
+          <div className="flex items-center gap-2 text-xs text-ink-2">
             <span>
               {items.length > 0 ? `${offset + 1}–${offset + items.length}` : "0"}
               {total !== undefined && ` / ${total}`}
@@ -167,10 +168,10 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
               </thead>
               <tbody>
                 {items.map((e) => (
-                  <tr key={e.experiment_id} className="border-t border-zinc-800">
+                  <tr key={e.experiment_id} className="border-t border-line">
                     <td className={td}>{fmtTime(e.created_at)}</td>
                     <td className={td}>
-                      {e.project_name} <code className="text-zinc-500">{e.task_id}</code>
+                      {e.project_name} <code className="text-ink-3">{e.task_id}</code>
                     </td>
                     <td className={td}>{CATEGORY_LABEL[e.task_category] ?? e.task_category}</td>
                     <td className={td}>
@@ -182,10 +183,10 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
                     <td className={td}>
                       {SHADOW_STATUS_LABEL[e.status] ?? e.status}
                       {e.status_reason && (
-                        <span className="text-zinc-500"> · {shadowReasonLabel(e.status_reason)}</span>
+                        <span className="text-ink-3"> · {shadowReasonLabel(e.status_reason)}</span>
                       )}
                       {e.candidate_tier_would_be && e.verify_tier && e.candidate_tier_would_be !== e.verify_tier && (
-                        <span className="text-amber-400" title="Aday kendi değişikliğiyle başka bir denetim kademesi seçerdi">
+                        <span className="text-signal-amber" title="Aday kendi değişikliğiyle başka bir denetim kademesi seçerdi">
                           {" "}
                           · kademe farkı ({TIER_LABEL[e.verify_tier] ?? e.verify_tier} → {TIER_LABEL[e.candidate_tier_would_be] ?? e.candidate_tier_would_be})
                         </span>
@@ -204,7 +205,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
         <ConfirmDialog
           title={st.enabled ? "Gölge deneyleri kapatılsın mı?" : "Gölge deneyleri açılsın mı?"}
           confirmLabel={st.enabled ? "Kapat" : "Aç"}
-          tone={st.enabled ? "danger" : "success"}
+          tone={st.enabled ? "danger" : "primary"}
           busy={busy}
           error={toggleErr}
           onConfirm={toggle}
@@ -215,7 +216,7 @@ export function ShadowTab({ filter }: { filter: LabFilter }) {
               ? "Yeni koşular için gölge deneyleri durdurulur. Sürmekte olan deney bitirilir."
               : `Boştaki kapasitede, günde en fazla ${st.max_per_day} deney çalıştırılır. Bu deneyler kota ve token harcar; asıl işi hiçbir zaman engellemez.`}
           </p>
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-ink-3">
             Politika dosyasında yeni bir revizyon oluşur; Danışman sekmesinden geri alınabilir.
           </p>
         </ConfirmDialog>
@@ -244,8 +245,9 @@ function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
         <tbody>
           {rows.map((r, i) => {
             const low = r.insufficient_data;
+            const sig = significance(r);
             return (
-              <tr key={i} className={`border-t border-zinc-800 ${low ? "opacity-60" : ""}`} data-testid="leader-row">
+              <tr key={i} className={`border-t border-line ${low ? "opacity-60" : ""}`} data-testid="leader-row">
                 <td className={td}>
                   {r.candidate_provider}/{r.candidate_model}
                 </td>
@@ -256,7 +258,19 @@ function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
                 <td className={`${td} text-right`}>{r.n}</td>
                 <td className={td}>{low ? <Insufficient n={r.n} /> : <RateCell rate={r.candidate_fpy} min={0} />}</td>
                 <td className={td}>{low ? <Insufficient /> : <RateCell rate={r.primary_fpy} min={0} />}</td>
-                <td className={`${td} text-right`}>{low ? "—" : fmtP(r.mcnemar_p)}</td>
+                <td
+                  className={`${td} text-right ${sig === "better" ? "text-signal-green" : sig === "worse" ? "text-signal-red" : ""}`}
+                  title={
+                    sig === "better"
+                      ? "Aday istatistiksel olarak anlamlı biçimde daha iyi"
+                      : sig === "worse"
+                        ? "Aday istatistiksel olarak anlamlı biçimde daha kötü"
+                        : undefined
+                  }
+                  data-significance={sig ?? undefined}
+                >
+                  {low ? "—" : fmtP(r.mcnemar_p)}
+                </td>
                 <td className={`${td} text-right`}>{r.tier_mismatch}</td>
                 <td className={`${td} text-right`} title={`${r.token_ratio_n} çiftte ölçüldü`}>
                   {low ? "—" : fmtRatio(r.median_token_ratio)}

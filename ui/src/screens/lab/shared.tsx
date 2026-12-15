@@ -7,8 +7,25 @@ import { Button, inputCls } from "../../components/ui";
 import { errText } from "../../hooks";
 import { fmtPct } from "../../lib/labels";
 
-export const th = "px-2 py-1 text-left font-medium text-zinc-400";
+export const th = "px-2 py-1 text-left font-medium text-ink-2";
 export const td = "px-2 py-1";
+/** Gölge karşılaştırmasında "anlamlı" sayılan McNemar p eşiği (yalnız renk sinyali için; karar eşiği değildir). */
+export const SIGNIFICANCE_ALPHA = 0.05;
+
+/** Aday ile birincil ilk-geçiş oranı farkı anlamlı mı? "better": aday daha iyi, "worse": daha kötü. */
+export function significance(r: {
+  insufficient_data: boolean;
+  mcnemar_p?: number | null;
+  candidate_fpy?: Rate | null;
+  primary_fpy?: Rate | null;
+}): "better" | "worse" | null {
+  if (r.insufficient_data || r.mcnemar_p == null || r.mcnemar_p >= SIGNIFICANCE_ALPHA) return null;
+  const c = r.candidate_fpy?.value;
+  const p = r.primary_fpy?.value;
+  if (c == null || p == null || c === p) return null;
+  return c > p ? "better" : "worse";
+}
+
 export const DAY_OPTIONS = [7, 30, 90] as const;
 export const DEFAULT_FILTER: LabFilter = { days: 30 };
 
@@ -30,7 +47,7 @@ export function FilterBar({ value, onApply }: { value: LabFilter; onApply: (f: L
   const [revision, setRevision] = useState(value.revision ?? "");
   return (
     <form
-      className="flex flex-wrap items-end gap-3 text-xs text-zinc-400"
+      className="flex flex-wrap items-end gap-3 text-xs text-ink-2" aria-label="Lab süzgeci"
       onSubmit={(e) => {
         e.preventDefault();
         onApply({ project: project.trim() || undefined, days, revision: revision.trim() || undefined });
@@ -61,7 +78,7 @@ export function FilterBar({ value, onApply }: { value: LabFilter; onApply: (f: L
 
 export function Insufficient({ n }: { n?: number }) {
   return (
-    <span className="text-zinc-600" title="Güvenilir bir sonuç için örnek sayısı yetersiz">
+    <span className="text-ink-3" title="Güvenilir bir sonuç için örnek sayısı yetersiz">
       yetersiz veri{n !== undefined ? ` (${n})` : ""}
     </span>
   );
@@ -69,15 +86,15 @@ export function Insufficient({ n }: { n?: number }) {
 
 /** k/n oranı + Wilson %95 aralığı; örnek sayısı `min` altındaysa sayı gösterilmez. */
 export function RateCell({ rate, min }: { rate: Rate | null | undefined; min: number }) {
-  if (!rate) return <span className="text-zinc-600">—</span>;
+  if (!rate) return <span className="text-ink-3">—</span>;
   if (rate.insufficient_data || rate.n < min || rate.value == null) return <Insufficient n={rate.n} />;
   const ci =
     rate.ci_low != null && rate.ci_high != null ? ` (${fmtPct(rate.ci_low)}–${fmtPct(rate.ci_high)})` : "";
   return (
     <span title={`${rate.k}/${rate.n}`}>
       {fmtPct(rate.value)}
-      <span className="text-zinc-500">{ci}</span>
-      <span className="text-zinc-600"> · {rate.k}/{rate.n}</span>
+      <span className="text-ink-3">{ci}</span>
+      <span className="text-ink-3"> · {rate.k}/{rate.n}</span>
     </span>
   );
 }
@@ -85,12 +102,12 @@ export function RateCell({ rate, min }: { rate: Rate | null | undefined; min: nu
 /** Politika farkı satırı: yol, eski → yeni. */
 export function DiffLine({ path, oldValue, newValue }: { path: string; oldValue?: string | null; newValue?: string | null }) {
   return (
-    <li className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs">
-      <div className="text-zinc-400">{path}</div>
+    <li className="rounded border border-line bg-canvas px-2 py-1 font-mono text-xs">
+      <div className="text-ink-2">{path}</div>
       <div>
-        <span className="text-rose-300">{oldValue ?? "(yok)"}</span>
-        <span className="text-zinc-500"> → </span>
-        <span className="text-emerald-300">{newValue ?? "(yok)"}</span>
+        <span className="text-ink-3 line-through decoration-ink-3/60">{oldValue ?? "(yok)"}</span>
+        <span className="text-ink-3"> → </span>
+        <span className="text-ink">{newValue ?? "(yok)"}</span>
       </div>
     </li>
   );

@@ -1,12 +1,24 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
+import { CommandRegistry, CommandRegistryContext } from "../../commands/registry";
 import { ApiContext } from "../../hooks";
+import { initialShellState } from "../../layout/shellState";
 import { shadowReasonLabel } from "../../lib/labels";
 import { Lab } from "../Lab";
 
 type Call = { method: string; url: string; body: unknown };
 type Handler = (call: Call) => { status?: number; body: unknown } | undefined;
+
+let registry: CommandRegistry;
+/** Lab açıkken (view=lab) Cmd+K'de görünen komutlar. */
+const labCommands = (view: "lab" | "workspace" = "lab") =>
+  registry.list({ shell: initialShellState({ view }), dispatch: () => {}, projects: [] });
+const runCommand = (id: string) => {
+  const c = labCommands().find((x) => x.id === id);
+  if (!c) throw new Error(`komut yok: ${id}`);
+  act(() => c.run({ shell: initialShellState({ view: "lab" }), dispatch: () => {}, projects: [] }));
+};
 
 function setup(handlers: Record<string, Handler | { status?: number; body: unknown }>) {
   const calls: Call[] = [];
@@ -25,10 +37,13 @@ function setup(handlers: Record<string, Handler | { status?: number; body: unkno
     });
   });
   const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+  registry = new CommandRegistry();
   render(
-    <ApiContext.Provider value={client}>
-      <Lab />
-    </ApiContext.Provider>,
+    <CommandRegistryContext.Provider value={registry}>
+      <ApiContext.Provider value={client}>
+        <Lab />
+      </ApiContext.Provider>
+    </CommandRegistryContext.Provider>,
   );
   return calls;
 }
@@ -476,6 +491,107 @@ describe("Lab sekme klavyesi", () => {
     expect(tab("Genel")).toHaveAttribute("tabindex", "0");
     expect(tab("Danışman")).toHaveAttribute("tabindex", "-1");
     expect(screen.getByRole("tabpanel")).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("Lab görsel dil ve Cmd+K komutları (Faz 8 C3)", () => {
+  const board = (rows: object[]) => ({ items: [], total: 0, skipped_rows: 0, leaderboard: rows });
+  const lb = (over: object) => ({
+    candidate_provider: "codex", candidate_model: "x1", primary_provider: "claude", primary_model: "opus",
+    task_category: "bugfix", n: 40, parity: rate(30, 40), candidate_fpy: rate(30, 40), primary_fpy: rate(20, 40),
+    mcnemar_p: 0.01, median_token_ratio: 1, token_ratio_n: 30, tier_mismatch: 0, insufficient_data: false, ...over,
+  });
+  const shadowBase = (rows: object[]) => ({
+    "GET /api/lab/shadow/status": { body: { enabled: true, today_count: 0, max_per_day: 3, today_llm_calls: 0, queue_len: 0, running: null, last_skip_reason: null } },
+    "GET /api/lab/shadow?": { body: board(rows) },
+    "GET /api/lab/policy": { body: policyDoc },
+  });
+
+  it("anlamlı iyileşme yeşil, anlamlı gerileme kırmızı; anlamsız/yetersiz nötr", async () => {
+    setup(
+      shadowBase([
+        lb({ task_category: "bugfix" }),
+        lb({ task_category: "docs", candidate_fpy: rate(10, 40), primary_fpy: rate(30, 40) }),
+        lb({ task_category: "refactor", mcnemar_p: 0.4 }),
+        lb({ task_category: "test", insufficient_data: true }),
+      ]),
+    );
+    openTab("Gölge");
+    const rows = await screen.findAllByTestId("leader-row");
+    const cell = (i: number) => rows[i]?.querySelector("[data-significance]") ?? null;
+    expect(cell(0)).toHaveAttribute("data-significance", "better");
+    expect(cell(0)).toHaveClass("text-signal-green");
+    expect(cell(1)).toHaveAttribute("data-significance", "worse");
+    expect(cell(1)).toHaveClass("text-signal-red");
+    expect(cell(2)).toBeNull();
+    expect(cell(3)).toBeNull();
+  });
+
+  it("onay bekleyen öneri kehribar çerçeveli; uygulanınca nötre döner ve sayaç düşer", async () => {
+    setup({
+      "POST /api/lab/advisor/analyze": {
+        body: {
+          report_id: "rp1", based_on_policy_revision: "rev2", snapshot_hash: "h", executive_summary: "özet",
+          mutations: [{ mutation_id: "m1", group_id: null, rule_id: "R1", yaml_path: "a.b", old_value: "1", new_value: "2", supporting_metric: "m", window: "30 gün", based_on_policy_revision: "rev2", expected_impact: "e", risk: "r", rollback_hint: "h" }],
+          context_suggestions: [], warnings: [], insufficient_data_slices: 0,
+        },
+      },
+      "GET /api/lab/policy/revisions": { body: { items: [] } },
+      "GET /api/lab/policy": { body: policyDoc },
+      "POST /api/lab/policy/apply": { body: { revision: { revision: "rev3" }, document: policyDoc } },
+    });
+    openTab("Danışman");
+    fireEvent.click(await screen.findByRole("button", { name: "Analiz et" }));
+    const card = await screen.findByTestId("mutation-single");
+    expect(card).toHaveClass("border-signal-amber/40");
+    expect(screen.getByTestId("pending-count")).toHaveTextContent("1 öneri onayınızı bekliyor");
+    fireEvent.click(screen.getByRole("button", { name: "Uygula" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Onayla ve uygula" }));
+    await screen.findByText(/Değişiklik uygulandı/);
+    expect(screen.getByTestId("mutation-single")).not.toHaveClass("border-signal-amber/40");
+    expect(screen.queryByTestId("pending-count")).toBeNull();
+  });
+
+  it("renkli (zinc/sky/emerald/rose/violet/indigo/blue/amber-NNN) sınıf kalmamıştır", async () => {
+    const { container } = (() => {
+      setup(shadowBase([lb({})]));
+      return { container: document.body };
+    })();
+    openTab("Gölge");
+    await screen.findAllByTestId("leader-row");
+    expect(container.innerHTML).not.toMatch(/\b(zinc|sky|emerald|rose|violet|indigo|blue|amber|red|green|slate|gray)-\d{2,3}\b/);
+  });
+
+  it("komutlar yalnız Lab görünümünde listelenir; dönem komutu isteği günceller, yenile yeniden yükler", async () => {
+    const calls = setup({ "GET /api/lab/stats": { body: { slices: [], skipped_rows: 0, snapshot_hash: "" } } });
+    expect(labCommands("workspace")).toHaveLength(0);
+    expect(labCommands().map((c) => c.id)).toEqual(
+      expect.arrayContaining(["lab.refresh", "lab.filter.clear", "lab.days.7", "lab.tab.stats", "lab.advisor.analyze"]),
+    );
+    runCommand("lab.tab.stats");
+    await screen.findByText("Bu dönem için henüz istatistik yok.");
+    const before = calls.filter((c) => c.url.startsWith("/api/lab/stats")).length;
+    runCommand("lab.refresh");
+    await waitFor(() => expect(calls.filter((c) => c.url.startsWith("/api/lab/stats")).length).toBe(before + 1));
+    runCommand("lab.days.7");
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/lab/stats?days=7")).toBe(true));
+    runCommand("lab.filter.clear");
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/lab/stats?days=30").length).toBeGreaterThan(1));
+  });
+
+  it("'Danışman analizini çalıştır' komutu sekmeyi açar ve analizi tek kez çalıştırır", async () => {
+    const calls = setup({
+      "POST /api/lab/advisor/analyze": { body: { report_id: "r", based_on_policy_revision: "rev2", snapshot_hash: "h", executive_summary: "Komutla geldi.", mutations: [], insufficient_data_slices: 0 } },
+      "GET /api/lab/policy/revisions": { body: { items: [] } },
+      "GET /api/lab/policy": { body: policyDoc },
+    });
+    runCommand("lab.advisor.analyze");
+    expect(await screen.findByText("Komutla geldi.")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === "/api/lab/advisor/analyze")).toHaveLength(1);
+    openTab("Genel");
+    openTab("Danışman");
+    await screen.findByRole("button", { name: "Analiz et" });
+    expect(calls.filter((c) => c.url === "/api/lab/advisor/analyze")).toHaveLength(1);
   });
 });
 
