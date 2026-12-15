@@ -275,7 +275,8 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
 4. **Mimari:** `test_import_rules` `system/` allowlist, yasak yönler, saf modüller, kapalı dünya, `cli` kuralı —
    **G: tamam (Ö+A1)**; IO modülleri eklendikçe otomatik denetlenir (A2).
 5. **Doctor:** sahte portlarla 5 kategori, zaman aşımı, sır içermeyen çıktı, `--json`, çıkış kodları —
-   **G: bekliyor (A2)**.
+   çekirdek (`run_doctor`, portlar, kategoriler, zaman aşımı, sır sızıntısı) **G: tamam (A2a)**;
+   `--json`/çıkış kodu CLI bağlaması **G: bekliyor (A2c)**.
 6. **Init:** `overwrite=False` mevcut dosyaya yazmaz; `.gitignore` idempotent; commit atılmaz; ilk commit yoksa
    ipucu; Python ve TS örnek repolarında doğru `project.yaml`; UI yolunda kayıt — **G: bekliyor (A2)**.
 7. **Bootstrap + kurulum modu:** config yokken daemon açılır; yalnız health/`system` çalışır, diğerleri 503
@@ -309,3 +310,10 @@ Durum: **G** = doğrulandı, "G: bekliyor" = ilgili pakette doğrulanacak.
   (`SYSTEM_PURE_MODULES`/`SYSTEM_IO_MODULES`, yasak yönler, `cli` kuralı); `contracts/system.py`;
   `system/report.py` (`aggregate`, `overall_status`, `exit_code`, `ready_providers`), `system/detect.py`
   (`detect_project`); testler. Hiçbir I/O modülü, CLI, API ya da UI değişikliği yok.
+- **A2a — tamam (2026-12-15):** `system/ports.py` (`CommandRunner`/`HttpProbe`/`Which` Protocol'leri +
+  `SubprocessRunner`, `HttpxProbe`, `ShutilWhich`; HTTP async, gövde 64 KB'ta kırpılır, yönlendirme izlenmez,
+  bağlantı hatası `ProbeError`) ve `system/doctor.py` (`async run_doctor(*, home, env, runner, http, which,
+  python_version=None, login_env_resolver=None) -> DoctorReport`; 13 kalem sabit sırada: git/uv/python/login_path,
+  aios_home/worktrees/lab_db/app_config/routing_policy, her CLI sağlayıcı, her yerel sağlayıcı, daemon health;
+  kalem istisnası fail/warn olur, sır değerleri ayıklanır). Testler: `test_system_doctor.py`,
+  `test_system_ports.py`. `~/.aios` yazılmaz; CLI/API bağlaması A2b/A2c.
