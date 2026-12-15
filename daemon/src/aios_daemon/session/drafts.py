@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 SPEC_NAME = "spec.md"
 LEDGER_NAME = "ledger.json"
 KNOWN_FILES = (SPEC_NAME, LEDGER_NAME)
+TMP_PREFIXES = tuple(f".{n}." for n in KNOWN_FILES)
 
 
 class DraftPathError(ValueError):
@@ -44,6 +45,9 @@ class DraftStore:
         path = self.path_for(session_id)
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.mkdir(exist_ok=True, mode=0o700)
+        for d in (self.root, path):  # var olan dizinler de 0700'e sıkılaştırılır
+            with contextlib.suppress(OSError):
+                os.chmod(d, 0o700)
         return path
 
     def write_spec(self, session_id: str, text: str) -> Path:
@@ -75,6 +79,10 @@ class DraftStore:
         for name in KNOWN_FILES:
             with contextlib.suppress(FileNotFoundError):
                 (path / name).unlink()
+        for p in path.iterdir():  # yarım kalmış atomik yazım artıkları (.spec.md.xxxx)
+            if p.is_file() and not p.is_symlink() and p.name.startswith(TMP_PREFIXES):
+                with contextlib.suppress(OSError):
+                    p.unlink()
         leftovers = sorted(p.name for p in path.iterdir())
         if leftovers:
             logger.warning("taslak dizininde beklenmeyen dosyalar var, silinmedi: %s", leftovers)

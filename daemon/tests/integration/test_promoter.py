@@ -162,8 +162,10 @@ def test_new_repo_full_flow(env: Env) -> None:
     assert "# Tasarım" in spec and "Karar 1" in spec
     (pid, request) = env.starter.calls[0]
     assert pid == "proj-1" and request.startswith(
-        "Şu tasarımı uygula (kaynak: .aios/specs/tasarim.md)"
+        "Şu tasarımı uygula (kaynak: .aios/specs/tasarim.md;"
     )
+    assert "salt okunur referanstır" in request and "oluşturma/yazma" in request
+    assert ".aios/specs/**" in cfg.protected_paths and ".env*" in cfg.protected_paths
     assert "# Tasarım" in request
     assert env.registrar.calls == [(str(target), "yeni")]
     # tek kullanımlık plan
@@ -385,3 +387,168 @@ def test_untracked_spec_collision_blocks_merge_finding(env: Env, tmp_path: Path)
     assert res.status == "worktree_dirty"
     assert "tasarim.md" in (res.detail or "")
     subprocess.run(["git", "worktree", "prune"], cwd=repo, check=False)
+
+
+def _plan(env: Env, target: Path, name: str = "tasarim.md", **kw: bool) -> str:
+    kw.setdefault("init_git_if_missing", True)
+    kw.setdefault("register_project", True)
+    return run(env.promoter.prepare(session(), ledger(), req(target, name, **kw))).plan_id
+
+
+def test_concurrent_confirm_same_target_keeps_first_git(env: Env) -> None:
+    target = env.work / "yeni"
+    p1, p2 = _plan(env, target), _plan(env, target)
+
+    async def both() -> list[Any]:
+        return list(
+            await asyncio.gather(
+                env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=p1)),
+                env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=p2)),
+                return_exceptions=True,
+            )
+        )
+
+    results = run(both())
+    ok = [r for r in results if not isinstance(r, BaseException)]
+    errs = [r for r in results if isinstance(r, PromoteError)]
+    assert len(ok) == 1 and len(errs) == 1 and errs[0].status == 409
+    assert errs[0].code in {"spec_exists", "spec_tracked", "target_changed"}
+    assert (target / ".git").is_dir()
+    assert sh_git(target, "rev-list", "--count", "HEAD") == "1"
+    assert env.promoter._locks == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_rollback_never_removes_foreign_git(env: Env) -> None:
+    from aios_daemon.session.promoter import _Created, _write_new_repo  # pyright: ignore
+
+    target = env.work / "yeni"
+    target.mkdir()
+    sh_git(target, "init", "-q", "-b", "main")
+    created = _Created()
+    tgt: Any = type("T", (), {"path": target})()
+    with pytest.raises(PromoteError):
+        run(_write_new_repo(tgt, "x", created))
+    created.rollback()
+    assert (target / ".git").is_dir()
+
+
+def test_plan_not_consumed_by_other_session(env: Env) -> None:
+    pid = _plan(env, env.work / "yeni")
+    other = session().model_copy(update={"session_id": "ba9876543210"})
+    with pytest.raises(PromoteError) as ei:
+        run(env.promoter.confirm(other, PromoteConfirmRequest(plan_id=pid)))
+    assert ei.value.code == "plan_not_found"
+    res = run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=pid)))
+    assert res.created_repo
+
+
+@pytest.mark.parametrize("which", [".aios", ".aios/specs"])
+def test_aios_file_instead_of_dir_is_422(env: Env, which: str) -> None:
+    repo = env.work / "repo"
+    make_repo(repo)
+    p = repo / which
+    if which == ".aios/specs":
+        (repo / ".aios").mkdir()
+    p.write_text("dosya")
+    with pytest.raises(PromoteError) as ei:
+        run(env.promoter.prepare(session(), ledger(), req(repo)))
+    assert ei.value.status == 422 and ei.value.code == "invalid_path"
+
+
+def test_force_overwrite_restored_on_failure(env: Env) -> None:
+    repo = env.work / "repo"
+    make_repo(repo)
+    (repo / ".aios/specs").mkdir(parents=True)
+    spec = repo / ".aios/specs/tasarim.md"
+    spec.write_text("ESKİ")
+    pid = _plan(env, repo, register_project=False)
+    import aios_daemon.session.promoter as pm
+
+    orig = pm.render_project_yaml
+
+    def boom(_cfg: Any) -> str:
+        raise OSError("disk dolu")
+
+    pm.render_project_yaml = boom
+    try:
+        with pytest.raises(PromoteError) as ei:
+            run(
+                env.promoter.confirm(
+                    session(), PromoteConfirmRequest(plan_id=pid, force=True, start_build=False)
+                )
+            )
+    finally:
+        pm.render_project_yaml = orig
+    assert ei.value.code == "promote_write_failed" and spec.read_text() == "ESKİ"
+    # başarılı force: üzerine yazar
+    pid2 = _plan(env, repo, register_project=False)
+    run(
+        env.promoter.confirm(
+            session(), PromoteConfirmRequest(plan_id=pid2, force=True, start_build=False)
+        )
+    )
+    assert "# Tasarım" in spec.read_text()
+
+
+def test_register_and_start_failures_wrapped_files_kept(env: Env) -> None:
+    class BadReg:
+        async def register(self, path: str, name: str) -> str:
+            raise RuntimeError("kayıt patladı")
+
+    env.promoter.registrar = BadReg()
+    target = env.work / "a"
+    with pytest.raises(PromoteError) as ei:
+        run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=_plan(env, target))))
+    assert ei.value.status == 502 and ei.value.code == "register_failed"
+    assert (target / ".aios/specs/tasarim.md").exists()
+
+    class BadStart:
+        async def start(self, project_id: str, request: str) -> str:
+            raise RuntimeError("başlamadı")
+
+    env.promoter.registrar = FakeRegistrar()
+    env.promoter.run_starter = BadStart()
+    target2 = env.work / "b"
+    with pytest.raises(PromoteError) as ei:
+        run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=_plan(env, target2))))
+    assert ei.value.status == 502 and ei.value.code == "build_start_failed"
+    assert (target2 / ".aios/specs/tasarim.md").exists()
+
+
+def test_new_repo_ignores_global_hooks_and_excludes(env: Env, tmp_path: Path) -> None:
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    hook = hooks / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    ex = tmp_path / "gignore"
+    ex.write_text(".aios\n")
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text(f"[core]\n\thooksPath = {hooks}\n\texcludesFile = {ex}\n")
+    import os
+
+    old = os.environ.get("GIT_CONFIG_GLOBAL")
+    os.environ["GIT_CONFIG_GLOBAL"] = str(cfg)
+    try:
+        target = env.work / "yeni"
+        res = run(
+            env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=_plan(env, target)))
+        )
+    finally:
+        if old is None:
+            del os.environ["GIT_CONFIG_GLOBAL"]
+        else:
+            os.environ["GIT_CONFIG_GLOBAL"] = old
+    assert res.created_repo
+    assert ".aios/specs/tasarim.md" in sh_git(target, "ls-files").splitlines()
+
+
+def test_case_variant_forbidden_root_rejected_in_prepare(env: Env) -> None:
+    for variant in (".AIOS/x", ".Aios/worktrees/y"):
+        with pytest.raises(PromoteError) as ei:
+            run(
+                env.promoter.prepare(
+                    session(), ledger(), req(env.home / variant, init_git_if_missing=True)
+                )
+            )
+        assert ei.value.code == "forbidden_path"
