@@ -1080,9 +1080,11 @@ class Orchestrator:
             finally:
                 ctx.merging = False
             if res.status == "merged":
+                # Temizlik terminal duruma GEÇMEDEN önce: istemci COMPLETED'ı gördüğünde
+                # worktree/dal kaldırılmış olur (yoksa gözlemci yarım temizlikle yarışır).
+                await self._cleanup(ctx)
                 await self._set_state(ctx, RunState.COMPLETED, head=res.new_head)
                 self._emit(ctx, "run.completed", {"head": res.new_head})
-                await self._cleanup(ctx)
                 return
             reason = (
                 EscalationReason.BASE_MOVED
@@ -1126,8 +1128,8 @@ class Orchestrator:
     # --- iptal / temizlik ---------------------------------------------------------------------
 
     async def _abort(self, ctx: _Run) -> None:
-        if is_terminal_run(ctx.snap.state):
-            return
+        if is_terminal_run(ctx.snap.state) or ctx.aborting:
+            return  # yinelenen iptal, süren temizliği iptal edemez
         ctx.aborting = True
         task = ctx.task
         if task is not None and not task.done():
@@ -1141,9 +1143,10 @@ class Orchestrator:
         for runner in ctx.runners.values():
             if not is_terminal_task(runner.record.state):
                 runner.mark(TaskState.INTERRUPTED)
+        # Temizlik ABORTED yayımlanmadan ÖNCE: terminal durum "worktree/dallar gitti" demektir.
+        await self._cleanup(ctx)
         if not is_terminal_run(ctx.snap.state):
             await self._set_state(ctx, RunState.ABORTED, reason="aborted by user")
-        await self._cleanup(ctx)
 
     async def _cleanup(self, ctx: _Run) -> None:
         """Worktree + dal + checkpoint ref'leri. Görev worktree'lerinde `--force` yok (kirli
