@@ -8,12 +8,17 @@ export function TitleBar({
   isMac,
   slotRef,
   action,
+  sidebarVisible,
+  onToggleSidebar,
 }: {
   title: string;
   isMac: boolean;
   /** `TopBarAction` portalının hedefi. */
   slotRef: (el: HTMLElement | null) => void;
   action?: ReactNode;
+  /** Sol panel gerçekten görünüyor mu (dar pencerede kaplama dahil). */
+  sidebarVisible: boolean;
+  onToggleSidebar: () => void;
 }) {
   const t = useT();
   const { state, dispatch } = useShell();
@@ -41,9 +46,10 @@ export function TitleBar({
           type="button"
           aria-label={t("shell.title.sidebar")}
           title={`${t("shell.title.sidebar")} (${isMac ? "⌘B" : "Ctrl+B"})`}
-          aria-pressed={state.sidebarOpen}
-          onClick={() => dispatch({ type: "toggleSidebar" })}
-          className={tog(state.sidebarOpen)}
+          data-sidebar-toggle=""
+          aria-pressed={sidebarVisible}
+          onClick={onToggleSidebar}
+          className={tog(sidebarVisible)}
         >
           {isMac ? "⌘B" : "^B"}
         </button>

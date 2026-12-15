@@ -8,8 +8,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { ESC_PRIORITY, useEscapeLayer } from "../lib/escapeStack";
 import type { ProviderHealthList } from "../api/types";
 import { CircuitPill } from "../components/CircuitPill";
 import { CommandPalette } from "../components/CommandPalette";
@@ -137,6 +139,52 @@ export function AppShell({
   const narrowSidebar = width < BREAKPOINT_SIDEBAR;
   const narrowCenter = width < BREAKPOINT_CENTER;
   const showSidebar = state.sidebarOpen && !narrowSidebar && !narrowCenter;
+  // 900–1200px: sol panel yerleşimde yer almaz; ⌘B / başlık düğmesi / etkinlik tıklaması onu kaplama olarak açar.
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const overlayMode = narrowSidebar && !narrowCenter;
+  const showOverlay = overlayMode && overlayOpen;
+  const sidebarVisible = showSidebar || showOverlay;
+  const overlayModeRef = useRef(overlayMode);
+  overlayModeRef.current = overlayMode;
+  const toggleSidebar = useCallback(() => {
+    if (overlayModeRef.current) setOverlayOpen((o) => !o);
+    else dispatch({ type: "toggleSidebar" });
+  }, [dispatch]);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const activityWrapRef = useRef<HTMLDivElement | null>(null);
+  const closeOverlay = useCallback(() => setOverlayOpen(false), []);
+  // Esc belge genelinde kapatır; palet/iletişim kutusu (modal) çekmece önceliğinin üstündedir.
+  useEscapeLayer(showOverlay, closeOverlay, ESC_PRIORITY.drawer);
+  // Dış tıklama: kaplama, etkinlik çubuğu ve başlık çubuğu düğmesi dışına basış kapatır (onlar kendi geçişlerini yapar).
+  useEffect(() => {
+    if (!showOverlay) return;
+    const onDown = (e: Event) => {
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el) return;
+      if (overlayRef.current?.contains(el) || activityWrapRef.current?.contains(el)) return;
+      if (el.closest("[data-sidebar-toggle]")) return;
+      setOverlayOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [showOverlay]);
+  // Odak: açılınca sol panele girer; kapanınca (odak boşta kaldıysa) açan öğeye döner.
+  useEffect(() => {
+    if (!showOverlay) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    overlayRef.current?.querySelector<HTMLElement>('[data-region="sidebar"]')?.focus();
+    return () => {
+      const a = document.activeElement;
+      if ((!a || a === document.body) && opener && opener !== document.body && opener.isConnected) opener.focus();
+    };
+  }, [showOverlay]);
+  const onActivityClick = (e: ReactMouseEvent) => {
+    if (!overlayMode) return;
+    const btn = e.target instanceof Element ? e.target.closest("button") : null;
+    if (!btn) return;
+    // Zaten etkin etkinliğe yeniden tıklamak açık kaplamayı kapatır; aksi halde açar.
+    setOverlayOpen(!(showOverlay && btn.getAttribute("aria-current") === "page"));
+  };
   const centerHidden = narrowCenter && !centerFirst;
   const showAgent = narrowCenter ? !centerFirst : state.agentOpen;
   const panelMax = Math.floor((typeof window === "undefined" ? 800 : window.innerHeight) * 0.5);
@@ -214,7 +262,7 @@ export function AppShell({
       switch (e.code) {
         case "KeyB":
           e.preventDefault();
-          dispatch({ type: "toggleSidebar" });
+          toggleSidebar();
           break;
         case "KeyJ":
           e.preventDefault();
@@ -243,7 +291,7 @@ export function AppShell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dispatch, paletteOpen, isMac]);
+  }, [dispatch, paletteOpen, isMac, toggleSidebar]);
 
   const commands: Command[] = useMemo(
     () => (paletteOpen ? registry.list(ctx) : []),
@@ -255,9 +303,34 @@ export function AppShell({
     <CommandRegistryContext.Provider value={registry}>
       <ProjectsContext.Provider value={projectsCtx}>
         <div ref={rootRef} className="flex h-full flex-col bg-canvas text-ink" inert={inert}>
-          <TitleBar title={t(VIEW_TITLE_KEY[state.view])} isMac={isMac} slotRef={setSlotEl} action={topBarAction} />
-          <div className="flex min-h-0 flex-1">
-            <ActivityBar />
+          <TitleBar
+            title={t(VIEW_TITLE_KEY[state.view])}
+            isMac={isMac}
+            slotRef={setSlotEl}
+            action={topBarAction}
+            sidebarVisible={sidebarVisible}
+            onToggleSidebar={toggleSidebar}
+          />
+          <div className="relative flex min-h-0 flex-1">
+            <div ref={activityWrapRef} className="contents" onClick={onActivityClick}>
+              <ActivityBar />
+            </div>
+            {showOverlay && (
+              <div
+                ref={overlayRef}
+                data-testid="sidebar-overlay"
+                role="dialog"
+                aria-modal="false"
+                aria-label={t("shell.sidebar.overlay.aria")}
+                className="absolute inset-y-0 left-12 z-30 flex border-r border-line shadow-xl"
+                onClick={(e) => {
+                  // Gezinme (proje, koşu, taslak, bölüm düğmeleri) kaplamayı kapatır.
+                  if (e.target instanceof Element && e.target.closest("button, a")) setOverlayOpen(false);
+                }}
+              >
+                <Sidebar projects={projectList} drafts={draftList} />
+              </div>
+            )}
             {showSidebar && (
               <>
                 <Sidebar projects={projectList} drafts={draftList} />

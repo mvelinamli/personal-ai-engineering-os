@@ -140,6 +140,111 @@ describe("dar pencere kırılımları", () => {
     expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
   });
 
+  it("900–1200px: Cmd+B sol paneli kaplama olarak açar/kapatır; aria-pressed gerçek görünürlüğü yansıtır", () => {
+    setup();
+    setWidth(1100);
+    const toggle = screen.getByRole("button", { name: "Sol paneli aç/kapat" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    key("KeyB");
+    expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Etkinlik çubuğu" })).getByRole("button", { name: "Koşular" }));
+    expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId("sidebar-overlay"), { key: "Escape" });
+    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+  });
+
+  describe("sol panel kaplaması (dar pencere)", () => {
+    const actBar = () => screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
+    const openViaActivity = () => {
+      const b = within(actBar()).getByRole("button", { name: "Koşular" });
+      b.focus();
+      fireEvent.click(b);
+      return b;
+    };
+    beforeEach(() => {
+      setup();
+      setWidth(1100);
+    });
+
+    it("Esc belge genelinde kapatır (odak başka yerdeyken de)", () => {
+      key("KeyB");
+      expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+      screen.getByLabelText("alan").focus();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    });
+
+    it("dış tıklama kapatır; içeri, etkinlik çubuğu ve başlık düğmesi çift geçiş yapmaz", () => {
+      key("KeyB");
+      fireEvent.pointerDown(screen.getByTestId("sidebar-overlay"));
+      expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+      const toggle = screen.getByRole("button", { name: "Sol paneli aç/kapat" });
+      fireEvent.pointerDown(toggle);
+      fireEvent.click(toggle);
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull(); // tek geçiş: kapandı
+      key("KeyB");
+      fireEvent.pointerDown(screen.getByLabelText("alan"));
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    });
+
+    it("etkin etkinliğe yeniden tıklamak kapatır, farklısına tıklamak açık bırakır", () => {
+      openViaActivity();
+      expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+      fireEvent.click(within(actBar()).getByRole("button", { name: "Koşular" }));
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+      openViaActivity();
+      fireEvent.click(within(actBar()).getByRole("button", { name: "Ara" }));
+      expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+    });
+
+    it("kaplamadan gezinmek (proje, bölüm) kaplamayı kapatır", async () => {
+      key("KeyB");
+      fireEvent.click(await screen.findByRole("button", { name: /demo/ }));
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+      expect(st.activeProjectId).toBe("p1");
+      act(() => send({ type: "setView", view: "settings" }));
+      key("KeyB");
+      const overlay = screen.getByTestId("sidebar-overlay");
+      fireEvent.click(within(overlay).getAllByRole("button")[0]!);
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    });
+
+    it("açılınca odak sol panele girer, kapanınca açan düğmeye döner; rol/etiket doğru", () => {
+      const opener = openViaActivity();
+      const overlay = screen.getByRole("dialog", { name: "Sol panel (kaplama)" });
+      expect(overlay).toHaveAttribute("aria-modal", "false");
+      expect(within(overlay).getByRole("navigation", { name: "Ana gezinme" })).toHaveFocus();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+      expect(opener).toHaveFocus();
+    });
+
+    it("F6 kaplama açıkken bölgeler arasında döner", () => {
+      key("KeyB");
+      const sidebar = screen.getByRole("navigation", { name: "Ana gezinme" });
+      expect(sidebar).toHaveFocus();
+      fireEvent.keyDown(window, { key: "F6", code: "F6" });
+      expect(screen.getByRole("main", { name: "Çalışma alanı" })).toHaveFocus();
+      fireEvent.keyDown(window, { key: "F6", code: "F6", shiftKey: true });
+      expect(sidebar).toHaveFocus();
+    });
+
+    it("palet açıkken Esc önce paleti kapatır, kaplamayı değil", () => {
+      key("KeyB");
+      key("KeyK");
+      expect(screen.getByRole("dialog", { name: "Komut paleti" })).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: "Komut paleti" })).toBeNull();
+      expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    });
+  });
+
   it("< 900px orta alan gizlenir, yalnız ajan paneli kalır (kapalı olsa da)", () => {
     setup({ agentOpen: false });
     setWidth(850);
@@ -421,15 +526,29 @@ describe("etkinlik çubuğu", () => {
     expect(within(bar).getByTestId("lab-pending-dot")).toBeInTheDocument();
   });
 
-  it("Lab ve Ayarlar ekranları orta alana geçer; sol panelde proje listesi erişilebilir kalır", async () => {
+  it("Lab ve Ayarlar ekranları orta alana geçer; sol panel bölüm listesini gösterir", async () => {
     setup();
     const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
     fireEvent.click(within(bar).getByRole("button", { name: "AI Lab" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AI Lab");
     const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
-    expect(await within(nav).findByRole("button", { name: "demo" })).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: /İstatistik/ })).toBeInTheDocument();
+    expect(within(nav).queryByRole("button", { name: "demo" })).toBeNull();
     fireEvent.click(within(bar).getByRole("button", { name: "Ayarlar" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Ayarlar");
+    expect(within(nav).getByRole("button", { name: "Sistem sağlığı" })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("Lab bölümleri sol panelden seçilir ve kabuk durumuyla eşleşir", async () => {
+    setup();
+    const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
+    fireEvent.click(within(bar).getByRole("button", { name: "AI Lab" }));
+    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    fireEvent.click(within(nav).getByRole("button", { name: /Gölge/ }));
+    expect(st.labSection).toBe("shadow");
+    expect(within(nav).getByRole("button", { name: /Gölge/ })).toHaveAttribute("aria-current", "true");
+    act(() => send({ type: "setLabSection", section: "advisor" }));
+    expect(within(nav).getByRole("button", { name: /Danışman/ })).toHaveAttribute("aria-current", "true");
   });
 
   it("Ara sol panelde yer tutucu, Değişiklikler koşusuz boş durum gösterir", () => {

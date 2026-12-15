@@ -1,12 +1,18 @@
 // Sol panel (260px, ⌘B): etkinliğe göre içerik. Gezgin: projeler + taslaklar; Koşular: etkin projenin koşuları;
-// Ara/Değişiklikler: sonraki aşamada (yer tutucu). Lab/Ayarlar açıkken Gezgin içeriği (proje geçişi kaybolmasın) görünür.
+// Ara/Değişiklikler: sonraki aşamada (yer tutucu). Lab/Ayarlar açıkken bölüm listesi görünür (P5).
 import type { ProjectInfo } from "../api/types";
-import { useT } from "../i18n";
+import { useT, type MessageKey } from "../i18n";
 import { RUN_STATE_LABEL } from "../lib/labels";
 import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
 import { projectTab, runTab } from "./tabs";
-import { useShell } from "./shellState";
+import {
+  LAB_SECTIONS,
+  SETTINGS_SECTIONS,
+  useShell,
+  type LabSection,
+  type SettingsSection,
+} from "./shellState";
 
 interface Draft {
   session_id: string;
@@ -24,7 +30,9 @@ export function Sidebar({ projects, drafts }: { projects: readonly ProjectInfo[]
       tabIndex={-1}
       className="flex w-[var(--sidebar-w)] shrink-0 flex-col gap-4 overflow-y-auto bg-surface p-3 focus:outline-none"
     >
-      {(state.view !== "workspace" || a === "explorer") && <Explorer projects={projects} drafts={drafts} />}
+      {state.view === "lab" && <LabSections />}
+      {state.view === "settings" && <SettingsSections />}
+      {state.view === "workspace" && a === "explorer" && <Explorer projects={projects} drafts={drafts} />}
       {state.view === "workspace" && a === "runs" && <RunsList />}
       {state.view === "workspace" && a === "changes" && <ChangesPanel />}
       {state.view === "workspace" && a === "search" && (
@@ -134,6 +142,75 @@ function RunsList() {
             <span className="text-ink-3">{RUN_STATE_LABEL[r.state] ?? r.state}</span> · {r.request}
           </button>
         ))}
+    </section>
+  );
+}
+
+const LAB_LABEL = {
+  general: "lab.tab.general",
+  stats: "lab.tab.stats",
+  shadow: "lab.tab.shadow",
+  advisor: "lab.tab.advisor",
+} as const satisfies Record<LabSection, MessageKey>;
+const LAB_HINT = {
+  general: "lab.section.general.hint",
+  stats: "lab.section.stats.hint",
+  shadow: "lab.section.shadow.hint",
+  advisor: "lab.section.advisor.hint",
+} as const satisfies Record<LabSection, MessageKey>;
+const SETTINGS_LABEL = {
+  health: "system.section.health",
+  providers: "system.section.providers",
+  setup: "system.section.setup",
+  language: "system.section.language",
+} as const satisfies Record<SettingsSection, MessageKey>;
+
+function LabSections() {
+  const t = useT();
+  const { state, dispatch } = useShell();
+  return (
+    <section aria-label={t("lab.sections")} className="space-y-1">
+      <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("lab.sections")}</h2>
+      {LAB_SECTIONS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-current={state.labSection === id ? "true" : undefined}
+          onClick={() => dispatch({ type: "setLabSection", section: id })}
+          className={navCls(state.labSection === id)}
+        >
+          <span className="block">
+            {t(LAB_LABEL[id])}
+            {id === "advisor" && state.advisorPending && state.advisorPending.count > 0 && (
+              <span className="ml-2 text-xs text-signal-amber">
+                {t("lab.section.advisorPending", { n: state.advisorPending.count })}
+              </span>
+            )}
+          </span>
+          <span className="block truncate text-xs text-ink-3">{t(LAB_HINT[id])}</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function SettingsSections() {
+  const t = useT();
+  const { state, dispatch } = useShell();
+  return (
+    <section aria-label={t("system.sections")} className="space-y-1">
+      <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("system.sections")}</h2>
+      {SETTINGS_SECTIONS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-current={state.settingsSection === id ? "true" : undefined}
+          onClick={() => dispatch({ type: "setSettingsSection", section: id })}
+          className={navCls(state.settingsSection === id)}
+        >
+          {t(SETTINGS_LABEL[id])}
+        </button>
+      ))}
     </section>
   );
 }

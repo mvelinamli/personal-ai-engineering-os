@@ -81,6 +81,8 @@ describe("AppShell", () => {
     expect(screen.getByTestId("probe")).toHaveTextContent("lab|build");
     fireEvent.click(within(bar).getByRole("button", { name: "Ayarlar" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("settings|");
+    // Lab/Ayarlar açıkken sol panel bölüm listesini gösterir; projeler Gezgin'e dönünce erişilir.
+    fireEvent.click(within(bar).getByRole("button", { name: "Gezgin" }));
     fireEvent.click(within(nav).getByRole("button", { name: "demo" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("workspace|build|p1");
     fireEvent.click(within(nav).getByRole("button", { name: "Fikir A" }));

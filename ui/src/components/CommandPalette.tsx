@@ -1,5 +1,5 @@
 // Cmd+K komut paleti (Faz 8 B1): modal, odak tuzağı, ok tuşları + Enter + Esc, bulanık arama.
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useEscapeLayer } from "../lib/escapeStack";
 import { useT } from "../i18n";
 import { filterCommands, type Command } from "../commands/registry";
@@ -34,7 +34,17 @@ function PaletteDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const results = useMemo(() => filterCommands(commands, query), [commands, query]);
+  // Sonuçlar grup başlıkları altında toplanır (grup sırası ilk görünüme göre; grup içi sıra korunur).
+  // Klavye gezintisi bu düzleştirilmiş sıraya göre çalışır.
+  const results = useMemo(() => {
+    const found = filterCommands(commands, query);
+    const order: string[] = [];
+    for (const c of found) {
+      const g = c.group ?? "";
+      if (!order.includes(g)) order.push(g);
+    }
+    return order.flatMap((g) => found.filter((c) => (c.group ?? "") === g));
+  }, [commands, query]);
   const idx = Math.min(active, Math.max(results.length - 1, 0));
 
   // Tetikleyici ilk render'da yakalanır: arka plan `inert` olunca odak bu commit'te kaybolabilir.
@@ -99,8 +109,13 @@ function PaletteDialog({
         <ul id={listId} role="listbox" aria-label={t("shell.palette.list")} className="max-h-[320px] overflow-y-auto py-1">
           {results.length === 0 && <li className="px-4 py-3 text-sm text-ink-3">{t("shell.palette.empty")}</li>}
           {results.map((c, i) => (
+            <Fragment key={c.id}>
+            {(i === 0 || (results[i - 1]?.group ?? "") !== (c.group ?? "")) && (
+              <li role="presentation" className="px-4 pb-1 pt-2 text-xs uppercase tracking-wide text-ink-3">
+                {c.group ?? t("shell.palette.misc")}
+              </li>
+            )}
             <li
-              key={c.id}
               id={`${listId}-${i}`}
               role="option"
               aria-selected={i === idx}
@@ -112,10 +127,15 @@ function PaletteDialog({
               }`}
             >
               <span className="truncate">{c.title}</span>
-              {c.group && <span className="ml-3 shrink-0 text-xs text-ink-3">{c.group}</span>}
             </li>
+            </Fragment>
           ))}
         </ul>
+        <p className="flex gap-3 border-t border-line px-4 py-2 text-xs text-ink-3">
+          <span>{t("shell.palette.hintNav")}</span>
+          <span>{t("shell.palette.hintOpen")}</span>
+          <span>{t("shell.palette.hintClose")}</span>
+        </p>
       </div>
     </div>
   );

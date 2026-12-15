@@ -97,6 +97,11 @@ export function clampSize(
   const hi = Math.max(l.min, Math.min(l.max, max ?? Number.POSITIVE_INFINITY));
   return Math.round(Math.min(hi, Math.max(l.min, value)));
 }
+/** Lab ve Ayarlar bölümleri (sol panelde listelenir, orta alanda gösterilir; ADR-010 D2/P5). */
+export type LabSection = "general" | "stats" | "shadow" | "advisor";
+export const LAB_SECTIONS: readonly LabSection[] = ["general", "stats", "shadow", "advisor"];
+export type SettingsSection = "health" | "providers" | "setup" | "language";
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["health", "providers", "setup", "language"];
 export type ShellMode = "ask" | "design" | "build";
 
 export interface ShellState {
@@ -131,6 +136,10 @@ export interface ShellState {
   newProjectOpen: boolean;
   /** Artan sayaç: Ayarlar görünümü her artışta sistem teşhisini yeniden çalıştırır (Cmd+K komutu). */
   doctorSeq: number;
+  /** Lab'da seçili bölüm (yalnız bellek içi). */
+  labSection: LabSection;
+  /** Ayarlar'da seçili bölüm (yalnız bellek içi). */
+  settingsSection: SettingsSection;
 }
 
 export type ShellAction =
@@ -166,6 +175,8 @@ export type ShellAction =
   | { type: "setNewProject"; open: boolean }
   /** Ayarlar / Sistem Sağlığı'nı açar ve teşhisi çalıştırır. */
   | { type: "requestDoctor" }
+  | { type: "setLabSection"; section: LabSection }
+  | { type: "setSettingsSection"; section: SettingsSection }
   | {
       type: "setAdvisorPending";
       value: { count: number; reportId: string } | null;
@@ -299,6 +310,8 @@ export function initialShellState(
     advisorPending: null,
     newProjectOpen: false,
     doctorSeq: 0,
+    labSection: "general",
+    settingsSection: "health",
     ...overrides,
   };
 }
@@ -461,8 +474,12 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, newProjectOpen: a.open };
     case "requestDoctor":
       return leaveBuildGuard(
-        withView({ ...s, doctorSeq: s.doctorSeq + 1 }, "settings"),
+        withView({ ...s, doctorSeq: s.doctorSeq + 1, settingsSection: "health" }, "settings"),
       );
+    case "setLabSection":
+      return s.labSection === a.section ? s : { ...s, labSection: a.section };
+    case "setSettingsSection":
+      return s.settingsSection === a.section ? s : { ...s, settingsSection: a.section };
     case "setAdvisorPending": {
       const p = s.advisorPending;
       if (

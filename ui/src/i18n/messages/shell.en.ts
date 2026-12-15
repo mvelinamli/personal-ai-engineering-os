@@ -82,6 +82,7 @@ export const shellEn = {
   "shell.title.sidebar": "Toggle sidebar",
   "shell.title.panel": "Toggle bottom panel",
   "shell.title.agent": "Toggle agent panel",
+  "shell.sidebar.overlay.aria": "Side panel (overlay)",
   "shell.sidebar.later": "Coming in a later stage.",
   "shell.sidebar.runs": "Runs",
   "shell.sidebar.noRuns": "No runs.",
@@ -113,4 +114,8 @@ export const shellEn = {
   "shell.run.astSoon": "The AST slice view is coming soon.",
   "shell.lang.label": "Language",
   "shell.lang.hint": "Choose the interface language. The choice is saved on this device.",
+  "shell.palette.misc": "Other",
+  "shell.palette.hintNav": "↑↓ navigate",
+  "shell.palette.hintOpen": "↵ run",
+  "shell.palette.hintClose": "esc close",
 } as const;

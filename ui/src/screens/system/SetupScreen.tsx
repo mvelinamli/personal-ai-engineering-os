@@ -58,11 +58,25 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
   return (
     <main className="mx-auto flex min-h-full max-w-[560px] flex-col justify-center gap-6 px-6 py-16">
       <header className="space-y-2">
+        <span aria-hidden="true" className="text-xs font-semibold tracking-wide text-ink-3">
+          AIOS
+        </span>
         <h1 className="text-xl font-semibold text-ink">{t("system.setup.welcome")}</h1>
         <p className="text-sm text-ink-2">
           {t("system.setup.intro")}
         </p>
       </header>
+
+      <ol aria-label={t("system.setup.stepsAria")} className="space-y-2 rounded-lg border border-line bg-surface p-4 text-sm text-ink-2">
+        {(["system.setup.step1", "system.setup.step2", "system.setup.step3"] as const).map((k, i) => (
+          <li key={k} className="flex gap-3">
+            <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full border border-line text-xs text-ink-3">
+              {i + 1}
+            </span>
+            <span>{t(k)}</span>
+          </li>
+        ))}
+      </ol>
 
       <div className="space-y-3">
         <Button tone="primary" onClick={() => void start()} disabled={busy || checking || pendingContinue}>
@@ -100,6 +114,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
           <Button onClick={() => setShowDoctor(true)}>{t("system.doctor.check")}</Button>
         )}
       </section>
+      <p className="text-xs text-ink-3">{t("system.setup.mode")}</p>
     </main>
   );
 }

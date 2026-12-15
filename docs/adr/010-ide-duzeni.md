@@ -93,4 +93,5 @@ K-10 salt okunur · K-11 terminal yok (sekme de yok).
 - Aşama 4A (P4, koşu/merge/proje ekranları): tamam; `RunScreen` (alt sekmeler), `MergeView` (reddet = koşuyu iptal), `ChangesPanel` (⇧⌘G, görev diff'lerinden), `ProjectOverview` (`ProjectInfo` branch/clean/gates için `meta` yuvası hazır, bağlanmadı); dar pencerede karar bekleyen BUILD koşusunda orta alan öne geçer. UI: 37 dosya / 551 test.
 - Aşama 6 P6a: tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (daemon + üretilmiş tipler); `search` (P6b) bekliyor.
 - Aşama P3-F (entegrasyon): tamam; ajan paneli ile P4 birleşti (spec sekmesi koşu/merge/proje yönlendirmesinden önceliklidir; `ProjectOverview` istek yuvası "istek panelini aç" düğmesine döndü; kapalı ajan panelinde BUILD ipucu).
-- Aşama 4B, 5, 6b, 7: diğer paketlerde / bekliyor.
+- Aşama 4 B (P5): tamam. Lab/Ayarlar bölümleri sol panelde (`labSection`/`settingsSection`, kabuk durumu), komut paleti gruplu, Yeni Proje ön izlemesi, Kurulum yeni görünüm; 900–1200px arası sol panel kaplama olarak açılır (aria-pressed gerçek görünürlüğü yansıtır). Lab süzgeci şimdilik orta alanda kalır.
+- Aşama 6b, 7: diğer paketlerde / bekliyor.
