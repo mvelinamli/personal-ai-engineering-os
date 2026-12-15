@@ -7,7 +7,7 @@ Saf modül: yalnız ``contracts/`` ve izinli stdlib; I/O, saat, rastgelelik, asy
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from functools import cache
+from functools import lru_cache
 
 from aios_daemon.contracts.config import SessionLimits
 from aios_daemon.contracts.session import (
@@ -196,7 +196,7 @@ def _canon_stem(stem: str) -> str:
     return s[:-1] + s[-1].translate(_SOFTEN) if s else s
 
 
-@cache
+@lru_cache(maxsize=65536)
 def _parse_verb(w: str) -> tuple[frozenset[str], frozenset[str]]:
     """``(olumlu kökler, olumsuz kökler)`` (kanonik); hiçbiri yoksa kelime çekimli fiil değil.
     Saf ve değişmez sonuç: ``functools.cache`` güvenli."""

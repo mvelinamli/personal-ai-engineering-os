@@ -476,20 +476,32 @@ def test_a1f_shorter_full_text_than_streamed_emits_nothing_more() -> None:
     assert [e.summary for e in _deltas(lines)] == ["Hello"]
 
 
-def test_a1f_state_cleared_after_message_stop_and_result() -> None:
+def test_a1f_state_cleared_on_next_message_start_and_result() -> None:
     state, _ = parse_stream(_lines("claude_stream_partial.jsonl"), stream_text=True)
-    assert state._streamed == {} and state._consumed == {}  # pyright: ignore[reportPrivateUsage]
+    assert state._streamed == {} and state._consumed == {}  # pyright: ignore[reportPrivateUsage]  # result temizler
     st = StreamState(stream_text=True)
     for i in range(500):
         st.feed(_start(f"m{i}"))
         st.feed(_td(0, "a"))
         st.feed(_asst([{"type": "text", "text": "a"}], mid=f"m{i}"))
         st.feed(_se({"type": "message_stop"}))
-        assert len(st._streamed) == 0  # pyright: ignore[reportPrivateUsage]
-    # message_stop düşse bile yeni message_start ve result temizler (sınırsız büyüme yok)
+        # message_stop sıfırlamaz (assistant satırı sonradan gelebilir); yeni message_start temizler
+        assert len(st._streamed) == 1  # pyright: ignore[reportPrivateUsage]
+    # yeni message_start ve result temizler (sınırsız büyüme yok)
     for i in range(500):
         st.feed(_start(f"n{i}"))
         st.feed(_td(0, "a"))
         assert len(st._streamed) == 1  # pyright: ignore[reportPrivateUsage]
     st.feed(json.dumps({"type": "result", "subtype": "success"}))
     assert st._streamed == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_assistant_after_message_stop_does_not_double_emit() -> None:
+    """``assistant`` satırı ``message_stop``'tan sonra gelse de metin çift yayılmaz."""
+    lines = [
+        _start(),
+        _td(0, "abc"),
+        _se({"type": "message_stop"}),
+        _asst([{"type": "text", "text": "abc"}]),
+    ]
+    assert [d.summary for d in _deltas(lines)] == ["abc"]

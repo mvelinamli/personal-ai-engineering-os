@@ -92,7 +92,7 @@ class StreamState:
     stream_text: bool = False
     # message_delta durumu (ADR-008 D10): toplam ofset (hiç sıfırlanmaz, geri gitmez); akmış metin
     # mesaj kimliği -> blok indeksi -> metin. Kimlik bilinmiyorsa "" kullanılır. Mesaj bitince
-    # (message_stop / yeni message_start / result) temizlenir: bellek ve tarama maliyeti sınırlı.
+    # (yeni message_start / result) temizlenir: bellek ve tarama maliyeti sınırlı.
     _offset: int = 0
     _msg_id: str = ""
     _streamed: dict[str, dict[int, str]] = field(default_factory=dict[str, dict[int, str]])
@@ -136,7 +136,8 @@ class StreamState:
             self._msg_id = str(_as_dict(event.get("message")).get("id") or "")
             return []
         if etype == "message_stop":
-            self._reset_blocks()
+            # Sıfırlama YOK: ``assistant`` satırı message_stop'tan sonra gelebilir; durum yalnız
+            # sonraki message_start / result'ta temizlenir (aksi halde metin çift yayılırdı).
             return []
         if etype != "content_block_delta":
             return []

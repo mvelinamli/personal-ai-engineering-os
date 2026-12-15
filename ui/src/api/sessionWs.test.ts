@@ -311,6 +311,37 @@ describe("tur yaşam döngüsü", () => {
     expect(s.turns).toHaveLength(2);
   });
 
+  it("turn_completed akış tamponunu tam metinle değiştirir; çelişen delta metni kalmaz", () => {
+    let s = apply(withUser(), started(), delta("YANLIŞ", 0));
+    expect(s.inFlight?.text).toBe("YANLIŞ");
+    s = apply(s, ev("session.turn_completed", { turn_id: "a1", idx: 1, content: "Doğru cevap" }));
+    expect(s.inFlight).toBeNull();
+    expect(s.turns[1]!.content).toBe("Doğru cevap");
+    expect(JSON.stringify(s)).not.toContain("YANLIŞ");
+  });
+
+  it("resyncAttempts yeni tur başlayınca ve tur bitince sıfırlanır", () => {
+    let s = { ...withUser(), resyncAttempts: 2 };
+    s = apply(s, started());
+    expect(s.resyncAttempts).toBe(0);
+    s = { ...s, resyncAttempts: 2 };
+    s = apply(s, ev("session.turn_completed", { turn_id: "a1", idx: 1, content: "x" }));
+    expect(s.resyncAttempts).toBe(0);
+    s = { ...s, resyncAttempts: 1 };
+    s = apply(s, started("a2", 2), ev("session.turn_failed", { turn_id: "a2", idx: 3, error_kind: "infra" }));
+    expect(s.resyncAttempts).toBe(0);
+  });
+
+  it("turn_started'ta user_idx yok/negatifse eksik tur izi ve resync oluşmaz", () => {
+    let s = withUser();
+    s = apply(s, ev("session.turn_started", { turn_id: "a1", idx: 1 }));
+    expect(s.missingUserIdx).toBeNull();
+    expect(s.resync).toBe(false);
+    s = apply(s, ev("session.turn_started", { turn_id: "a2", user_idx: -5, idx: 2 }));
+    expect(s.missingUserIdx).toBeNull();
+    expect(s.resync).toBe(false);
+  });
+
   it("turn_failed kısmi metni saklar, hata ve ipuçlarını yüzeye çıkarır", () => {
     let s = apply(withUser(), started(), delta("Yarım", 0));
     s = apply(

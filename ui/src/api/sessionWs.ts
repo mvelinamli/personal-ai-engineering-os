@@ -199,11 +199,13 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
     case "session.turn_started": {
       const turnId = str(p.turn_id);
       const userIdx = num(p.user_idx, -1);
-      const known = state.turns.some((t) => t.idx === userIdx);
+      // user_idx yoksa/negatifse "eksik kullanıcı turu" izi tutulmaz (gereksiz resync döngüsü olmasın).
+      const known = userIdx < 0 || state.turns.some((t) => t.idx === userIdx);
       return {
         ...state,
         inFlight: { turnId, text: "", offset: 0 },
         failure: null,
+        resyncAttempts: 0, // yeni tur: sınırlı resync sayacı sıfırlanır
         resync: state.resync || !known,
         missingUserIdx: known ? state.missingUserIdx : userIdx,
       };
@@ -245,6 +247,7 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         inFlight: state.inFlight?.turnId === turnId ? null : state.inFlight,
         closedTurns: close(state, turnId),
         failure: null,
+        resyncAttempts: 0,
       };
     }
     case "session.turn_failed": {
@@ -267,6 +270,7 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         turns: upsertTurn(state.turns, turn),
         inFlight: state.inFlight?.turnId === turnId ? null : state.inFlight,
         closedTurns: close(state, turnId),
+        resyncAttempts: 0,
         failure: {
           turnId,
           errorKind: kind,
