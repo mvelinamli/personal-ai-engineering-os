@@ -6,7 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from aios_daemon.contracts.drivers import InvokeMode, InvokeRequest, NormalizedEvent
-from aios_daemon.drivers.claude_cli import ClaudeCliAdapter, build_command, parse_stream
+from aios_daemon.drivers.claude_cli import (
+    ClaudeCliAdapter,
+    StreamState,
+    build_command,
+    parse_stream,
+)
 
 FIX = Path(__file__).parent.parent / "fixtures"
 
@@ -411,3 +416,80 @@ def test_no_stream_text_no_delta_regression() -> None:
     lines = [_start(), _td(0, "a"), _asst([{"type": "text", "text": "a"}])]
     _, events = parse_stream(lines)
     assert [e.kind for e in events] == ["message"]
+
+
+def _td_api(index: int, text: str, api_id: str) -> str:
+    return json.dumps(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "text_delta", "text": text},
+            },
+            "parent_tool_use_id": None,
+            "api_message_id": api_id,
+        }
+    )
+
+
+def test_a1f_no_message_start_no_duplicate() -> None:
+    lines = [_td(0, "Hel"), _td(0, "lo"), _asst([{"type": "text", "text": "Hello"}], mid="m1")]
+    d = _deltas(lines)
+    assert [e.summary for e in d] == ["Hel", "lo"]
+    assert [e.raw_meta["offset"] for e in d] == [0, 3]
+
+
+def test_a1f_no_message_start_partial_tail() -> None:
+    lines = [_td(0, "Hel"), _asst([{"type": "text", "text": "Hello"}], mid="m1")]
+    assert [e.summary for e in _deltas(lines)] == ["Hel", "lo"]
+
+
+def test_a1f_api_message_id_binds_when_message_start_missing_or_stale() -> None:
+    lines = [
+        _start("old"),  # bayat: sonraki delta'lar yeni mesaja ait
+        _td_api(0, "ab", "m2"),
+        _asst([{"type": "text", "text": "abc"}], mid="m2"),
+    ]
+    assert [e.summary for e in _deltas(lines)] == ["ab", "c"]
+
+
+def test_a1f_non_prefix_full_text_emits_no_duplicate() -> None:
+    lines = [
+        _start(),
+        _td(0, "Hello"),
+        _asst([{"type": "text", "text": "Goodbye"}]),  # akışla çelişen tam metin
+        _start("m2"),
+        _td(0, "x"),
+        _asst([{"type": "text", "text": "xy"}], mid="m2"),
+    ]
+    d = _deltas(lines)
+    # Çelişen blok için ek delta YOK (ofset geri gitmez); sonraki mesaj normal çalışır.
+    assert [e.summary for e in d] == ["Hello", "x", "y"]
+    assert [e.raw_meta["offset"] for e in d] == [0, 5, 6]
+    _, events = parse_stream(lines, stream_text=True)
+    assert next(e.summary for e in events if e.kind == "message") == "Goodbye"
+
+
+def test_a1f_shorter_full_text_than_streamed_emits_nothing_more() -> None:
+    lines = [_start(), _td(0, "Hello"), _asst([{"type": "text", "text": "Hel"}])]
+    assert [e.summary for e in _deltas(lines)] == ["Hello"]
+
+
+def test_a1f_state_cleared_after_message_stop_and_result() -> None:
+    state, _ = parse_stream(_lines("claude_stream_partial.jsonl"), stream_text=True)
+    assert state._streamed == {} and state._consumed == {}  # pyright: ignore[reportPrivateUsage]
+    st = StreamState(stream_text=True)
+    for i in range(500):
+        st.feed(_start(f"m{i}"))
+        st.feed(_td(0, "a"))
+        st.feed(_asst([{"type": "text", "text": "a"}], mid=f"m{i}"))
+        st.feed(_se({"type": "message_stop"}))
+        assert len(st._streamed) == 0  # pyright: ignore[reportPrivateUsage]
+    # message_stop düşse bile yeni message_start ve result temizler (sınırsız büyüme yok)
+    for i in range(500):
+        st.feed(_start(f"n{i}"))
+        st.feed(_td(0, "a"))
+        assert len(st._streamed) == 1  # pyright: ignore[reportPrivateUsage]
+    st.feed(json.dumps({"type": "result", "subtype": "success"}))
+    assert st._streamed == {}  # pyright: ignore[reportPrivateUsage]
