@@ -95,6 +95,27 @@ curl http://127.0.0.1:7337/api/health              # 2. terminal: {"status":"ok"
 değiştirin. İşiniz bitince `$AIOS_TRY_HOME` dizinini silin. Mock sürücü yalnız daemon'u ve UI'ı denemek
 içindir, gerçek iş için değildir.
 
+İlk koşuyu tetikleyin (2. terminal, aynı `AIOS_TRY_HOME`; token izole dizinden okunur, yazdırılmaz):
+
+```bash
+git init -q -b main "$AIOS_TRY_HOME/sample" && (cd "$AIOS_TRY_HOME/sample" && echo "# demo" > README.md \
+  && git add -A && git -c user.name=t -c user.email=t@t commit -qm init)
+A="Authorization: Bearer $(cat "$AIOS_TRY_HOME/.aios/daemon.token")"; B=http://127.0.0.1:7337
+curl -s -X POST $B/api/projects/init -H "$A" -H 'Content-Type: application/json' \
+  -d "{\"project_path\":\"$AIOS_TRY_HOME/sample\"}"          # .aios/ dosyalarını yazar, projeyi kaydeder
+PID=$(curl -s $B/api/projects -H "$A" | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["id"])')
+RID=$(curl -s -X POST $B/api/runs -H "$A" -H 'Content-Type: application/json' \
+  -d "{\"project_id\":\"$PID\",\"request\":\"README'ye bir satir ekle\"}" \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["run_id"])')
+curl -s $B/api/runs/$RID/snapshot -H "$A"                      # son duruma gelene dek sorgulayın
+```
+
+Mock sürücü yalnız boş hazır yanıt döner; plan yapamaz, kod düzenleyemez: koşu bir saniye içinde
+`"state":"ESCALATED"`, `"escalation_reason":"infra"` ile biter, görev ya da diff olmaz. Bu, tüm hattın
+(kayıt, koşu başlatma, orkestratör, durum) LLM olmadan çalıştığını gösterir; kodu gerçekten değiştiren
+koşu için gerçek bir CLI sürücüsü gerekir. Aynı akış `daemon/tests/e2e/test_e2e_onboarding.py` ile
+test edilir. UI'da aynı adımlar "+ Proje" ve koşu kutusudur.
+
 ### Proje ekleme
 
 ```bash
