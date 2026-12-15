@@ -1,5 +1,7 @@
 """Koşu uçları: MockAdapter'lı havuzla başlat → karar → merge; hata yolları, diff, güvenlik."""
 
+import asyncio
+import sqlite3
 import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
@@ -13,6 +15,7 @@ from aios_daemon.api import routes_runs
 from aios_daemon.api.app import PoolWiring, create_app
 from aios_daemon.contracts.config import AppConfig
 from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
+from aios_daemon.core import orchestrator
 from aios_daemon.drivers.base import ProviderAdapter
 from aios_daemon.drivers.mock import MockAdapter
 from aios_daemon.drivers.pool import ProviderPool
@@ -266,6 +269,62 @@ def test_abort(tmp_path: Path) -> None:
         assert sh_git(repo, "branch", "--list", "aios/*") == ""
     finally:
         cm.__exit__(None, None, None)
+
+
+def _cleanup_warnings(tmp_path: Path, run_id: str) -> list[str]:
+    db = sqlite3.connect(make_settings(tmp_path).runs_db_path)
+    try:
+        rows = db.execute(
+            "SELECT payload_json FROM events WHERE run_id=? AND type='task.progress'", (run_id,)
+        ).fetchall()
+    finally:
+        db.close()
+    return [r[0] for r in rows if '"warning"' in r[0]]
+
+
+@pytest.mark.parametrize("failure", ["raise", "timeout"])
+def test_abort_cleanup_failure_still_aborts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    async def boom(*_a: Any, **_k: Any) -> None:
+        if failure == "raise":
+            raise RuntimeError("kaboom")
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(orchestrator, "_cleanup_worktrees", boom)
+    monkeypatch.setattr(orchestrator, "CLEANUP_TIMEOUT_S", 0.2)
+    with make_daemon(tmp_path, make_pool_factory(worker_delay=30)) as d:
+        pid, _ = add_project(d)
+        run_id = start(d, pid)
+        wait_state(d, run_id, "FAST_PATH", "EXECUTING_TASKS")
+        r = post(d, f"/api/runs/{run_id}/abort")
+        assert (r.status_code, r.json()["action"]) == (202, "abort")
+        wait_state(d, run_id, "ABORTED")
+        warnings = _cleanup_warnings(tmp_path, run_id)
+        assert len(warnings) == 1
+        assert ("kaboom" if failure == "raise" else "timed out") in warnings[0]
+
+
+@pytest.mark.parametrize("failure", ["raise", "timeout"])
+def test_merge_cleanup_failure_still_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    async def boom(*_a: Any, **_k: Any) -> None:
+        if failure == "raise":
+            raise OSError("disk gone")
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(orchestrator, "_cleanup_worktrees", boom)
+    monkeypatch.setattr(orchestrator, "CLEANUP_TIMEOUT_S", 0.2)
+    with make_daemon(tmp_path, make_pool_factory()) as d:
+        pid, _ = add_project(d)
+        run_id = start(d, pid)
+        wait_state(d, run_id, "AWAITING_MERGE_APPROVAL")
+        assert post(d, f"/api/runs/{run_id}/merge").status_code == 202
+        assert wait_state(d, run_id, "COMPLETED")["state"] == "COMPLETED"
+        warnings = _cleanup_warnings(tmp_path, run_id)
+        assert len(warnings) == 1
+        assert ("disk gone" if failure == "raise" else "timed out") in warnings[0]
 
 
 def test_diff_endpoint(fast_daemon: Daemon) -> None:
