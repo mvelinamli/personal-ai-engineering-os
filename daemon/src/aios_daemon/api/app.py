@@ -144,6 +144,11 @@ def acquire_instance_lock(aios_home: Path) -> int:
 
 
 def release_instance_lock(fd: int) -> None:
+    """Kilidi bırakır; pid yalnız canlı sahibi göstersin diye bırakmadan ÖNCE (kilit hâlâ bizdeyken)
+    dosya boşaltılır. Çökmede kalan eski pid kilidi tutmaz: kilit çekirdekçe düşer, sonraki
+    `acquire_instance_lock` üzerine yazar; ret yolu pid'i yalnız kilit gerçekten tutuluyken okur."""
+    with contextlib.suppress(OSError):
+        os.ftruncate(fd, 0)
     with contextlib.suppress(OSError):
         fcntl.flock(fd, fcntl.LOCK_UN)
     with contextlib.suppress(OSError):

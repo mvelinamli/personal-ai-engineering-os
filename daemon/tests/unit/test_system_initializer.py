@@ -335,3 +335,13 @@ def test_gitignore_symlink_untouched(proj: Path, home: Path, tmp_path: Path) -> 
     assert ".gitignore" in r.skipped_files and ".gitignore" not in r.created_files
     assert any(".gitignore" in h for h in r.hints)
     assert os.path.islink(proj / ".gitignore")
+
+
+def test_subdir_rejected_writes_nothing(proj: Path, home: Path) -> None:
+    sub = proj / "sub"
+    sub.mkdir()
+    with pytest.raises(InitError) as ei:
+        do(sub, home, init_git_if_missing=True)
+    assert ei.value.code == "not_git_repo" and "kök" in ei.value.message
+    assert list(sub.iterdir()) == []  # ne .aios ne .git
+    assert not (proj / ".aios").exists() and not (proj / ".gitignore").exists()
