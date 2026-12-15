@@ -36,6 +36,9 @@ from aios_daemon.contracts.session import (
 )
 from aios_daemon.session.service import SessionService
 
+# SQLite INTEGER sınırı altında güvenli üst sınır: 2**70 gibi değerler 500 yerine 422 döner.
+MAX_INT = 2**31 - 1
+
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
 Svc = Annotated[SessionService, Depends(get_sessions)]
@@ -67,7 +70,7 @@ class LedgerRevisionInfo(BaseModel):
 
 
 class RevertLedgerRequest(BaseModel):
-    revision: int = Field(ge=0)
+    revision: int = Field(ge=0, le=MAX_INT)
 
 
 class ApplyFindingResponse(BaseModel):
@@ -143,7 +146,7 @@ async def get_snapshot(
 async def list_turns(
     session_id: str,
     svc: Svc,
-    before_idx: Annotated[int | None, Query(ge=0)] = None,
+    before_idx: Annotated[int | None, Query(ge=0, le=MAX_INT)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> list[ChatTurn]:
     return svc.list_turns(session_id, before_idx=before_idx, limit=limit)

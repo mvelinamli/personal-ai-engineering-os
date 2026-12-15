@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from aios_daemon.api.deps import DaemonState
 from aios_daemon.config.loader import ConfigError
 from aios_daemon.contracts.run import RunState
-from tests.api.conftest import BASE_URL, Daemon, build_app, git_repo
+from tests.api.conftest import BASE_URL, Daemon, build_app, git_repo, make_settings
 
 
 def _add(daemon: Daemon, path: str | Path, name: str | None = None) -> tuple[int, dict[str, str]]:
@@ -198,3 +198,18 @@ def test_nul_in_path_rejected_422(daemon: Daemon) -> None:
     status, body = _add(daemon, "/tmp/a\x00b")
     assert status == 422
     assert body["code"] == "invalid_project"
+
+
+def test_drafts_dir_and_sessions_db_cannot_be_registered_as_projects(tmp_path: Path) -> None:
+    """drafts_dir / sessions_db_path (aios_home dışında olsa bile) ProjectRegistry'de yasaktır."""
+    drafts = git_repo(tmp_path / "elsewhere" / "drafts")
+    sess = git_repo(tmp_path / "elsewhere" / "sessions-db-dir")
+    settings = make_settings(
+        tmp_path, drafts_dir=str(drafts), sessions_db_path=str(sess / "sessions.db")
+    )
+    app = build_app(tmp_path, settings)
+    with TestClient(app, base_url=BASE_URL) as client:
+        d = Daemon(client=client, app=app, tmp_path=tmp_path)
+        for path in (drafts, sess):  # sess: sessions_db_path üstünde (üst dizin de yasak)
+            status, body = _add(d, path)
+            assert (status, body["code"]) == (422, "forbidden_path"), path

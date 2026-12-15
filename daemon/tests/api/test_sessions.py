@@ -1,42 +1,58 @@
 """Oturum REST uçları (ADR-008 D11): CRUD, tur 202 akışı, defter, eleştiri, Promote, hata eşlemesi,
 güvenlik ve yaşam döngüsü. Gerçek LLM yok (mock sürücüler)."""
 
+import re
 import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from aios_daemon.api.security import PUBLIC_PATHS
 from aios_daemon.contracts.session import ChatTurn, Session
 from aios_daemon.session.service import SessionError
 from aios_daemon.session.store import SessionStore
-from tests.api.conftest import ALLOWED_ORIGIN, BASE_URL, Daemon, SessionDaemon, git_repo
+from tests.api.conftest import (
+    ALLOWED_ORIGIN,
+    BASE_URL,
+    Daemon,
+    SessionDaemon,
+    build_app,
+    git_repo,
+)
 from tests.api.session_support import Brain, build_session_app, wait_until
 
 # --- güvenlik: token yoksa 401 (hem yanlış token) -----------------------------------------
 
 SID = "0123456789ab"
-ENDPOINTS: list[tuple[str, str]] = [
-    ("POST", "/api/sessions"),
-    ("GET", "/api/sessions"),
-    ("GET", "/api/sessions/usage"),
-    ("GET", f"/api/sessions/{SID}"),
-    ("PATCH", f"/api/sessions/{SID}"),
-    ("DELETE", f"/api/sessions/{SID}"),
-    ("GET", f"/api/sessions/{SID}/snapshot"),
-    ("GET", f"/api/sessions/{SID}/turns"),
-    ("POST", f"/api/sessions/{SID}/turns"),
-    ("POST", f"/api/sessions/{SID}/turns/cancel"),
-    ("PATCH", f"/api/sessions/{SID}/model"),
-    ("GET", f"/api/sessions/{SID}/ledger"),
-    ("GET", f"/api/sessions/{SID}/ledger/revisions"),
-    ("POST", f"/api/sessions/{SID}/ledger/revert"),
-    ("POST", f"/api/sessions/{SID}/critique"),
-    ("POST", f"/api/sessions/{SID}/critiques/c1/apply"),
-    ("POST", f"/api/sessions/{SID}/promote/prepare"),
-    ("POST", f"/api/sessions/{SID}/promote/confirm"),
-]
+
+
+def _derive_endpoints() -> list[tuple[str, str]]:
+    """Uygulamanın (`app`) tüm HTTP uçları (yol parametreleri örnek değerle doldurulur); yalnız
+    `PUBLIC_PATHS` hariç: yeni eklenen uçlar token testine otomatik girer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = build_app(Path(tmp))
+    out: list[tuple[str, str]] = []
+    # FastAPI'de `include_router` yönlendiricileri tembeldir (app.routes düzleşmez): OpenAPI
+    # şeması aynı uç kümesini (path × method) verir.
+    paths: dict[str, dict[str, Any]] = app.openapi()["paths"]
+    for template, item in paths.items():
+        if template in PUBLIC_PATHS:
+            continue
+        path = re.sub(r"\{[^}]+\}", lambda m: "c1" if "critique" in m.group(0) else SID, template)
+        out.extend((method.upper(), path) for method in item)
+    return sorted(out)
+
+
+ENDPOINTS: list[tuple[str, str]] = _derive_endpoints()
+
+
+def test_derived_endpoints_cover_session_routes() -> None:
+    assert len(ENDPOINTS) >= 18
+    assert ("POST", f"/api/sessions/{SID}/ledger/revert") in ENDPOINTS
+    assert all(path != "/api/health" for _, path in ENDPOINTS)
 
 
 @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
@@ -525,3 +541,28 @@ def test_shutdown_interrupts_in_flight_turn(tmp_path: Path) -> None:
         assert [t.status for t in turns if t.role == "assistant"] == ["interrupted"]
     finally:
         store.close()
+
+
+# --- büyük tamsayılar: 500 yerine 422 -------------------------------------------------------
+
+HUGE = 2**70
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kw"),
+    [
+        ("GET", "/api/sessions?limit={h}", {}),
+        ("GET", "/api/sessions/usage?days={h}", {}),
+        ("GET", "/api/sessions/{sid}/snapshot?turn_limit={h}", {}),
+        ("GET", "/api/sessions/{sid}/turns?before_idx={h}", {}),
+        ("GET", "/api/sessions/{sid}/turns?limit={h}", {}),
+        ("POST", "/api/sessions/{sid}/ledger/revert", {"json": {"revision": HUGE}}),
+        ("POST", "/api/sessions/{sid}/critiques/c1/apply", {"json": {"finding_index": HUGE}}),
+    ],
+)
+def test_huge_integers_rejected_with_422(
+    sdaemon: SessionDaemon, method: str, path: str, kw: dict[str, Any]
+) -> None:
+    sid = sdaemon.mk()["session_id"]
+    r = sdaemon.client.request(method, path.format(sid=sid, h=HUGE), headers=sdaemon.auth, **kw)
+    assert r.status_code == 422, r.text

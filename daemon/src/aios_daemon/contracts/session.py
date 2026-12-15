@@ -348,7 +348,7 @@ class UpdateSessionRequest(BaseModel):
 
 
 class ApplyFindingRequest(BaseModel):
-    finding_index: int = Field(ge=0)
+    finding_index: int = Field(ge=0, le=2**31 - 1)
 
 
 class InFlightTurn(BaseModel):

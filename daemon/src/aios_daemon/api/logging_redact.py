@@ -47,12 +47,11 @@ _CONTENT_KEYS = (
     "content|text|text_so_far|partial_text|active_spec_markdown|summary|detail|prompt|"
     "raw_output|decided_items|rejected_ideas|open_questions|revised_decisions|findings"
 )
-# Dizge değeri (kaçışlı tırnak dahil); kapanış tırnağı yoksa (kırpılmış satır) metnin sonuna kadar.
-_CONTENT_STR_RE = re.compile(
-    r"([\"'](?:" + _CONTENT_KEYS + r")[\"']\s*:\s*)([\"'])(?:(?!\2)[^\\]|\\.)*(?:\2|\Z)"
+# Başlık: `"k":` / `'k':` (JSON/dict) ya da tırnaksız `k=` (pydantic repr: `ChatTurn(content='x')`).
+# Değer (dizge ya da köşeli parantezli liste) `_mask_content_values`'te elle, doğrusal taranır.
+_CONTENT_HEAD_RE = re.compile(
+    r"(?:([\"'])(?:" + _CONTENT_KEYS + r")\1\s*:|(?<![\w])(?:" + _CONTENT_KEYS + r")\s*=)\s*"
 )
-# Liste değeri: ["a", "b"] → köşeli parantez eşleşmesi yok; ilk `]`'ya (ya da metin sonuna) kadar.
-_CONTENT_LIST_RE = re.compile(r"([\"'](?:" + _CONTENT_KEYS + r")[\"']\s*:\s*)\[[^\]]*(?:\]|\Z)")
 # pydantic ValidationError: `input_value='...', input_type=str` → değer maskelenir.
 _INPUT_VALUE_RE = re.compile(r"(input_value=).*?(?=, input_type=|\n|\Z)")
 # websockets hata ayıklama çerçeve günlüğü: `> TEXT '{"seq":...}' [123 bytes]`.
@@ -136,11 +135,75 @@ def _mask(text: str) -> str:
     return redact_session_content(text)
 
 
+def _string_end(text: str, start: int) -> int:
+    """`text[start]` bir tırnaksa kapanış tırnağından SONRAKİ konum; kapanış yoksa `len(text)`."""
+    quote = text[start]
+    i = start + 1
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+        elif ch == quote:
+            return i + 1
+        else:
+            i += 1
+    return n
+
+
+def _list_end(text: str, start: int) -> int:
+    """`text[start] == "["` için dengeli kapanıştan SONRAKİ konum (dizge içindeki parantezler
+    sayılmaz); dengelenmezse `len(text)`. Tek geçiş, doğrusal."""
+    depth = 0
+    i = start
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "\"'":
+            i = _string_end(text, i)
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _mask_content_values(text: str) -> str:
+    """İçerik anahtarlarının dizge/liste değerlerini `"***"` / `["***"]` yapar (doğrusal: tarama
+    her değerin sonundan sürer, hiçbir karakter iki kez taranmaz)."""
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while True:
+        m = _CONTENT_HEAD_RE.search(text, pos)
+        if m is None:
+            break
+        i = m.end()
+        if i >= n or text[i] not in "\"'[":
+            out.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        if text[i] == "[":
+            end = _list_end(text, i)
+            mask = '["***"]'
+        else:
+            end = _string_end(text, i)
+            mask = '"***"'
+        out.append(text[pos:i])
+        out.append(mask)
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def redact_session_content(text: str) -> str:
     """Oturum içeriği parçalarını (`"content": "..."`, pydantic `input_value=...`, WS çerçeve
     satırı) `***` yapar. Giriş zaten `LOG_LINE_LIMIT`'e kırpılmış olmalıdır (doğrusal tarama)."""
-    text = _CONTENT_STR_RE.sub(lambda m: f'{m.group(1)}"***"', text)
-    text = _CONTENT_LIST_RE.sub(lambda m: f'{m.group(1)}["***"]', text)
+    text = _mask_content_values(text)
     text = _INPUT_VALUE_RE.sub(r"\1***", text)
     return _WS_FRAME_RE.sub(r"\1***", text)
 

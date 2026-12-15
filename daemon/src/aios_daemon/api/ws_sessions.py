@@ -2,8 +2,11 @@
 
 Protokol:
 * Kimlik/Host/Origin denetimi `LocalGuardMiddleware`'dedir (red → accept'ten önce kapatma;
-  gerçek sunucuda el sıkışma HTTP 403). Geçersiz `since_seq` (negatif/sayı değil) de aynı yolla.
-* Bilinmeyen oturum → kabul edilip 4404 ile kapatılır; daemon hazır değil → 1011.
+  gerçek sunucuda el sıkışma HTTP 403).
+* Geçersiz `since_seq`/`after_seq` (negatif, sayı değil ya da `MAX_SEQ`'i aşan) guard'ta DEĞİL,
+  FastAPI `Query(ge=0, le=MAX_SEQ)` doğrulamasında reddedilir: WS 1008 ile kapanır.
+* Bilinmeyen oturum → kabul edilip 4404 ile kapatılır; daemon hazır değil ya da beklenmeyen
+  istisna → 1011 (günlüğe yalnız istisna türü yazılır; gövde/içerik yazılmaz).
 * Her mesaj bir `SessionEvent` JSON'udur (`model_dump(mode="json")`). KALICI olaylarda `seq` oturum
   başına artandır; `message_delta`'da `seq` null'dır (kalıcı değil).
 * `since_seq` VARSA: `seq > since_seq` kalıcı olaylar boşluksuz/tekrarsız oynatılır, ardından
@@ -20,6 +23,7 @@ Protokol:
 
 import asyncio
 import contextlib
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Query, WebSocket
@@ -35,10 +39,12 @@ from aios_daemon.session.service import (
 )
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 PING_INTERVAL = 20.0
 
 CLOSE_GOING_AWAY = 1001
+MAX_SEQ = 2**31 - 1
 CLOSE_INTERNAL = 1011
 CLOSE_TRY_AGAIN_LATER = 1013
 CLOSE_UNKNOWN_SESSION = 4404
@@ -60,6 +66,13 @@ async def _next_event(sub: Subscription) -> SessionEvent | None:
         return None
 
 
+async def _close_internal(ws: WebSocket, exc: BaseException) -> None:
+    """Beklenmeyen istisna: gövdesiz günlük (yalnız tür; içerik sızmaz) + 1011 ile kapanış."""
+    log.error("oturum WS beklenmeyen hata: %s", type(exc).__name__)
+    with contextlib.suppress(Exception):
+        await ws.close(CLOSE_INTERNAL, "internal_error")
+
+
 def _session_exists(svc: SessionService, session_id: str) -> bool:
     try:
         svc.get_session(session_id)
@@ -72,8 +85,8 @@ def _session_exists(svc: SessionService, session_id: str) -> bool:
 async def session_events(
     ws: WebSocket,
     session_id: str,
-    since_seq: Annotated[int | None, Query(ge=0)] = None,
-    after_seq: Annotated[int | None, Query(ge=0)] = None,
+    since_seq: Annotated[int | None, Query(ge=0, le=MAX_SEQ)] = None,
+    after_seq: Annotated[int | None, Query(ge=0, le=MAX_SEQ)] = None,
 ) -> None:
     """`after_seq`, `since_seq` takma adıdır (ADR-008 D10 metni); ikisi de varsa `since_seq`."""
     state: DaemonState | None = getattr(ws.app.state, "aios", None)
@@ -98,6 +111,9 @@ async def session_events(
             await ws.close(CLOSE_UNKNOWN_SESSION, "unknown_session")
         else:
             await ws.close(CLOSE_INTERNAL, exc.code)
+        return
+    except Exception as exc:
+        await _close_internal(ws, exc)
         return
 
     receiver = asyncio.create_task(_drain_client(ws))
@@ -139,6 +155,9 @@ async def session_events(
                 last = event.seq
     except (WebSocketDisconnect, RuntimeError, OSError):
         return  # istemci gitti / gönderim başarısız
+    except Exception as exc:
+        await _close_internal(ws, exc)
+        return
     finally:
         sub.close()
         for task in (getter, receiver):
