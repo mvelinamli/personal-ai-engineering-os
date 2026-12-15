@@ -10,6 +10,7 @@
 | RunNotResumable                             | 409  | run_not_resumable  |
 | DecisionRejected, InvalidTransition         | 409  | conflict           |
 | PolicyManagerError (lab politikası)         | 409/422/404 | conflict/config_invalid/not_found |
+| SessionError (oturum servisi, ADR-008)      | ...  | (verilen; +error_kind?) |
 | RequestValidationError                      | 422  | validation_error   |
 | HTTPException (404 yol, 405, 401, 503)      | ...  | _HTTP_CODES        |
 | diğer her şey (çıplak KeyError/ValueError…) | 500  | internal_error     |
@@ -39,6 +40,7 @@ from aios_daemon.contracts.errors import (
 from aios_daemon.core.dag import PlanError
 from aios_daemon.core.state_machine import InvalidTransition
 from aios_daemon.lab.policy_manager import PolicyManagerError
+from aios_daemon.session.service import SessionError
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +165,17 @@ def install_error_handlers(app: FastAPI) -> None:
             _public_message(Exception("; ".join(exc.errors) or _message(exc)), exc.status),
         )
 
+    async def session_exc(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, SessionError)
+        body: dict[str, str] = ApiError(
+            code=exc.code, message=_public_message(exc, exc.status)
+        ).model_dump()
+        if exc.error_kind:
+            body["error_kind"] = exc.error_kind
+        return JSONResponse(status_code=exc.status, content=body)
+
     app.add_exception_handler(ApiException, api_exc)
+    app.add_exception_handler(SessionError, session_exc)
     app.add_exception_handler(PolicyManagerError, policy_exc)
     app.add_exception_handler(HTTPException, http_exc)
     app.add_exception_handler(RequestValidationError, validation)

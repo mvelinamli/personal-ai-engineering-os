@@ -1,4 +1,5 @@
-"""WS olay zarflarının (contracts/events.py) JSON şemasını OpenAPI 3.1 biçiminde stdout'a basar.
+"""WS olay zarflarının (contracts/events.py + contracts/session.py) JSON şemasını
+OpenAPI 3.1 biçiminde stdout'a basar.
 
 `ui/scripts/gen-types.mjs` bunu openapi-typescript'e verir. I/O yalnız stdout.
 """
@@ -8,11 +9,20 @@ import json
 from pydantic.json_schema import models_json_schema
 
 from aios_daemon.contracts.events import OSEvent, StreamHello, StreamPing
+from aios_daemon.contracts.session import SessionEvent, SessionHello, SessionPing
 
 
 def main() -> None:
     _, defs = models_json_schema(
-        [(OSEvent, "serialization"), (StreamHello, "serialization"), (StreamPing, "serialization")],
+        [
+            (OSEvent, "serialization"),
+            (StreamHello, "serialization"),
+            (StreamPing, "serialization"),
+            # Oturum WS zarfları (ADR-008 D10): OSEvent bölümü değişmez.
+            (SessionEvent, "serialization"),
+            (SessionHello, "serialization"),
+            (SessionPing, "serialization"),
+        ],
         ref_template="#/components/schemas/{model}",
     )
     doc = {

@@ -2,6 +2,11 @@
 
 Katman: api/ içi; yalnız stdlib + uvicorn yapılandırma sabiti kullanır.
 
+Oturum içeriği (ADR-008 D11): sohbet/defter/eleştiri metni günlüğe düşmez. Uygulama kodu bunları
+zaten loglamaz; filtre, istisna iletilerinde (pydantic `input_value=...`), `"content": "..."`
+benzeri anahtar/değer parçalarında ve WS çerçeve hata ayıklama satırlarında (`> TEXT '...'`)
+kaçak içeriği `***`'a çevirir (son savunma hattı).
+
 Kapsam (kayıt başına TEK geçiş):
 - `msg`/`args` biçimlenmiş hâliyle maskelenir (`"token=%s" % deger` gibi parçalara bölünmüş sırlar
   da yakalanır); parça parça maskeleme biçimlenmiş sonuçla örtüşmezse kayıt düz metne indirilir.
@@ -36,6 +41,22 @@ _TARGET_QUERY_RE = re.compile(r"\A(/[^\s?\"']*)\?[^\s\"']*")
 _REQUEST_LINE_QUERY_RE = re.compile(
     r"(?<![A-Za-z])((?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|WebSocket) /[^\s?\"']*)\?[^\s\"']*"
 )
+# --- oturum içeriği (ADR-008 D11) ---------------------------------------------------------------
+# Kullanıcı/model metnini taşıyan anahtarlar (JSON ya da Python repr: "k": "v" / 'k': 'v').
+_CONTENT_KEYS = (
+    "content|text|text_so_far|partial_text|active_spec_markdown|summary|detail|prompt|"
+    "raw_output|decided_items|rejected_ideas|open_questions|revised_decisions|findings"
+)
+# Dizge değeri (kaçışlı tırnak dahil); kapanış tırnağı yoksa (kırpılmış satır) metnin sonuna kadar.
+_CONTENT_STR_RE = re.compile(
+    r"([\"'](?:" + _CONTENT_KEYS + r")[\"']\s*:\s*)([\"'])(?:(?!\2)[^\\]|\\.)*(?:\2|\Z)"
+)
+# Liste değeri: ["a", "b"] → köşeli parantez eşleşmesi yok; ilk `]`'ya (ya da metin sonuna) kadar.
+_CONTENT_LIST_RE = re.compile(r"([\"'](?:" + _CONTENT_KEYS + r")[\"']\s*:\s*)\[[^\]]*(?:\]|\Z)")
+# pydantic ValidationError: `input_value='...', input_type=str` → değer maskelenir.
+_INPUT_VALUE_RE = re.compile(r"(input_value=).*?(?=, input_type=|\n|\Z)")
+# websockets hata ayıklama çerçeve günlüğü: `> TEXT '{"seq":...}' [123 bytes]`.
+_WS_FRAME_RE = re.compile(r"(?<![A-Za-z])([<>] (?:TEXT|BINARY|CONT) ).*")
 LOG_LINE_LIMIT = 4096
 # Traceback/yığın metni için ayrı (daha geniş) sınır; SONU korunur (istisna satırı orada).
 TRACE_TEXT_LIMIT = 32768
@@ -111,7 +132,17 @@ def _mask(text: str) -> str:
     text = _TOKEN_RE.sub(r"\1***", text)
     text = BEARER_RE.sub(r"\1***", text)
     text = _TARGET_QUERY_RE.sub(r"\1?***", text)
-    return _REQUEST_LINE_QUERY_RE.sub(r"\1?***", text)
+    text = _REQUEST_LINE_QUERY_RE.sub(r"\1?***", text)
+    return redact_session_content(text)
+
+
+def redact_session_content(text: str) -> str:
+    """Oturum içeriği parçalarını (`"content": "..."`, pydantic `input_value=...`, WS çerçeve
+    satırı) `***` yapar. Giriş zaten `LOG_LINE_LIMIT`'e kırpılmış olmalıdır (doğrusal tarama)."""
+    text = _CONTENT_STR_RE.sub(lambda m: f'{m.group(1)}"***"', text)
+    text = _CONTENT_LIST_RE.sub(lambda m: f'{m.group(1)}["***"]', text)
+    text = _INPUT_VALUE_RE.sub(r"\1***", text)
+    return _WS_FRAME_RE.sub(r"\1***", text)
 
 
 def redact_token(text: str) -> str:

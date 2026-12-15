@@ -489,6 +489,248 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sessions */
+        get: operations["list_sessions_api_sessions_get"];
+        put?: never;
+        /** Create Session */
+        post: operations["create_session_api_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Session Usage */
+        get: operations["session_usage_api_sessions_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_api_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Session */
+        delete: operations["delete_session_api_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Session */
+        patch: operations["update_session_api_sessions__session_id__patch"];
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Snapshot */
+        get: operations["get_snapshot_api_sessions__session_id__snapshot_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Turns */
+        get: operations["list_turns_api_sessions__session_id__turns_get"];
+        put?: never;
+        /** Send Turn */
+        post: operations["send_turn_api_sessions__session_id__turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/turns/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Turn */
+        post: operations["cancel_turn_api_sessions__session_id__turns_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Model */
+        patch: operations["change_model_api_sessions__session_id__model_patch"];
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ledger */
+        get: operations["get_ledger_api_sessions__session_id__ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/ledger/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ledger Revisions */
+        get: operations["ledger_revisions_api_sessions__session_id__ledger_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/ledger/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revert Ledger */
+        post: operations["revert_ledger_api_sessions__session_id__ledger_revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/critique": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Critique */
+        post: operations["start_critique_api_sessions__session_id__critique_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/critiques/{critique_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Finding */
+        post: operations["apply_finding_api_sessions__session_id__critiques__critique_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/promote/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Promote Prepare */
+        post: operations["promote_prepare_api_sessions__session_id__promote_prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/promote/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Promote Confirm */
+        post: operations["promote_confirm_api_sessions__session_id__promote_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -557,6 +799,19 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApplyFindingRequest */
+        ApplyFindingRequest: {
+            /** Finding Index */
+            finding_index: number;
+        };
+        /** ApplyFindingResponse */
+        ApplyFindingResponse: {
+            ledger: components["schemas"]["DecisionLedger"];
+            /** Added */
+            added: boolean;
+            /** Message */
+            message: string;
+        };
         /**
          * CategoryEscalation
          * @description Kategori × eskalasyon nedeni; payda denenmiş (``attempts > 0``) görev.
@@ -570,6 +825,52 @@ export interface components {
             by_reason?: {
                 [key: string]: number;
             };
+        };
+        /** ChangeModelRequest */
+        ChangeModelRequest: {
+            /** Provider */
+            provider: string;
+            /** Model */
+            model: string;
+        };
+        /** ChatTurn */
+        ChatTurn: {
+            /** Turn Id */
+            turn_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Idx */
+            idx: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant" | "critique";
+            /** Content */
+            content: string;
+            /** Provider */
+            provider?: string | null;
+            /** Model Name */
+            model_name?: string | null;
+            /** Referenced Files */
+            referenced_files?: string[];
+            /** Tokens In */
+            tokens_in?: number | null;
+            /** Tokens Out */
+            tokens_out?: number | null;
+            /**
+             * Status
+             * @default complete
+             * @enum {string}
+             */
+            status: "streaming" | "complete" | "failed" | "interrupted";
+            /** Error Kind */
+            error_kind?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * CircuitSummary
@@ -606,6 +907,83 @@ export interface components {
             /** Paths */
             paths?: string[];
         };
+        /** CreateSessionRequest */
+        CreateSessionRequest: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "ask" | "design";
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Provider */
+            provider?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Ask Tools */
+            ask_tools?: boolean | null;
+        };
+        /** CritiqueCard */
+        CritiqueCard: {
+            /** Critique Id */
+            critique_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Based On Ledger Rev */
+            based_on_ledger_rev: number;
+            /** Critic Provider */
+            critic_provider: string;
+            /** Critic Model Name */
+            critic_model_name: string;
+            /**
+             * Critic Model Family
+             * @enum {string}
+             */
+            critic_model_family: "anthropic" | "openai" | "google" | "local";
+            /** Summary */
+            summary: string;
+            /** Findings */
+            findings?: components["schemas"]["CritiqueFinding"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** CritiqueFinding */
+        CritiqueFinding: {
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "critical" | "tradeoff" | "simplification";
+            /** Title */
+            title: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * CritiqueStarted
+         * @description ``POST .../critique`` 202: kart ``session.critique_ready`` olayıyla gelir.
+         */
+        CritiqueStarted: {
+            /** Session Id */
+            session_id: string;
+            /**
+             * Status
+             * @default started
+             * @constant
+             */
+            status: "started";
+        };
         /** CrossFamilyRate */
         CrossFamilyRate: {
             /** Worker Family */
@@ -613,6 +991,40 @@ export interface components {
             /** Verifier Family */
             verifier_family: string;
             catch_rate: components["schemas"]["Rate"];
+        };
+        /**
+         * DecisionLedger
+         * @description Sıkıştırılmış tasarım durumu (ADR-008 D7, D8). Sınırlar: kod ``clamped`` ile kırpar.
+         */
+        DecisionLedger: {
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Based On Turn Idx
+             * @default -1
+             */
+            based_on_turn_idx: number;
+            /** Decided Items */
+            decided_items?: string[];
+            /** Rejected Ideas */
+            rejected_ideas?: string[];
+            /** Open Questions */
+            open_questions?: string[];
+            /** Revised Decisions */
+            revised_decisions?: string[];
+            /**
+             * Active Spec Markdown
+             * @default
+             */
+            active_spec_markdown: string;
         };
         /**
          * DependencyEdge
@@ -751,6 +1163,15 @@ export interface components {
              */
             status: "ok";
         };
+        /** InFlightTurn */
+        InFlightTurn: {
+            /** Turn Id */
+            turn_id: string;
+            /** Text So Far */
+            text_so_far: string;
+            /** Offset */
+            offset: number;
+        };
         /** LabExecutionsResponse */
         LabExecutionsResponse: {
             /** Items */
@@ -836,6 +1257,21 @@ export interface components {
              * @default
              */
             snapshot_hash: string;
+        };
+        /** LedgerRevisionInfo */
+        LedgerRevisionInfo: {
+            /** Revision */
+            revision: number;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "llm" | "window_degrade" | "finding" | "manual";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * PlanApproveBody
@@ -1017,6 +1453,88 @@ export interface components {
              */
             added_at: string;
         };
+        /** PromoteConfirmRequest */
+        PromoteConfirmRequest: {
+            /** Plan Id */
+            plan_id: string;
+            /**
+             * Start Build
+             * @default true
+             */
+            start_build: boolean;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /**
+         * PromotePlan
+         * @description prepare çıktısı: hiçbir şey yazılmadan onay ekranı için özet (K4).
+         */
+        PromotePlan: {
+            /** Plan Id */
+            plan_id: string;
+            /** Target Path */
+            target_path: string;
+            /** Spec Path */
+            spec_path: string;
+            /** Will Init Git */
+            will_init_git: boolean;
+            /** Will Register Project */
+            will_register_project: boolean;
+            /** Will Write Project Yaml */
+            will_write_project_yaml: boolean;
+            /** Spec Chars */
+            spec_chars: number;
+            /** Request Chars */
+            request_chars: number;
+            /** Spec Truncated */
+            spec_truncated: boolean;
+            /** Warnings */
+            warnings?: string[];
+            /**
+             * Summary Markdown
+             * @default
+             */
+            summary_markdown: string;
+        };
+        /** PromotePrepareRequest */
+        PromotePrepareRequest: {
+            /** Target Project Path */
+            target_project_path: string;
+            /** Spec Filename */
+            spec_filename: string;
+            /**
+             * Init Git If Missing
+             * @default false
+             */
+            init_git_if_missing: boolean;
+            /**
+             * Register Project
+             * @default false
+             */
+            register_project: boolean;
+        };
+        /** PromoteResponse */
+        PromoteResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Spec Path */
+            spec_path: string;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Created Repo
+             * @default false
+             */
+            created_repo: boolean;
+            /**
+             * Spec Truncated
+             * @default false
+             */
+            spec_truncated: boolean;
+        };
         /**
          * ProviderCallStats
          * @description (profil, sağlayıcı) başına birincil çağrı sayısı ve ``failure_tag`` dağılımı.
@@ -1118,6 +1636,11 @@ export interface components {
          * @enum {string}
          */
         ResolveAction: "approve_plan" | "revise_plan" | "reject_plan" | "approve_merge" | "abort" | "retry_escalated" | "switch_profile_retry" | "skip_task";
+        /** RevertLedgerRequest */
+        RevertLedgerRequest: {
+            /** Revision */
+            revision: number;
+        };
         /**
          * RunActionResponse
          * @description Karar uçlarının yanıtı: karar kabul edildi, işlem asenkron.
@@ -1206,6 +1729,98 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** SendTurnRequest */
+        SendTurnRequest: {
+            /** Content */
+            content: string;
+        };
+        /** Session */
+        Session: {
+            /** Session Id */
+            session_id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "ask" | "design";
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Active Provider */
+            active_provider: string;
+            /** Active Model */
+            active_model: string;
+            /** Active Family */
+            active_family?: ("anthropic" | "openai" | "google" | "local") | null;
+            /**
+             * Ask Tools
+             * @default true
+             */
+            ask_tools: boolean;
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /**
+             * Ledger Rev
+             * @default 0
+             */
+            ledger_rev: number;
+            /** Promoted Run Id */
+            promoted_run_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** SessionSnapshot */
+        SessionSnapshot: {
+            session: components["schemas"]["Session"];
+            /** Turns */
+            turns: components["schemas"]["ChatTurn"][];
+            ledger?: components["schemas"]["DecisionLedger"] | null;
+            /**
+             * Last Seq
+             * @default 0
+             */
+            last_seq: number;
+            in_flight?: components["schemas"]["InFlightTurn"] | null;
+            /** Critiques */
+            critiques?: components["schemas"]["CritiqueCard"][];
+        };
+        /**
+         * SessionUsage
+         * @description ``GET /api/sessions/usage`` özeti (K5); Lab istatistiğine girmez.
+         */
+        SessionUsage: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Calls */
+            calls: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** By Kind */
+            by_kind?: {
+                [key: string]: number;
+            };
         };
         /** ShadowExperimentPage */
         ShadowExperimentPage: {
@@ -1683,6 +2298,29 @@ export interface components {
             /** Task Category */
             task_category: string;
             miss: components["schemas"]["Rate"];
+        };
+        /**
+         * TurnAccepted
+         * @description ``POST .../turns`` 202: ``turn_id`` asistan turudur (= ``in_flight.turn_id``).
+         */
+        TurnAccepted: {
+            /** Turn Id */
+            turn_id: string;
+            /** User Turn Id */
+            user_turn_id: string;
+            /** User Idx */
+            user_idx: number;
+            /** Assistant Idx */
+            assistant_idx: number;
+        };
+        /** UpdateSessionRequest */
+        UpdateSessionRequest: {
+            /** Title */
+            title?: string | null;
+            /** Status */
+            status?: ("active" | "archived") | null;
+            /** Ask Tools */
+            ask_tools?: boolean | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2657,6 +3295,602 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderHealthView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sessions_api_sessions_get: {
+        parameters: {
+            query?: {
+                mode?: ("ask" | "design") | null;
+                project_id?: string | null;
+                status?: ("active" | "archived") | null;
+                drafts_only?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_session_api_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_usage_api_sessions_usage_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionUsage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_api_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_session_api_sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_session_api_sessions__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_snapshot_api_sessions__session_id__snapshot_get: {
+        parameters: {
+            query?: {
+                turn_limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_turns_api_sessions__session_id__turns_get: {
+        parameters: {
+            query?: {
+                before_idx?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatTurn"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_turn_api_sessions__session_id__turns_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_turn_api_sessions__session_id__turns_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_model_api_sessions__session_id__model_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeModelRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ledger_api_sessions__session_id__ledger_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionLedger"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ledger_revisions_api_sessions__session_id__ledger_revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerRevisionInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revert_ledger_api_sessions__session_id__ledger_revert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertLedgerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionLedger"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_critique_api_sessions__session_id__critique_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CritiqueStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_finding_api_sessions__session_id__critiques__critique_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                critique_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyFindingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyFindingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_prepare_api_sessions__session_id__promote_prepare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotePrepareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotePlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_confirm_api_sessions__session_id__promote_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromoteResponse"];
                 };
             };
             /** @description Validation Error */

@@ -31,6 +31,8 @@ def _write_config(tmp_path: Path) -> tuple[Path, Path]:
             "worktree_root": str(aios / "worktrees"),
             "lab_db_path": str(aios / "lab.db"),
             "runs_db_path": str(aios / "runs.db"),
+            "sessions_db_path": str(aios / "sessions.db"),
+            "drafts_dir": str(aios / "drafts"),
             "token_path": str(aios / "daemon.token"),
             "routing_policy_path": str(aios / "routing_policy.yaml"),
         },

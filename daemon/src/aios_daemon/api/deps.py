@@ -18,6 +18,7 @@ from aios_daemon.core.orchestrator import Orchestrator
 from aios_daemon.lab.policy_manager import PolicyManager
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
+from aios_daemon.session.service import SessionService
 
 if TYPE_CHECKING:
     from aios_daemon.api.projects import ProjectRegistry
@@ -35,6 +36,7 @@ class DaemonState:
     binaries: BinaryCache  # CLI `binary_found` önbelleği (ADR-006 D9)
     now: Callable[[], datetime]  # UTC duvar saati; havuzla AYNI kaynak (server_time)
     policy_manager: PolicyManager  # routing_policy.yaml'ın tek yazıcısı (ADR-007 D10)
+    sessions: SessionService  # ASK/DESIGN oturumları (ADR-008)
 
     @property
     def policy(self) -> RoutingPolicy:
@@ -67,6 +69,10 @@ def get_lab_store(conn: HTTPConnection) -> LabStore:
 
 def get_policy_manager(conn: HTTPConnection) -> PolicyManager:
     return get_state(conn).policy_manager
+
+
+def get_sessions(conn: HTTPConnection) -> SessionService:
+    return get_state(conn).sessions
 
 
 def get_projects(conn: HTTPConnection) -> "ProjectRegistry":

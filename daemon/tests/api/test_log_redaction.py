@@ -23,11 +23,12 @@ from aios_daemon.api.logging_redact import (
     LOG_LINE_LIMIT,
     TokenRedactFilter,
     install_log_redaction,
+    redact_session_content,
     redact_token,
     register_secret,
     uvicorn_log_config,
 )
-from tests.api.conftest import build_app, make_settings
+from tests.api.conftest import SessionDaemon, build_app, make_settings
 
 
 @pytest.fixture(autouse=True)
@@ -516,3 +517,73 @@ def test_non_str_extra_redaction_stays_fast(n: int) -> None:
     TokenRedactFilter().filter(record)
     assert time.perf_counter() - t0 < 0.5
     assert isinstance(record.__dict__["ctx"], str)
+
+
+# --- oturum içeriği günlüğe girmez (ADR-008 D11) ----------------------------------------
+
+MARK = "GIZLI-OTURUM-ICERIGI-7431"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f'{{"content": "{MARK} merhaba", "x": 1}}',
+        f"{{'content': '{MARK} merhaba'}}",
+        f'{{"text_so_far": "{MARK}", "offset": 3}}',
+        f'{{"partial_text": "a \\" {MARK} b"}}',
+        f'{{"active_spec_markdown": "# {MARK}\\nSQLite", "revision": 2}}',
+        f'{{"decided_items": ["{MARK}", "baska"], "revision": 2}}',
+        f'{{"summary": "{MARK}", "findings": [{{"title": "{MARK}"}}]}}',
+        f'prefix {{"content": "{MARK} kirpilmis satir',  # kapanış tırnağı yok (kırpılmış)
+        f"1 validation error for Session\nsession_id\n  x [input_value='{MARK}', input_type=str]",
+        f'> TEXT \'{{"payload": "{MARK}"}}\' [40 bytes]',
+    ],
+)
+def test_session_content_patterns_masked(line: str) -> None:
+    out = redact_session_content(line)
+    assert MARK not in out
+    assert MARK not in redact_token(line)
+    assert "***" in out
+
+
+def test_session_content_redaction_keeps_unrelated_text() -> None:
+    line = "tur bitti: session=abc123 seq=7 durum=complete"
+    assert redact_token(line) == line
+
+
+def test_session_content_redaction_is_linear_on_hostile_input() -> None:
+    hostile = '{"content": "' + "\\" * 20000 + "a" * 20000
+    t0 = time.monotonic()
+    redact_token(hostile)
+    redact_token('"content": ' + '["' * 10000)
+    assert time.monotonic() - t0 < 2.0
+
+
+def test_validation_error_input_never_reaches_filtered_log(sdaemon: SessionDaemon) -> None:
+    """pydantic ValidationError'ın `input_value=` kısmı (kullanıcı metni) filtreli işleyiciye
+    düşmez; sohbet içeriği normal akışta da günlüğe girmez."""
+    handler = _ListHandler()
+    handler.addFilter(TokenRedactFilter())
+    root = logging.getLogger()
+    old_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    try:
+        sid = sdaemon.mk()["session_id"]
+        sdaemon.say(sid, f"{MARK} ilk mesaj")
+        sdaemon.settle(sid)
+        sdaemon.client.post(
+            f"/api/sessions/{sid}/turns", json={"content": ""}, headers=sdaemon.auth
+        )  # 422 gövde doğrulaması
+        try:
+            from aios_daemon.contracts.session import Session
+
+            Session.model_validate({"session_id": MARK, "mode": "design"})
+        except Exception:
+            logging.getLogger("aios_daemon.test").exception("doğrulama hatası")
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old_level)
+    text = "\n".join(handler.messages)
+    assert "doğrulama hatası" in text  # hata gerçekten günlüğe yazıldı
+    assert MARK not in text
