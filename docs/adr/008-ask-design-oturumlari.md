@@ -1,8 +1,8 @@
 # ADR-008: ASK ve DESIGN oturumları (Faz 7.5) — salt okunur kod soru-cevabı, repo-bağımsız tasarım atölyesi, Karar Defteri, çapraz aile eleştirisi, Promote to Build
 
-- **Durum:** KABUL (2026-12-15). K1–K6 kullanıcı kararlarıyla kapatıldı ("Kullanıcı kararları"
-  bölümü); B0 uygulandı ("Uygulama durumu"). Sonraki adımlar (A1, S1–S5, D, E, G) bu metne göre
-  ilerler.
+- **Durum:** KABUL, UYGULANDI (2026-12-15). K1–K6 kullanıcı kararlarıyla kapatıldı ("Kullanıcı
+  kararları" bölümü); B0, A1, S1–S5, D, E ve G tamam ("Uygulama durumu"). Kalan: elle duman listesi
+  (kullanıcıya bırakıldı) ve ertelenen işler (DoD tablosu).
 - **Kapsam:** Faz 7.5 — `contracts/session.py` (yeni), `contracts/drivers.py`
   (`message_delta`, `InvokeRequest.stream_text`), `contracts/config.py` (`DaemonSettings`,
   `SessionLimits`), `drivers/{claude_cli,google_cli,codex_cli,local_http,mock}.py` (akış),
@@ -928,4 +928,46 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   `ProjectRegistry.forbidden_roots`'a da eklendi (proje olarak kaydedilemez); `since_seq` asıl ad,
   `after_seq` takma ad; kapanış kodları D10'a yazıldı.
 - **T3 (2026-12-15):** bayat snapshot dalı artık yerel `in_flight` stale ve snapshot aynı turun daha ilerisini taşıyorsa yalnız `in_flight`'ı alır (stale temizlenir); resync nedeni (stale ya da eksik kullanıcı turu) sürüyorsa en fazla 2 kez (`MAX_RESYNC_ATTEMPTS`) yeniden çekilir; gönderim başarısızsa token onayı sıfırlanır; hook unmount testi davranış odaklı.
-- G: bekliyor.
+- **G — tamam (2026-12-15):** `daemon/tests/e2e/test_e2e_sessions.py` (5 senaryo, varsayılan koşuda; `live`
+  işareti yok, gerçek LLM/CLI yok), `docs/ARCHITECTURE.md` §8c (+ §10 hiyerarşi/ağaç notları), bu bölüm,
+  Rust kapısı (kod değişmedi; `fmt`/`clippy -D warnings`/`test` yeşil, ardından `cargo clean`). Üretim koduna
+  dokunulmadı; üretim hatası bulunmadı. Senaryolar:
+  - **ASK:** gerçek `create_app` + gerçek `ClaudeCliAdapter` + argv/stdin/cwd kaydeden sahte `claude` betiği
+    (kısmi akış fikstürü); proje kaydı → ASK oturumu → soru → WS `turn_started → message_delta* →
+    turn_completed` (delta `seq=null`, birleşik metin doğru) → snapshot. Sahte CLI argv'sinde `--tools
+    Read,Grep,Glob`, `--permission-mode dontAsk`, `--disallowedTools Read(...)` (`.env` deseni dahil),
+    `--include-partial-messages`; cwd = proje kökü; `.env` içeriği istemde yok; worktree listesi ve `git
+    status` değişmedi.
+  - **DESIGN (tek akış):** repo yok → 3 tur (defter yok) → 4. turda sıkıştırma (defter + `llm` revizyonu) → 5. tur
+    isteminde defter var, ilk tur ham metni yok → model ailesi değişimi (anthropic→google) → tek aile
+    `409 no_cross_family` → claude'a dönüş → çapraz eleştiri (google kartı) → bulgu uygula (+1 revizyon) →
+    boş tmp dizinine promote prepare (hiçbir şey yazmaz) → confirm (git init, `project.yaml`, spec, proje
+    kaydı) → **gerçek `OrchestratorHub`** ile koşu başladı (`/api/runs`'ta), `promoted_run_id` bağlandı →
+    ikinci promote `409 already_promoted`.
+  - **WS yeniden bağlanma:** `since_seq=0` ve ara değerden boşluksuz/tekrarsız.
+  - **Restart:** `streaming` kalıntılı DB ile açılış → `interrupted` + `error_kind=daemon_restart`, oturum yine kullanılabilir.
+  - **Güvenlik:** tokensiz/yanlış tokenlı 10 REST uç noktası 401/403; WS 1008; oturum silinmedi.
+  - **İzolasyon:** otomatik fikstür her testte `~/.aios` üst düzey adlarını önce/sonra karşılaştırır (testler tmp_path
+    kullanır); elle `ls -la ~/.aios` karşılaştırması da yapıldı (yalnız üst dizinin mtime'ı, gerçek bir
+    daemon'un çalışmasından, değişti; `~/.aios` içeriği değişmedi).
+
+**DoD değerlendirmesi (G, 2026-12-15):**
+
+| # | Durum | Not |
+|---|---|---|
+| 1 Depo | karşılandı | `test_session_store` (göç, CRUD, seq), `lab.db`/`runs.db` şema sürümleri değişmedi; e2e restart sessions.db'yi gerçek dosyada sınar. |
+| 2 Akış | karşılandı | Mock/claude/google/local akış birim testleri + `stream_text=False` → delta yok; claude kısmi akış canlı doğrulanıp fixture alındı (A1); e2e ASK gerçek `ClaudeCliAdapter` ayrıştırmasıyla birleşik metni doğrular. Gemini `delta:true` biçimi **canlı doğrulanmadı** (fixture). |
+| 3 ASK | kısmen | Karşılandı: worktree açılmaz, `read_only` + `deny_read_globs` sürücüye (e2e'de gerçek argv'de), gizli dosya istemde yok, depo değişmez, `ask_tools=false`→`text_only`, gemini refusal→`turn_failed`. **Doğrulanmadı:** claude `--disallowedTools Read(...)` kuralının Grep/Glob araçlarına da uygulandığı (yalnız `Read` canlı denendi; D6 "kalan risk"). |
+| 4 DESIGN bağlamı | karşılandı | 4. turda sıkıştırma, defter + son 3 tur istem sınırı, kota/hata → son 6 tur penceresi, geçersiz çıktı defteri ezmez, silme koruması, revizyon geri alma (birim/entegrasyon + e2e 4./5. tur). |
+| 5 Model değiştirme | karşılandı | Aile değişiminde önce sıkıştırma; kota → sessiz yedek yok (`turn_failed`); e2e aile değişimi akışı. |
+| 6 Çapraz eleştiri | karşılandı | claude→google, tek aile→409, istem yalnız defter, `summary` kırpma, bulgu uygulama (e2e dahil). Gerçek gemini eleştirmeni (`schema_error` yolu) yalnız mock/fixture ile; canlı çağrı yapılmadı. |
+| 7 Promote | karşılandı | Yeni dizin (git init + ilk commit + `project.yaml` + spec), mevcut repoda commit yok, yol reddi, `prepare` yazmaz, 20 000 sınırı, sahte ve **gerçek `OrchestratorHub`** ile koşu, `promoted_run_id`, ikinci promote 409 (e2e). Kalan risk: kirli ağaçta untracked spec ile `worktree_dirty` eskalasyonu (Riskler bölümü). `Session.promoted_project_id` ertelendi. |
+| 8 API/WS | karşılandı | Tokensiz ret (REST+WS, e2e), 202 + WS akışı, `since_seq` boşluksuz/tekrarsız, `in_flight`+`offset`, ikinci tur 409, iptal→`interrupted`, kapanış/açılış temizliği (`daemon_restart`), günlük redaksiyonu (D, API-F). |
+| 9 Mimari | karşılandı | `test_import_rules` yeni kurallarla yeşil; `core/orchestrator.py`, `core/dag.py`, `core/state_machine.py` 7.5 diff'inde yok. `core/agents._bridge` (delta düşürme) ve `core/compressor`/`shadow_runner` küçük 7.5 dokunuşları A1/B1'de belgelendi. |
+| 10 Lab/Faz 7 | karşılandı (not) | `ExecutionTelemetry`, istatistik/gölge değişmedi; `lab/policy_patch.py`'ye yalnız danışman oturum koruması eklendi (B1). Tüm Faz 7 testleri yeşil. Gerçek makine `routing_policy.yaml`'ıyla elle doğrulama yapılmadı (profilsiz yüklenir testi fikstürle). |
+| 11 Tipler/UI | kısmen | `gen:types:check` yeşil, `SessionEvent` tipleri `events.gen.ts`'te, vitest (mod anahtarı, canlı akış, model değişimi, eleştiri kartı, Promote, WS kopma/`offset`), Tauri token akışı testi. **Elle duman listesi kullanıcıya bırakıldı.** **Ertelendi:** `AskContextPanel` (snapshot dilim bilgisi taşımıyor), Lab "Oturum kullanımı" kartı, `Session.promoted_project_id`. |
+| 12 Kapılar | karşılandı | daemon ruff/format/pyright/pytest, ui typecheck/test/build/gen:types:check, Rust fmt/clippy/test (kod değişmedi) + `cargo clean`; sayılar G commit mesajında/raporunda. |
+
+**Kapsam dışı kalanlar (özet):** claude Grep/Glob için deny kuralı canlı doğrulaması; Gemini canlı doğrulaması
+(ASK `workspace_refusal`, `delta:true`, eleştirmen); elle duman listesi; `AskContextPanel`; Lab oturum kullanımı kartı;
+`Session.promoted_project_id`; `local_http` SSE gerçek yerel modelle.
