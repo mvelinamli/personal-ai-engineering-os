@@ -265,3 +265,24 @@ def test_diff_docs_is_type_sensitive() -> None:
 
 def test_template_policy_is_valid_after_noop_validate(doc: dict[str, Any]) -> None:
     assert isinstance(policy_patch.validate(doc), RoutingPolicy)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "sessions",
+        "sessions.max_calls_per_day",
+        "sessions.ledger_mode",
+        "profiles.ask_default",
+        "profiles.ask_default.candidates",
+        "profiles.design_default.context_budget_chars",
+        "profiles.design_critic.candidates",
+        "profiles.ledger_compressor.primary",
+    ],
+)
+def test_session_paths_never_mutated(doc: dict[str, Any], path: str) -> None:
+    """ADR-008 D5/D13: oturum limitleri ve oturum profilleri danışmana kapalı."""
+    with pytest.raises(PolicyPatchError) as exc:
+        policy_patch.check_allowed(doc, path)
+    assert exc.value.code == "forbidden_path"
+    assert "danışman bu alanı asla" in str(exc.value)

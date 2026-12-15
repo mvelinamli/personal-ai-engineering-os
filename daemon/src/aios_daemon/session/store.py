@@ -3,6 +3,12 @@
 ``lab.db``/``runs.db`` ile aynı göç kalıbı (``PRAGMA user_version``; yalnız sona ekleme) ama
 onlardan bağımsız: ``lab/`` import edilmez. Yalnız kalıcı olaylar ``session_events``'e
 yazılır; delta'lar bellekte yaşar (ADR-008 D10).
+
+Sözleşmeler: (1) ``foreign_keys=ON`` + çocuk tablolarda ``ON DELETE CASCADE``; var olmayan oturuma
+yazan her yazıcı ``KeyError(session_id)`` verir (tek istisna türü; ``update_*``/``delete_*`` ise
+satır yoksa ``False`` döner). (2) Bozuk JSON/şema: LİSTE okumaları (oturum/tur/eleştiri/olay)
+bozuk satırı atlayıp günlüğe yazar; TEKİL okumalar (``get_*``) ``ValueError``
+(ValidationError dahil) fırlatır. (3) ``save_ledger`` ``updated_at``'i geri götürmez (MAX).
 """
 
 import json
@@ -18,6 +24,7 @@ from typing import Any, Self
 from pydantic import BaseModel, ValidationError
 
 from aios_daemon.contracts.session import (
+    PERSISTENT_EVENT_TYPES,
     ChatTurn,
     CritiqueCard,
     DecisionLedger,
@@ -53,7 +60,7 @@ _MIGRATIONS: list[str] = [
     CREATE INDEX ix_sessions_listing ON sessions(mode, project_id, status, updated_at);
     CREATE TABLE session_turns (
         turn_id               TEXT PRIMARY KEY,
-        session_id            TEXT NOT NULL,
+        session_id            TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
         idx                   INTEGER NOT NULL,
         role                  TEXT NOT NULL CHECK (role IN ('user','assistant','critique')),
         content               TEXT NOT NULL,
@@ -69,7 +76,7 @@ _MIGRATIONS: list[str] = [
         UNIQUE (session_id, idx)
     );
     CREATE TABLE ledger_revisions (
-        session_id  TEXT NOT NULL,
+        session_id  TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
         revision    INTEGER NOT NULL,
         ledger_json TEXT NOT NULL,
         reason      TEXT NOT NULL CHECK (reason IN ('llm','window_degrade','finding','manual')),
@@ -78,7 +85,7 @@ _MIGRATIONS: list[str] = [
     );
     CREATE TABLE session_critiques (
         critique_id         TEXT PRIMARY KEY,
-        session_id          TEXT NOT NULL,
+        session_id          TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
         based_on_ledger_rev INTEGER NOT NULL,
         critic_provider     TEXT NOT NULL,
         critic_model_family TEXT NOT NULL,
@@ -89,7 +96,7 @@ _MIGRATIONS: list[str] = [
     CREATE INDEX ix_session_critiques_session ON session_critiques(session_id, created_at);
     CREATE TABLE session_calls (
         call_id       TEXT PRIMARY KEY,
-        session_id    TEXT NOT NULL,
+        session_id    TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
         turn_id       TEXT,
         kind          TEXT NOT NULL CHECK (kind IN
                           ('ask','design','ledger_compress','design_critique')),
@@ -104,7 +111,7 @@ _MIGRATIONS: list[str] = [
     );
     CREATE INDEX ix_session_calls_time ON session_calls(created_at);
     CREATE TABLE session_events (
-        session_id   TEXT NOT NULL,
+        session_id   TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
         seq          INTEGER NOT NULL,
         type         TEXT NOT NULL,
         payload_json TEXT NOT NULL,
@@ -175,6 +182,10 @@ def _json(model: BaseModel) -> str:
     return model.model_dump_json()
 
 
+def _is_fk_error(exc: sqlite3.IntegrityError) -> bool:
+    return "FOREIGN KEY" in str(exc).upper()
+
+
 class SessionStore:
     def __init__(self, path: Path) -> None:
         path = path.expanduser()
@@ -186,6 +197,7 @@ class SessionStore:
         restrict_sqlite_files(path)  # WAL/shm şimdi oluştu
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute("PRAGMA busy_timeout=5000")
+        self._db.execute("PRAGMA foreign_keys=ON")
         self._migrate()
 
     def _migrate(self) -> None:
@@ -285,23 +297,20 @@ class SessionStore:
         return cur.rowcount > 0
 
     def delete_session(self, session_id: str) -> bool:
+        """Oturumu siler; çocuk satırlar ``ON DELETE CASCADE`` ile gider."""
         with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                for table in (
-                    "session_turns",
-                    "ledger_revisions",
-                    "session_critiques",
-                    "session_calls",
-                    "session_events",
-                ):
-                    self._db.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
-                cur = self._db.execute("DELETE FROM sessions WHERE session_id=?", (session_id,))
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
-            self._db.execute("COMMIT")
+            cur = self._db.execute("DELETE FROM sessions WHERE session_id=?", (session_id,))
         return cur.rowcount > 0
+
+    def _insert(self, sql: str, params: Sequence[Any], session_id: str) -> None:
+        """Çocuk satırı ekler; oturum yoksa ``KeyError`` (diğer bütünlük hataları aynen)."""
+        with self._lock:
+            try:
+                self._db.execute(sql, params)
+            except sqlite3.IntegrityError as exc:
+                if _is_fk_error(exc):
+                    raise KeyError(session_id) from exc
+                raise
 
     # --- turlar -------------------------------------------------------------------------------
 
@@ -320,7 +329,8 @@ class SessionStore:
         return int(row[0])
 
     def add_turn(self, t: ChatTurn) -> None:
-        """``(session_id, idx)`` çakışırsa ``sqlite3.IntegrityError`` (tur sırası bozulmaz)."""
+        """``(session_id, idx)`` çakışırsa ``sqlite3.IntegrityError`` (tur sırası bozulmaz);
+        oturum yoksa ``KeyError``."""
         values = (
             t.turn_id,
             t.session_id,
@@ -337,10 +347,11 @@ class SessionStore:
             _iso(t.created_at),
         )
         marks = ",".join("?" * len(_TURN_COLUMNS))
-        with self._lock:
-            self._db.execute(
-                f"INSERT INTO session_turns ({','.join(_TURN_COLUMNS)}) VALUES ({marks})", values
-            )
+        self._insert(
+            f"INSERT INTO session_turns ({','.join(_TURN_COLUMNS)}) VALUES ({marks})",
+            values,
+            t.session_id,
+        )
 
     def update_turn(self, turn_id: str, **fields: Any) -> bool:
         unknown = set(fields) - _UPDATABLE_TURN
@@ -405,7 +416,8 @@ class SessionStore:
         """Açılış temizliği (ADR-008 D15): ``streaming`` kalmış turlar ``interrupted`` olur."""
         with self._lock:
             cur = self._db.execute(
-                "UPDATE session_turns SET status='interrupted' WHERE status='streaming'"
+                "UPDATE session_turns SET status='interrupted', error_kind='daemon_restart' "
+                "WHERE status='streaming'"
             )
         return cur.rowcount
 
@@ -421,8 +433,9 @@ class SessionStore:
         return DecisionLedger.model_validate_json(row["ledger_json"])
 
     def save_ledger(self, session_id: str, ledger: DecisionLedger, reason: LedgerReason) -> None:
-        """Defteri oturuma yazar ve ``ledger_revisions``'a ekler (tek işlem). ``ledger.revision``
-        mevcut ``ledger_rev``'den büyük olmalıdır; aksi ``ValueError`` (geri gidiş yok)."""
+        """Oturum yoksa ``KeyError``. Defteri oturuma yazar ve ``ledger_revisions``'a ekler
+        (tek işlem). ``ledger.revision`` mevcut ``ledger_rev``'den büyük olmalıdır; aksi
+        ``ValueError`` (geri gidiş yok)."""
         payload = _json(ledger)
         with self._lock:
             self._db.execute("BEGIN")
@@ -444,8 +457,8 @@ class SessionStore:
                     (session_id, ledger.revision, payload, reason, _iso(ledger.updated_at)),
                 )
                 self._db.execute(
-                    "UPDATE sessions SET ledger_json=?, ledger_rev=?, updated_at=? "
-                    "WHERE session_id=?",
+                    "UPDATE sessions SET ledger_json=?, ledger_rev=?, "
+                    "updated_at=MAX(updated_at, ?) WHERE session_id=?",
                     (payload, ledger.revision, _iso(ledger.updated_at), session_id),
                 )
             except BaseException:
@@ -474,22 +487,22 @@ class SessionStore:
     # --- eleştiriler --------------------------------------------------------------------------
 
     def add_critique(self, card: CritiqueCard) -> None:
-        with self._lock:
-            self._db.execute(
-                "INSERT INTO session_critiques (critique_id, session_id, based_on_ledger_rev, "
-                "critic_provider, critic_model_family, critic_model_name, payload_json, "
-                "created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (
-                    card.critique_id,
-                    card.session_id,
-                    card.based_on_ledger_rev,
-                    card.critic_provider,
-                    card.critic_model_family,
-                    card.critic_model_name,
-                    _json(card),
-                    _iso(card.created_at),
-                ),
-            )
+        self._insert(
+            "INSERT INTO session_critiques (critique_id, session_id, based_on_ledger_rev, "
+            "critic_provider, critic_model_family, critic_model_name, payload_json, "
+            "created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                card.critique_id,
+                card.session_id,
+                card.based_on_ledger_rev,
+                card.critic_provider,
+                card.critic_model_family,
+                card.critic_model_name,
+                _json(card),
+                _iso(card.created_at),
+            ),
+            card.session_id,
+        )
 
     def get_critique(self, session_id: str, critique_id: str) -> CritiqueCard | None:
         with self._lock:
@@ -507,31 +520,37 @@ class SessionStore:
                 "ORDER BY created_at DESC, critique_id DESC LIMIT ?",
                 (session_id, limit),
             ).fetchall()
-        return [CritiqueCard.model_validate_json(r["payload_json"]) for r in reversed(rows)]
+        out: list[CritiqueCard] = []
+        for r in reversed(rows):
+            try:
+                out.append(CritiqueCard.model_validate_json(r["payload_json"]))
+            except ValueError:  # ValidationError dahil
+                _log.warning("sessions: bozuk eleştiri satırı atlandı (%s)", session_id)
+        return out
 
     # --- kullanım (K5) ------------------------------------------------------------------------
 
     def record_call(self, c: SessionCall) -> None:
-        with self._lock:
-            self._db.execute(
-                "INSERT INTO session_calls (call_id, session_id, turn_id, kind, provider, "
-                "model_name, tokens_in, tokens_out, cached_tokens, duration_ms, error_kind, "
-                "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    c.call_id,
-                    c.session_id,
-                    c.turn_id,
-                    c.kind,
-                    c.provider,
-                    c.model_name,
-                    c.tokens_in,
-                    c.tokens_out,
-                    c.cached_tokens,
-                    c.duration_ms,
-                    c.error_kind,
-                    _iso(c.created_at),
-                ),
-            )
+        self._insert(
+            "INSERT INTO session_calls (call_id, session_id, turn_id, kind, provider, "
+            "model_name, tokens_in, tokens_out, cached_tokens, duration_ms, error_kind, "
+            "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                c.call_id,
+                c.session_id,
+                c.turn_id,
+                c.kind,
+                c.provider,
+                c.model_name,
+                c.tokens_in,
+                c.tokens_out,
+                c.cached_tokens,
+                c.duration_ms,
+                c.error_kind,
+                _iso(c.created_at),
+            ),
+            c.session_id,
+        )
 
     def count_calls_since(self, since: datetime) -> int:
         with self._lock:
@@ -564,7 +583,10 @@ class SessionStore:
     def append_event(
         self, session_id: str, type_: str, payload: dict[str, Any], ts: datetime
     ) -> int:
-        """Oturum başına monotonik ``seq`` (1'den) atayıp yazar; ``seq`` döner."""
+        """Oturum başına monotonik ``seq`` (1'den) atayıp yazar; ``seq`` döner. Kalıcı olmayan tür
+        (``session.message_delta``) ``ValueError``; oturum yoksa ``KeyError``."""
+        if type_ not in PERSISTENT_EVENT_TYPES:
+            raise ValueError(f"kalıcı olmayan olay türü yazılamaz: {type_}")
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -579,8 +601,10 @@ class SessionStore:
                     "VALUES (?,?,?,?,?)",
                     (session_id, seq, type_, json.dumps(payload, ensure_ascii=False), _iso(ts)),
                 )
-            except BaseException:
+            except BaseException as exc:
                 self._db.execute("ROLLBACK")
+                if isinstance(exc, sqlite3.IntegrityError) and _is_fk_error(exc):
+                    raise KeyError(session_id) from exc
                 raise
             self._db.execute("COMMIT")
         return seq
@@ -595,10 +619,20 @@ class SessionStore:
                 "WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?",
                 (session_id, after_seq, limit),
             ).fetchall()
-        return [
-            (r["seq"], r["type"], json.loads(r["payload_json"]), datetime.fromisoformat(r["ts"]))
-            for r in rows
-        ]
+        out: list[tuple[int, str, dict[str, Any], datetime]] = []
+        for r in rows:
+            try:
+                out.append(
+                    (
+                        r["seq"],
+                        r["type"],
+                        json.loads(r["payload_json"]),
+                        datetime.fromisoformat(r["ts"]),
+                    )
+                )
+            except ValueError:
+                _log.warning("sessions: bozuk olay satırı atlandı (%s #%s)", session_id, r["seq"])
+        return out
 
     def last_seq(self, session_id: str) -> int:
         with self._lock:

@@ -33,10 +33,18 @@ class InvokeRequest(BaseModel):
     model: str = ""  # somut model kimliği; havuz profil takma adından çözer
     output_schema: dict[str, Any] | None = None
     timeout_sec: int = 300
+    # ADR-008 D6/D10 (oturumlar; BUILD varsayılanlarıyla davranış değişmez):
+    # deny_read_globs: claude'a `--disallowedTools Read(**/<desen>)` olarak iletilecek desenler
+    # (contracts.session.secret_read_deny_rules çıktısı; tam `Read(...)` kuralları, sürücü ekler).
+    deny_read_globs: tuple[str, ...] = ()
+    # stream_text: True iken sürücü `message_delta` olayları üretir; False iken hiç üretmez.
+    stream_text: bool = False
 
 
 class NormalizedEvent(BaseModel):
-    kind: Literal["thinking", "tool_call", "file_change", "message", "warning"]
+    # message_delta (ADR-008 D10): summary = metin parçası (KIRPILMAZ), raw_meta["offset"] = bu
+    # parçadan ÖNCEKİ toplam karakter ofseti (int); yalnız InvokeRequest.stream_text=True iken.
+    kind: Literal["thinking", "tool_call", "file_change", "message", "message_delta", "warning"]
     summary: str
     raw_meta: dict[str, Any] = Field(default_factory=dict[str, Any])
 

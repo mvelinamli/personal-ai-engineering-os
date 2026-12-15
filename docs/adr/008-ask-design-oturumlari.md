@@ -138,11 +138,11 @@ Seçenekler ve gerekçe:
   Taslak dizini `~/.aios/drafts/` (0700).
 
 Şema (göç 1; her tablo `STRICT` değil, mevcut depolarla aynı üslup):
-- `sessions(session_id PK, mode, title, project_id NULL, active_provider, active_model, ledger_json
-  NULL, ledger_rev INTEGER, promoted_run_id NULL, status, created_at, updated_at)`.
+- `sessions(session_id PK, mode, title, project_id NULL, active_provider, active_model, ask_tools
+  INTEGER (K2), ledger_json NULL, ledger_rev INTEGER, promoted_run_id NULL, status, created_at, updated_at)`.
 - `session_turns(turn_id PK, session_id, idx INTEGER, role, content, provider NULL, model_name NULL,
-  referenced_files_json, tokens_in NULL, tokens_out NULL, status ['complete','failed',
-  'interrupted'], error_kind NULL, created_at, UNIQUE(session_id, idx))`.
+  referenced_files_json, tokens_in NULL, tokens_out NULL, status ['streaming','complete',
+  'failed','interrupted'] (açılışta `streaming` → `interrupted`, `error_kind='daemon_restart'`), error_kind NULL, created_at, UNIQUE(session_id, idx))`.
 - `ledger_revisions(session_id, revision, ledger_json, reason ['llm','window_degrade','finding',
   'manual'], created_at, PK(session_id, revision))` — bozuk sıkıştırmayı geri alma/fark gösterme (D8).
 - `session_critiques(critique_id PK, session_id, based_on_ledger_rev, critic_provider,
@@ -152,6 +152,12 @@ Seçenekler ve gerekçe:
   error_kind, created_at)` — maliyet/kota görünürlüğü (D13).
 - `session_events(session_id, seq INTEGER, type, payload_json, ts, PK(session_id, seq))` — yalnız
   **kalıcı** olaylar (D10); `seq` oturum başına monotonik.
+**Bütünlük (B1):** `PRAGMA foreign_keys=ON`; `session_turns`, `ledger_revisions`,
+`session_critiques`, `session_calls`, `session_events` `sessions(session_id)`'e `ON DELETE CASCADE`
+ile bağlıdır (silme tek `DELETE`). Var olmayan oturuma yazan her yazıcı `KeyError` verir. Liste
+okumaları bozuk JSON/şema satırını atlayıp günlüğe yazar, tekil `get_*` okumaları `ValueError`
+fırlatır. `save_ledger` `sessions.updated_at`'i geri götürmez (MAX). `append_event` kalıcı
+olmayan türü (`session.message_delta`) reddeder.
 Göç mekanizması `lab/store.py`/`run_store.py` ile aynı kalıpta (sürüm tablosu); `session/store.py`
 bunu yeniden kullanmaz (lab'a bağımlılık yok), aynı deseni uygular.
 
@@ -199,7 +205,9 @@ Plandaki modeller korunur; düzeltmeler:
   → `verifier_full.candidates` ∪ `planner_default` zinciri, aile süzgeciyle (D9);
   `ledger_compressor` → `triage` zinciri (claude haiku) — K1. `config_templates/routing.yaml`'a
   bu dört profil yorum satırı örneğiyle eklenir; canlı politika dosyasına **dokunulmaz** (yazım
-  yalnız REST + insan onayı, ADR-007 D10).
+  yalnız REST + insan onayı, ADR-007 D10). **Danışman koruması (B1):** `lab/policy_patch.NEVER_MUTATED`
+  `sessions` bölümünü ve `profiles.{ask_default,design_default,design_critic,ledger_compressor}`
+  altını içerir; danışman bunları asla yamalayamaz (`forbidden_path`, testli).
 - **Kullanıcı seçimi:** oturum modeli kullanıcı belirler (`PATCH /api/sessions/{id}/model`).
   Çağrı, `Profile(primary=ModelRef(provider, model))` ile **tek adaylı geçici profil** üzerinden
   yapılır: seçilen model kota/devre nedeniyle yoksa **sessizce başka aileye düşülmez**;
@@ -261,7 +269,8 @@ Plandaki modeller korunur; düzeltmeler:
 - **Gizli dosya riskini azaltma (K2) ve kalan risk:**
   1. *Deny kuralı:* claude çağrısına her `SECRET_FILE_GLOBS` deseni için `Read(**/<desen>)`
      eklenir (`contracts.session.secret_read_deny_rules()`; sürücüye `InvokeRequest` üzerinden
-     iletilir — A1 işi, bu alan `contracts/drivers.py`'ye A1'de eklenir). **CLI sözdizimi
+     iletilir — A1 işi, bu alan B1'de `InvokeRequest.deny_read_globs: tuple[str, ...] = ()` olarak eklendi; sürücü
+     davranışı A1 işi). **CLI sözdizimi
      doğrulaması (2026-12-15, claude 2.1.346, `claude --help`):** `--disallowedTools,
      --disallowed-tools <tools...>` "Comma or space-separated list of tool names to deny (e.g.
      `"Bash(git *) Edit"`)"; yani `Tool(belirteç)` biçimi ve boşlukla ayrılmış çoklu değer
@@ -281,7 +290,11 @@ Plandaki modeller korunur; düzeltmeler:
      doğrulanmadı; (c) istem enjeksiyonu: repodaki bir dosya modeli gizli bir dosyayı okumaya
      yönlendirebilir (yalnız metin çıktısı olur, yazma/ağ yok, ama içerik sohbete sızar);
      (d) `.gitignore`'daki gizli dosyalar araçlarla yine okunabilir olabilir (araçlar `.gitignore`'a
-     uymaz; deny desenleri bunu yalnız ada göre kapatır). Kullanıcı bunu bilir: `ask_tools=false`
+     uymaz; deny desenleri bunu yalnız ada göre kapatır); (e) **büyük/küçük harf:** macOS dosya
+     sistemi varsayılan olarak harf duyarsızdır. AST süzgeci (`is_secret_path`) yolun her bileşenini
+     casefold + `fnmatchcase` ile eşler (`.ENV`, `ID_RSA` yakalanır). Deny kuralları ise her desen
+     için özgün + BÜYÜK harf varyantı (`.env*` + `.ENV*`) üretir; karışık harf (`.Env`, `Id_Rsa`)
+     deny kuralıyla kapsanmaz ve claude'un eşleştirmesinin harf duyarlılığı doğrulanmadı. Kullanıcı bunu bilir: `ask_tools=false`
      bir oturumda tam kapalı kipi sağlar; UI ilk ASK oturumunda tek satırlık uyarı gösterir.
 - **gemini (ADR-006 kuralları):** yalnız `read_only` (`--approval-mode plan`) çalışır; havuz çalışma
   dizininde `GEMINI.md`/`.gemini`/`.env`/`.geminiignore` bulursa sağlayıcıyı atlar
@@ -477,8 +490,10 @@ hatası olarak yüzeye çıkar, yazılan spec dosyası kalır (kullanıcı kayb�
   UI onayı), `max_calls_per_day=200` (aşılınca `limit_warning`; sert engel değil — abonelik kotası zaten
   devre kesiciyle korunur), `max_concurrent_turns=2`, `delta_ring_chars=200000`,
   `ledger_mode="llm"|"window"` (K1; varsayılan `"llm"`), `ledger_max_dropped_decisions=1`,
-  `ask_tools_default=true` (K2; yeni ASK oturumlarının `ask_tools` başlangıç değeri).
-- Çağrı zaman aşımı: ASK/DESIGN `timeout_sec=300` (mevcut `InvokeRequest` varsayılanı); ledger/eleştiri 120.
+  `ask_tools_default=true` (K2; yeni ASK oturumlarının `ask_tools` başlangıç değeri),
+  `ask_timeout_sec=300`, `aux_timeout_sec=120` (ledger sıkıştırma/eleştiri).
+- Çağrı zaman aşımı: ASK/DESIGN `ask_timeout_sec=300`; ledger/eleştiri `aux_timeout_sec=120`
+  (`SessionLimits`).
 - Token sayıları `InvokeResult.tokens_in/out`'tan (claude tam, gemini `reports_exact_tokens` neyse onu);
   yoksa `NULL` ve tahmini karakter/4 yalnız sınır hesabında.
 

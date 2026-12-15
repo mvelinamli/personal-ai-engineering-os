@@ -598,13 +598,19 @@ def test_session_never_touches_worktrees() -> None:
     for f in _files("session"):
         assert _hits(_imports(f), forbidden) == [], f
         tree = ast.parse(f.read_text(encoding="utf-8"))
-        literals = {
-            a.value
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Call)
-            for a in n.args
-            if isinstance(a, ast.Constant) and isinstance(a.value, str)
-        }
+        literals: set[str] = set()
+        for n in ast.walk(tree):
+            # Yalnız çağrı argümanları ve liste/demet/küme elemanları: docstring yanlış pozitif
+            # üretmez (docstring bir ifade deyimidir, kapsayıcı değil).
+            if isinstance(n, ast.Call):
+                elts: list[ast.expr] = [*n.args, *(k.value for k in n.keywords)]
+            elif isinstance(n, ast.List | ast.Tuple | ast.Set):
+                elts = list(n.elts)
+            else:
+                continue
+            literals |= {
+                e.value for e in elts if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            }
         assert "worktree" not in literals, f
 
 

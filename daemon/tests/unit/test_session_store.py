@@ -78,6 +78,11 @@ def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
         assert s2.schema_version == 1
         assert s2.get_session("aaaaaaaaaaaa") is not None
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    for suffix in ("-wal", "-shm"):  # WAL/shm de 0600 (açıkken)
+        with SessionStore(path):
+            side = path.with_name(path.name + suffix)
+            if side.exists():
+                assert stat.S_IMODE(side.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
 
 
@@ -277,3 +282,101 @@ def test_delete_removes_all_related_rows(store: SessionStore) -> None:
     assert store.get_session(other) is not None and len(store.list_turns(other)) == 1
     assert store.usage(T0).calls == 1
     assert store.delete_session(sid) is False
+
+
+def _card(sid: str) -> CritiqueCard:
+    return CritiqueCard(
+        critique_id="c1",
+        session_id=sid,
+        based_on_ledger_rev=0,
+        critic_provider="p",
+        critic_model_name="m",
+        critic_model_family="openai",
+        summary="s",
+        created_at=T0,
+    )
+
+
+def test_foreign_keys_on_and_missing_session_raises_keyerror(store: SessionStore) -> None:
+    assert store._db.execute("PRAGMA foreign_keys").fetchone()[0] == 1  # pyright: ignore[reportPrivateUsage]
+    ghost = "bbbbbbbbbbbb"
+    with pytest.raises(KeyError):
+        store.add_turn(_turn(ghost, 0))
+    with pytest.raises(KeyError):
+        store.add_critique(_card(ghost))
+    with pytest.raises(KeyError):
+        store.record_call(
+            SessionCall(
+                call_id="k1",
+                session_id=ghost,
+                kind="ask",
+                provider="p",
+                model_name="m",
+                created_at=T0,
+            )
+        )
+    with pytest.raises(KeyError):
+        store.append_event(ghost, "session.turn_started", {}, T0)
+    with pytest.raises(KeyError):
+        store.save_ledger(ghost, _ledger(1), "llm")
+    assert store.update_session(ghost, T0, title="x") is False
+    assert store.delete_session(ghost) is False
+
+
+def test_cascade_delete_via_fk(store: SessionStore) -> None:
+    store.create_session(_session())
+    store.add_turn(_turn("aaaaaaaaaaaa", 0))
+    store.append_event("aaaaaaaaaaaa", "session.turn_started", {}, T0)
+    store._db.execute("DELETE FROM sessions")  # pyright: ignore[reportPrivateUsage]
+    for table in ("session_turns", "session_events"):
+        n = store._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # pyright: ignore[reportPrivateUsage]
+        assert n == 0
+
+
+def test_save_ledger_never_moves_updated_at_back(store: SessionStore) -> None:
+    late = T0 + timedelta(days=1)
+    store.create_session(_session(updated_at=late))
+    store.save_ledger("aaaaaaaaaaaa", _ledger(1), "llm")  # ledger.updated_at < late
+    s = store.get_session("aaaaaaaaaaaa")
+    assert s is not None and s.updated_at == late and s.ledger_rev == 1
+
+
+def test_append_event_rejects_non_persistent_type(store: SessionStore) -> None:
+    store.create_session(_session())
+    with pytest.raises(ValueError):
+        store.append_event("aaaaaaaaaaaa", "session.message_delta", {}, T0)
+    assert store.last_seq("aaaaaaaaaaaa") == 0
+
+
+def test_interrupt_sets_daemon_restart_error_kind(store: SessionStore) -> None:
+    store.create_session(_session())
+    store.add_turn(_turn("aaaaaaaaaaaa", 0, "assistant", status="streaming"))
+    assert store.interrupt_streaming_turns() == 1
+    t = store.get_turn("aaaaaaaaaaaa-t0")
+    assert t is not None and t.status == "interrupted" and t.error_kind == "daemon_restart"
+
+
+def test_corrupt_json_lists_skip_single_reads_raise(store: SessionStore) -> None:
+    store.create_session(_session())
+    store.add_turn(_turn("aaaaaaaaaaaa", 0))
+    store.add_turn(_turn("aaaaaaaaaaaa", 1))
+    store.add_critique(_card("aaaaaaaaaaaa"))
+    store.append_event("aaaaaaaaaaaa", "session.turn_started", {}, T0)
+    db = store._db  # pyright: ignore[reportPrivateUsage]
+    db.execute("UPDATE session_turns SET referenced_files_json='{' WHERE idx=0")
+    db.execute("UPDATE session_critiques SET payload_json='{'")
+    db.execute("UPDATE session_events SET payload_json='{'")
+    assert [t.idx for t in store.list_turns("aaaaaaaaaaaa")] == [1]
+    assert store.list_critiques("aaaaaaaaaaaa") == []
+    assert store.events_after("aaaaaaaaaaaa") == []
+    with pytest.raises(ValueError):
+        store.get_turn("aaaaaaaaaaaa-t0")
+    with pytest.raises(ValueError):
+        store.get_critique("aaaaaaaaaaaa", "c1")
+
+
+def test_usage_since_must_be_aware() -> None:
+    from aios_daemon.contracts.session import SessionUsage
+
+    with pytest.raises(ValueError):
+        SessionUsage(since=datetime(2026, 1, 1), calls=0, tokens_in=0, tokens_out=0)

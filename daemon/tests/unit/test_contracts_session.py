@@ -1,12 +1,14 @@
 """Faz 7.5 B0 sözleşmeleri (ADR-008): oturum, defter, eleştiri, olay zarfı, Promote, limitler."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy, SessionLimits
+from aios_daemon.contracts.drivers import InvokeRequest, NormalizedEvent
 from aios_daemon.contracts.session import (
     LEDGER_ITEM_MAX_CHARS,
     LEDGER_LIST_MAX,
@@ -22,6 +24,8 @@ from aios_daemon.contracts.session import (
     Session,
     SessionEvent,
     clamp_text,
+    filter_secret_paths,
+    is_secret_path,
     secret_read_deny_rules,
 )
 
@@ -160,7 +164,8 @@ def test_promote_plan_request_chars_capped() -> None:
 
 def test_secret_deny_rules_cover_listed_patterns() -> None:
     rules = secret_read_deny_rules()
-    assert len(rules) == len(SECRET_FILE_GLOBS)
+    assert len(rules) == len(set(rules)) and len(rules) > len(SECRET_FILE_GLOBS)
+    assert "Read(**/.ENV*)" in rules and "Read(**/*.PEM)" in rules
     assert "Read(**/.env*)" in rules and "Read(**/*.pem)" in rules
     assert "Read(**/id_rsa*)" in rules and "Read(**/credentials*)" in rules
     assert all(r.startswith("Read(**/") and r.endswith(")") for r in rules)
@@ -194,3 +199,97 @@ def test_daemon_settings_paths() -> None:
     assert d.sessions_db_path == "~/.aios/sessions.db"
     assert d.drafts_dir == "~/.aios/drafts"
     assert AppConfig(providers={}).daemon.sessions_db_path == d.sessions_db_path
+
+
+def test_ledger_clamped_accepts_nulls_and_counts_dropped(caplog: pytest.LogCaptureFixture) -> None:
+    led = DecisionLedger.clamped(
+        {
+            "updated_at": NOW,
+            "decided_items": None,
+            "rejected_ideas": ["a", 3, None, {"x": 1}],
+            "open_questions": [],
+            "revised_decisions": None,
+            "active_spec_markdown": None,
+        }
+    )
+    assert led.decided_items == [] and led.revised_decisions == []
+    assert led.rejected_ideas == ["a"] and led.active_spec_markdown == ""
+    assert any("3 str-olmayan" in r.message for r in caplog.records)
+
+
+def test_critique_clamped_accepts_nulls() -> None:
+    base: dict[str, Any] = {
+        "critique_id": "c1",
+        "session_id": "0123456789ab",
+        "based_on_ledger_rev": 0,
+        "critic_provider": "p",
+        "critic_model_name": "m",
+        "critic_model_family": "openai",
+        "created_at": NOW,
+    }
+    card = CritiqueCard.clamped({**base, "summary": None, "findings": None})
+    assert card.summary == "" and card.findings == []
+    card = CritiqueCard.clamped(
+        {
+            **base,
+            "summary": "s",
+            "findings": [{"severity": "critical", "title": "t", "detail": None}],
+        }
+    )
+    assert card.findings[0].detail == ""
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".env",
+        "app/.ENV.local",
+        "KEYS/Server.PEM",
+        "deploy/id_ecdsa",
+        "id_dsa.pub",
+        "a/b/ID_ED25519",
+        "x.ppk",
+        "x.JKS",
+        "my.keystore",
+        ".pypirc",
+        ".git-credentials",
+        "web/.htpasswd",
+        "infra/terraform.tfstate",
+        "infra/terraform.tfstate.backup",
+        ".npmrc",
+        ".netrc",
+        "config\\secrets.yaml",
+        "Credentials.json",
+    ],
+)
+def test_is_secret_path_casefold_hits(path: str) -> None:
+    assert is_secret_path(path)
+
+
+@pytest.mark.parametrize("path", ["src/app.py", "README.md", "environment.py", "keys.py", ""])
+def test_is_secret_path_misses(path: str) -> None:
+    assert not is_secret_path(path)
+
+
+def test_filter_secret_paths() -> None:
+    assert filter_secret_paths(["a.py", ".Env", "b/id_rsa", "c.ts"]) == ["a.py", "c.ts"]
+
+
+def test_invoke_request_new_fields_default_off() -> None:
+    r = InvokeRequest(prompt="p", workdir=Path("."), mode="read_only")
+    assert r.deny_read_globs == () and r.stream_text is False
+    r2 = InvokeRequest(
+        prompt="p",
+        workdir=Path("."),
+        mode="read_only",
+        deny_read_globs=secret_read_deny_rules(),
+        stream_text=True,
+    )
+    assert "Read(**/.env*)" in r2.deny_read_globs
+
+
+def test_normalized_event_message_delta_kind() -> None:
+    ev = NormalizedEvent(kind="message_delta", summary="  parça ", raw_meta={"offset": 12})
+    assert ev.summary == "  parça " and ev.raw_meta["offset"] == 12
+    with pytest.raises(ValidationError):
+        NormalizedEvent(kind="bogus", summary="x")  # pyright: ignore[reportArgumentType]

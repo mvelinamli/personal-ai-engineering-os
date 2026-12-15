@@ -5,13 +5,17 @@ Oturumlar ``Run`` değildir: kendi deposu (``sessions.db``), kendi olay zarfı (
 ``OSEvent`` değişmez, ADR-008 D10) ve kendi uçları vardır.
 """
 
+import logging
 import re
-from datetime import datetime
+from collections.abc import Iterable
+from fnmatch import fnmatchcase
 from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from aios_daemon.contracts.drivers import ModelFamily
+
+_log = logging.getLogger(__name__)
 
 # Saat portu (session/ports.Clock) için tür takma adı: saf modüller datetime import etmez.
 SessionTime = AwareDatetime
@@ -62,21 +66,59 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
     ".env*",
     "*.pem",
     "*.key",
-    "id_rsa*",
-    "id_ed25519*",
+    "*.p8",
     "*.p12",
     "*.pfx",
+    "*.ppk",
+    "*.jks",
     "*.keystore",
+    "*.kdbx",
+    "id_rsa*",
+    "id_dsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
     "credentials*",
     "secrets*",
+    "*.tfstate",
+    "*.tfstate.*",
     ".npmrc",
     ".netrc",
+    ".pypirc",
+    ".pgpass",
+    ".git-credentials",
+    ".htpasswd",
 )
 
 
 def secret_read_deny_rules(globs: tuple[str, ...] = SECRET_FILE_GLOBS) -> tuple[str, ...]:
-    """claude ``--disallowedTools`` değerleri: her desen için ``Read(**/<desen>)`` (saf)."""
-    return tuple(f"Read(**/{g})" for g in globs)
+    """claude ``--disallowedTools`` değerleri: her desen için ``Read(**/<desen>)`` (saf).
+
+    macOS dosya sistemi büyük/küçük harfe duyarsız olabildiğinden her desenin BÜYÜK harf varyantı
+    da eklenir (``.env*`` → ``.ENV*``). Karışık harf (``.Env``) deny kuralıyla kapsanmaz; bu
+    kalan risktir (ADR-008 D6) — AST süzgeci (``is_secret_path``) tam casefold eşleştirir."""
+    seen: dict[str, None] = {}
+    for g in globs:
+        seen[g] = None
+        seen[g.upper()] = None
+    return tuple(f"Read(**/{g})" for g in seen)
+
+
+def is_secret_path(path: str, globs: tuple[str, ...] = SECRET_FILE_GLOBS) -> bool:
+    """Dosya yolu gizli mi? Saf; yolun HER bileşeni casefold + ``fnmatchcase`` ile desenlere
+    karşılaştırılır (dizin adı ``secrets/``, ``.env.d/`` da gizli sayılır: güvenli yön)."""
+    folded = tuple(g.casefold() for g in globs)
+    for part in path.replace("\\", "/").split("/"):
+        name = part.casefold()
+        if name and any(fnmatchcase(name, g) for g in folded):
+            return True
+    return False
+
+
+def filter_secret_paths(
+    paths: Iterable[str], globs: tuple[str, ...] = SECRET_FILE_GLOBS
+) -> list[str]:
+    """Gizli desene uyan yolları çıkarır (AST dilimi dosya listesi süzgeci; saf)."""
+    return [p for p in paths if not is_secret_path(p, globs)]
 
 
 def clamp_text(text: str, limit: int) -> str:
@@ -185,11 +227,18 @@ class DecisionLedger(BaseModel):
         out = dict(data)
         for key in ("decided_items", "rejected_ideas", "open_questions", "revised_decisions"):
             raw = out.get(key)
-            if isinstance(raw, list):
+            if raw is None:  # LLM çıktısında null → boş liste
+                out[key] = []
+            elif isinstance(raw, list):
                 items = [x for x in raw if isinstance(x, str)]  # pyright: ignore[reportUnknownVariableType]
+                dropped = len(raw) - len(items)  # pyright: ignore[reportUnknownArgumentType]
+                if dropped:
+                    _log.warning("defter: %s alanında %d str-olmayan öğe atıldı", key, dropped)
                 out[key] = [clamp_text(x, LEDGER_ITEM_MAX_CHARS) for x in items[:LEDGER_LIST_MAX]]
         spec = out.get("active_spec_markdown")
-        if isinstance(spec, str):
+        if spec is None:
+            out["active_spec_markdown"] = ""
+        elif isinstance(spec, str):
             out["active_spec_markdown"] = clamp_text(spec, LEDGER_SPEC_MAX_CHARS)
         return cls.model_validate(out)
 
@@ -219,14 +268,20 @@ class CritiqueCard(BaseModel):
         """``summary`` 600'e, bulgu başlık/ayrıntısı sınırlara kırpılır (U13)."""
         out = dict(data)
         summary = out.get("summary")
-        if isinstance(summary, str):
+        if summary is None:
+            out["summary"] = ""
+        elif isinstance(summary, str):
             out["summary"] = clamp_text(summary, SUMMARY_MAX_CHARS)
         findings = out.get("findings")
-        if isinstance(findings, list):
+        if findings is None:
+            out["findings"] = []
+        elif isinstance(findings, list):
             fixed: list[Any] = []
             for f in findings[:20]:  # pyright: ignore[reportUnknownVariableType]
                 if isinstance(f, dict):
                     g: dict[str, Any] = dict(f)  # pyright: ignore[reportUnknownArgumentType]
+                    if g.get("detail") is None:
+                        g["detail"] = ""
                     if isinstance(g.get("title"), str):
                         g["title"] = clamp_text(g["title"], 200)
                     if isinstance(g.get("detail"), str):
@@ -361,7 +416,7 @@ class PromoteResponse(BaseModel):
 class SessionUsage(BaseModel):
     """``GET /api/sessions/usage`` özeti (K5); Lab istatistiğine girmez."""
 
-    since: datetime
+    since: AwareDatetime
     calls: int = Field(ge=0)
     tokens_in: int = Field(ge=0)
     tokens_out: int = Field(ge=0)

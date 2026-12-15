@@ -60,6 +60,12 @@ NEVER_MUTATED: tuple[str, ...] = (
     "verification.require_cross_family",
     "verification.block_on_severities",
     "lab_experiments",
+    # ADR-008 D5/D13: oturum limitleri ve oturum profilleri insan onayıyla (REST) değişir.
+    "sessions",
+    "profiles.ask_default",
+    "profiles.design_default",
+    "profiles.design_critic",
+    "profiles.ledger_compressor",
 )
 LAB_PROFILE_PREFIX = "lab_"
 LAB_PROFILE_RE = re.compile(r"lab_[a-z0-9_]{1,60}")
