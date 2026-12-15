@@ -346,20 +346,32 @@ istem; birim testlenir).
   `revised_decisions` girdisi gerekir, bir gerekçe en çok bir düşüşü karşılar; gerekçesiz düşüşler eşiğe
   sayılır). Atıf: karar ≤2 anlamlı kelimeyse %100 eşleşme, ayrıca gerekçede karar metninde olmayan en az
   2 yeni anlamlı kelime (düz kopya geçmez). **Koruma sessiz düşüşü önler, kötü niyetli/uydurma gerekçeyi
-  önlemez;** `revised_decisions` kullanıcıya görünür kalır. Benzerlik: durak kelimesiz Jaccard ≥ 0.5 ya da küçük kümede ≥ 3 anlamlı kelime ve ≥ %80
-  içerme; olumsuzlama çevrimi (çekimli Türkçe dahil: ortak kök + tek tarafta `-ma/-me/-mı…`
-  biçimbirimi, "değil/yok/-sız", not/never pariteleri; yanlış "farklı" yalnız gereksiz ret doğurur) ("kullan" ↔ "kullanma", "use" ↔ "don't use") benzer sayılmaz. Güncelleme
-  başarılıysa `session.ledger_updated` (kalıcı olay).
-  **Normalize/olumsuzluk bilinen sınırları (D-F2):** `casefold` sonrası U+0307 silinir ve `ı`→`i`
-  katlanır (büyük harf / İ-ı ile atlatma kapalı). Çekimli işaretçiler: `değildir/değiliz/…`, `yoktur`,
-  `cannot`, `hiçbir`, `olmaz`. Ortak önek `m` ile bitince (`kullanmış`↔`kullanmamış`) ve daralma
-  (`istiyoruz`↔`istemiyoruz`) ele alınır. *Bilinen sınır:* ünsüz yumuşaması (`ediyoruz`↔`etmiyoruz`) yakalanmaz.
-  *Bilinen sınır:* mastar/isim-fiil `-mak/-ma` olumsuz sayılabilir (`Postgres kullanmak` ≠ `kullanacağız`)
-  → gereksiz ret, sessiz kayıp değil. *Kapsam dışı:* zıt anlamlı sözcükler (avoid, disable/enable, stop
-  using); yanlış-benzer riski vardır. *Parite sınırı:* çift olumsuzlama paritesi (`değil … yok`) çift
-  sayıda işaretçiyi olumlu sayar. *m5:* sıkıştırıcı `<tur`'u `‹tur` yazsa da `normalize` noktalamayı
-  attığından karşılaştırma bunu "değişti" görmez (testli). *m6:* `_tail_pairs` sınırsız olabilir ama
-  `build_design_prompt` bütçe döngüsü en eski çifti düşürür; sabit kısım aşılırsa `over_budget`.
+  önlemez;** `revised_decisions` kullanıcıya görünür kalır.
+  **Benzerlik:** durak kelimesiz Jaccard ≥ 0.5 ya da küçük kümede ≥ 3 anlamlı kelime ve ≥ %80
+  içerme. Olumsuzlama çevrimi benzer sayılmaz (`kullan` ↔ `kullanma`, `use` ↔ `don't use`):
+  "değil/yok/-sız", not/never pariteleri ve çekimli Türkçe (aşağıda). Yanlış "farklı" yalnız
+  gereksiz ret doğurur; yanlış "benzer" sessiz karar kaybıdır, bu yüzden kural cömert işaretler.
+  Güncelleme başarılıysa `session.ledger_updated` (kalıcı olay).
+  **Genel fiil kuralı (D-F3):** kelime `kök + bilinen çekim eki` olarak ayrıştırılır. Ekler:
+  `-iyor/-uyor/-üyor`, `-acak/-ecek`, `-di/-ti`, `-miş`, `-malı/-meli`, geniş zaman `-ir/-ar…` ve
+  kişi ekleri; olumsuz karşılığı = olumlu ekin başına `m`(+ünlü) eklenmiş hâli (`-m(i|u|ü)yor`,
+  `-ma/-me`+`yacak/di/miş/malı`, `-maz/-mam`). Kök "kanonik" biçime indirilir (sondaki ünlüler atılır:
+  `iste/isti`, `oku/ok`, `de/di`; son ünsüz sertleşir: `gid/git`, `ed/et`). Aynı kanonik kök +
+  farklı kutup = çevrim (zaman farkı önemsiz: `istiyoruz` ↔ `istemeyeceğiz`); iki taraf da
+  olumsuzsa (`okumuyoruz` ↔ `okumayacağız`) aynı kutuptur. Ayrıştırılamayan kelimenin (isim
+  `kullanımı`, `seçimi`) kutbu yoktur; çıplak `-mi/-mu/-mü` olumsuzluk sayılmaz (m-A düzeltildi).
+  Eski sezgiler (ortak önek + `-ma/-me`, `m` çakışması, daralma) ek olarak durur.
+  **Normalize:** `_FOLD` tablosu (tam genişlik, sıfır genişlik, soft hyphen, bidi) `normalize`'da da
+  uygulanır (görünmez karakterle atlatma kapalı); `casefold` sonrası U+0307 silinir, `ı`→`i`.
+  Çekimli işaretçiler: `değildir/değiliz/…`, `yoktur`, `cannot`, `hiçbir`, `olmaz`.
+  *Bilinen sınır:* bileşik zaman (`almıştık`, `gidecekti`) ve -ebil/-ıver gibi türetme zincirleri
+  ayrıştırılmaz (yalnız eski sezgiler bakar). *Bilinen sınır:* mastar/isim-fiil `-mak/-ma` olumsuz
+  sayılabilir (`Postgres kullanmak` ≠ `kullanacağız`) → gereksiz ret, sessiz kayıp değil.
+  *Kapsam dışı:* zıt anlamlı sözcükler (avoid, disable/enable, stop using); yanlış-benzer riski
+  vardır. *Parite sınırı:* çift olumsuzlama paritesi (`değil … yok`) çift sayıda işaretçiyi olumlu
+  sayar. *m5:* sıkıştırıcı `<tur`'u `‹tur` yazsa da `normalize` noktalamayı attığından karşılaştırma
+  bunu "değişti" görmez (testli). *m6:* `_tail_pairs` sınırsız olabilir ama `build_design_prompt`
+  bütçe döngüsü en eski çifti düşürür; sabit kısım aşılırsa `over_budget`.
 - **Girdi sınırı:** kapsanmamış turlar EN ESKİDEN başlayarak sığdığı kadar alınır; `based_on_turn_idx` =
   istemde gerçekten yer alan son idx (kalanlar sonraki sıkıştırmada ele alınır). Kapsanmamış tur yoksa
   `skipped` (model çağrısı yok).

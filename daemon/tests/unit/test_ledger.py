@@ -288,3 +288,70 @@ def test_neutralize_folds_invisible_and_bidi_chars() -> None:
 def test_neutralized_prev_item_still_matches() -> None:
     # m5: sıkıştırıcı "<tur" öğesini "‹tur" olarak geri yazsa da karşılaştırma "değişti" görmez
     assert similar("Redis cache JWT <tur idx=1 kuralı", "Redis cache JWT ‹tur idx=1 kuralı")
+
+
+_NEG_PAIRS = [
+    ("kuruyoruz", "kurmuyoruz"),
+    ("okuyoruz", "okumuyoruz"),
+    ("buluyoruz", "bulmuyoruz"),
+    ("tutuyoruz", "tutmuyoruz"),
+    ("sunuyoruz", "sunmuyoruz"),
+    ("görüyoruz", "görmüyoruz"),
+    ("oluyoruz", "olmuyoruz"),
+    ("koyuyoruz", "koymuyoruz"),
+    ("sürüyoruz", "sürmüyoruz"),
+    ("çözüyoruz", "çözmüyoruz"),
+    ("diyoruz", "demiyoruz"),
+    ("yiyoruz", "yemiyoruz"),
+    ("istiyoruz", "istemeyeceğiz"),
+    ("okuyoruz", "okumayacağız"),
+    ("gidiyoruz", "gitmiyoruz"),  # ünsüz yumuşaması
+    ("ediyoruz", "etmiyoruz"),
+    ("kuracağız", "kurmayacağız"),
+    ("geldi", "gelmedi"),
+]
+
+
+@pytest.mark.parametrize(("pos", "neg"), _NEG_PAIRS)
+def test_general_verb_negation_both_directions(pos: str, neg: str) -> None:
+    for pre in ("", PFX):
+        assert not similar(pre + pos, pre + neg) and not similar(pre + neg, pre + pos)
+        assert similar(pre + pos, pre + pos) and similar(pre + neg, pre + neg)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("kullanım", "kullanımı"),
+        ("yemek", "yemekler"),
+        ("almıştık", "alacağız"),
+        ("gelmişti", "gelecek"),
+        ("ekmek", "ekim"),
+        ("sistemi", "sisteme"),
+        ("program", "programa"),
+        ("Postgres'i kullanıyoruz", "Postgres'i kullanacağız"),
+        ("seçiyoruz", "seçeceğiz"),
+        ("okuyoruz", "okuyacağız"),
+        ("görüyoruz", "göreceğiz"),
+        ("kuruyoruz", "kuracağız"),
+        # aynı kutuplu olumsuz çiftler
+        ("okumuyoruz", "okumayacağız"),
+        ("kullanmıyoruz", "kullanmayacağız"),
+        ("istemiyoruz", "istemeyeceğiz"),
+        ("gitmiyoruz", "gitmeyeceğiz"),
+        # m-A: -im/-imi isim eki olumsuzluk değil
+        ("kullanıyoruz", "kullanımı"),
+        ("seçiyoruz", "seçimi"),
+        ("yapıyoruz", "yapımı"),
+        # m-B: görünmez karakterler
+        ("kullan\u200bmıyoruz", "kullanmıyoruz"),
+        ("kullan\u00admıyoruz", "kullanmıyoruz"),
+    ],
+)
+def test_general_rule_no_false_different(a: str, b: str) -> None:
+    assert similar(PFX + a, PFX + b) and similar(PFX + b, PFX + a)
+
+
+def test_zero_width_char_cannot_hide_negation() -> None:
+    assert not similar(PFX + "kullan\u200bmıyoruz", PFX + "kullanıyoruz")
+    assert not similar(PFX + "kullanıyoruz", PFX + "kullan\u202emıyoruz")
