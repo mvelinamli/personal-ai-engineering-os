@@ -135,6 +135,13 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     keywords: ["design", "taslak", "draft", "fikir"],
     run: ({ dispatch }) => dispatch({ type: "openSession", mode: "design", id: null }),
   },
+  {
+    id: "session.new.ask",
+    title: "Yeni Ask oturumu",
+    group: "Oturum",
+    keywords: ["ask", "soru", "oturum", "yeni", "session"],
+    run: ({ dispatch }) => dispatch({ type: "openSession", mode: "ask", id: null }),
+  },
   ...(Object.keys(MODE_LABEL) as ShellMode[]).map<Command>((m) => ({
     id: `mode.${m}`,
     title: `Mod değiştir: ${MODE_LABEL[m]}`,

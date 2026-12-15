@@ -5,7 +5,7 @@
 // Koşu listesi: sol şeride değil akışın üstünde kompakt bir `<select>` olarak durur. Gerekçe: B1
 // şeridi yalnız Projeler/Taslaklar taşır; koşu listesi canlı güncellenen (yoklanan) ve proje-içi
 // bir veridir, şeridi kalabalıklaştırır ve şerit gizliyken (Cmd+B) koşu değiştirmeyi imkânsız kılar.
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Command } from "../../commands/registry";
 import { useRegisterCommands } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -21,7 +21,7 @@ import {
   abortConfirmText,
   skipConfirmText,
 } from "../../components/InlineCards";
-import { ModeSelector } from "../../components/ModeSelector";
+import { Composer } from "../../components/Composer";
 import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import type { OSEvent, RunSnapshot } from "../../api/types";
 import { TERMINAL_RUN_STATES } from "../../api/types";
@@ -152,7 +152,7 @@ export function BuildView({ view }: { view: RunView }) {
       ) : (
         projectId && <Empty>Yeni bir istek yazın ya da yukarıdan bir koşu seçin.</Empty>
       )}
-      <Composer
+      <BuildComposer
         projectId={projectId}
         onStarted={(id) => {
           reloadRuns();
@@ -231,7 +231,7 @@ function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void;
 
 // --- giriş kutusu -----------------------------------------------------------------------------
 
-function Composer({ projectId, onStarted }: { projectId: string | null; onStarted: (runId: string) => void }) {
+function BuildComposer({ projectId, onStarted }: { projectId: string | null; onStarted: (runId: string) => void }) {
   const api = useApi();
   const [request, setRequest] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -252,39 +252,20 @@ function Composer({ projectId, onStarted }: { projectId: string | null; onStarte
       setBusy(false);
     }
   };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      void start();
-    }
-  };
 
   return (
-    <form
-      className="sticky bottom-0 -mx-1 space-y-2 bg-canvas px-1 pb-1 pt-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void start();
-      }}
-    >
-      <ErrorNote text={err} />
-      <textarea
-        className={`${inputCls} min-h-16`}
-        placeholder={projectId ? "Ne yapılsın? (yeni istek)" : "Önce bir proje seçin"}
-        value={request}
-        onChange={(e) => setRequest(e.target.value)}
-        onKeyDown={onKey}
-        aria-label="Yeni istek"
-        maxLength={20000}
-        disabled={!projectId}
-      />
-      <div className="flex items-center justify-between">
-        <ModeSelector />
-        <Button tone="primary" type="submit" disabled={!can}>
-          İsteği gönder
-        </Button>
-      </div>
-    </form>
+    <Composer
+      value={request}
+      onChange={setRequest}
+      onSubmit={() => void start()}
+      placeholder={projectId ? "Ne yapılsın? (yeni istek)" : "Önce bir proje seçin"}
+      ariaLabel="Yeni istek"
+      submitLabel="İsteği gönder"
+      canSubmit={can}
+      disabled={!projectId}
+      maxLength={20000}
+      error={err}
+    />
   );
 }
 

@@ -84,10 +84,17 @@ export function initialShellState(overrides: Partial<ShellState> = {}): ShellSta
   };
 }
 
+/** Build ekranından çıkılınca (başka görünüm ya da Ask/Design) bekleyen "Projeyi sil" isteği düşer:
+ *  aksi halde Build'e dönüşte onay kutusu kullanıcı istemeden yeniden açılırdı. */
+function leaveBuildGuard(s: ShellState): ShellState {
+  const inBuild = s.view === "workspace" && s.mode === "build";
+  return inBuild || s.deleteProjectRequest === null ? s : { ...s, deleteProjectRequest: null };
+}
+
 export function shellReducer(s: ShellState, a: ShellAction): ShellState {
   switch (a.type) {
     case "setView":
-      return { ...s, view: a.view };
+      return leaveBuildGuard({ ...s, view: a.view });
     case "setProject":
       return a.projectId === s.activeProjectId
         ? s
@@ -99,11 +106,11 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
     case "refreshSidebar":
       return { ...s, refreshSeq: s.refreshSeq + 1 };
     case "setMode":
-      return { ...s, mode: a.mode, view: s.view === "session" ? "workspace" : s.view };
+      return leaveBuildGuard({ ...s, mode: a.mode, view: s.view === "session" ? "workspace" : s.view });
     case "selectSession":
       return { ...s, selectedSession: { ...s.selectedSession, [a.mode]: a.id } };
     case "openSession":
-      return { ...s, view: "session", mode: a.mode, selectedSession: { ...s.selectedSession, [a.mode]: a.id } };
+      return leaveBuildGuard({ ...s, view: "session", mode: a.mode, selectedSession: { ...s.selectedSession, [a.mode]: a.id } });
     case "toggleSidebar":
       return { ...s, sidebarOpen: !s.sidebarOpen };
     case "setSidebar":

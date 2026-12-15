@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
@@ -5,6 +6,7 @@ import { INITIAL_SESSION_STATE, sessionReducer, type SessionViewState } from "..
 import type {
   CritiqueCard,
   DecisionLedger,
+  ProjectInfo,
   PromotePlan,
   Session,
   SessionEvent,
@@ -12,11 +14,17 @@ import type {
 } from "../../api/types";
 import type { WsLike } from "../../api/ws";
 import { ApiContext } from "../../hooks";
+import { InspectorContentProvider, InspectorDrawer } from "../../components/InspectorDrawer";
+import { builtinCommands, CommandRegistry, CommandRegistryContext } from "../../commands/registry";
+import { ProjectsContext } from "../../layout/projects";
+import { TopBarSlotContext } from "../../layout/topBarSlot";
+import { initialShellState, ShellProvider } from "../../layout/shellState";
 import { ChatPanel, type ChatPanelProps } from "./ChatPanel";
 import { CritiqueCardView } from "./CritiqueCard";
 import { LedgerPanel } from "./LedgerPanel";
-import { PromoteDialog } from "./PromoteDialog";
-import { SessionsScreen } from "./SessionsScreen";
+import { PromoteCard } from "./PromoteCard";
+import { SessionCommands } from "./SessionCommands";
+import { SessionScreen } from "./SessionScreen";
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -52,7 +60,19 @@ const ledger = (over: Partial<DecisionLedger> = {}): DecisionLedger => ({
   ...over,
 });
 
-function chatProps(over: Partial<ChatPanelProps> = {}): ChatPanelProps {
+type ChatProps = Omit<ChatPanelProps, "modelFormOpen" | "onModelFormOpen">;
+
+/** ChatPanel'i kabuk bağlamıyla (mod seçici) ve model formu durumuyla sarar. */
+function ChatHarness(props: ChatProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ShellProvider>
+      <ChatPanel {...props} modelFormOpen={open} onModelFormOpen={setOpen} />
+    </ShellProvider>
+  );
+}
+
+function chatProps(over: Partial<ChatProps> = {}): ChatProps {
   return {
     session: session(),
     state: { ...INITIAL_SESSION_STATE, session: session() },
@@ -87,7 +107,7 @@ describe("ChatPanel", () => {
     });
     st = sessionReducer(st, { kind: "event", event: evt("session.message_delta", { turn_id: "a1", text: " dünya", offset: 7 }) });
     const onCancel = vi.fn();
-    render(<ChatPanel {...chatProps({ state: st, onCancel })} />);
+    render(<ChatHarness {...chatProps({ state: st, onCancel })} />);
     expect(screen.getByTestId("in-flight")).toHaveTextContent("Merhaba dünya");
     expect(screen.getByRole("button", { name: "Gönder" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
@@ -96,7 +116,7 @@ describe("ChatPanel", () => {
 
   it("mesaj gönderir ve başarıda kutuyu temizler", async () => {
     const onSend = vi.fn(async () => true);
-    render(<ChatPanel {...chatProps({ onSend })} />);
+    render(<ChatHarness {...chatProps({ onSend })} />);
     fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: " selam " } });
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("selam"));
@@ -104,7 +124,7 @@ describe("ChatPanel", () => {
   });
 
   it("başarısız gönderimde metni korur", async () => {
-    render(<ChatPanel {...chatProps({ onSend: vi.fn(async () => false), actionError: "Bu oturumda bir yanıt hâlâ üretiliyor" })} />);
+    render(<ChatHarness {...chatProps({ onSend: vi.fn(async () => false), actionError: "Bu oturumda bir yanıt hâlâ üretiliyor" })} />);
     fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
     await screen.findByRole("alert");
@@ -119,7 +139,7 @@ describe("ChatPanel", () => {
         event: evt("session.turn_failed", { turn_id: "a1", idx: 1, error_kind: "unavailable", partial_text: "", interrupted: false, hints: ["change_model"] }),
       },
     );
-    render(<ChatPanel {...chatProps({ state: st })} />);
+    render(<ChatHarness {...chatProps({ state: st })} />);
     const box = screen.getByTestId("turn-failure");
     expect(box).toHaveTextContent("kullanılamıyor");
     expect(screen.getByTestId("hint-change_model")).toHaveTextContent("modelini değiştirmeyi");
@@ -131,7 +151,7 @@ describe("ChatPanel", () => {
     let st: SessionViewState = { ...INITIAL_SESSION_STATE, session: session() };
     st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "prompt_over_budget", message: "m" }) });
     const onDismissWarning = vi.fn();
-    render(<ChatPanel {...chatProps({ state: st, onDismissWarning })} />);
+    render(<ChatHarness {...chatProps({ state: st, onDismissWarning })} />);
     expect(screen.getByTestId("warning-prompt_over_budget")).toHaveTextContent("bütçeyi aşıyor");
     fireEvent.click(screen.getByRole("button", { name: "Uyarıyı kapat" }));
     expect(onDismissWarning).toHaveBeenCalledWith("prompt_over_budget");
@@ -142,7 +162,7 @@ describe("ChatPanel", () => {
     st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
     const onSend = vi.fn(async () => true);
     const confirmFn = vi.fn(() => false);
-    render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    render(<ChatHarness {...chatProps({ state: st, onSend, confirmFn })} />);
     fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
     await waitFor(() => expect(confirmFn).toHaveBeenCalled());
@@ -154,11 +174,11 @@ describe("ChatPanel", () => {
     st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
     const onSend = vi.fn(async () => true);
     const confirmFn = vi.fn(() => true);
-    const { rerender } = render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    const { rerender } = render(<ChatHarness {...chatProps({ state: st, onSend, confirmFn })} />);
     expect(screen.getByTestId("warning-session_est_tokens")).toBeInTheDocument();
     // Kullanıcı bandı kapatır: yalnız banner gizlenir, onay ihtiyacı kalır.
     const dismissed = sessionReducer(st, { kind: "dismissWarning", code: "session_est_tokens" });
-    rerender(<ChatPanel {...chatProps({ state: dismissed, onSend, confirmFn })} />);
+    rerender(<ChatHarness {...chatProps({ state: dismissed, onSend, confirmFn })} />);
     expect(screen.queryByTestId("warning-session_est_tokens")).toBeNull();
     fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "bir" } });
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
@@ -177,8 +197,8 @@ describe("ChatPanel", () => {
     st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
     const onSend = vi.fn(async () => true);
     const confirmFn = vi.fn(() => false);
-    const { rerender } = render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
-    rerender(<ChatPanel {...chatProps({ state: sessionReducer(st, { kind: "dismissWarning", code: "session_est_tokens" }), onSend, confirmFn })} />);
+    const { rerender } = render(<ChatHarness {...chatProps({ state: st, onSend, confirmFn })} />);
+    rerender(<ChatHarness {...chatProps({ state: sessionReducer(st, { kind: "dismissWarning", code: "session_est_tokens" }), onSend, confirmFn })} />);
     fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
@@ -191,7 +211,7 @@ describe("ChatPanel", () => {
     st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
     const onSend = vi.fn(async () => false); // gönderim başarısız
     const confirmFn = vi.fn(() => true);
-    render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    render(<ChatHarness {...chatProps({ state: st, onSend, confirmFn })} />);
     fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
@@ -208,7 +228,7 @@ describe("ChatPanel", () => {
       snapshot: { session: session(), turns: [], ledger: null, last_seq: 0, in_flight: { turn_id: "a1", text_so_far: "ab", offset: 2 }, critiques: [] },
     });
     st = sessionReducer(st, { kind: "event", event: evt("session.message_delta", { turn_id: "a1", text: "yz", offset: 9 }) });
-    render(<ChatPanel {...chatProps({ state: st })} />);
+    render(<ChatHarness {...chatProps({ state: st })} />);
     expect(screen.getByTestId("in-flight")).toHaveTextContent("ab");
     expect(screen.getByTestId("in-flight")).not.toHaveTextContent("yz");
     expect(screen.getByTestId("in-flight-stale")).toBeInTheDocument();
@@ -216,7 +236,7 @@ describe("ChatPanel", () => {
 
   it("model değiştirme formu sağlayıcı ve model gönderir", async () => {
     const onChangeModel = vi.fn(async () => true);
-    render(<ChatPanel {...chatProps({ onChangeModel })} />);
+    render(<ChatHarness {...chatProps({ onChangeModel })} />);
     fireEvent.click(screen.getByTitle("Modeli değiştir"));
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "sonnet" } });
     fireEvent.click(screen.getByRole("button", { name: "Değiştir" }));
@@ -315,7 +335,7 @@ describe("CritiqueCardView ön ek", () => {
   });
 });
 
-describe("PromoteDialog", () => {
+describe("PromoteCard", () => {
   const plan: PromotePlan = {
     plan_id: "p1",
     target_path: "/tmp/yeni",
@@ -340,7 +360,7 @@ describe("PromoteDialog", () => {
     const onOpenRun = vi.fn();
     render(
       <ApiContext.Provider value={client}>
-        <PromoteDialog session={s} onOpenRun={onOpenRun} />
+        <PromoteCard session={s} onOpenRun={onOpenRun} />
       </ApiContext.Provider>,
     );
     return { calls, onOpenRun };
@@ -494,7 +514,39 @@ class FakeSocket implements WsLike {
   }
 }
 
-describe("SessionsScreen (snapshot + WS)", () => {
+function Env({
+  client,
+  children,
+  projects = [],
+  registry,
+  slot = null,
+}: {
+  client: ApiClient;
+  children: ReactNode;
+  projects?: ProjectInfo[];
+  registry?: CommandRegistry;
+  slot?: HTMLElement | null;
+}) {
+  const [reg] = useState(() => registry ?? new CommandRegistry());
+  return (
+    <ApiContext.Provider value={client}>
+      <CommandRegistryContext.Provider value={reg}>
+        <ProjectsContext.Provider value={{ projects, loaded: true, error: null }}>
+          <ShellProvider initial={{ selectedSession: { ask: "s1", design: "s1" } }}>
+            <TopBarSlotContext.Provider value={slot}>
+              <InspectorContentProvider>
+                {children}
+                <InspectorDrawer />
+              </InspectorContentProvider>
+            </TopBarSlotContext.Provider>
+          </ShellProvider>
+        </ProjectsContext.Provider>
+      </CommandRegistryContext.Provider>
+    </ApiContext.Provider>
+  );
+}
+
+describe("SessionScreen (snapshot + WS)", () => {
   it("önce snapshot, sonra since_seq ile WS; akış, tamamlanma ve defter güncellemesi ekrana yansır", async () => {
     const snapshot: SessionSnapshot = {
       session: session(),
@@ -521,8 +573,8 @@ describe("SessionsScreen (snapshot + WS)", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     const sockets: FakeSocket[] = [];
     render(
-      <ApiContext.Provider value={client}>
-        <SessionsScreen
+      <Env client={client}>
+        <SessionScreen
           mode="design"
           selected="s1"
           onSelect={() => {}}
@@ -534,9 +586,11 @@ describe("SessionsScreen (snapshot + WS)", () => {
             return s;
           }}
         />
-      </ApiContext.Provider>,
+      </Env>,
     );
     await waitFor(() => expect(sockets).toHaveLength(1));
+    // Karar Defteri çekmecede: akıştaki özet satırından açılır.
+    fireEvent.click(await screen.findByRole("button", { name: "Aç ▸" }));
     const snapIdx = order.findIndex((u) => u.includes("/snapshot"));
     const wsIdx = order.findIndex((u) => u.startsWith("WS "));
     expect(snapIdx).toBeGreaterThanOrEqual(0);
@@ -577,9 +631,9 @@ describe("SessionsScreen (snapshot + WS)", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     const create = vi.fn();
     render(
-      <ApiContext.Provider value={client}>
-        <SessionsScreen mode="ask" selected="zz" onSelect={() => {}} onOpenRun={() => {}} createSocket={create as never} />
-      </ApiContext.Provider>,
+      <Env client={client}>
+        <SessionScreen mode="ask" selected="zz" onSelect={() => {}} onOpenRun={() => {}} createSocket={create as never} />
+      </Env>,
     );
     expect(await screen.findByText(/Oturum bulunamadı/)).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
@@ -601,14 +655,14 @@ describe("SessionsScreen (snapshot + WS)", () => {
     });
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
-      <ApiContext.Provider value={client}>
-        <SessionsScreen mode="ask" selected={null} onSelect={onSelect} onOpenRun={() => {}} />
-      </ApiContext.Provider>,
+      <Env client={client} projects={[{ id: "p1", name: "demo", path: "/d", added_at: "x" }]}>
+        <SessionScreen mode="ask" selected={null} onSelect={onSelect} onOpenRun={() => {}} />
+      </Env>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Yeni oturum" }));
+    // Seçili oturum yokken yeni oturum formu doğrudan akışta belirir.
     const create = screen.getByRole("button", { name: "Oluştur" });
     expect(create).toBeDisabled();
-    await screen.findByRole("option", { name: "demo", selected: false }).catch(() => undefined);
+    await screen.findByRole("option", { name: "demo", selected: false });
     fireEvent.change(screen.getByRole("combobox", { name: "Proje" }), { target: { value: "p1" } });
     expect(create).toBeEnabled();
     fireEvent.click(create);
@@ -637,8 +691,8 @@ describe("useSession yaşam döngüsü", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     const sockets: (FakeSocket & { closed: number[] })[] = [];
     const view = render(
-      <ApiContext.Provider value={client}>
-        <SessionsScreen
+      <Env client={client}>
+        <SessionScreen
           mode="ask"
           selected="s1"
           onSelect={() => {}}
@@ -651,7 +705,7 @@ describe("useSession yaşam döngüsü", () => {
             return s;
           }}
         />
-      </ApiContext.Provider>,
+      </Env>,
     );
     return { sockets, ...view };
   }
@@ -683,5 +737,323 @@ describe("useSession yaşam döngüsü", () => {
     expect(vi.getTimerCount()).toBeLessThanOrEqual(base);
     vi.advanceTimersByTime(120_000);
     expect(sockets).toHaveLength(1);
+  });
+});
+
+// --- Faz 8 C2: eylemler, üst çubuk tekil eylemi, Cmd+K komutları -------------------------------------
+
+const critiqueCard = (over: Partial<CritiqueCard> = {}): CritiqueCard => ({
+  critique_id: "c1",
+  session_id: "s1",
+  based_on_ledger_rev: 2,
+  critic_provider: "gemini",
+  critic_model_name: "pro",
+  critic_model_family: "google",
+  summary: "Genel özet",
+  findings: [{ severity: "critical", title: "Yarış durumu", detail: "" }],
+  created_at: "2026-12-15T10:00:00Z",
+  ...over,
+});
+
+interface ScreenOpts {
+  session?: Session;
+  ledger?: DecisionLedger | null;
+  critiques?: CritiqueCard[];
+  mode?: "ask" | "design";
+}
+
+function screenSetup(opts: ScreenOpts = {}) {
+  const mode = opts.mode ?? "design";
+  const sess = opts.session ?? session({ mode });
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    calls.push({ method, url: u, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (u.includes("/snapshot"))
+      return json(200, {
+        session: sess,
+        turns: [],
+        ledger: opts.ledger === undefined ? null : opts.ledger,
+        last_seq: 0,
+        in_flight: null,
+        critiques: opts.critiques ?? [],
+      });
+    if (u.endsWith("/ledger")) return json(200, opts.ledger ?? ledger());
+    if (u.endsWith("/ledger/revisions")) return json(200, []);
+    if (u.endsWith("/critique") && method === "POST") return json(202, {});
+    if (method === "PATCH") return json(200, { ...sess, ...(JSON.parse(String(init?.body)) as object) });
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [] });
+    return json(200, []);
+  });
+  const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+  const registry = new CommandRegistry();
+  const slot = document.createElement("div");
+  document.body.appendChild(slot);
+  slots.push(slot);
+  const onSelect = vi.fn();
+  const onOpenRun = vi.fn();
+  const onListChanged = vi.fn();
+  const view = render(
+    <Env client={client} registry={registry} slot={slot}>
+      <SessionScreen
+        mode={mode}
+        selected="s1"
+        onSelect={onSelect}
+        onOpenRun={onOpenRun}
+        onListChanged={onListChanged}
+        createSocket={(url) => new FakeSocket(url)}
+      />
+    </Env>,
+  );
+  const ctx = { shell: initialShellState(), dispatch: vi.fn(), projects: [] };
+  const titles = () => registry.list(ctx).map((c) => c.title);
+  const run = (title: string) => {
+    const c = registry.list(ctx).find((x) => x.title === title);
+    if (!c) throw new Error(`komut yok: ${title}; var olanlar: ${titles().join(" | ")}`);
+    act(() => c.run(ctx));
+  };
+  const slotButtons = () => Array.from(slot.querySelectorAll("button")).map((b) => b.textContent);
+  return { calls, registry, slot, onSelect, onOpenRun, onListChanged, run, titles, slotButtons, ...view };
+}
+
+const slots: HTMLElement[] = [];
+afterEach(() => {
+  for (const el of slots.splice(0)) el.remove();
+});
+
+describe("Design: üst çubuktaki tekil bağlamsal eylem", () => {
+  it("defter yokken eylem yok; defter ve eleştiri yoksa tek eylem 'Eleştiri Al' ve POST critique yapar", async () => {
+    const empty = screenSetup({ ledger: null });
+    await screen.findByLabelText("Mesaj");
+    await waitFor(() => expect(empty.calls.some((c) => c.url.includes("/snapshot"))).toBe(true));
+    expect(empty.slotButtons()).toEqual([]);
+    expect(empty.titles()).not.toContain("Eleştiri al");
+    empty.unmount();
+
+    const withLedger = screenSetup({ ledger: ledger() });
+    await waitFor(() => expect(withLedger.slotButtons()).toEqual(["Eleştiri Al"]));
+    fireEvent.click(within(withLedger.slot).getByRole("button", { name: "Eleştiri Al" }));
+    await waitFor(() => expect(withLedger.calls.some((c) => c.method === "POST" && c.url.endsWith("/critique"))).toBe(true));
+  });
+
+  it("güncel eleştiriden sonra tek eylem 'Build'e Aktar'; tıklayınca aktarma kartı açılır, 'Vazgeç' kapatır", async () => {
+    const t = screenSetup({ ledger: ledger({ revision: 2 }), critiques: [critiqueCard({ based_on_ledger_rev: 2 })] });
+    await waitFor(() => expect(t.slotButtons()).toEqual(["Build'e Aktar"]));
+    expect(screen.queryByTestId("promote-card")).toBeNull();
+    fireEvent.click(within(t.slot).getByRole("button", { name: "Build'e Aktar" }));
+    const card = await screen.findByTestId("promote-card");
+    expect(within(card).getByRole("button", { name: "Planı hazırla" })).toBeInTheDocument();
+    expect(t.slotButtons()).toEqual([]); // kart açıkken üst çubuk eylemi çekilir
+    fireEvent.click(within(card).getByRole("button", { name: "Vazgeç" }));
+    expect(screen.queryByTestId("promote-card")).toBeNull();
+  });
+
+  it("defter eleştiriden yeniyse (eski eleştiri) yine 'Eleştiri Al' önerilir", async () => {
+    const t = screenSetup({ ledger: ledger({ revision: 3 }), critiques: [critiqueCard({ based_on_ledger_rev: 2 })] });
+    await waitFor(() => expect(t.slotButtons()).toEqual(["Eleştiri Al"]));
+  });
+
+  it("aktarılmış oturumda tek eylem 'Koşuyu aç' ve proje kimliğiyle çağrılır", async () => {
+    const t = screenSetup({
+      session: session({ promoted_run_id: "run7", promoted_project_id: "pp" }),
+      ledger: ledger(),
+      critiques: [critiqueCard()],
+    });
+    await waitFor(() => expect(t.slotButtons()).toEqual(["Koşuyu aç"]));
+    fireEvent.click(within(t.slot).getByRole("button", { name: "Koşuyu aç" }));
+    expect(t.onOpenRun).toHaveBeenCalledWith("run7", "pp");
+    expect(await screen.findByTestId("promoted-line")).toBeInTheDocument();
+  });
+
+  it("Ask oturumunda üst çubuk eylemi, defter satırı ve eleştiri komutu yoktur", async () => {
+    const t = screenSetup({ mode: "ask" });
+    await screen.findByLabelText("Mesaj");
+    await waitFor(() => expect(t.titles()).toContain("Oturumu sil"));
+    expect(t.slotButtons()).toEqual([]);
+    expect(screen.queryByTestId("ledger-line")).toBeNull();
+    expect(t.titles()).not.toContain("Eleştiri al");
+    expect(t.titles()).not.toContain("Build'e aktar");
+  });
+
+  it("eleştiri kartı akışta (çekmecede değil) görünür; Karar Defteri özeti çekmeceyi 'ledger' sekmesinde açar", async () => {
+    screenSetup({ ledger: ledger({ revision: 2 }), critiques: [critiqueCard()] });
+    const card = await screen.findByTestId("critique-c1");
+    expect(within(card).getByText("Yarış durumu")).toBeInTheDocument();
+    const line = await screen.findByTestId("ledger-line");
+    expect(line).toHaveTextContent("r2");
+    expect(line).toHaveTextContent("1 karar");
+    expect(screen.queryByLabelText("Müfettiş çekmecesi")).toBeNull();
+    fireEvent.click(within(line).getByRole("button", { name: "Aç ▸" }));
+    const drawer = await screen.findByLabelText("Müfettiş çekmecesi");
+    expect(within(drawer).getByRole("tab", { name: "Karar Defteri" })).toHaveAttribute("aria-selected", "true");
+    expect(await within(drawer).findByText("SQLite kullan")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("critique-c1")).toBeNull();
+  });
+
+  it("oturum ekranında mod seçici giriş kutusunun yanında 3'lü (Ask · Design · Build)", async () => {
+    screenSetup();
+    const group = await screen.findByRole("group", { name: "Çalışma modu" });
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Ask", "Design", "Build"]);
+    expect(group.closest("form")).toContainElement(screen.getByLabelText("Mesaj"));
+  });
+});
+
+describe("Oturum komutları (Cmd+K)", () => {
+  it("arşivle PATCH eder; arşivli oturumda 'etkinleştir' sunulur ve giriş kutusu kapanır", async () => {
+    const t = screenSetup();
+    await waitFor(() => expect(t.titles()).toContain("Oturumu arşivle"));
+    t.run("Oturumu arşivle");
+    await waitFor(() => expect(t.calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(t.calls.find((c) => c.method === "PATCH")!.body).toEqual({ status: "archived" });
+    await waitFor(() => expect(t.onListChanged).toHaveBeenCalled());
+  });
+
+  it("arşivdeki oturumda komut 'etkinleştir' ve PATCH status=active gönderir; yazı alanı devre dışı", async () => {
+    const t = screenSetup({ session: session({ status: "archived" }) });
+    await waitFor(() => expect(t.titles()).toContain("Oturumu etkinleştir"));
+    expect(screen.getByLabelText("Mesaj")).toBeDisabled();
+    t.run("Oturumu etkinleştir");
+    await waitFor(() => expect(t.calls.find((c) => c.method === "PATCH")?.body).toEqual({ status: "active" }));
+  });
+
+  it("oturumu sil: önce onay kutusu; Esc/Vazgeç silmez; onaylayınca DELETE ve seçim temizlenir", async () => {
+    const t = screenSetup();
+    await waitFor(() => expect(t.titles()).toContain("Oturumu sil"));
+    t.run("Oturumu sil");
+    const dlg = await screen.findByRole("dialog", { name: "Oturumu sil" });
+    expect(dlg).toHaveTextContent("Aktarılmış proje/koşu etkilenmez");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(t.calls.some((c) => c.method === "DELETE")).toBe(false);
+    t.run("Oturumu sil");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Vazgeç" }));
+    expect(t.calls.some((c) => c.method === "DELETE")).toBe(false);
+    t.run("Oturumu sil");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Oturumu sil" }));
+    await waitFor(() => expect(t.onSelect).toHaveBeenCalledWith(null));
+    expect(t.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+    expect(t.onListChanged).toHaveBeenCalled();
+  });
+
+  it("Ask: 'Dosya araçlarını kapat' ask_tools=false PATCH eder; model formundaki kutu da aynı davranışı verir", async () => {
+    const t = screenSetup({ mode: "ask" });
+    await waitFor(() => expect(t.titles()).toContain("Dosya araçlarını kapat"));
+    t.run("Dosya araçlarını kapat");
+    await waitFor(() => expect(t.calls.find((c) => c.method === "PATCH")?.body).toEqual({ ask_tools: false }));
+    // Model formu: salt okunur dosya araçları kutusu (eski davranış korunur).
+    fireEvent.click(await screen.findByTitle("Modeli değiştir"));
+    const box = within(screen.getByTestId("model-form")).getByLabelText(/Dosya araçları/);
+    fireEvent.click(box);
+    await waitFor(() => expect(t.calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
+  });
+
+  it("Design'da model formunda dosya araçları kutusu yoktur", async () => {
+    const t = screenSetup();
+    await waitFor(() => expect(t.titles()).toContain("Modeli değiştir"));
+    t.run("Modeli değiştir");
+    const form = await screen.findByTestId("model-form");
+    expect(within(form).queryByLabelText(/Dosya araçları/)).toBeNull();
+  });
+
+  it("'Modeli değiştir' komutu model formunu açar; 'Değiştir' changeModel çağrısı yapar", async () => {
+    const t = screenSetup({ mode: "ask" });
+    await waitFor(() => expect(t.titles()).toContain("Modeli değiştir"));
+    t.run("Modeli değiştir");
+    const form = await screen.findByTestId("model-form");
+    fireEvent.change(within(form).getByLabelText("Model"), { target: { value: "sonnet" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Değiştir" }));
+    await waitFor(() => expect(t.calls.some((c) => c.url.endsWith("/model"))).toBe(true));
+    expect(t.calls.find((c) => c.url.endsWith("/model"))!.body).toMatchObject({ model: "sonnet" });
+  });
+
+  it("'Eleştiri al' ve 'Build'e aktar' komutları yalnız Design + defter varken sunulur ve çalışır", async () => {
+    const t = screenSetup({ ledger: ledger() });
+    await waitFor(() => expect(t.titles()).toContain("Eleştiri al"));
+    expect(t.titles()).toContain("Build'e aktar");
+    t.run("Build'e aktar");
+    expect(await screen.findByTestId("promote-card")).toBeInTheDocument();
+    t.run("Eleştiri al");
+    await waitFor(() => expect(t.calls.some((c) => c.method === "POST" && c.url.endsWith("/critique"))).toBe(true));
+  });
+});
+
+describe("Oturum seçici ve oturum açma komutları", () => {
+  it("seçici aktif ve arşiv oturumlarını listeler; seçim onSelect'e gider", async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("status=archived")) return json(200, [session({ session_id: "old", title: "Eski" })]);
+      if (u.includes("/api/sessions?")) return json(200, [session({ session_id: "a1", title: "Güncel" })]);
+      if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [] });
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const onSelect = vi.fn();
+    render(
+      <Env client={client}>
+        <SessionScreen mode="design" selected={null} onSelect={onSelect} onOpenRun={() => {}} />
+      </Env>,
+    );
+    const select = await screen.findByRole("combobox", { name: "Oturum" });
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
+    expect(within(select).getByRole("option", { name: /Güncel/ })).toBeInTheDocument();
+    expect(within(select).getByRole("group", { name: "Arşiv" })).toHaveTextContent("Eski");
+    fireEvent.change(select, { target: { value: "old" } });
+    expect(onSelect).toHaveBeenCalledWith("old");
+  });
+
+  it("SessionCommands: 'Oturum aç: <ad>' ve 'Arşivden oturum aç' komutları oturumu modunda açar", async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("status=archived")) return json(200, [session({ session_id: "old", title: "Eski", mode: "design" })]);
+      if (u.includes("/api/sessions?")) return json(200, [session({ session_id: "a1", title: "Soru", mode: "ask" })]);
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const registry = new CommandRegistry();
+    render(
+      <Env client={client} registry={registry}>
+        <SessionCommands />
+      </Env>,
+    );
+    const dispatch = vi.fn();
+    const ctx = { shell: initialShellState(), dispatch, projects: [] };
+    await waitFor(() => expect(registry.list(ctx).map((c) => c.title)).toEqual(["Oturum aç: Soru", "Arşivden oturum aç: Eski"]));
+    act(() => registry.list(ctx)[0]!.run(ctx));
+    expect(dispatch).toHaveBeenCalledWith({ type: "openSession", mode: "ask", id: "a1" });
+    act(() => registry.list(ctx)[1]!.run(ctx));
+    expect(dispatch).toHaveBeenCalledWith({ type: "openSession", mode: "design", id: "old" });
+  });
+
+  it("yerleşik komutlar 'Yeni Ask oturumu' ve 'Yeni fikir taslağı' boş oturumla açar", () => {
+    const registry = new CommandRegistry();
+    registry.register(builtinCommands);
+    const dispatch = vi.fn();
+    const ctx = { shell: initialShellState(), dispatch, projects: [] };
+    act(() => registry.list(ctx).find((c) => c.title === "Yeni Ask oturumu")!.run(ctx));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "openSession", mode: "ask", id: null });
+    act(() => registry.list(ctx).find((c) => c.title === "Yeni fikir taslağı")!.run(ctx));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "openSession", mode: "design", id: null });
+  });
+});
+
+describe("PromoteCard kapatma", () => {
+  it("onClose verilmezse 'Vazgeç' çıkmaz; verilirse çağrılır", () => {
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: vi.fn() as unknown as typeof fetch });
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <ApiContext.Provider value={client}>
+        <PromoteCard session={session()} onOpenRun={() => {}} />
+      </ApiContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: "Vazgeç" })).toBeNull();
+    rerender(
+      <ApiContext.Provider value={client}>
+        <PromoteCard session={session()} onOpenRun={() => {}} onClose={onClose} />
+      </ApiContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    expect(onClose).toHaveBeenCalled();
   });
 });

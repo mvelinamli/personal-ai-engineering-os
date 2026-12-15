@@ -1,6 +1,6 @@
 // Yeni uygulama kabuğu (Faz 8 B1): gizlenebilir 220px sol şerit (Cmd+B), ince üst çubuk, ortalanmış
 // 780px tuval. Kalıcı sağ panel yoktur (müfettiş çekmecesi sonraki pakette; durum `inspectorOpen`).
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ProviderHealthList } from "../api/types";
 import { CircuitPill } from "../components/CircuitPill";
 import { CommandPalette } from "../components/CommandPalette";
@@ -15,6 +15,7 @@ import {
 } from "../commands/registry";
 import { useApi, useLoader, usePageVisible } from "../hooks";
 import { ProjectsContext, type ProjectsCtx } from "./projects";
+import { TopBarSlotContext } from "./topBarSlot";
 import { useShell, type ShellView } from "./shellState";
 
 export const SHELL_HEALTH_POLL_MS = 30_000;
@@ -54,6 +55,7 @@ export function AppShell({
 }) {
   const api = useApi();
   const { state, dispatch } = useShell();
+  const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
   const registry = useMemo(() => injected ?? new CommandRegistry(), [injected]);
   const refreshSeq = state.refreshSeq;
   // refreshSeq yalnız yeniden doğrulatır (revalidateKey): liste yenilenirken eski veri görünür kalır.
@@ -201,11 +203,15 @@ export function AppShell({
                 <h1 className="min-w-0 truncate text-sm text-ink-2">{VIEW_TITLE[state.view]}</h1>
                 <div className="ml-auto flex items-center gap-3">
                   <CircuitPill providers={providers} onClick={() => nav("settings")} />
-                  <div data-testid="topbar-action">{topBarAction}</div>
+                  <div data-testid="topbar-action" ref={setSlotEl}>
+                    {topBarAction}
+                  </div>
                 </div>
               </header>
               <main className="min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto max-w-[780px] px-6 py-6">{children}</div>
+                <TopBarSlotContext.Provider value={slotEl}>
+                  <div className="mx-auto max-w-[780px] px-6 py-6">{children}</div>
+                </TopBarSlotContext.Provider>
               </main>
             </div>
           </div>

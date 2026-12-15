@@ -150,9 +150,9 @@ export const CRITIQUE_SEVERITY_LABEL: Record<string, string> = {
 };
 
 export const CRITIQUE_SEVERITY_CLASS: Record<string, string> = {
-  critical: "bg-rose-900/60 text-rose-200",
-  tradeoff: "bg-amber-900/60 text-amber-200",
-  simplification: "bg-sky-900/60 text-sky-200",
+  critical: "bg-signal-red/15 text-signal-red",
+  tradeoff: "bg-signal-amber/15 text-signal-amber",
+  simplification: "bg-white/10 text-ink-2",
 };
 
 export const LEDGER_REASON_LABEL: Record<string, string> = {

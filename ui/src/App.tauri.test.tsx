@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const tauri = await vi.hoisted(async () => (await import("./test/tauriMock")).createTauriMock());
@@ -220,9 +220,11 @@ describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
     await demoInMain();
     act(() => screen.getByRole("button", { name: "Ask" }).click());
     expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
-    const item = await screen.findByText("Soru oturumu");
+    // Oturum seçici (akışın üstünde): listede kayıtlı oturum seçilir.
+    const picker = await screen.findByRole("combobox", { name: "Oturum" });
+    await waitFor(() => expect(within(picker).getAllByRole("option", { name: /Soru oturumu/ }).length).toBeGreaterThan(0));
     expect(seen.find((r) => r.url.includes("/api/sessions?"))?.auth).toBe("Bearer GIZLI_T1");
-    act(() => item.click());
+    fireEvent.change(picker, { target: { value: "s1" } });
     await waitFor(() => expect(sockets).toHaveLength(1));
     const snapReq = seen.find((r) => r.url.includes("/api/sessions/s1/snapshot"));
     expect(snapReq?.auth).toBe("Bearer GIZLI_T1");
