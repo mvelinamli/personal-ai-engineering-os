@@ -571,6 +571,8 @@ personal-ai-os/
 │       ├── lab/                     # store/run_store (SQLite WAL), stats, advisor, policy_patch, shadow_policy (saf), policy_manager (G/Ç)
 │       ├── context/                 # tree-sitter AST bağlam dilimleyici (v0.2, ADR-004; 0 token)
 │       ├── session/                 # ASK/DESIGN oturumları (Faz 7.5, ADR-008): ask_runner, service, ledger*, critique, promoter, store (sessions.db); core/ ile kardeş
+│       ├── system/                  # doctor/init/bootstrap (Faz 8, ADR-009): report, detect (saf), ports, doctor, initializer, bootstrap; core/ ile kardeş
+│       ├── cli.py                   # `aios` giriş katmanı (doctor/init/bootstrap/serve; ADR-009)
 │       └── api/                     # FastAPI server, routes, WebSocket event_bus
 ├── ui/                              # Vite + React + TypeScript + Tailwind (Build 3 ekran + Ask/Design oturum ekranı; mod anahtarı)
 └── desktop/                         # Thin Tauri v2 kabuğu (pencere, tray, daemon_boot.rs)
@@ -582,6 +584,8 @@ personal-ai-os/
 `context/` (v0.2) yalnızca `contracts/`, `osutil/` ve tree-sitter kullanır; LLM çağrısı yapmaz: `contracts/  ◄──  config/, workspace/, drivers/, lab/, context/  ◄──  core/  ◄──  api/`. Ayrıntı: [ADR-004](adr/004-ast-baglam-dilimleyici.md), plan: [plan-v0.2.md](plan-v0.2.md).
 
 `session/` (Faz 7.5, ASK & DESIGN oturumları; `sessions.db`, `/api/sessions`, `/ws/sessions`; bkz. §8c) `core/` ile **kardeştir**: `... ◄──  core/  ◄──  api/` ve `... ◄──  session/  ◄──  api/`; ikisi birbirini import etmez, BUILD'e bağ yalnız `api/`'de bağlanan portlarla kurulur. Ayrıntı ve kurallar: [ADR-008](adr/008-ask-design-oturumlari.md).
+
+`system/` (Faz 8, ADR-009: `aios doctor`, `aios init`, bootstrap/kurulum modu; `/api/system/*`) `core/` ve `session/` ile **kardeştir**: `... ◄──  system/  ◄──  api/`. `aios_daemon/cli.py` (`aios` komutu) en üst giriş katmanıdır: `system/`, `config/`, `contracts/`, `osutil/` import eder; `api/`, `core/`, `session/` import etmez; kimse `cli`'yi import etmez. `system/` `core/`, `session/`, `lab/`, `api/`, `context/` import etmez. Ayrıntı: [ADR-009](adr/009-sistem-teshis-init-arayuz.md).
 
 ---
 
