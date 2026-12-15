@@ -42,6 +42,7 @@ import type {
   ProjectInitResult,
   ProviderHealthList,
   ProviderHealthView,
+  SystemHealth,
   RunActionResponse,
   RunSnapshot,
   RunState,
@@ -389,6 +390,8 @@ export class ApiClient {
   /** `POST /api/projects/init` (normal mod): `.aios/project.yaml` yazar ve projeyi kaydeder (ADR-009 D9). */
   initProject = (req: ProjectInitRequest) =>
     this.request<ProjectInitResult>("POST", "/api/projects/init", req);
+  /** `GET /api/health` (kimliksiz): daemon `setup` (kurulum modu) ya da `normal` modda mı. */
+  health = () => this.request<SystemHealth>("GET", "/api/health");
   /** `GET /api/system/doctor` (kurulum modunda da açık): 0 token teşhis raporu. */
   systemDoctor = () => this.request<DoctorReport>("GET", "/api/system/doctor");
   /** `POST /api/system/bootstrap`: eksik ~/.aios yapısını üretir; kurulum modunda süreç içi normal moda geçirir. */

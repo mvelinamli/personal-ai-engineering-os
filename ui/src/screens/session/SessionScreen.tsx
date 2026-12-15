@@ -18,6 +18,7 @@ import { FoldedLine } from "../../components/InlineCards";
 import { useInspectorContent } from "../../components/InspectorDrawer";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
+import { useProjects } from "../../layout/projects";
 import { useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
 import { fmtTime } from "../../lib/labels";
@@ -112,12 +113,14 @@ function SessionPicker({
     () => api.listSessions({ ...filter, status: "archived" }),
     [api, mode, refreshKey, projectId, drafts],
   );
-  const projects = useLoader(() => api.listProjects(), [api]);
-  const projectList = Array.isArray(projects.data) ? projects.data : [];
+  // Kabuğun paylaştığı proje listesi (çift istek yok, bayat liste yok).
+  const projectList = useProjects().projects;
   const projectName = (id: string | null | undefined) =>
     id ? (projectList.find((p) => p.id === id)?.name ?? id) : null;
   const activeList = Array.isArray(active.data) ? active.data : [];
   const archivedList = Array.isArray(archived.data) ? archived.data : [];
+  const listed =
+    !selected || activeList.some((s) => s.session_id === selected) || archivedList.some((s) => s.session_id === selected);
   const label = (s: Session) => {
     const proj = projectName(s.project_id);
     return `${s.title || "(başlıksız)"}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? " · aktarıldı" : ""}`;
@@ -167,6 +170,11 @@ function SessionPicker({
         className="ml-auto max-w-[70%] truncate rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-2"
       >
         <option value="">{activeList.length + archivedList.length === 0 ? "Oturum yok" : "Yeni oturum / seç…"}</option>
+        {selected && !listed && (
+          <option value={selected}>
+            {active.data === null || archived.data === null ? "Seçili oturum yükleniyor…" : "Seçili oturum (süzgeç dışında)"}
+          </option>
+        )}
         {activeList.map((s) => (
           <option key={s.session_id} value={s.session_id}>
             {label(s)}

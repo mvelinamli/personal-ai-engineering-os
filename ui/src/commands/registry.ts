@@ -160,6 +160,20 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     run: ({ dispatch }) => dispatch({ type: "setView", view: "lab" }),
   },
   {
+    id: "system.doctor",
+    title: "Sistem Sağlığı (Doctor) çalıştır",
+    group: "Sistem",
+    keywords: ["doctor", "sağlık", "teşhis", "health", "kontrol"],
+    run: ({ dispatch }) => dispatch({ type: "requestDoctor" }),
+  },
+  {
+    id: "project.new",
+    title: "Yeni proje ekle",
+    group: "Proje",
+    keywords: ["proje", "project", "init", "ekle", "yeni", "başlat"],
+    run: ({ dispatch }) => dispatch({ type: "setNewProject", open: true }),
+  },
+  {
     id: "view.settings",
     title: "Ayarlar / Sistem Sağlığı'na geç",
     group: "Görünüm",

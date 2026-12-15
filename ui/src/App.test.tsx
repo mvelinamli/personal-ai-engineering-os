@@ -29,7 +29,7 @@ describe("App smoke", () => {
     fireEvent.click(screen.getByRole("button", { name: "AI Lab" }));
     await waitFor(() => expect(screen.getByText("Henüz telemetri yok.")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Ayarlar / Sağlık" }));
-    expect(await screen.findByText("Ayar ekranı sonraki pakette gelecek. Sağlayıcı durumu:")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Ayarlar" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
     fireEvent.click(await screen.findByRole("option", { name: /Diff'i aç/ }));
     // Palet kapanır; müfettiş çekmecesi Diff sekmesinde açılır (koşu seçili değil → boş durum).
@@ -53,7 +53,7 @@ describe("çalışma modu (Ask | Design | Build)", () => {
     });
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(<App client={client} />);
-    const group = screen.getByRole("group", { name: "Çalışma modu" });
+    const group = await screen.findByRole("group", { name: "Çalışma modu" });
     expect(group.querySelector("[aria-pressed=true]")).toHaveTextContent("Build");
     const main = within(screen.getByRole("main"));
     expect(await main.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
@@ -109,7 +109,7 @@ describe("token kapısı döngüsü", () => {
   it("gezinme: nav landmark'ı, aktif görünüm aria-current, tuval main içinde", async () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: vi.fn(async () => json([])) as typeof fetch });
     render(<App client={client} />);
-    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    const nav = await screen.findByRole("navigation", { name: "Ana gezinme" });
     const lab = within(nav).getByRole("button", { name: "AI Lab" });
     fireEvent.click(lab);
     expect(lab).toHaveAttribute("aria-current", "page");

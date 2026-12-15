@@ -39,6 +39,10 @@ export interface ShellState {
    * Yalnız bellek içi: uygulama açılışında bayat değerle yanlış nokta yanmaz; analiz uç noktası Lab dışında çağrılmaz.
    */
   advisorPending: { count: number; reportId: string } | null;
+  /** "Yeni proje ekle" iletişim kutusu açık mı (Faz 8 C4). */
+  newProjectOpen: boolean;
+  /** Artan sayaç: Ayarlar görünümü her artışta sistem teşhisini yeniden çalıştırır (Cmd+K komutu). */
+  doctorSeq: number;
 }
 
 export type ShellAction =
@@ -61,6 +65,9 @@ export type ShellAction =
   | { type: "setInspectorTab"; tab: InspectorTab }
   | { type: "setPalette"; open: boolean }
   /** Lab'daki son analizin bekleyen öneri durumu (uygulanan öneriler sayılmaz). */
+  | { type: "setNewProject"; open: boolean }
+  /** Ayarlar / Sistem Sağlığı'nı açar ve teşhisi çalıştırır. */
+  | { type: "requestDoctor" }
   | { type: "setAdvisorPending"; value: { count: number; reportId: string } | null };
 
 export const SIDEBAR_STORAGE_KEY = "aios.shell.sidebarOpen";
@@ -88,6 +95,8 @@ export function initialShellState(overrides: Partial<ShellState> = {}): ShellSta
     deleteProjectRequest: null,
     refreshSeq: 0,
     advisorPending: null,
+    newProjectOpen: false,
+    doctorSeq: 0,
     ...overrides,
   };
 }
@@ -138,6 +147,10 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, inspectorTab: a.tab };
     case "setPalette":
       return { ...s, paletteOpen: a.open };
+    case "setNewProject":
+      return { ...s, newProjectOpen: a.open };
+    case "requestDoctor":
+      return leaveBuildGuard({ ...s, view: "settings", doctorSeq: s.doctorSeq + 1 });
     case "setAdvisorPending": {
       const p = s.advisorPending;
       if (p === a.value || (p && a.value && p.count === a.value.count && p.reportId === a.value.reportId)) return s;
