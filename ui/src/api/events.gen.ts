@@ -33,6 +33,52 @@ export interface components {
              */
             timestamp: string;
         };
+        /** SessionEvent */
+        SessionEvent: {
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Seq
+             * @default null
+             */
+            seq: number | null;
+            /** Session Id */
+            session_id: string;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning";
+        };
+        /** SessionHello */
+        SessionHello: {
+            /** Last Seq */
+            last_seq: number;
+            /**
+             * Type
+             * @default hello
+             * @constant
+             */
+            type: "hello";
+        };
+        /** SessionPing */
+        SessionPing: {
+            /** Last Seq */
+            last_seq: number;
+            /**
+             * Type
+             * @default ping
+             * @constant
+             */
+            type: "ping";
+        };
         /**
          * StreamHello
          * @description `/ws/events` `after_seq` OLMADAN açılınca ilk mesaj: o anki son küresel `seq_id`.

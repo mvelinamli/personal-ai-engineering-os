@@ -319,6 +319,8 @@ def write_configs(home: Path, token_path: Path, port: int) -> Path:
             "worktree_root": str(home / "worktrees"),
             "lab_db_path": str(home / "lab.db"),
             "runs_db_path": str(home / "runs.db"),
+            "sessions_db_path": str(home / "sessions.db"),
+            "drafts_dir": str(home / "drafts"),
             "token_path": str(token_path),
             "routing_policy_path": str(policy_path),
         },

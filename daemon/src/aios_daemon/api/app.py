@@ -21,7 +21,16 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from aios_daemon.api import projects, routes_lab, routes_providers, routes_runs, ws, ws_events
+from aios_daemon.api import (
+    projects,
+    routes_lab,
+    routes_providers,
+    routes_runs,
+    routes_sessions,
+    ws,
+    ws_events,
+    ws_sessions,
+)
 from aios_daemon.api.binary_cache import BinaryCache
 from aios_daemon.api.circuit_writer import QueuedCircuitRecorder
 from aios_daemon.api.deps import DaemonState
@@ -37,6 +46,14 @@ from aios_daemon.api.security import (
     remove_token,
     write_token,
 )
+from aios_daemon.api.session_wiring import (
+    HubPolicy,
+    HubRunStarter,
+    RegistryLookup,
+    RegistryRegistrar,
+    RegistryResolver,
+    WallClock,
+)
 from aios_daemon.config.env_resolver import resolve_login_env
 from aios_daemon.config.loader import load_app_config, load_routing_policy, validate_cross
 from aios_daemon.context.ast_indexer import default_cache_dir
@@ -51,6 +68,10 @@ from aios_daemon.drivers.registry import HealthCheck, build_health_checks, build
 from aios_daemon.lab.policy_manager import PolicyManager
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
+from aios_daemon.session.drafts import DraftStore
+from aios_daemon.session.promoter import Promoter
+from aios_daemon.session.service import SessionService
+from aios_daemon.session.store import SessionStore
 
 NowFn = Callable[[], datetime]
 
@@ -224,6 +245,10 @@ def _wall_now() -> datetime:
 ShutdownStep = tuple[str, Callable[[], object]]
 
 
+def _noop() -> None:
+    return None
+
+
 async def run_shutdown_steps(steps: Sequence[ShutdownStep]) -> None:
     """Kapanış adımlarını sırayla ve BİRBİRİNDEN BAĞIMSIZ çalıştırır.
 
@@ -267,6 +292,8 @@ def create_app(
     `pool.load_health(store.load_provider_health())` → `await pool.flush()` (yükleme dönüşümleri,
     ör. open → half_open, ADR-006 D7) → `binary_found` ilk turu arka planda → yarım koşuları kes +
     proje başına worktree GC → token yaz.
+    Oturumlar (ADR-008): `SessionStore` + `SessionService` hub/kayıttan sonra kurulur
+    (`startup()`: yarım turlar interrupted); kapanışta `sessions.shutdown` ilk adımdır.
     Kapanış (her adım ayrı denenir, ilk hata en sonda yükselir): hub.shutdown (koşular durum
     değiştirmeden kesilir) → `pool.flush()` (son geçişler) →
     `binary_found` turu iptal → token sil → depoları kapat → kilidi bırak.
@@ -375,23 +402,49 @@ def create_app(
             except Exception:
                 log.exception("açılış temizliği: lab_store kapatılamadı")
             raise
+        session_store: SessionStore | None = None
+        sessions: SessionService | None = None
         try:
             binaries.start()
-            registry = ProjectRegistry(
-                run_store,
-                forbidden_roots=[
-                    DEFAULT_AIOS_HOME,
-                    Path(settings.aios_home),
-                    aios_home,
-                    Path(settings.worktree_root),
-                    Path(settings.runs_db_path),
-                    Path(settings.lab_db_path),
-                    token_path,
-                    Path(settings.routing_policy_path),
-                    config_path,
-                ],
-                home=home,
+            forbidden_roots = [
+                DEFAULT_AIOS_HOME,
+                Path(settings.aios_home),
+                aios_home,
+                Path(settings.worktree_root),
+                Path(settings.runs_db_path),
+                Path(settings.lab_db_path),
+                token_path,
+                Path(settings.routing_policy_path),
+                config_path,
+            ]
+            registry = ProjectRegistry(run_store, forbidden_roots=forbidden_roots, home=home)
+            # Oturumlar (ADR-008): portların gerçekleri burada bağlanır (session/ ile core/ kardeş).
+            session_store = SessionStore(Path(settings.sessions_db_path))
+            clock = WallClock(now_fn)
+            sessions = SessionService(
+                session_store,
+                pool,
+                policy=HubPolicy(hub),
+                resolver=RegistryResolver(registry),
+                clock=clock,
+                drafts=DraftStore(Path(settings.drafts_dir)),
+                providers=app_cfg.providers,
+                promoter=Promoter(
+                    # Promote hedefi ~/.aios (taslak dizini ve oturum DB'si dahil) olamaz (D12/1).
+                    forbidden_roots=[
+                        *forbidden_roots,
+                        Path(settings.drafts_dir),
+                        Path(settings.sessions_db_path),
+                    ],
+                    home=(home or Path.home()).expanduser(),
+                    run_starter=HubRunStarter(hub),
+                    registrar=RegistryRegistrar(registry),
+                    clock=clock,
+                    lookup=RegistryLookup(registry),
+                ),
+                context_cache_dir=default_cache_dir(str(aios_home)),
             )
+            await sessions.startup()  # yarım kalan 'streaming' turlar → interrupted (D15)
             await hub.reconcile_all()
             shadow.start()  # boşta kuyruk; yeni koşular gelince önalım (ADR-007 D3)
             write_token(token_path, token)
@@ -406,6 +459,7 @@ def create_app(
                 binaries=binaries,
                 now=now_fn,
                 policy_manager=policy_manager,
+                sessions=sessions,
             )
             yield
         finally:
@@ -414,6 +468,8 @@ def create_app(
             # son devre geçişleri yazılır ve depolar kapanır; ilk hata en sonda yükselir.
             await run_shutdown_steps(
                 [
+                    # oturum turları ÖNCE iptal (alt süreç grupları, abonelikler), hub'dan önce
+                    ("sessions.shutdown", sessions.shutdown if sessions else _noop),
                     # gölge ÖNCE: çalışan deney iptal + temizlik (ağaç/ref), hub kapanmadan
                     ("shadow.aclose", shadow.aclose),
                     ("hub.shutdown", hub.shutdown),
@@ -425,6 +481,7 @@ def create_app(
                     ("remove_token", lambda: remove_token(token_path, token)),
                     ("run_store.close", run_store.close),
                     ("lab_store.close", lab_store.close),
+                    ("session_store.close", session_store.close if session_store else _noop),
                 ]
             )
 
@@ -441,7 +498,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.allowed_origins),
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
         allow_credentials=False,
     )
@@ -456,4 +513,6 @@ def create_app(
     app.include_router(routes_providers.router)
     app.include_router(ws.router)
     app.include_router(ws_events.router)
+    app.include_router(routes_sessions.router)
+    app.include_router(ws_sessions.router)
     return app
