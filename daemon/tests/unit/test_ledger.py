@@ -59,8 +59,10 @@ def test_delete_guard_threshold_and_justification() -> None:
     rej = check_ledger_update(prev, two_lost, 1)
     assert not rej.accepted and len(rej.dropped) == 2 and "sessizce" in rej.reason
     # gerekçeli düşüş: revised_decisions payı
-    justified = ledger(["alfa karar"], revised=["beta ve gamma birleştirildi"])
-    assert check_ledger_update(prev, justified, 1).accepted
+    justified = ledger(
+        ["alfa karar"], revised=["beta karar kapsam dışı", "gamma karar kapsam dışı"]
+    )
+    assert check_ledger_update(prev, justified, 0).accepted
     assert not check_ledger_update(prev, two_lost, 0).accepted
 
 
@@ -89,3 +91,69 @@ def test_render_ledger_deterministic() -> None:
     assert out == render_ledger(led)
     assert "- k1" in out and "- r1" in out and "# Spec" in out and "revizyon 1" in out
     assert "Gerekçeli" not in out
+
+
+def test_trigger_at_8_and_custom_every_n() -> None:
+    assert should_compress(convo(8), None, SessionLimits(ledger_every_n_turns=8))
+    assert not should_compress(convo(7), None, SessionLimits(ledger_every_n_turns=8))
+    two = SessionLimits(ledger_every_n_turns=2)
+    assert not should_compress(convo(1), None, two) and should_compress(convo(2), None, two)
+
+
+def test_mass_delete_with_unrelated_reasons_rejected() -> None:
+    prev = ledger(
+        [
+            "Veritabanı SQLite olacak",
+            "Arayüz React olacak",
+            "Kimlik JWT ile",
+            "Log JSON biçimi",
+            "Cache Redis",
+        ]
+    )
+    new = ledger(
+        ["Cache Redis"],
+        revised=["kapsam değişti", "kullanıcı fikrini değiştirdi", "gözden geçirildi"],
+    )
+    chk = check_ledger_update(prev, new, 1)
+    assert not chk.accepted and len(chk.dropped) == 4
+
+
+def test_matching_reasons_accept_each_covers_one_drop() -> None:
+    prev = ledger(
+        [
+            "Veritabanı SQLite olacak",
+            "Arayüz React olacak",
+            "Kimlik JWT ile",
+            "Log JSON biçimi",
+            "Cache Redis",
+        ]
+    )
+    new = ledger(
+        ["Cache Redis"],
+        revised=[
+            "Veritabanı SQLite yerine Postgres",
+            "Arayüz React yerine Vue",
+            "Kimlik JWT yerine çerez",
+        ],
+    )
+    assert check_ledger_update(prev, new, 1).accepted  # 3 gerekçeli + 1 serbest
+    # tek gerekçe iki düşüşe atıf yapsa da yalnız birini karşılar
+    one = ledger(["Cache Redis", "Log JSON biçimi"], revised=["SQLite ve React ve JWT kalktı"])
+    assert not check_ledger_update(prev, one, 1).accepted
+
+
+def test_similar_single_word_does_not_cover_long_decision() -> None:
+    assert not similar("API", "REST API sürümleme v1 yolunda")
+    assert not similar("sürümleme v1", "REST API sürümleme v1 yolunda")  # 2 kelime < 3
+
+
+def test_similar_ignores_stopwords() -> None:
+    assert similar("SQLite ve bir Postgres", "SQLite Postgres")
+    assert not similar("bir ve ile", "bu için")
+
+
+def test_similar_negation_flip_not_similar() -> None:
+    assert not similar("SQLite kullan", "SQLite kullanma")
+    assert not similar("use SQLite", "don't use SQLite")
+    assert not similar("use SQLite", "do not use SQLite")
+    assert similar("use SQLite", "use sqlite")

@@ -19,7 +19,13 @@ from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult
 from aios_daemon.contracts.session import ChatTurn, DecisionLedger, SessionTime
 from aios_daemon.drivers.base import apply_schema_check, extract_json
 from aios_daemon.drivers.pool import ProviderPool
-from aios_daemon.session.ledger import check_ledger_update, empty_ledger, next_revision
+from aios_daemon.session.ledger import (
+    DATA_NOTE,
+    check_ledger_update,
+    empty_ledger,
+    next_revision,
+    tag_turn,
+)
 
 CompressStatus = Literal["updated", "rejected", "invalid", "failed", "skipped"]
 
@@ -45,7 +51,7 @@ SYSTEM_PROMPT = (
     "verilen kararları, yeni turlar açıkça değiştirmedikçe asla silme; bir kararı bilerek "
     "değiştirir/düşürürsen gerekçesini 'revised_decisions'a yaz; reddedilen fikirleri "
     "'rejected_ideas'ta tut; yanıtlanmış soruları 'open_questions'tan çıkar; uydurma yapma; "
-    "'active_spec_markdown' güncel spec taslağıdır. Kısa, madde başına tek cümle."
+    "'active_spec_markdown' güncel spec taslağıdır. Kısa, madde başına tek cümle. " + DATA_NOTE
 )
 
 
@@ -63,20 +69,32 @@ class CompressOutcome:
         return self.status == "failed"
 
 
-def build_compress_prompt(prev: DecisionLedger | None, turns: Sequence[ChatTurn]) -> str:
-    """Girdi: mevcut defter (JSON) + defterin kapsamadığı ham turlar (üst sınırlı; en yeniler)."""
+def select_turns(prev: DecisionLedger | None, turns: Sequence[ChatTurn]) -> list[ChatTurn]:
+    """Defterin kapsamadığı tamamlanmış turlar; EN ESKİDEN başlayarak toplam sınıra sığdığı kadar
+    (en az bir tur). Kalanlar sonraki sıkıştırmaya kalır; ``based_on`` = son dahil edilen idx."""
     base = prev.based_on_turn_idx if prev is not None else -1
-    fresh = [t for t in turns if t.idx > base and t.role in ("user", "assistant")]
-    fresh = [t for t in sorted(fresh, key=lambda t: t.idx) if t.status == "complete"]
-    lines: list[str] = []
+    fresh = [
+        t
+        for t in sorted(turns, key=lambda t: t.idx)
+        if t.idx > base and t.role in ("user", "assistant") and t.status == "complete"
+    ]
+    out: list[ChatTurn] = []
     total = 0
-    for t in reversed(fresh):
-        body = t.content[:MAX_INPUT_TURN_CHARS]
-        if total + len(body) > MAX_INPUT_TOTAL_CHARS and lines:
+    for t in fresh:
+        size = min(len(t.content), MAX_INPUT_TURN_CHARS)
+        if total + size > MAX_INPUT_TOTAL_CHARS and out:
             break
-        total += len(body)
-        lines.append(f"[{t.idx}:{t.role}] {body}")
-    lines.reverse()
+        total += size
+        out.append(t)
+    return out
+
+
+def build_compress_prompt(prev: DecisionLedger | None, turns: Sequence[ChatTurn]) -> str:
+    """Girdi: mevcut defter (JSON) + defterin kapsamadığı ham turlar (üst sınırlı, eskiden yeniye),
+    her tur ``<tur idx=.. rol=..>`` ayracıyla sarılı."""
+    lines = [
+        tag_turn(t.idx, t.role, t.content[:MAX_INPUT_TURN_CHARS]) for t in select_turns(prev, turns)
+    ]
     cur = (
         json.dumps(
             prev.model_dump(
@@ -102,10 +120,10 @@ async def compress_ledger(
     now: SessionTime,
 ) -> CompressOutcome:
     """Tek sıkıştırma denemesi. ``workdir`` nötr dizin (proje değil)."""
-    complete = [t for t in turns if t.status == "complete" and t.role in ("user", "assistant")]
-    if limits.ledger_mode != "llm" or not complete:
-        return CompressOutcome("skipped", detail="sıkıştırılacak tur yok / ledger_mode=window")
-    based_on = max(t.idx for t in complete)
+    selected = select_turns(prev, turns)
+    if limits.ledger_mode != "llm" or not selected:
+        return CompressOutcome("skipped", detail="sıkıştırılacak yeni tur yok / ledger_mode=window")
+    based_on = max(t.idx for t in selected)
     req = InvokeRequest(
         prompt=build_compress_prompt(prev, turns),
         system_prompt=SYSTEM_PROMPT,

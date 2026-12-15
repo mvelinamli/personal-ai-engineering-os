@@ -1,9 +1,10 @@
-"""DESIGN bulut istemi kurucusu (ADR-008 D7): sistem istemi + defter + son 3 ham tur + yeni mesaj.
+"""DESIGN bulut istemi kurucusu (ADR-008 D7): sistem istemi + defter + son 3 ham ÇİFT + yeni mesaj.
 
 Saf ve deterministik modül (aynı girdi → aynı istem): I/O, saat, rastgelelik, asyncio yok.
 Tüm geçmiş asla gönderilmez. Defter yoksa/bayatsa (K1) ya da ``ledger_mode="window"`` ise son
-``fallback_window_turns`` tur gider. Karakter bütçesi aşılırsa ESKİ turlar önce kırpılır; defter
-kırpılmaz.
+``fallback_window_turns`` ÇİFT (kullanıcı+asistan) gider. Kuyruk her zaman kullanıcı mesajıyla
+başlar. Karakter bütçesi aşılırsa ESKİ turlar önce kırpılır; defter kırpılmaz. Sabit kısım
+(sistem + defter + yeni mesaj) tek başına bütçeyi aşarsa ``over_budget`` işaretlenir.
 """
 
 from collections.abc import Sequence
@@ -12,7 +13,7 @@ from typing import Literal
 
 from aios_daemon.contracts.config import SessionLimits
 from aios_daemon.contracts.session import ChatTurn, DecisionLedger
-from aios_daemon.session.ledger import render_ledger
+from aios_daemon.session.ledger import DATA_NOTE, neutralize, render_ledger, tag_turn
 
 ContextMode = Literal["ledger", "window"]
 _ROLE_LABEL = {"user": "Kullanıcı", "assistant": "Asistan"}
@@ -25,6 +26,7 @@ class DesignPrompt:
     mode: ContextMode
     turn_idxs: tuple[int, ...]  # istemde yer alan ham turlar (eskiden yeniye)
     truncated: bool  # bütçe nedeniyle tur düştü/kırpıldı
+    over_budget: bool = False  # sabit kısım (sistem+defter+yeni mesaj) tek başına bütçeyi aşıyor
 
     @property
     def chars(self) -> int:
@@ -38,7 +40,17 @@ def _eligible(turns: Sequence[ChatTurn]) -> list[ChatTurn]:
 
 
 def _render_turn(t: ChatTurn) -> str:
-    return f"[{_ROLE_LABEL[t.role]}]\n{t.content}"
+    return tag_turn(t.idx, t.role, t.content)
+
+
+def _tail_pairs(hist: Sequence[ChatTurn], pairs: int) -> list[ChatTurn]:
+    """Son ``pairs`` kullanıcı+asistan çifti (en çok ``2*pairs`` mesaj); kullanıcıyla başlar."""
+    if pairs <= 0:
+        return []
+    tail = list(hist[-2 * pairs :])
+    while tail and tail[0].role != "user":
+        tail.pop(0)
+    return tail
 
 
 def build_design_prompt(
@@ -52,13 +64,13 @@ def build_design_prompt(
 ) -> DesignPrompt:
     """``turns`` = yeni kullanıcı mesajından ÖNCEKİ geçmiş (yeni mesaj ayrıca ``new_message``).
 
-    Defter modu: defter + son ``raw_tail_turns`` tur; defter henüz kapsamadığı tur varsa (sıkıştırma
-    sürüyor, D8 eşzamanlılık) kuyruk bunları da içerir, ``fallback_window_turns``'ı aşmaz.
-    Pencere modu: defter None, ``ledger_stale`` ya da ``ledger_mode == "window"``."""
+    Defter modu: defter + son ``raw_tail_turns`` ÇİFT; defter henüz kapsamadığı kullanıcı turu varsa
+    (sıkıştırma sürüyor, D8 eşzamanlılık) kuyruk bunları da içerir, ``fallback_window_turns`` çifti
+    aşmaz. Pencere modu: defter None, ``ledger_stale`` ya da ``ledger_mode == "window"``."""
     hist = _eligible(turns)
     use_ledger = ledger is not None and not ledger_stale and limits.ledger_mode == "llm"
     if use_ledger and ledger is not None:
-        uncovered = sum(1 for t in hist if t.idx > ledger.based_on_turn_idx)
+        uncovered = sum(1 for t in hist if t.role == "user" and t.idx > ledger.based_on_turn_idx)
         n = min(max(limits.raw_tail_turns, uncovered), limits.fallback_window_turns)
         head = render_ledger(ledger)
         mode: ContextMode = "ledger"
@@ -66,33 +78,36 @@ def build_design_prompt(
         n = limits.fallback_window_turns
         head = ""
         mode = "window"
-    tail = hist[-n:] if n > 0 else []
+    tail = _tail_pairs(hist, n)
 
-    tail_budget_tail = f"[Kullanıcı — yeni mesaj]\n{new_message}"
-    fixed = len(system_prompt) + len(head) + len(tail_budget_tail) + 8
-    budget = max(limits.design_prompt_chars - fixed, 0)
-    kept: list[ChatTurn] = []
-    used = 0
-    truncated = False
-    for t in reversed(tail):  # en yeni önce; sığmayan eski turlar düşer
-        r = len(_render_turn(t)) + 2
-        if used + r > budget:
-            truncated = True
-            break
-        kept.append(t)
-        used += r
-    kept.reverse()
+    system = system_prompt if DATA_NOTE in system_prompt else f"{system_prompt}\n\n{DATA_NOTE}"
+    new_section = f"<yeni_mesaj>\n{neutralize(new_message)}\n</yeni_mesaj>"
 
-    sections: list[str] = []
-    if head:
-        sections.append(head)
-    if kept:
-        sections.append("## Son turlar\n\n" + "\n\n".join(_render_turn(t) for t in kept))
-    sections.append(tail_budget_tail)
+    def assemble(kept: Sequence[ChatTurn]) -> str:
+        sections: list[str] = []
+        if head:
+            sections.append(head)
+        if kept:
+            sections.append("## Son turlar\n\n" + "\n\n".join(_render_turn(t) for t in kept))
+        sections.append(new_section)
+        return "\n\n".join(sections)
+
+    budget = limits.design_prompt_chars - len(system)
+    over_budget = len(assemble([])) > budget
+    kept = list(tail)
+    if not over_budget:
+        # en eski çift önce düşer; kuyruk yine kullanıcıyla başlar
+        while kept and len(assemble(kept)) > budget:
+            kept.pop(0)
+            while kept and kept[0].role != "user":
+                kept.pop(0)
+    else:
+        kept = []
     return DesignPrompt(
-        system_prompt=system_prompt,
-        prompt="\n\n".join(sections),
+        system_prompt=system,
+        prompt=assemble(kept),
         mode=mode,
         turn_idxs=tuple(t.idx for t in kept),
-        truncated=truncated,
+        truncated=len(kept) < len(tail) or over_budget,
+        over_budget=over_budget,
     )
