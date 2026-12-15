@@ -15,14 +15,6 @@ export type ShellView = "workspace" | "lab" | "settings";
 /** Etkinlik çubuğu görünümleri (ADR-010 D2). */
 export type ActivityView =
   "explorer" | "search" | "changes" | "runs" | "lab" | "settings";
-export const ACTIVITY_VIEWS: readonly ActivityView[] = [
-  "explorer",
-  "search",
-  "changes",
-  "runs",
-  "lab",
-  "settings",
-];
 /** Eski `view` ↔ `activity` uyumluluğu (ADR-010 D11): `view` geçiş sürecinde türetilmiş alandır. */
 export function activityToView(a: ActivityView): ShellView {
   return a === "lab" ? "lab" : a === "settings" ? "settings" : "workspace";
@@ -556,6 +548,3 @@ export function useShellState(): ShellState {
   return useShell().state;
 }
 
-export function useShellDispatch(): (a: ShellAction) => void {
-  return useShell().dispatch;
-}

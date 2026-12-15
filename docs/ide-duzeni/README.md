@@ -2,6 +2,8 @@
 
 Arayüzün IDE düzenine taşınması için Claude Code oturumuna verilecek paket.
 
+> **Durum: uygulandı (2026-12-15).** Bu paket tarihsel girdidir; güncel karar ve uygulama durumu [`docs/adr/010-ide-duzeni.md`](../adr/010-ide-duzeni.md) içindedir.
+
 | Dosya | Ne işe yarar |
 |---|---|
 | `CLAUDE-CODE-ISTEMI.md` | Claude Code oturumuna yapıştırılacak başlangıç mesajı |

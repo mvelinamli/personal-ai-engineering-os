@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../../api/client";
 import { ApiContext, type RunView } from "../../hooks";
+import { clearDiffFocus, setDiffFocus, useDiffFocus } from "../../screens/build/diffFocus";
 import { DIFF_COLLAPSE_LINES, DiffInspector } from "./DiffInspector";
 
 const view: RunView = {
@@ -42,6 +43,30 @@ describe("DiffInspector diff", () => {
     expect(screen.getByTestId("diff-summary")).toHaveTextContent("2 dosya");
     expect(screen.getByText("+7")).toBeInTheDocument();
     expect(screen.getByText("big.bin")).toBeInTheDocument();
+  });
+
+  it("odaklanan yol diff'te yoksa odak deposu yine de temizlenir", async () => {
+    const body = { diff: "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n", files: [{ path: "a.py", added: 1, deleted: 1 }], truncated: false };
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    setDiffFocus({ runId: "r1", taskId: "T1", path: "yok.py" });
+    function Probe() {
+      const f = useDiffFocus("r1");
+      return (
+        <>
+          <span data-testid="probe">{f ? "set" : "empty"}</span>
+          <DiffInspector runId="r1" view={view} focus={f} />
+        </>
+      );
+    }
+    render(
+      <ApiContext.Provider value={client}>
+        <Probe />
+      </ApiContext.Provider>,
+    );
+    expect(screen.getByTestId("probe")).toHaveTextContent("set");
+    await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("empty"));
+    clearDiffFocus();
   });
 
   function renderWith(body: unknown) {

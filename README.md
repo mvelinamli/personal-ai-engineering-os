@@ -14,6 +14,7 @@ the result with a different model family, and hands you a merge card. Determinis
 owns the queue, worktrees, budgets and circuit breakers; LLMs only read their own context slice and
 produce decisions or code.
 
+<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
 ![System Health](docs/images/settings.png)
 *System Health: environment diagnosis and driver status.*
 
@@ -42,7 +43,7 @@ produce decisions or code.
 
 ## What it is not
 
-- Not an IDE or editor clone: it runs next to your IDE and works on your git repositories.
+- Not an IDE or editor clone: the UI uses an IDE-style layout, but files are read-only; it runs next to your IDE and works on your git repositories.
 - Not a SaaS: there are no API keys and no hosted service; everything runs locally on loopback.
 
 ## Architecture
@@ -184,10 +185,58 @@ Three files, all with commented templates in [examples/](examples/):
   design, and you can promote the result to a Build run.
 - **Build**: describe a task; review and approve the plan; sub-agents work in isolated worktrees;
   a different model verifies; you get a **merge card** to accept or reject.
-- Shortcuts: `Cmd+K` / `Ctrl+K` command palette, `Cmd+B` / `Ctrl+B` sidebar, `Cmd+I` / `Ctrl+I` inspector
-  drawer (Cmd on macOS, Ctrl elsewhere); `Cmd+Enter` or `Ctrl+Enter` sends on every platform.
+- Shortcuts: see [Keyboard shortcuts](#keyboard-shortcuts); `Cmd+Enter` or `Ctrl+Enter` sends on every platform.
 - **AI Lab**: optional shadow A/B experiments and a deterministic statistics advisor; policy
   changes are written only after your approval.
+
+## IDE-style layout
+
+The UI is a five-region IDE layout (ADR-010):
+
+- **Activity bar** (left edge): Explorer, Search, Changes, Runs, AI Lab and Settings. Each one switches
+  the list in the side panel.
+- **Side panel**: projects and the lazy file tree, search, per-run changes, runs, and the Lab/Settings
+  sections. It opens as an overlay on narrow windows (900-1200px).
+- **Editor tabs** (center): the selected item opens as a tab: a run (with Changes, Task graph, AST slice
+  and Decision Ledger sub-tabs), a merge view, a project overview, a read-only file, or a design spec.
+- **Bottom panel** (`Events` and `Problems`): the live event stream of the active run, and gate failures,
+  findings and escalation reasons. There is intentionally no embedded terminal.
+- **Agent panel** (right, persistent): Ask / Design / Build modes, session picker and history. It keeps its
+  session, messages and draft text when you switch screens or projects. The active tab is only *suggested*
+  as context (a dashed chip) and is never attached automatically, to save tokens.
+- **Status bar**: daemon, branch/clean state and gate status of the active project.
+
+**Read-only file viewer and search.** The Explorer shows a project's file tree and opens files in a
+read-only viewer (single click = preview tab, double click = permanent tab); Search runs a project-wide
+text search (`git grep`, with a pure-Python fallback outside git repositories) and opens the match at its
+line. There is no file editing in the UI. The daemon exposes three read-only endpoints for this, scoped to
+registered project roots, honoring `.gitignore`, rejecting symlinks and hidden paths:
+`GET /api/projects/{id}/tree`, `/file` and `/search` (see ADR-010 D7).
+
+<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
+
+### Keyboard shortcuts
+
+`Cmd` on macOS, `Ctrl` on Windows and Linux. Letter shortcuts other than the palette are ignored while
+typing in a text field.
+
+| Shortcut | Action |
+|----------|--------|
+| `Cmd/Ctrl+K` | Command palette |
+| `Cmd/Ctrl+B` | Toggle side panel |
+| `Cmd/Ctrl+J` | Toggle bottom panel |
+| `Cmd/Ctrl+L` | Toggle agent panel |
+| `Cmd/Ctrl+N` | New session |
+| `Cmd/Ctrl+I` | Open the active run's Changes sub-tab |
+| `Shift+Cmd/Ctrl+E` | Explorer |
+| `Shift+Cmd/Ctrl+F` | Search (focuses the search box) |
+| `Shift+Cmd/Ctrl+G` | Changes |
+| `F6` / `Shift+F6` | Move focus between regions (forward / backward) |
+| `Cmd/Ctrl+Enter` | Send the message in the agent panel |
+
+`Cmd/Ctrl+W` is intentionally not bound (in the desktop app it would hide the window); close a tab with
+its x button or the palette command "Close tab". `Cmd/Ctrl+L` and `Cmd/Ctrl+N` work in the desktop app;
+in a browser they may clash with the browser's own shortcuts, so the same actions are also in the palette.
 
 ## Security notes
 
@@ -210,7 +259,8 @@ Three files, all with commented templates in [examples/](examples/):
   [006 Google driver and circuit breaker](docs/adr/006-google-surucu-kalici-devre-kesici.md),
   [007 AI Lab](docs/adr/007-golge-ab-istatistik-lab-danismani.md),
   [008 Ask/Design sessions](docs/adr/008-ask-design-oturumlari.md),
-  [009 diagnostics, init and UI](docs/adr/009-sistem-teshis-init-arayuz.md)
+  [009 diagnostics, init and UI](docs/adr/009-sistem-teshis-init-arayuz.md),
+  [010 IDE layout](docs/adr/010-ide-duzeni.md)
 - [Contributing](CONTRIBUTING.md)
 
 The architecture documents and ADRs are written in Turkish.

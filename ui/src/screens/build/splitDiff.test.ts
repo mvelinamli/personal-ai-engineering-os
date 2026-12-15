@@ -17,4 +17,30 @@ describe("splitRows", () => {
     const rows = splitRows([l("file", "f"), l("add", "n")]);
     expect(rows).toEqual([{ kind: "pair", left: null, right: l("add", "n") }]);
   });
+  it("boş girdi boş döner", () => {
+    expect(splitRows([])).toEqual([]);
+  });
+  it("yalnız silme: sağ hücre boş", () => {
+    const rows = splitRows([l("del", "a"), l("del", "b")]);
+    expect(rows).toEqual([
+      { kind: "pair", left: l("del", "a"), right: null },
+      { kind: "pair", left: l("del", "b"), right: null },
+    ]);
+  });
+  it("yeni satır notu silme/ekleme eşlemesini bölmez", () => {
+    const note = l("note", "\\ No newline at end of file");
+    const rows = splitRows([l("del", "a"), note, l("add", "b"), note]);
+    expect(rows).toEqual([
+      { kind: "pair", left: l("del", "a"), right: l("add", "b") },
+      { kind: "full", line: note },
+      { kind: "full", line: note },
+    ]);
+  });
+  it("bağlam sonrası not tek başına tam satırdır; parçalar (hunk) eşlemeyi sıfırlar", () => {
+    const note = l("note", "\\ No newline at end of file");
+    const rows = splitRows([l("context", "x"), note, l("hunk", "@@"), l("del", "a"), l("hunk", "@@"), l("add", "b")]);
+    expect(rows.map((r) => r.kind)).toEqual(["pair", "full", "full", "pair", "full", "pair"]);
+    expect(rows[3]).toMatchObject({ left: { text: "a" }, right: null });
+    expect(rows[5]).toMatchObject({ left: null, right: { text: "b" } });
+  });
 });

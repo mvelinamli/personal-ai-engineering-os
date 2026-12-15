@@ -1,7 +1,7 @@
 // Birleştirme görünümü (orta alan `merge` sekmesi): koşunun görev diff'leri yan yana / tek sütun, engellemeyen
 // bulgular, birleştir / reddet. Onay akışı koşu akışındaki MergeCard ile aynı uçları ve onay metinlerini kullanır.
 // "Reddet" = koşuyu iptal (daemon'da ayrı reddetme ucu yok; ADR-010).
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { abortConfirmText } from "../../components/InlineCards";
 import { MinorFindings } from "../../components/inspector/DiffInspector";
@@ -21,6 +21,7 @@ type Layout = "split" | "unified";
 export function MergeView({ runId, view }: { runId: string; view: RunView }) {
   const api = useApi();
   const tx = useT();
+  const rootRef = useRef<HTMLDivElement>(null);
   const act = useRunAction(api, view);
   const snap = view.snapshot;
   const ready = useMemo(() => readyToMerge(view.events), [view.events]);
@@ -45,7 +46,7 @@ export function MergeView({ runId, view }: { runId: string; view: RunView }) {
         : null;
 
   return (
-    <div data-testid="merge-view" className="space-y-4">
+    <div ref={rootRef} data-testid="merge-view" className="space-y-4">
       <ErrorNote text={view.error ?? act.err ?? changes.error} />
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-medium text-ink">{tx("build.merge.heading")}</h2>
@@ -73,9 +74,18 @@ export function MergeView({ runId, view }: { runId: string; view: RunView }) {
       {entries.length > 0 && (
         <nav aria-label={tx("build.merge.files")} className="flex flex-wrap gap-2 text-xs">
           {entries.map(({ taskId, file }) => (
-            <a key={`${taskId}:${file.path}`} href={`#merge-${taskId}-${file.path}`} className="rounded border border-line px-2 py-0.5 text-ink-2 hover:text-ink">
+            <button
+              key={`${taskId}:${file.path}`}
+              type="button"
+              onClick={() => {
+                const key = `merge-${taskId}-${file.path}`;
+                const el = Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-merge-anchor]") ?? []).find((n) => n.dataset.mergeAnchor === key);
+                el?.scrollIntoView?.({ block: "start" });
+              }}
+              className="rounded border border-line px-2 py-0.5 text-ink-2 hover:text-ink"
+            >
               {file.path}
-            </a>
+            </button>
           ))}
         </nav>
       )}
@@ -111,7 +121,7 @@ function MergeFile({ anchor, taskId, file, layout }: { anchor: string; taskId: s
   const rows = useMemo(() => splitRows(file.lines), [file]);
   const body = useMemo(() => file.lines.filter((l) => l.kind !== "file"), [file]);
   return (
-    <div id={anchor} data-testid="merge-file" className="overflow-hidden rounded border border-line">
+    <div data-merge-anchor={anchor} data-testid="merge-file" className="overflow-hidden rounded border border-line">
       <div className="flex items-center justify-between gap-2 bg-white/10 px-2 py-1 text-xs">
         <span className="min-w-0 break-all">
           <code>{file.path}</code> <span className="text-ink-3">{taskId}</span>
