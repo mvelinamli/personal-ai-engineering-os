@@ -545,6 +545,53 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
     expect(shellRef.refreshSeq).toBe(1);
   });
 
+  it("Projeyi sil onayı iptal edilince istek sıfırlanır; yeniden çizimde ya da proje değişince diyalog tekrar açılmaz", async () => {
+    const { ui, calls, runCommand } = setup();
+    const { rerender } = render(ui(mkView(null)));
+    runCommand("project.delete.P");
+    expect(shellRef.deleteProjectRequest).toBe("P");
+    fireEvent.click(within(dialog("Projeyi sil")).getByRole("button", { name: "Vazgeç" }));
+    expect(shellRef.deleteProjectRequest).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    rerender(ui(mkView(baseSnap())));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("Projeyi sil onaylanınca (başarıda da hatada da) istek sıfırlanır ve diyalog yeniden açılmaz", async () => {
+    const ok = setup((_u, init) => (init?.method === "DELETE" ? new Response(null, { status: 204 }) : json(404, { code: "x", message: "x" })));
+    const first = render(ok.ui(mkView(null)));
+    ok.runCommand("project.delete.P");
+    fireEvent.click(within(dialog("Projeyi sil")).getByRole("button", { name: "Kaydı sil" }));
+    await waitFor(() => expect(shellRef.deleteProjectRequest).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    first.unmount();
+
+    const fail = setup((_u, init) => (init?.method === "DELETE" ? json(500, { code: "x", message: "silinemedi" }) : json(404, { code: "x", message: "x" })));
+    render(fail.ui(mkView(null)));
+    fail.runCommand("project.delete.P");
+    fireEvent.click(within(dialog("Projeyi sil")).getByRole("button", { name: "Kaydı sil" }));
+    await waitFor(() => expect(shellRef.deleteProjectRequest).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("Build'den çıkınca (mod ya da görünüm değişince) bekleyen silme isteği düşer; dönünce diyalog açılmaz", () => {
+    const { ui, runCommand } = setup();
+    render(ui(mkView(null)));
+    runCommand("project.delete.P");
+    expect(screen.getByRole("dialog", { name: "Projeyi sil" })).toBeInTheDocument();
+    act(() => ctxRef.dispatch({ type: "setMode", mode: "ask" }));
+    expect(shellRef.deleteProjectRequest).toBeNull();
+    act(() => ctxRef.dispatch({ type: "setMode", mode: "build" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    runCommand("project.delete.P");
+    act(() => ctxRef.dispatch({ type: "setView", view: "lab" }));
+    expect(shellRef.deleteProjectRequest).toBeNull();
+    act(() => ctxRef.dispatch({ type: "setView", view: "workspace" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("Proje ekle komutu formu açar; mevcut API ile eklenir ve proje seçilir", async () => {
     const { ui, calls, runCommand } = setup((u, init) => (init?.method === "POST" && u.endsWith("/api/projects") ? json(201, { id: "N", name: "yeni", path: "/tmp/yeni", added_at: "2026-12-13T10:00:00Z" }) : json(404, { code: "x", message: "x" })), { projectId: null, runId: null });
     render(ui(mkView(null)));

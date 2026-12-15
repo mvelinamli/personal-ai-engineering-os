@@ -20,7 +20,7 @@ import type { RunAction } from "../screens/build/useRunAction";
 import { DepsLine } from "./DepsLine";
 import { Button, inputCls } from "./ui";
 
-function Card({ tone = "neutral", label, children, testId }: { tone?: "neutral" | "amber"; label: string; children: ReactNode; testId?: string }) {
+export function Card({ tone = "neutral", label, children, testId }: { tone?: "neutral" | "amber"; label: string; children: ReactNode; testId?: string }) {
   return (
     <section
       aria-label={label}

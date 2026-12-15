@@ -59,12 +59,13 @@ describe("çalışma modu (Ask | Design | Build)", () => {
     expect(await main.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
-    expect(await screen.findByText("Design oturumları")).toBeInTheDocument();
+    expect(await screen.findByText("Yeni Design oturumu")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Oturum" })).toBeInTheDocument();
     expect(main.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
     await waitFor(() => expect(urls.some((u) => u.includes("/api/sessions?") && u.includes("mode=design"))).toBe(true));
 
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
-    expect(await screen.findByText("Ask oturumları")).toBeInTheDocument();
+    expect(await screen.findByText("Yeni Ask oturumu")).toBeInTheDocument();
     await waitFor(() => expect(urls.some((u) => u.includes("mode=ask"))).toBe(true));
 
     fireEvent.click(screen.getByRole("button", { name: "Build" }));
