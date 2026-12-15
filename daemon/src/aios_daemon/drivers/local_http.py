@@ -23,38 +23,49 @@ from aios_daemon.drivers.base import (
 )
 
 
-def _parse_sse(lines: list[str], on_event: EventCallback | None) -> tuple[str, dict[str, Any]]:
-    """OpenAI uyumlu SSE akışı → (tam metin, usage). Her ``delta.content`` bir ``message_delta``."""
-    parts: list[str] = []
-    usage: dict[str, Any] = {}
-    offset = 0
-    for line in lines:
-        if not line.startswith("data:"):
-            continue
+class _SseState:
+    """OpenAI uyumlu SSE akışı ayrıştırıcısı; satır geldikçe ``message_delta`` yayınlar."""
+
+    def __init__(self, on_event: EventCallback | None) -> None:
+        self._on_event = on_event
+        self.parts: list[str] = []
+        self.usage: dict[str, Any] = {}
+        self.done = False
+        self._offset = 0
+
+    def feed(self, line: str) -> None:
+        """Satırı işler; bozuk JSON ValueError fırlatır; [DONE] sonrası satırlar yok sayılır."""
+        if self.done or not line.startswith("data:"):
+            return
         data = line[5:].strip()
-        if not data or data == "[DONE]":
-            continue
-        chunk = cast("dict[str, Any]", json.loads(data))
+        if not data:
+            return
+        if data == "[DONE]":
+            self.done = True
+            return
+        chunk: Any = json.loads(data)
+        if not isinstance(chunk, dict):
+            raise ValueError("SSE verisi nesne değil")
+        chunk = cast("dict[str, Any]", chunk)
         u = chunk.get("usage")
         if isinstance(u, dict):
-            usage = cast("dict[str, Any]", u)
+            self.usage = cast("dict[str, Any]", u)
         choices = chunk.get("choices")
         if not isinstance(choices, list) or not choices:
-            continue
+            return
         first = cast("dict[str, Any]", choices[0])
         piece = cast("dict[str, Any]", first.get("delta") or {}).get("content")
         if not isinstance(piece, str) or not piece:
-            continue
-        parts.append(piece)
-        if on_event is not None:
+            return
+        self.parts.append(piece)
+        if self._on_event is not None:
             with contextlib.suppress(Exception):
-                on_event(
+                self._on_event(
                     NormalizedEvent(
-                        kind="message_delta", summary=piece, raw_meta={"offset": offset}
+                        kind="message_delta", summary=piece, raw_meta={"offset": self._offset}
                     )
                 )
-        offset += len(piece)
-    return "".join(parts), usage
+        self._offset += len(piece)
 
 
 class OpenAICompatibleHttpAdapter(ProviderAdapter):
@@ -140,6 +151,8 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
             messages.append({"role": "system", "content": req.system_prompt})
         messages.append({"role": "user", "content": req.prompt})
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": req.stream_text}
+        if req.stream_text:
+            payload["stream_options"] = {"include_usage": True}
         if self._json_mode:
             if req.output_schema is not None:
                 payload["response_format"] = {
@@ -149,7 +162,8 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
             else:
                 payload["response_format"] = {"type": "json_object"}
 
-        sse_lines: list[str] = []
+        sse = _SseState(on_event)
+        sse_error = False
         try:
             async with self._client(float(req.timeout_sec)) as client:
                 if req.stream_text:
@@ -160,7 +174,11 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
                         headers=self._headers(),
                     ) as sresp:
                         if sresp.status_code < 400:
-                            sse_lines = [ln async for ln in sresp.aiter_lines()]
+                            try:
+                                async for ln in sresp.aiter_lines():
+                                    sse.feed(ln)
+                            except (ValueError, TypeError):
+                                sse_error = True
                             resp = httpx.Response(
                                 sresp.status_code, headers=sresp.headers, content=b""
                             )
@@ -197,7 +215,9 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         content: Any
         try:
             if req.stream_text:
-                content, usage = _parse_sse(sse_lines, on_event)
+                if sse_error:
+                    raise ValueError("bozuk SSE satırı")
+                content, usage = "".join(sse.parts), sse.usage
             else:
                 body = cast("dict[str, Any]", resp.json())
                 content = body["choices"][0]["message"]["content"]

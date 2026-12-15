@@ -1,4 +1,5 @@
 import asyncio
+import json
 import stat
 from collections.abc import Coroutine
 from pathlib import Path
@@ -286,3 +287,127 @@ def test_invoke_stream_text_result_unchanged(tmp_path: Path) -> None:
     res2 = run(_adapter(binary).invoke(_req(workdir=tmp_path), seen2.append))
     assert res2.raw_output == res.raw_output
     assert [e.kind for e in seen2] == ["message"]
+
+
+def _se(event: dict[str, object], parent: str | None = None) -> str:
+    return json.dumps({"type": "stream_event", "event": event, "parent_tool_use_id": parent})
+
+
+def _start(mid: str = "m1") -> str:
+    return _se({"type": "message_start", "message": {"id": mid}})
+
+
+def _td(
+    index: int,
+    text: str,
+    dtype: str = "text_delta",
+    key: str = "text",
+    parent: str | None = None,
+) -> str:
+    return _se(
+        {"type": "content_block_delta", "index": index, "delta": {"type": dtype, key: text}},
+        parent,
+    )
+
+
+def _asst(blocks: list[dict[str, object]], mid: str = "m1", parent: str | None = None) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "message": {"id": mid, "content": blocks},
+            "parent_tool_use_id": parent,
+        }
+    )
+
+
+def _deltas(lines: list[str]) -> list[NormalizedEvent]:
+    _, events = parse_stream(lines, stream_text=True)
+    return [e for e in events if e.kind == "message_delta"]
+
+
+def test_full_message_degrades_to_one_delta_per_text_block() -> None:
+    lines = [
+        _asst([{"type": "text", "text": "bir"}, {"type": "tool_use", "name": "Read", "input": {}}]),
+        _asst([{"type": "text", "text": "iki"}], mid="m2"),
+    ]
+    _, events = parse_stream(lines, stream_text=True)
+    _, plain = parse_stream(lines)
+    n_text = sum(1 for e in plain if e.kind == "message")
+    assert n_text == 2
+    deltas = [e for e in events if e.kind == "message_delta"]
+    assert [e.summary for e in deltas] == ["bir", "iki"]
+    assert [e.raw_meta["offset"] for e in deltas] == [0, 3]
+    assert [e.kind for e in events if e.kind != "message_delta"] == [e.kind for e in plain]
+
+
+def test_two_text_blocks_in_one_message_no_duplicate() -> None:
+    lines = [
+        _start(),
+        _td(0, "ab"),
+        _td(2, "cd"),
+        _asst([{"type": "text", "text": "ab"}, {"type": "text", "text": "cd"}]),
+    ]
+    d = _deltas(lines)
+    assert "".join(e.summary for e in d) == "abcd"
+
+
+def test_multi_block_text_tool_text_offsets_monotonic() -> None:
+    lines = [
+        _start(),
+        _td(0, "Hi "),
+        _asst([{"type": "text", "text": "Hi "}]),
+        _asst([{"type": "tool_use", "name": "Read", "input": {}}]),
+        _start("m2"),
+        _td(0, "bye"),
+        _asst([{"type": "text", "text": "bye"}], mid="m2"),
+    ]
+    d = _deltas(lines)
+    assert "".join(e.summary for e in d) == "Hi bye"
+    assert [e.raw_meta["offset"] for e in d] == [0, 3]
+
+
+def test_unstreamed_text_after_tool_only_message_not_swallowed() -> None:
+    lines = [
+        _start(),
+        _td(0, "a"),
+        _asst([{"type": "tool_use", "name": "Read", "input": {}}]),
+        _asst([{"type": "text", "text": "full text"}], mid="m2"),
+    ]
+    d = _deltas(lines)
+    assert "".join(e.summary for e in d) == "afull text"
+
+
+def test_partial_stream_tail_is_emitted() -> None:
+    lines = [_start(), _td(0, "Hel"), _asst([{"type": "text", "text": "Hello"}])]
+    assert [e.summary for e in _deltas(lines)] == ["Hel", "lo"]
+
+
+def test_thinking_and_input_json_deltas_make_no_delta() -> None:
+    lines = [
+        _start(),
+        _td(0, "hmm", "thinking_delta", "thinking"),
+        _td(1, '{"a":', "input_json_delta", "partial_json"),
+    ]
+    assert _deltas(lines) == []
+
+
+def test_malformed_line_does_not_break_stream() -> None:
+    lines = [_start(), _td(0, "a"), "{bozuk", _td(0, "b")]
+    assert [e.summary for e in _deltas(lines)] == ["a", "b"]
+
+
+def test_subagent_messages_make_no_delta() -> None:
+    lines = [
+        _td(0, "x", parent="t1"),
+        _asst([{"type": "text", "text": "sub"}], parent="t1"),
+    ]
+    d = _deltas(lines)
+    assert d == []
+    _, events = parse_stream(lines, stream_text=True)
+    assert [e.kind for e in events] == ["message"]
+
+
+def test_no_stream_text_no_delta_regression() -> None:
+    lines = [_start(), _td(0, "a"), _asst([{"type": "text", "text": "a"}])]
+    _, events = parse_stream(lines)
+    assert [e.kind for e in events] == ["message"]

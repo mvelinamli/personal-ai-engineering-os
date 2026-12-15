@@ -90,9 +90,11 @@ class StreamState:
     resets_at: datetime | None = None
     texts: list[str] = field(default_factory=list[str])
     stream_text: bool = False
-    # message_delta durumu (ADR-008 D10): toplam ofset; bu metin bloğu için delta geldi mi.
+    # message_delta durumu (ADR-008 D10): toplam ofset (hiç sıfırlanmaz); blok bazlı akmış metin.
     _offset: int = 0
-    _streamed: bool = False
+    _msg_id: str = ""
+    _streamed: dict[tuple[str, int], str] = field(default_factory=dict[tuple[str, int], str])
+    _consumed: set[tuple[str, int]] = field(default_factory=set[tuple[str, int]])
 
     def feed(self, line: str) -> list[NormalizedEvent]:
         """Bir JSONL satırını işler; üretilen olayları döner. Bozuk satır atlanır."""
@@ -113,13 +115,19 @@ class StreamState:
         if kind == "rate_limit_event":
             return self._rate_limit(_as_dict(obj.get("rate_limit_info")))
         if kind == "assistant":
-            return self._assistant(_as_dict(obj.get("message")))
+            return self._assistant(
+                _as_dict(obj.get("message")), subagent=obj.get("parent_tool_use_id") is not None
+            )
         if kind == "stream_event" and self.stream_text and obj.get("parent_tool_use_id") is None:
             return self._stream_event(_as_dict(obj.get("event")))
         return []
 
     def _stream_event(self, event: dict[str, Any]) -> list[NormalizedEvent]:
-        if event.get("type") != "content_block_delta":
+        etype = event.get("type")
+        if etype == "message_start":
+            self._msg_id = str(_as_dict(event.get("message")).get("id") or "")
+            return []
+        if etype != "content_block_delta":
             return []
         delta = _as_dict(event.get("delta"))
         if delta.get("type") != "text_delta":
@@ -127,8 +135,22 @@ class StreamState:
         chunk = delta.get("text")
         if not isinstance(chunk, str) or not chunk:
             return []
-        self._streamed = True
+        index = _int(event.get("index"))
+        key = (self._msg_id, index)
+        self._streamed[key] = self._streamed.get(key, "") + chunk
         return [self._delta(chunk)]
+
+    def _tail_delta(self, msg_id: str, body: str) -> list[NormalizedEvent]:
+        """Tam metin bloğu için eksik kuyruğu delta yapar (akmamışsa tamamını); çift/kayıp yok."""
+        if not body:
+            return []
+        for key in sorted(k for k in self._streamed if k[0] == msg_id and k not in self._consumed):
+            streamed = self._streamed[key]
+            if body.startswith(streamed):
+                self._consumed.add(key)
+                tail = body[len(streamed) :]
+                return [self._delta(tail)] if tail else []
+        return [self._delta(body)]
 
     def _delta(self, chunk: str) -> NormalizedEvent:
         ev = NormalizedEvent(kind="message_delta", summary=chunk, raw_meta={"offset": self._offset})
@@ -152,7 +174,10 @@ class StreamState:
             )
         ]
 
-    def _assistant(self, message: dict[str, Any]) -> list[NormalizedEvent]:
+    def _assistant(
+        self, message: dict[str, Any], *, subagent: bool = False
+    ) -> list[NormalizedEvent]:
+        msg_id = str(message.get("id") or self._msg_id)
         events: list[NormalizedEvent] = []
         for item in _as_list(message.get("content")):
             block = _as_dict(item)
@@ -164,11 +189,9 @@ class StreamState:
             elif btype == "text":
                 body = str(block.get("text", ""))
                 self.texts.append(body)
-                if self.stream_text:
-                    if not self._streamed and body:
-                        # Degrade: kısmi akış gelmediyse tam mesaj tek delta olur.
-                        events.append(self._delta(body))
-                    self._streamed = False
+                if self.stream_text and not subagent:
+                    # Degrade: akmamış blok tam metinle, kısmen akmışsa yalnız kuyrukla tamamlanır.
+                    events.extend(self._tail_delta(msg_id, body))
                 events.append(NormalizedEvent(kind="message", summary=_clip(body)))
             elif btype == "tool_use":
                 name = str(block.get("name", ""))

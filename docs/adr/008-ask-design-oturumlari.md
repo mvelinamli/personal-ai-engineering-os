@@ -372,6 +372,14 @@ istem; birim testlenir).
     yalnız `httpx.MockTransport` testi (kapsam dışı bırakılabilir: D'de "yaygın değil" notu; DoD'ye
     zorunlu değil, **kabul ölçütü mock sürücü + claude + google**).
   - `mock`: yapılandırılabilir parçalı delta dizisi (testlerin ana kaynağı).
+  - **A1-F notları:** claude'da tam `assistant` metin bloğu geldiğinde, o blok için akmış metin
+    (mesaj id + blok `index` bazlı) tam metnin öneki ise yalnız eksik kuyruk delta olur, hiç
+    akmamışsa tamamı (çift/kayıp yok); `parent_tool_use_id` dolu (alt ajan) mesajlar delta üretmez.
+    `local_http` SSE'yi satır geldikçe ayrıştırır (`stream_options.include_usage`), bozuk `data:`
+    satırında önceki delta'lar yayınlanmış kalır ve sonuç `crash`; `[DONE]` sonrası satırlar yok sayılır.
+  - **Ofset birimi:** `raw_meta["offset"]` Python code point sayar; tarayıcı JS `length` UTF-16 sayar
+    (BMP dışı karakterlerde fark). UI ofseti yalnız sıra/boşluk tespiti için kullanmalı, metin
+    birleştirmede değil (ya da `[...str]` ile code point'e göre hesaplamalı).
 - **Neden `OSEvent` değil (U8):** `run_id` zorunlu, runs.db'ye kalıcı yazılır, `/ws/events` ve masaüstü
   bildirimleri bütün türleri tüketir; token delta'ları bunları şişirir ve `KNOWN_EVENT_TYPES`/UI
   Notifier kurallarını etkiler. `OSEvent` ve `events.gen.ts`'in mevcut içeriği **değişmez**.
@@ -712,4 +720,6 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   permission settings.</tool_use_error>` ile reddedildi (içerik modele ulaşmadı; ileti "directory" der ama
   kural dosya desenidir). **Doğrulanmadı:** Grep/Glob araçlarının aynı `Read` kuralını uygulaması (yalnız
   Read denendi). Fixture: `tests/fixtures/claude_stream_partial.jsonl` (id/oturum maskeli).
+  **A1-F (2026-12-15):** `_streamed` bayrağı blok bazlı (mesaj id + `index`) akış izlemeyle değişti; alt ajan
+  mesajları delta üretmez; `local_http` SSE artımlı ayrıştırılır (D10 notları). Fixture kimlik/zaman damgaları maskelendi.
 - S1–S5, D, E, G: bekliyor.
