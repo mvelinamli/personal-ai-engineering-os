@@ -33,14 +33,16 @@ interface Props {
   runId: string | null;
   onRun: (id: string | null) => void;
   view: RunView;
+  /** Proje eklendi/silindi: kabuk kenar çubuğunu yenilemek için. */
+  onProjectsChanged?: () => void;
 }
 
-export function Workspace({ projectId, onProject, runId, onRun, view }: Props) {
+export function Workspace({ projectId, onProject, runId, onRun, view, onProjectsChanged }: Props) {
   return (
     // minmax(0,1fr) + min-w-0: uzun yol/metin ızgara sütununu genişletip yatay taşma yaratmasın.
     <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <div className="min-w-0 space-y-4">
-        <Projects selected={projectId} onSelect={onProject} />
+        <Projects selected={projectId} onSelect={onProject} {...(onProjectsChanged ? { onChanged: onProjectsChanged } : {})} />
         {projectId && (
           <Runs projectId={projectId} selected={runId} onSelect={onRun} live={view.snapshot} />
         )}
@@ -54,7 +56,15 @@ export function Workspace({ projectId, onProject, runId, onRun, view }: Props) {
 
 // --- projeler -----------------------------------------------------------------------------------
 
-function Projects({ selected, onSelect }: { selected: string | null; onSelect: (id: string | null) => void }) {
+function Projects({
+  selected,
+  onSelect,
+  onChanged,
+}: {
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  onChanged?: () => void;
+}) {
   const api = useApi();
   const list = useLoader(() => api.listProjects(), [api]);
   const [path, setPath] = useState("");
@@ -70,6 +80,7 @@ function Projects({ selected, onSelect }: { selected: string | null; onSelect: (
       setPath("");
       setName("");
       list.reload();
+      onChanged?.();
       onSelect(p.id);
     } catch (e) {
       setErr(errText(e));
@@ -84,6 +95,7 @@ function Projects({ selected, onSelect }: { selected: string | null; onSelect: (
       await api.deleteProject(id);
       if (selected === id) onSelect(null);
       list.reload();
+      onChanged?.();
     } catch (e) {
       setErr(errText(e));
     }

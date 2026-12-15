@@ -11,9 +11,11 @@ interface ListProps {
   onSelect: (id: string | null) => void;
   /** Dışarıdan tetiklenen yenileme (ör. oturum silindi/yaratıldı). */
   refreshKey?: number;
+  /** Liste içeriği değişti (oturum yaratıldı); kabuk kenar çubuğunu yenilemek için. */
+  onListChanged?: () => void;
 }
 
-export function SessionList({ mode, selected, onSelect, refreshKey = 0 }: ListProps) {
+export function SessionList({ mode, selected, onSelect, refreshKey = 0, onListChanged }: ListProps) {
   const api = useApi();
   const projects = useLoader(() => api.listProjects(), [api]);
   const [status, setStatus] = useState<SessionStatus>("active");
@@ -104,6 +106,7 @@ export function SessionList({ mode, selected, onSelect, refreshKey = 0 }: ListPr
           onCreated={(s) => {
             setShowNew(false);
             list.reload();
+            onListChanged?.();
             onSelect(s.session_id);
           }}
         />

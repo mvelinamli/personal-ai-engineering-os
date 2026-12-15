@@ -25,12 +25,12 @@ describe("App smoke", () => {
     });
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(<App client={client} />);
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "AI Lab" }));
     await waitFor(() => expect(screen.getByText("Henüz telemetri yok.")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Ayarlar / Sağlık" }));
     expect(await screen.findByText("Ayar ekranı sonraki pakette gelecek. Sağlayıcı durumu:")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
     fireEvent.click(await screen.findByRole("option", { name: /Denetim \/ Diff/ }));
     expect(screen.getByText("Önce Workspace'te bir koşu seç.")).toBeInTheDocument();
   });
@@ -95,7 +95,7 @@ describe("token kapısı döngüsü", () => {
     expect(await screen.findByText(/Token geçersiz/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Token"), { target: { value: "YENI" } });
     fireEvent.click(screen.getByRole("button", { name: "Bağlan" }));
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument());
     expect(seen[0]).toBe("Bearer ESKI_ENV");
     expect(seen.at(-1)).toBe("Bearer YENI");
   });

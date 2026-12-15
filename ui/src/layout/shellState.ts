@@ -15,11 +15,18 @@ export interface ShellState {
   paletteOpen: boolean;
   /** Mod başına seçili ASK/DESIGN oturumu (mod değişince kaybolmaz). */
   selectedSession: { ask: string | null; design: string | null };
+  /** Aktif BUILD koşusu; proje değişince sıfırlanır. */
+  activeRunId: string | null;
+  /** Kenar çubuğu verisi (projeler/taslaklar) yeniden yüklensin diye artan sayaç. */
+  refreshSeq: number;
 }
 
 export type ShellAction =
   | { type: "setView"; view: ShellView }
   | { type: "setProject"; projectId: string | null }
+  | { type: "setRun"; runId: string | null }
+  /** Kenar çubuğu proje/taslak listelerini yeniden yükletir. */
+  | { type: "refreshSidebar" }
   | { type: "setMode"; mode: ShellMode }
   | { type: "selectSession"; mode: "ask" | "design"; id: string | null }
   /** Oturumu aç: görünüm `session`, mod oturumun modu, seçim ayarlanır. */
@@ -49,6 +56,8 @@ export function initialShellState(overrides: Partial<ShellState> = {}): ShellSta
     inspectorOpen: false,
     paletteOpen: false,
     selectedSession: { ask: null, design: null },
+    activeRunId: null,
+    refreshSeq: 0,
     ...overrides,
   };
 }
@@ -58,7 +67,13 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
     case "setView":
       return { ...s, view: a.view };
     case "setProject":
-      return { ...s, activeProjectId: a.projectId };
+      return a.projectId === s.activeProjectId
+        ? s
+        : { ...s, activeProjectId: a.projectId, activeRunId: null };
+    case "setRun":
+      return { ...s, activeRunId: a.runId };
+    case "refreshSidebar":
+      return { ...s, refreshSeq: s.refreshSeq + 1 };
     case "setMode":
       return { ...s, mode: a.mode, view: s.view === "session" ? "workspace" : s.view };
     case "selectSession":

@@ -7,7 +7,8 @@
   --color-line: rgb(255 255 255 / 0.07);
   --color-ink: #ededef;
   --color-ink-2: #8a8a93;
-  --color-ink-3: #5a5a63;
+  /* #80808a: kontrast #0c0c0e üzerinde 5.00:1, surface 4.74:1, elevated 4.53:1 (WCAG AA >= 4.5) */
+  --color-ink-3: #80808a;
   --color-signal-amber: #f5a524;
   --color-signal-red: #ef4444;
   --color-signal-green: #34c27a;

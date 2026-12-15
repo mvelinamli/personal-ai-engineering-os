@@ -17,6 +17,19 @@ import { useShell, type ShellView } from "./shellState";
 
 export const SHELL_HEALTH_POLL_MS = 30_000;
 
+/** macOS/iOS mi? (Cmd mi Ctrl mi kısayol değiştiricisi). */
+export function detectIsMac(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const p = nav.userAgentData?.platform || nav.platform || nav.userAgent || "";
+  return /mac|iphone|ipad|ipod/i.test(p);
+}
+
+function isEditableTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof Element)) return false;
+  return t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
 const VIEW_TITLE: Record<ShellView, string> = {
   workspace: "Çalışma Alanı",
   session: "Oturum",
@@ -29,19 +42,23 @@ export function AppShell({
   children,
   topBarAction,
   registry: injected,
+  isMac: isMacProp,
 }: {
   children: ReactNode;
   /** Üst çubuğun sağındaki tek bağlamsal eylem yuvası. */
   topBarAction?: ReactNode;
   registry?: CommandRegistry;
+  /** Platform taklidi (test); verilmezse tarayıcıdan algılanır. */
+  isMac?: boolean;
 }) {
   const api = useApi();
   const { state, dispatch } = useShell();
   const registry = useMemo(() => injected ?? new CommandRegistry(), [injected]);
-  const projects = useLoader(() => api.listProjects(), [api]);
+  const refreshSeq = state.refreshSeq;
+  const projects = useLoader(() => api.listProjects(), [api, refreshSeq]);
   const drafts = useLoader(
     () => api.listSessions({ mode: "design", drafts_only: true, status: "active", limit: 20 }),
-    [api],
+    [api, refreshSeq],
   );
   const health = useLoader<ProviderHealthList>(() => api.providersHealth(), [api]);
   const visible = usePageVisible();
@@ -64,26 +81,32 @@ export function AppShell({
   // Yerleşik komutlar kayıt API'siyle eklenir (sonraki paketler aynı yolla genişletir).
   useEffect(() => registry.register(builtinCommands), [registry]);
 
+  const paletteOpen = state.paletteOpen;
+  const isMac = isMacProp ?? detectIsMac();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const k = e.key.toLowerCase();
-      if (k === "k") {
+      if (e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
+      // Cmd yalnız macOS'ta, Ctrl diğer platformlarda (Ctrl+B/I/K terminal/metin kısayollarıyla çakışmasın).
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod) return;
+      if (e.code === "KeyK") {
         e.preventDefault();
-        dispatch({ type: "setPalette", open: !state.paletteOpen });
-      } else if (k === "b") {
+        dispatch({ type: "setPalette", open: !paletteOpen });
+      } else if (e.code === "KeyB" || e.code === "KeyI") {
+        // Palet açıkken ve yazı alanındayken B/I yok sayılır (tarayıcı/editör davranışı korunur).
+        if (paletteOpen || isEditableTarget(e.target)) return;
         e.preventDefault();
-        dispatch({ type: "toggleSidebar" });
-      } else if (k === "i") {
-        e.preventDefault();
-        dispatch({ type: "toggleInspector" });
+        dispatch({ type: e.code === "KeyB" ? "toggleSidebar" : "toggleInspector" });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dispatch, state.paletteOpen]);
+  }, [dispatch, paletteOpen, isMac]);
 
-  const commands: Command[] = state.paletteOpen ? registry.list(ctx) : [];
+  const commands: Command[] = useMemo(
+    () => (paletteOpen ? registry.list(ctx) : []),
+    [paletteOpen, registry, ctx],
+  );
   const nav = (view: ShellView) => dispatch({ type: "setView", view });
   const navCls = (active: boolean) =>
     `block w-full truncate rounded px-2 py-1.5 text-left text-sm ${
@@ -92,7 +115,7 @@ export function AppShell({
 
   return (
     <CommandRegistryContext.Provider value={registry}>
-      <div className="flex h-full bg-canvas text-ink">
+      <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen}>
         {state.sidebarOpen && (
           <nav
             aria-label="Ana gezinme"

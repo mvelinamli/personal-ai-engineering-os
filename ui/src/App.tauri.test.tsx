@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const tauri = await vi.hoisted(async () => (await import("./test/tauriMock")).createTauriMock());
@@ -64,12 +64,16 @@ function tauriWith(status: DaemonStatus, tokens: string[]) {
   return readToken;
 }
 
+/** Workspace içeriğinin (ana alan) gerçekten yüklendiğini kanıtlar; kenar çubuğu eşleşmesi yetmez. */
+const demoInMain = () =>
+  waitFor(() => expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument());
+
 describe("App (Tauri)", () => {
   it("token otomatik alınır, TokenGate gösterilmez; token DOM/storage'a yazılmaz", async () => {
     const seen = stubDaemon({ token: "GIZLI_T1" });
     const readToken = tauriWith(st("ready"), ["GIZLI_T1"]);
     render(<App />);
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await demoInMain();
     expect(screen.queryByLabelText("Token")).toBeNull();
     expect(readToken).toHaveBeenCalledOnce();
     expect(seen[0]).toEqual({ url: "http://127.0.0.1:7337/api/projects", auth: "Bearer GIZLI_T1" });
@@ -98,7 +102,7 @@ describe("App (Tauri)", () => {
     expect(screen.getByText("Daemon'a bağlanılıyor…")).toBeInTheDocument();
     expect(readToken).not.toHaveBeenCalled();
     act(() => tauri.emit(EVENT_DAEMON_STATUS, st("ready")));
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await demoInMain();
     expect(readToken).toHaveBeenCalledOnce();
   });
 
@@ -107,7 +111,7 @@ describe("App (Tauri)", () => {
     const seen = stubDaemon(valid);
     const readToken = tauriWith(st("ready"), ["T1", "T2"]);
     render(<App />);
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await demoInMain();
     act(() => tauri.emit(EVENT_DAEMON_STATUS, st("failed")));
     expect(await screen.findByRole("button", { name: "Yeniden başlat" })).toBeInTheDocument();
     valid.token = "T2"; // yeni daemon, yeni token
@@ -115,9 +119,9 @@ describe("App (Tauri)", () => {
     act(() => tauri.emit(EVENT_DAEMON_STATUS, st("ready")));
     await waitFor(() => expect(readToken).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(seen.slice(before).filter((r) => r.url.endsWith("/api/projects") && r.auth === "Bearer T2").length).toBe(2),
-    ); // doğrulama + ekranın yeniden yüklemesi
-    expect(screen.getAllByText("demo").length).toBeGreaterThan(0);
+      expect(seen.slice(before).filter((r) => r.url.endsWith("/api/projects") && r.auth === "Bearer T2").length).toBe(3),
+    ); // doğrulama + ekranın yeniden yüklemesi + kenar çubuğu yenilemesi
+    expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument();
     expect(notifierTokens.at(-1)).toBe("T2");
   });
 
@@ -137,7 +141,7 @@ describe("App (Tauri)", () => {
     fail = false;
     // Bağlantı ekranındaki düğme (sonuncusu): banner yeniden kurulur.
     act(() => screen.getAllByRole("button", { name: "Tekrar dene" }).at(-1)!.click());
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await demoInMain();
     expect(screen.queryByText(/Daemon durumu okunamadı/)).toBeNull();
   });
 
@@ -153,7 +157,7 @@ describe("App (Tauri)", () => {
     stubDaemon(valid);
     const readToken = tauriWith(st("ready"), ["T1", "T2"]);
     render(<App />);
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await demoInMain();
     valid.token = "T2"; // daemon olay yayınlamadan token değişti
     // Lab sekmesi yeni istek atar: T1 → 401 → taze T2 → doğrulama → tekrar.
     act(() => screen.getByRole("button", { name: "AI Lab" }).click());
@@ -213,7 +217,7 @@ describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
     vi.stubGlobal("WebSocket", FakeWs);
     tauriWith(st("ready"), ["GIZLI_T1"]);
     render(<App />);
-    await screen.findAllByText("demo");
+    await demoInMain();
     act(() => screen.getByRole("button", { name: "Ask" }).click());
     expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
     const item = await screen.findByText("Soru oturumu");
@@ -247,7 +251,7 @@ describe("App (tarayıcı yolu değişmedi)", () => {
     vi.stubEnv("VITE_AIOS_TOKEN", "ENV_T");
     const seen = stubDaemon({ token: "ENV_T" });
     render(<App />);
-    expect((await screen.findAllByText("demo")).length).toBeGreaterThan(0);
+    await demoInMain();
     expect(seen[0]!.auth).toBe("Bearer ENV_T");
     expect(tauri.invoke).not.toHaveBeenCalled();
   });

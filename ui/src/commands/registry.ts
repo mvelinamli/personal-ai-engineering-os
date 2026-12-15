@@ -50,12 +50,13 @@ export class CommandRegistry {
 const norm = (s: string) => s.toLocaleLowerCase("tr").normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i");
 
 /** Bulanık alt dizi puanı: -1 eşleşme yok; küçük = iyi. Ardışık/başta eşleşme öne çıkar. */
-export function fuzzyScore(query: string, text: string): number {
+export function fuzzyScore(query: string, text: string, fuzzy = true): number {
   const q = norm(query).replace(/\s+/g, "");
   if (!q) return 0;
   const t = norm(text);
   const sub = t.indexOf(q);
   if (sub >= 0) return sub; // düz alt dizi en iyi
+  if (!fuzzy) return -1;
   let ti = 0;
   let score = 1000;
   let last = -1;
@@ -73,16 +74,18 @@ export function filterCommands(commands: readonly Command[], query: string): Com
   if (!query.trim()) return [...commands];
   const scored: { c: Command; s: number; i: number }[] = [];
   commands.forEach((c, i) => {
-    const hay = [c.title, ...(c.keywords ?? []), c.group ?? ""];
-    let best = -1;
-    for (const h of hay) {
-      const s = fuzzyScore(query, h);
+    // Bulanık harf-sırası eşleşmesi yalnız başlıkta; anahtar sözcük/grup için düz (katlanmış) alt dizi.
+    let best = fuzzyScore(query, c.title);
+    for (const h of [...(c.keywords ?? []), c.group ?? ""]) {
+      const s = fuzzyScore(query, h, false);
       if (s >= 0 && (best < 0 || s < best)) best = s;
     }
     if (best >= 0) scored.push({ c, s: best, i });
   });
   return scored.sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.c);
 }
+
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 const MODE_LABEL: Record<ShellMode, string> = { ask: "Ask", design: "Design", build: "Build" };
 
@@ -92,7 +95,7 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     id: `project.switch.${p.id}`,
     title: `Proje değiştir: ${p.name}`,
     group: "Proje",
-    keywords: ["proje", "project", p.path],
+    keywords: ["proje", "project", folderName(p.path)],
     run: ({ dispatch }) => {
       dispatch({ type: "setProject", projectId: p.id });
       dispatch({ type: "setView", view: "workspace" });

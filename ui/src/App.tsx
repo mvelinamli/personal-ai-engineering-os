@@ -212,14 +212,18 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
 function Shell({ gen }: { gen: number }) {
   const { state, dispatch } = useShell();
   const { view: tab, mode, activeProjectId: projectId } = state;
-  const [runId, setRunId] = useState<string | null>(null);
+  const runId = state.activeRunId;
+  const setRunId = useCallback((id: string | null) => dispatch({ type: "setRun", runId: id }), [dispatch]);
   const view = useRunView(runId);
   // Daemon yeniden hazır olunca (gen artar) ekranlar yeniden kurulur ve seçili koşu yenilenir.
   const refreshRun = useRef(view.refresh);
   refreshRun.current = view.refresh;
   useEffect(() => {
-    if (gen > 0) refreshRun.current();
-  }, [gen]);
+    if (gen > 0) {
+      refreshRun.current();
+      dispatch({ type: "refreshSidebar" });
+    }
+  }, [gen, dispatch]);
 
   const topAction =
     tab === "workspace" && mode === "build" ? (
@@ -254,8 +258,8 @@ function Shell({ gen }: { gen: number }) {
                 projectId={projectId}
                 onProject={(id) => {
                   dispatch({ type: "setProject", projectId: id });
-                  setRunId(null);
                 }}
+                onProjectsChanged={() => dispatch({ type: "refreshSidebar" })}
                 runId={runId}
                 onRun={setRunId}
                 view={view}
@@ -266,6 +270,7 @@ function Shell({ gen }: { gen: number }) {
                 mode={mode}
                 selected={state.selectedSession[mode]}
                 onSelect={(id) => dispatch({ type: "selectSession", mode, id })}
+                onListChanged={() => dispatch({ type: "refreshSidebar" })}
                 onOpenRun={(rid, pid) => {
                   // Promote sonrası: mevcut BUILD ekranında koşuyu aç.
                   if (pid) dispatch({ type: "setProject", projectId: pid });

@@ -34,18 +34,26 @@ function PaletteDialog({
   const results = useMemo(() => filterCommands(commands, query), [commands, query]);
   const idx = Math.min(active, Math.max(results.length - 1, 0));
 
+  // Tetikleyici ilk render'da yakalanır: arka plan `inert` olunca odak bu commit'te kaybolabilir.
+  const [trigger] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
-    return () => prev?.focus?.();
-  }, []);
+    return () => trigger?.focus?.();
+  }, [trigger]);
+
+  // Esc, odak diyalog dışına düşse de paleti kapatır.
+  useEffect(() => {
+    const onDocKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", onDocKey);
+    return () => document.removeEventListener("keydown", onDocKey);
+  }, [onClose]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       setActive(results.length ? (idx + 1) % results.length : 0);
     } else if (e.key === "ArrowUp") {
@@ -80,6 +88,8 @@ function PaletteDialog({
           ref={inputRef}
           role="combobox"
           aria-expanded="true"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
           aria-controls={listId}
           aria-activedescendant={results[idx] ? `${listId}-${idx}` : undefined}
           aria-label="Komut ara"
@@ -99,6 +109,7 @@ function PaletteDialog({
               id={`${listId}-${i}`}
               role="option"
               aria-selected={i === idx}
+              onMouseDown={(e) => e.preventDefault()}
               onMouseMove={() => setActive(i)}
               onClick={() => onRun(c)}
               className={`flex cursor-pointer items-center justify-between px-4 py-2 text-sm ${

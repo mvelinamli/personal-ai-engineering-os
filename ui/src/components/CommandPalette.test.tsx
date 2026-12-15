@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { CommandRegistry, filterCommands, fuzzyScore, type Command } from "../commands/registry";
+import { builtinCommands, CommandRegistry, filterCommands, fuzzyScore, type Command } from "../commands/registry";
 import { CommandPalette } from "./CommandPalette";
 
 const cmds = (run = vi.fn()): Command[] => [
@@ -34,7 +34,7 @@ describe("CommandPalette", () => {
 
   it("bulanık/alt dizi arama süzer; eşleşme yoksa mesaj gösterir", () => {
     const { input } = setup();
-    fireEvent.change(input, { target: { value: "dr" } }); // keyword: doctor
+    fireEvent.change(input, { target: { value: "doc" } }); // keyword: doctor (düz alt dizi)
     expect(screen.getAllByRole("option")).toHaveLength(1);
     fireEvent.change(input, { target: { value: "ftsl" } }); // f-t-s-l alt dizi: "Yeni fikir taslağı"
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Yeni fikir")]);
@@ -55,6 +55,43 @@ describe("CommandPalette", () => {
     expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ id: "c" }));
   });
 
+  it("seçeneğe mousedown odağı girişten çalmaz; Tab girişte tutar; kapanınca odak tetikleyiciye döner", () => {
+    const { rerender } = render(
+      <>
+        <button>tetik</button>
+        <CommandPalette open={false} commands={cmds()} onClose={vi.fn()} onRun={vi.fn()} />
+      </>,
+    );
+    const trigger = screen.getByRole("button", { name: "tetik" });
+    trigger.focus();
+    rerender(
+      <>
+        <button>tetik</button>
+        <CommandPalette open commands={cmds()} onClose={vi.fn()} onRun={vi.fn()} />
+      </>,
+    );
+    const input = screen.getByRole("combobox");
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-autocomplete", "list");
+    expect(input).toHaveAttribute("aria-haspopup", "listbox");
+    expect(fireEvent.mouseDown(screen.getAllByRole("option")[0]!)).toBe(false); // preventDefault
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+    rerender(
+      <>
+        <button>tetik</button>
+        <CommandPalette open={false} commands={cmds()} onClose={vi.fn()} onRun={vi.fn()} />
+      </>,
+    );
+    expect(trigger).toHaveFocus();
+  });
+
+  it("Esc odak diyalog dışındayken de kapatır", () => {
+    const { onClose } = setup();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("tıklama komutu çalıştırır; Tab odak diyalogdan çıkmaz", () => {
     const { input, onRun } = setup();
     expect(fireEvent.keyDown(input, { key: "Tab" })).toBe(false); // preventDefault edildi
@@ -69,6 +106,25 @@ describe("komut kaydı", () => {
     expect(fuzzyScore("xyz", "AI Lab")).toBe(-1);
     expect(fuzzyScore("sagli", "Sistem Sağlığı")).toBeGreaterThanOrEqual(0);
     expect(fuzzyScore("ALB", "AI Lab")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("bulanık eşleşme yalnız başlıkta; anahtar sözcük/grup düz alt dizi; proje komutu tam yolu sızdırmaz", () => {
+    expect(fuzzyScore("dctr", "doctor")).toBeGreaterThanOrEqual(0);
+    expect(fuzzyScore("dctr", "doctor", false)).toBe(-1);
+    const cs: Command[] = [{ id: "k", title: "Başka", keywords: ["doctor"], group: "Görünüm", run: vi.fn() }];
+    expect(filterCommands(cs, "dctr")).toHaveLength(0);
+    expect(filterCommands(cs, "doc")).toHaveLength(1);
+    expect(filterCommands(cs, "bsk")).toHaveLength(1); // başlıkta bulanık
+    const reg = new CommandRegistry();
+    reg.register(builtinCommands);
+    const ctx = {
+      shell: { sidebarOpen: true, inspectorOpen: false } as never,
+      dispatch: vi.fn(),
+      projects: [{ id: "p1", name: "demo", path: "/Users/x/gizli/demo", added_at: "x" }],
+    };
+    const all = reg.list(ctx);
+    expect(filterCommands(all, "gizli")).toHaveLength(0);
+    expect(filterCommands(all, "demo").map((c) => c.id)).toContain("project.switch.p1");
   });
 
   it("register/list: sağlayıcılar birleşir, aynı id tekrarlanmaz, unregister kaldırır", () => {
