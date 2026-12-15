@@ -8,6 +8,7 @@ import { hintsFor } from "../../api/sessionWs";
 import type { StreamStatus } from "../../api/ws";
 import { Composer } from "../../components/Composer";
 import { Button, inputCls } from "../../components/ui";
+import { useT } from "../../i18n";
 import {
   fmtTime,
   SESSION_HINT_LABEL,
@@ -36,15 +37,16 @@ export interface ChatPanelProps {
   confirmFn?: (msg: string) => boolean;
 }
 
-const STATUS_TEXT: Record<StreamStatus, string> = {
-  connecting: "Bağlanılıyor…",
-  open: "Canlı",
-  reconnecting: "Yeniden bağlanılıyor…",
-  stopped: "Bağlantı kapalı",
-};
+const STATUS_KEY = {
+  connecting: "session.chat.status.connecting",
+  open: "session.chat.status.open",
+  reconnecting: "session.chat.status.reconnecting",
+  stopped: "session.chat.status.stopped",
+} as const satisfies Record<StreamStatus, string>;
 
 export function ChatPanel(p: ChatPanelProps) {
   const { session, state } = p;
+  const t = useT();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -68,7 +70,7 @@ export function ChatPanel(p: ChatPanelProps) {
     if (!content || sending || streaming || archived) return;
     if (!tokenOk && (needTokenOk || hasTokenWarning)) {
       const ok = (p.confirmFn ?? ((m) => window.confirm(m)))(
-        "Bu oturum tahmini token sınırını aştı. Yine de yeni tur gönderilsin mi?",
+        t("session.chat.tokenConfirm"),
       );
       if (!ok) return;
       setTokenOk(true);
@@ -92,7 +94,7 @@ export function ChatPanel(p: ChatPanelProps) {
     <div className="space-y-4">
       {p.status !== "open" && (
         <p className="text-xs text-ink-3" data-testid="stream-status" aria-live="polite">
-          {STATUS_TEXT[p.status]}
+          {t(STATUS_KEY[p.status])}
         </p>
       )}
       {state.warnings.map((w) => (
@@ -108,11 +110,11 @@ export function ChatPanel(p: ChatPanelProps) {
           </span>
           <button
             type="button"
-            aria-label="Uyarıyı kapat"
+            aria-label={t("session.chat.dismissWarning")}
             className="shrink-0 text-xs text-ink-3 hover:text-ink"
             onClick={() => p.onDismissWarning(w.code)}
           >
-            kapat
+            {t("session.chat.dismiss")}
           </button>
         </div>
       ))}
@@ -121,21 +123,19 @@ export function ChatPanel(p: ChatPanelProps) {
       <div className="space-y-3" data-testid="turns">
         {state.turns.length === 0 && !streaming && (
           <p className="text-sm text-ink-3">
-            {session.mode === "ask"
-              ? "Projeyle ilgili bir soru sorun."
-              : "Tasarımı anlatın; kararlar Karar Defterine işlenir."}
+            {session.mode === "ask" ? t("session.chat.emptyAsk") : t("session.chat.emptyDesign")}
           </p>
         )}
-        {state.turns.map((t) => (
-          <TurnBubble key={t.turn_id} turn={t} hidden={streaming && state.inFlight?.turnId === t.turn_id} />
+        {state.turns.map((turn) => (
+          <TurnBubble key={turn.turn_id} turn={turn} hidden={streaming && state.inFlight?.turnId === turn.turn_id} />
         ))}
         {state.inFlight && (
           <div className="text-sm" data-testid="in-flight">
             <div className="mb-1 text-xs text-ink-3">
-              Yanıt yazılıyor…
+              {t("session.chat.writing")}
               {state.inFlight.stale && (
                 <span className="ml-2 text-signal-amber" data-testid="in-flight-stale">
-                  (akış eksik olabilir; yeniden senkronize ediliyor)
+                  {t("session.chat.stale")}
                 </span>
               )}
             </div>
@@ -154,7 +154,7 @@ export function ChatPanel(p: ChatPanelProps) {
           className="space-y-1 rounded border border-signal-red/40 bg-signal-red/10 p-3 text-sm text-signal-red"
         >
           <p>
-            {failure.interrupted && failure.errorKind !== "daemon_restart" ? "Yanıt kesildi. " : ""}
+            {failure.interrupted && failure.errorKind !== "daemon_restart" ? `${t("session.chat.cut")} ` : ""}
             {sessionErrorKindLabel(failure.errorKind)}
             {failure.detail && failure.errorKind !== "cancelled" ? ` ${failure.detail}` : ""}
           </p>
@@ -163,7 +163,7 @@ export function ChatPanel(p: ChatPanelProps) {
               {SESSION_HINT_LABEL[h] ?? h}
               {h === "change_model" && (
                 <button type="button" className="ml-2 underline" onClick={() => p.onModelFormOpen(true)}>
-                  Modeli değiştir
+                  {t("session.chat.changeModel")}
                 </button>
               )}
             </p>
@@ -189,9 +189,9 @@ export function ChatPanel(p: ChatPanelProps) {
         value={text}
         onChange={setText}
         onSubmit={() => void submit()}
-        placeholder={session.mode === "ask" ? "Soru yazın…" : "Tasarımı tartışın…"}
-        ariaLabel="Mesaj"
-        submitLabel="Gönder"
+        placeholder={session.mode === "ask" ? t("session.chat.placeholderAsk") : t("session.chat.placeholderDesign")}
+        ariaLabel={t("session.chat.message")}
+        submitLabel={t("session.chat.send")}
         canSubmit={!!text.trim() && !sending && !streaming && !archived}
         disabled={archived}
         error={p.actionError}
@@ -202,13 +202,13 @@ export function ChatPanel(p: ChatPanelProps) {
               className="truncate text-xs text-ink-3 hover:text-ink"
               onClick={() => p.onModelFormOpen(!p.modelFormOpen)}
               aria-expanded={p.modelFormOpen}
-              title="Modeli değiştir"
+              title={t("session.chat.changeModel")}
             >
               {session.active_model}
             </button>
             {session.mode === "ask" && session.ask_tools && (
               <span className="shrink-0 text-xs text-ink-3" data-testid="ask-tools-tag">
-                dosya araçları açık
+                {t("session.chat.toolsOn")}
               </span>
             )}
           </>
@@ -216,7 +216,7 @@ export function ChatPanel(p: ChatPanelProps) {
         trailing={
           streaming ? (
             <Button tone="danger" onClick={p.onCancel} disabled={p.busy}>
-              İptal et
+              {t("session.chat.cancel")}
             </Button>
           ) : undefined
         }
@@ -226,24 +226,29 @@ export function ChatPanel(p: ChatPanelProps) {
 }
 
 function TurnBubble({ turn, hidden }: { turn: ChatTurn; hidden: boolean }) {
+  const t = useT();
   if (hidden) return null;
   const mine = turn.role === "user";
   const bad = turn.status === "failed" || turn.status === "interrupted";
   return (
     <div data-testid={`turn-${turn.idx}`} className={mine ? "ml-12 rounded bg-elevated p-3 text-sm text-ink" : "text-sm text-ink"}>
       <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-        <span>{mine ? "Siz" : turn.role === "critique" ? "Eleştiri" : (turn.model_name ?? "Asistan")}</span>
+        <span>{mine
+            ? t("session.chat.you")
+            : turn.role === "critique"
+              ? t("session.chat.critique")
+              : (turn.model_name ?? t("session.chat.assistant"))}</span>
         <span>{fmtTime(turn.created_at)}</span>
         {bad && (
           <span className="text-signal-red">
-            {turn.status === "interrupted" ? "yarıda kaldı" : "başarısız"}
+            {turn.status === "interrupted" ? t("session.chat.interrupted") : t("session.chat.failed")}
             {turn.error_kind ? ` · ${turn.error_kind}` : ""}
           </span>
         )}
       </div>
-      <div className="whitespace-pre-wrap break-words">{turn.content || (bad ? "(yanıt alınamadı)" : "")}</div>
+      <div className="whitespace-pre-wrap break-words">{turn.content || (bad ? t("session.chat.noReply") : "")}</div>
       {!mine && (turn.referenced_files?.length ?? 0) > 0 && (
-        <p className="mt-1 break-words text-xs text-ink-3">Dosyalar: {turn.referenced_files!.join(", ")}</p>
+        <p className="mt-1 break-words text-xs text-ink-3">{t("session.chat.files", { list: turn.referenced_files!.join(", ") })}</p>
       )}
     </div>
   );
@@ -262,6 +267,7 @@ function ModelForm({
   onChange: (provider: string, model: string) => Promise<void>;
   onToggleAskTools: (on: boolean) => void;
 }) {
+  const t = useT();
   const [provider, setProvider] = useState(session.active_provider);
   const [model, setModel] = useState(session.active_model);
   const names = Array.from(new Set([session.active_provider, ...providers.map((p) => p.provider)]));
@@ -270,7 +276,7 @@ function ModelForm({
     <div className="space-y-2 rounded-lg border border-line bg-surface p-3" data-testid="model-form">
       <div className="flex flex-wrap gap-2">
         <select
-          aria-label="Sağlayıcı"
+          aria-label={t("session.new.provider")}
           className={`${inputCls} w-auto`}
           value={provider}
           onChange={(e) => setProvider(e.target.value)}
@@ -282,22 +288,24 @@ function ModelForm({
           ))}
         </select>
         <input
-          aria-label="Model"
+          aria-label={t("session.new.model")}
           className={`${inputCls} w-48`}
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          placeholder="model adı"
+          placeholder={t("session.new.modelName")}
         />
         <Button
           disabled={disabled || !provider || !model.trim()}
           onClick={() => void onChange(provider, model.trim())}
         >
-          Değiştir
+          {t("session.chat.change")}
         </Button>
       </div>
       {health && health.state !== "closed" && (
         <p className="text-xs text-signal-amber">
-          Bu sağlayıcının devresi {health.state === "open" ? "açık" : "yarı açık"} ({health.reason}).
+          {t(health.state === "open" ? "session.chat.circuitOpen" : "session.chat.circuitHalf", {
+            reason: health.reason ?? "",
+          })}
         </p>
       )}
       {session.mode === "ask" && (
@@ -308,11 +316,11 @@ function ModelForm({
             disabled={disabled}
             onChange={(e) => onToggleAskTools(e.target.checked)}
           />
-          Dosya araçları (modelin projeyi salt okunur gezmesi)
+          {t("session.new.askTools")}
         </label>
       )}
       <p className="text-xs text-ink-3">
-        DESIGN'da model ailesi değişirse defter önce yeniden sıkıştırılır. Yanıt sürerken model değiştirilemez.
+        {t("session.chat.modelNote")}
       </p>
     </div>
   );

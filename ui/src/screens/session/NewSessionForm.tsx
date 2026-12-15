@@ -5,10 +5,12 @@ import type { ProviderHealthView, Session, SessionMode } from "../../api/types";
 import { Card } from "../../components/InlineCards";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
+import { useT } from "../../i18n";
 import { useProjects } from "../../layout/projects";
 
 export function NewSessionForm({ mode, onCreated }: { mode: SessionMode; onCreated: (s: Session) => void }) {
   const api = useApi();
+  const t = useT();
   const projects = useProjects().projects;
   const health = useLoader(() => api.providersHealth(), [api]);
   const providers: ProviderHealthView[] = health.data?.providers ?? [];
@@ -44,22 +46,22 @@ export function NewSessionForm({ mode, onCreated }: { mode: SessionMode; onCreat
   };
 
   return (
-    <Card label={`Yeni ${mode === "ask" ? "Ask" : "Design"} oturumu`} testId="new-session">
-      <h3 className="text-sm font-medium text-ink">Yeni {mode === "ask" ? "Ask" : "Design"} oturumu</h3>
+    <Card label={t("session.new.title", { mode: mode === "ask" ? "Ask" : "Design" })} testId="new-session">
+      <h3 className="text-sm font-medium text-ink">{t("session.new.title", { mode: mode === "ask" ? "Ask" : "Design" })}</h3>
       <div className="space-y-2">
         <label className="block text-xs text-ink-3">
-          Başlık (isteğe bağlı)
+          {t("session.new.titleLabel")}
           <input className={`${inputCls} mt-1`} value={title} onChange={(e) => setTitle(e.target.value)} />
         </label>
         <label className="block text-xs text-ink-3">
-          Proje{mode === "ask" ? " (zorunlu)" : " (isteğe bağlı; boşsa taslak)"}
+          {t(mode === "ask" ? "session.new.projectRequired" : "session.new.projectOptional")}
           <select
-            aria-label="Proje"
+            aria-label={t("session.new.project")}
             className={`${inputCls} mt-1`}
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
           >
-            <option value="">{mode === "ask" ? "Seçin…" : "Taslak (proje yok)"}</option>
+            <option value="">{mode === "ask" ? t("session.new.choose") : t("session.new.draft")}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -69,14 +71,14 @@ export function NewSessionForm({ mode, onCreated }: { mode: SessionMode; onCreat
         </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="block text-xs text-ink-3">
-            Sağlayıcı
+            {t("session.new.provider")}
             <select
-              aria-label="Sağlayıcı"
+              aria-label={t("session.new.provider")}
               className={`${inputCls} mt-1`}
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
             >
-              <option value="">Varsayılan</option>
+              <option value="">{t("session.new.default")}</option>
               {providers.map((p) => (
                 <option key={p.provider} value={p.provider}>
                   {p.provider}
@@ -86,26 +88,26 @@ export function NewSessionForm({ mode, onCreated }: { mode: SessionMode; onCreat
             </select>
           </label>
           <label className="block text-xs text-ink-3">
-            Model
+            {t("session.new.model")}
             <input
-              aria-label="Model"
+              aria-label={t("session.new.model")}
               className={`${inputCls} mt-1`}
               value={model}
               disabled={!provider}
               onChange={(e) => setModel(e.target.value)}
-              placeholder={provider ? "model adı" : "varsayılan"}
+              placeholder={provider ? t("session.new.modelName") : t("session.new.defaultLower")}
             />
           </label>
         </div>
         {mode === "ask" && (
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input type="checkbox" checked={askTools} onChange={(e) => setAskTools(e.target.checked)} />
-            Dosya araçları (modelin projeyi salt okunur gezmesi)
+            {t("session.new.askTools")}
           </label>
         )}
         <ErrorNote text={err} />
         <Button tone="primary" disabled={busy || needProject || needModel} onClick={() => void create()}>
-          Oluştur
+          {t("session.new.create")}
         </Button>
       </div>
     </Card>

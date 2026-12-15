@@ -6,12 +6,14 @@
 // gösterilir ve `onStatusError` çağrılır; böylece App "bağlanılıyor"da takılı kalmaz.
 import { useEffect, useRef, useState } from "react";
 import { daemonStatus, isTauri, onDaemonStatus, restartDaemon, type DaemonStatus } from "../desktop/bridge";
+import { useT, type MsgRef } from "../i18n";
+import type { ErrRef } from "../hooks";
 import { Button } from "./ui";
 
 export interface DaemonBannerProps {
   onStatus?: (s: DaemonStatus) => void;
   /** Açılış durumu okunamadı (App bağlantı ekranında hata gösterir). */
-  onStatusError?: (message: string) => void;
+  onStatusError?: (message: ErrRef) => void;
 }
 
 function errMsg(e: unknown): string {
@@ -19,8 +21,10 @@ function errMsg(e: unknown): string {
 }
 
 export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
+  const t = useT();
   const [status, setStatus] = useState<DaemonStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorRef, setErrorRef] = useState<MsgRef | null>(null);
+  const error = errorRef ? t(errorRef.key, errorRef.params) : null;
   const [busy, setBusy] = useState(false);
   // Açılış okuması başarısız oldu: "Tekrar dene" effect'i yeniden koşturur (attempt artar).
   const [initFailed, setInitFailed] = useState(false);
@@ -45,7 +49,7 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
     // (daha yeni) anlık yanıt yok sayılır.
     void onDaemonStatus((s) => {
       gotEvent = true;
-      setError(null);
+      setErrorRef(null);
       apply(s);
     })
       .then((f) => {
@@ -58,8 +62,8 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
       })
       .catch((e: unknown) => {
         if (dead || gotEvent) return;
-        const msg = `Daemon durumu okunamadı: ${errMsg(e)}`;
-        setError(msg);
+        const msg: MsgRef = { key: "shell.daemon.statusUnreadable", params: { error: errMsg(e) } };
+        setErrorRef(msg);
         setInitFailed(true);
         errCb.current?.(msg);
       });
@@ -73,14 +77,14 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
 
   const restart = () => {
     setBusy(true);
-    setError(null);
+    setErrorRef(null);
     restartDaemon()
-      .catch((e: unknown) => setError(`Yeniden başlatılamadı: ${errMsg(e)}`))
+      .catch((e: unknown) => setErrorRef({ key: "shell.daemon.restartFailed", params: { error: errMsg(e) } }))
       .finally(() => setBusy(false));
   };
 
   const retryInit = () => {
-    setError(null);
+    setErrorRef(null);
     setInitFailed(false);
     setAttempt((a) => a + 1);
   };
@@ -91,7 +95,7 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
   if (state === "external") {
     return (
       <div role="status" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1 text-xs text-zinc-400">
-        Dışarıda çalışan daemon'a bağlı.
+        {t("shell.daemon.external")}
       </div>
     );
   }
@@ -104,22 +108,22 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
         failed || error ? "border-rose-900 bg-rose-950 text-rose-200" : "border-amber-900 bg-amber-950 text-amber-200"
       }`}
     >
-      {state === "starting" && <span>Daemon başlatılıyor…</span>}
+      {state === "starting" && <span>{t("shell.daemon.starting")}</span>}
       {failed && (
         <span>
-          {state === "failed" ? "Daemon çalışmıyor" : "Daemon durduruldu"}
+          {state === "failed" ? t("shell.daemon.failed") : t("shell.daemon.stopped")}
           {status?.message ? `: ${status.message}` : "."}
         </span>
       )}
       {error && <span>{error}</span>}
       {failed && (
         <Button tone="primary" type="button" disabled={busy} onClick={restart}>
-          {busy ? "Başlatılıyor…" : "Yeniden başlat"}
+          {busy ? t("shell.daemon.restarting") : t("shell.daemon.restart")}
         </Button>
       )}
       {initFailed && !failed && (
         <Button type="button" onClick={retryInit}>
-          Tekrar dene
+          {t("shell.daemon.retry")}
         </Button>
       )}
     </div>

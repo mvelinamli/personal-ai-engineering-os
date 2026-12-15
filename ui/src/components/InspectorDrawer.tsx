@@ -14,6 +14,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { t, useT } from "../i18n";
 import { ESC_PRIORITY, useEscapeLayer } from "../lib/escapeStack";
 import { INSPECTOR_TABS, useShell, type InspectorTab, type InspectorTarget, type ShellState } from "../layout/shellState";
 
@@ -76,13 +77,8 @@ export function useInspectorContent(tab: InspectorTab, node: ReactNode | null): 
 
 // --- çekmece --------------------------------------------------------------------------------
 
-const EMPTY_TEXT: Record<InspectorTab, string> = {
-  diff: "Gösterilecek diff yok. Bir koşu seçin.",
-  dag: "Gösterilecek görev grafiği yok. Bir koşu seçin.",
-  ledger: "Karar Defteri yalnızca Design/Ask oturumunda dolar.",
-  // Daemon'da koşu başına AST bağlam dilimi veren bir API yok (ADR-004 yalnız dahili kullanım).
-  ast: "Bu koşu için bağlam dilimi yok.",
-};
+const emptyText = (tab: InspectorTab): string => t(`build.drawer.empty.${tab}`);
+// Not: "ast" için daemon'da koşu başına bağlam dilimi veren bir API yok (ADR-004 yalnız dahili kullanım).
 
 /** Hedef, etkin sekmenin içeriğiyle uyuşuyor mu? (içerikler aktif koşu/oturuma bağlı kaydedilir.)
  *  Hedef yoksa (`null`) aktif bağlam varsayılır. Diff/DAG/AST koşu, Karar Defteri oturum hedefi ister. */
@@ -94,9 +90,9 @@ export function targetMatches(tab: InspectorTab, target: InspectorTarget | null,
   return target.kind === "run" && target.runId === s.activeRunId;
 }
 
-function targetLabel(t: InspectorTarget | null): string | null {
-  if (!t) return null;
-  return t.kind === "run" ? `Koşu ${t.runId}` : `Oturum ${t.sessionId}`;
+function targetLabel(tg: InspectorTarget | null): string | null {
+  if (!tg) return null;
+  return tg.kind === "run" ? t("build.drawer.run", { id: tg.runId }) : t("build.drawer.session", { id: tg.sessionId });
 }
 
 export function InspectorDrawer({ inert = false }: { inert?: boolean }) {
@@ -129,6 +125,7 @@ function DrawerBody({
   onTab: (t: InspectorTab) => void;
   onClose: () => void;
 }) {
+  const tx = useT();
   const store = useContext(ContentStoreContext) ?? EMPTY_STORE;
   const content = useSyncExternalStore(store.subscribe, store.get);
   const baseId = useId();
@@ -169,12 +166,12 @@ function DrawerBody({
   const entry = content[tab];
   return (
     <aside
-      aria-label="Müfettiş çekmecesi"
+      aria-label={tx("build.drawer.aria")}
       inert={inert}
       className="inspector-drawer fixed inset-y-0 right-0 z-40 flex w-[min(600px,100vw)] flex-col border-l border-line bg-elevated"
     >
       <div className="flex items-center gap-2 border-b border-line px-3">
-        <div role="tablist" aria-label="Müfettiş sekmeleri" className="flex min-w-0 flex-1 gap-1">
+        <div role="tablist" aria-label={tx("build.drawer.tabs")} className="flex min-w-0 flex-1 gap-1">
           {INSPECTOR_TABS.map((t) => (
             <button
               key={t.id}
@@ -193,7 +190,7 @@ function DrawerBody({
                 tab === t.id ? "border-ink text-ink" : "border-transparent text-ink-2 hover:text-ink"
               }`}
             >
-              {t.label}
+              {tx(t.labelKey)}
             </button>
           ))}
         </div>
@@ -204,7 +201,7 @@ function DrawerBody({
         )}
         <button
           type="button"
-          aria-label="Çekmeceyi kapat"
+          aria-label={tx("build.drawer.close")}
           onClick={onClose}
           className="rounded px-2 py-1 text-sm text-ink-2 hover:text-ink"
         >
@@ -218,11 +215,11 @@ function DrawerBody({
         className="min-h-0 flex-1 overflow-y-auto p-4"
       >
         {!matches ? (
-          <p className="text-sm text-ink-3">Çekmece başka bir koşuya/oturuma işaret ediyor; bu sekmede gösterilecek içerik yok.</p>
+          <p className="text-sm text-ink-3">{tx("build.drawer.mismatch")}</p>
         ) : entry ? (
           entry.node
         ) : (
-          <p className="text-sm text-ink-3">{EMPTY_TEXT[tab]}</p>
+          <p className="text-sm text-ink-3">{emptyText(tab)}</p>
         )}
       </div>
     </aside>

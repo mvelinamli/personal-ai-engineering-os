@@ -1,4 +1,5 @@
 // Ask · Design · Build 3'lü küçük seçici (giriş kutusunun yanında). Mod kabuk durumundadır.
+import { useT } from "../i18n";
 import { useShell, type ShellMode } from "../layout/shellState";
 
 const MODES: { id: ShellMode; label: string }[] = [
@@ -8,9 +9,10 @@ const MODES: { id: ShellMode; label: string }[] = [
 ];
 
 export function ModeSelector() {
+  const t = useT();
   const { state, dispatch } = useShell();
   return (
-    <div role="group" aria-label="Çalışma modu" className="inline-flex rounded border border-line p-0.5">
+    <div role="group" aria-label={t("build.mode.group")} className="inline-flex rounded border border-line p-0.5">
       {MODES.map((m) => (
         <button
           key={m.id}

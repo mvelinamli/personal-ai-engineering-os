@@ -19,6 +19,7 @@ import { builtinCommands, CommandRegistry, CommandRegistryContext } from "../../
 import { ProjectsContext } from "../../layout/projects";
 import { TopBarSlotContext } from "../../layout/topBarSlot";
 import { initialShellState, ShellProvider } from "../../layout/shellState";
+import { expectEnglishUi, useEnglish } from "../../test/en";
 import { ChatPanel, type ChatPanelProps } from "./ChatPanel";
 import { CritiqueCardView } from "./CritiqueCard";
 import { LedgerPanel } from "./LedgerPanel";
@@ -1299,5 +1300,38 @@ describe("Faz 8 C2-F düzeltmeleri", () => {
     );
     expect(select.value).toBe("s1");
     expect(select.selectedOptions[0]).toHaveTextContent("süzgeç dışında");
+  });
+});
+
+describe("İngilizce: Session", () => {
+  useEnglish();
+
+  it("ChatPanel İngilizce çizilir", () => {
+    render(<ChatHarness {...chatProps()} />);
+    expect(screen.getByLabelText("Message")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expectEnglishUi();
+  });
+
+  it("LedgerPanel İngilizce çizilir ve düşürülen karar çoğulu doğru", () => {
+    const dropped = (n: number) => ({ revision: 2, reason: "x", added: [], removed: [], dropped: Array.from({ length: n }, (_, i) => `k${i}`) });
+    const en = ledger({ decided_items: ["Use SQLite"], rejected_ideas: ["Mongo"], open_questions: ["Auth?"], active_spec_markdown: "# Spec" });
+    const { rerender } = render(<LedgerPanel ledger={en} revisions={[]} lastChange={dropped(1)} busy={false} onRevert={() => {}} />);
+    expect(screen.getByText(/1 decision dropped/)).toBeInTheDocument();
+    rerender(<LedgerPanel ledger={en} revisions={[]} lastChange={dropped(2)} busy={false} onRevert={() => {}} />);
+    expect(screen.getByText(/2 decisions dropped/)).toBeInTheDocument();
+    expectEnglishUi();
+  });
+
+  it("PromoteCard İngilizce çizilir", () => {
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: vi.fn() as unknown as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <PromoteCard session={session()} onOpenRun={vi.fn()} />
+      </ApiContext.Provider>,
+    );
+    expect(screen.getByLabelText(/Initialize git if missing \(git init \+ first commit\)/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prepare plan" })).toBeInTheDocument();
+    expectEnglishUi();
   });
 });

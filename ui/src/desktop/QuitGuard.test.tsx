@@ -20,7 +20,7 @@ vi.mock("./bridge", () => ({
   }),
 }));
 
-import { EXTERNAL_NOTE, QUIT_CHECK_TIMEOUT_MS, QuitGuard } from "./QuitGuard";
+import { externalNote, QUIT_CHECK_TIMEOUT_MS, QuitGuard } from "./QuitGuard";
 
 const api = (impl: () => Promise<unknown>) => ({ listRuns: vi.fn(impl) }) as unknown as ApiClient;
 const run = (state: string) => ({ state });
@@ -104,7 +104,7 @@ describe("QuitGuard", () => {
     await waitFor(() => expect(m.confirmQuit).toHaveBeenCalledTimes(1));
     expect(a.listRuns).not.toHaveBeenCalled();
     expect(screen.queryByText(/koşu sürüyor/)).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent(EXTERNAL_NOTE);
+    expect(screen.getByRole("status")).toHaveTextContent(externalNote());
     expect(screen.getByRole("status")).not.toHaveTextContent("daemon durduruluyor");
   });
   it("daemon durumu okunamazsa listRuns ile devam eder", async () => {

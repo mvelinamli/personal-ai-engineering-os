@@ -1,5 +1,6 @@
 // Kabuk durumu (Faz 8 B1): aktif görünüm, aktif proje, mod, kenar çubuğu, müfettiş çekmecesi,
 // komut paleti. Router yok; sonraki paketler bu bağlama (`useShell`) bağlanır.
+import type { MessageKey } from "../i18n";
 import { createContext, createElement, useContext, useEffect, useMemo, useReducer, type ReactNode } from "react";
 
 export type ShellView = "workspace" | "session" | "lab" | "settings";
@@ -7,11 +8,11 @@ export type ShellMode = "ask" | "design" | "build";
 
 /** Müfettiş çekmecesi sekmeleri (Faz 8 C1). */
 export type InspectorTab = "diff" | "dag" | "ledger" | "ast";
-export const INSPECTOR_TABS: readonly { id: InspectorTab; label: string }[] = [
-  { id: "diff", label: "Diff" },
-  { id: "dag", label: "DAG" },
-  { id: "ledger", label: "Karar Defteri" },
-  { id: "ast", label: "AST Dilimi" },
+export const INSPECTOR_TABS: readonly { id: InspectorTab; labelKey: MessageKey }[] = [
+  { id: "diff", labelKey: "shell.inspector.diff" },
+  { id: "dag", labelKey: "shell.inspector.dag" },
+  { id: "ledger", labelKey: "shell.inspector.ledger" },
+  { id: "ast", labelKey: "shell.inspector.ast" },
 ];
 
 /** Çekmecenin neye baktığı. `null`: aktif koşu/oturum (kabuk durumundan). */

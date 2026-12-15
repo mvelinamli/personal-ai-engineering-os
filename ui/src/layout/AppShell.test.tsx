@@ -78,7 +78,7 @@ describe("AppShell", () => {
     expect(await within(nav).findByRole("button", { name: "Fikir A" })).toBeInTheDocument();
     fireEvent.click(within(nav).getByRole("button", { name: "AI Lab" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("lab|build");
-    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar / Sağlık" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("settings|");
     fireEvent.click(within(nav).getByRole("button", { name: "demo" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("workspace|build|p1");
@@ -94,7 +94,7 @@ describe("AppShell", () => {
     setup(client);
     const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
     fireEvent.click(within(nav).getByRole("button", { name: "AI Lab" }));
-    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar / Sağlık" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar" }));
     await act(async () => {});
     expect(spy).not.toHaveBeenCalled();
   });

@@ -28,7 +28,7 @@ describe("App smoke", () => {
     await waitFor(() => expect(within(screen.getByRole("main")).getByText("demo")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "AI Lab" }));
     await waitFor(() => expect(screen.getByText("Henüz telemetri yok.")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Ayarlar / Sağlık" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ayarlar" }));
     expect(await screen.findByRole("region", { name: "Ayarlar" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
     fireEvent.click(await screen.findByRole("option", { name: /Diff'i aç/ }));

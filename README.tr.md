@@ -23,7 +23,7 @@ yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 ![AI Lab](docs/images/lab.png)
 *AI Lab: gölge A/B deneyleri ve istatistikler.*
 
-> Arayüz şu an Türkçedir.
+> Arayüz varsayılan olarak İngilizcedir; Türkçe, Ayarlar'dan ya da Cmd/Ctrl+K ("Dil: Türkçe") ile seçilir.
 
 ## Neden aios?
 

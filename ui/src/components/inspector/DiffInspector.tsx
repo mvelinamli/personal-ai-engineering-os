@@ -4,18 +4,20 @@ import type { GateCompletedPayload, OSEvent, ReviewFinding, VerifierCompletedPay
 import { ApiRequestError } from "../../api/client";
 import { Empty, ErrorNote, Panel } from "../ui";
 import { useApi, useLoader, type RunView } from "../../hooks";
+import { useT, useTn } from "../../i18n";
 import { isFinalGate, isTaskStagingGate } from "../../lib/dag";
 import { readyToMerge, type MinorFinding } from "../../lib/runInfo";
 import { DIFF_LINE_CLASS, parseUnifiedDiff, type DiffFile } from "../../lib/diff";
 import { SEVERITY_CLASS, SEVERITY_ORDER, TASK_STATE_LABEL, fmtMs } from "../../lib/labels";
 
 export function DiffInspector({ runId, view }: { runId: string | null; view: RunView }) {
+  const tx = useT();
   const tasks = view.snapshot?.tasks ?? [];
   const [picked, setPicked] = useState<string | null>(null);
   // Seçim mevcut görevlerde yoksa (koşu/görev kümesi değişti) ilk göreve düşer; var olmayan göreve istek atılmaz.
   const taskId = picked && tasks.some((t) => t.task_id === picked) ? picked : (tasks[0]?.task_id ?? null);
 
-  if (!runId) return <Empty>Önce bir koşu seçin.</Empty>;
+  if (!runId) return <Empty>{tx("build.diffView.selectRun")}</Empty>;
 
   // Son kapı: scope "staging" + task_id yok; Faz 6B öncesi koşularda scope "integration".
   const finalGates = view.events.filter(isFinalGate);
@@ -26,19 +28,19 @@ export function DiffInspector({ runId, view }: { runId: string | null; view: Run
       {ready.minors.length > 0 && <MinorFindings findings={ready.minors} />}
       {finalGates.length > 0 && (
         <div data-testid="final-gates">
-          <p className="mb-1 text-xs text-ink-2">Son kapı</p>
+          <p className="mb-1 text-xs text-ink-2">{tx("build.diffView.finalGate")}</p>
           {finalGates.map((e) => (
             <GateLine key={e.seq_id} ev={e} />
           ))}
         </div>
       )}
       {tasks.length === 0 ? (
-        <Empty>Görev yok.</Empty>
+        <Empty>{tx("build.diffView.noTasks")}</Empty>
       ) : (
         <label className="block text-xs text-ink-2">
-          Görev
+          {tx("build.diffView.task")}
           <select
-            aria-label="Görev"
+            aria-label={tx("build.diffView.task")}
             value={taskId ?? ""}
             onChange={(e) => setPicked(e.target.value)}
             className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1.5 text-sm text-ink"
@@ -63,8 +65,9 @@ export function DiffInspector({ runId, view }: { runId: string | null; view: Run
 
 /** Merge kartında yalnız özet görünür; engellemeyen (minor/nit) bulguların ayrıntısı burada. */
 function MinorFindings({ findings }: { findings: MinorFinding[] }) {
+  const tx = useT();
   return (
-    <Panel title={`Engellemeyen bulgular (${findings.length})`}>
+    <Panel title={tx("build.diffView.minorTitle", { n: findings.length })}>
       <ul className="space-y-1 text-sm" data-testid="minor-findings">
         {findings.map((f, i) => (
           <li key={i} className="flex gap-2">
@@ -81,15 +84,16 @@ function MinorFindings({ findings }: { findings: MinorFinding[] }) {
 }
 
 function GateLine({ ev }: { ev: OSEvent }) {
+  const tx = useT();
   const p = ev.payload as unknown as GateCompletedPayload;
   return (
     <div className="text-xs">
-      {isTaskStagingGate(ev) && <span className="text-ink-3">staging · </span>}
+      {isTaskStagingGate(ev) && <span className="text-ink-3">{tx("build.diffView.staging")}</span>}
       <span className={p.passed ? "text-signal-green" : "text-signal-red"}>
-        {p.passed ? "geçti" : `kırmızı${p.failed_gate ? `: ${p.failed_gate}` : ""}`}
+        {p.passed ? tx("build.diffView.passed") : `${tx("build.diffView.failed")}${p.failed_gate ? `: ${p.failed_gate}` : ""}`}
       </span>
-      {p.attempt !== undefined && <span className="text-ink-3"> · deneme {p.attempt}</span>}
-      {p.infra && <span className="text-signal-amber"> · altyapı</span>}
+      {p.attempt !== undefined && <span className="text-ink-3">{tx("build.diffView.attempt", { n: p.attempt })}</span>}
+      {p.infra && <span className="text-signal-amber">{tx("build.diffView.infra")}</span>}
       {p.checks && p.checks.length > 0 && (
         <span className="text-ink-2">
           {" "}
@@ -107,6 +111,7 @@ function GateLine({ ev }: { ev: OSEvent }) {
 }
 
 function TaskAudit({ taskId, events }: { taskId: string; events: OSEvent[] }) {
+  const tx = useT();
   const gates = events.filter((e) => e.event_type === "gate.completed");
   const verdicts = events.filter((e) => e.event_type === "verifier.completed");
   const last = verdicts[verdicts.length - 1];
@@ -119,23 +124,26 @@ function TaskAudit({ taskId, events }: { taskId: string; events: OSEvent[] }) {
 
   return (
     <>
-      <Panel title={`Kapı özeti — ${taskId}`}>
-        {gates.length === 0 ? <Empty>Kapı sonucu yok.</Empty> : gates.map((e) => <GateLine key={e.seq_id} ev={e} />)}
+      <Panel title={tx("build.diffView.gateTitle", { task: taskId })}>
+        {gates.length === 0 ? <Empty>{tx("build.diffView.noGate")}</Empty> : gates.map((e) => <GateLine key={e.seq_id} ev={e} />)}
       </Panel>
-      <Panel title="Denetçi bulguları">
+      <Panel title={tx("build.diffView.findings")}>
         {!lastP ? (
-          <Empty>Denetim sonucu yok.</Empty>
+          <Empty>{tx("build.diffView.noVerdict")}</Empty>
         ) : (
           <div className="space-y-3 text-sm">
             <p>
-              Son karar (deneme {lastP.attempt ?? "?"}, kademe {lastP.tier ?? "?"}
-              {lastP.delta ? ", delta" : ""}):{" "}
+              {tx("build.diffView.lastVerdict", {
+                attempt: lastP.attempt ?? "?",
+                tier: lastP.tier ?? "?",
+                delta: lastP.delta ? tx("build.diffView.delta") : "",
+              })}
               {lastP.error ? (
-                <span className="text-signal-amber">denetçi hatası: {lastP.error}</span>
+                <span className="text-signal-amber">{tx("build.diffView.reviewerError", { e: lastP.error })}</span>
               ) : lastP.approved ? (
-                <span className="text-signal-green">onay</span>
+                <span className="text-signal-green">{tx("build.diffView.approved")}</span>
               ) : (
-                <span className="text-signal-red">değişiklik istendi ({lastP.blocking ?? 0} engelleyici)</span>
+                <span className="text-signal-red">{tx("build.diffView.changesRequested", { n: lastP.blocking ?? 0 })}</span>
               )}
             </p>
             <div className="flex gap-2 text-xs">
@@ -156,16 +164,16 @@ function TaskAudit({ taskId, events }: { taskId: string; events: OSEvent[] }) {
                     </code>
                   </div>
                   <p className="mt-1">{f.issue}</p>
-                  <p className="text-xs text-ink-2">Öneri: {f.suggested_fix}</p>
+                  <p className="text-xs text-ink-2">{tx("build.diffView.suggestion", { fix: f.suggested_fix })}</p>
                 </div>
               )),
             )}
-            {verdicts.length > 1 && <p className="text-xs text-ink-3">Önceki denetimler: {verdicts.length - 1}</p>}
+            {verdicts.length > 1 && <p className="text-xs text-ink-3">{tx("build.diffView.earlier", { n: verdicts.length - 1 })}</p>}
           </div>
         )}
       </Panel>
       {others.length > 0 && (
-        <Panel title="Diğer olaylar">
+        <Panel title={tx("build.diffView.others")}>
           <ul className="space-y-1 text-xs" data-testid="other-events">
             {others.map((e) => (
               <GenericEvent key={e.seq_id} ev={e} />
@@ -190,6 +198,8 @@ function GenericEvent({ ev }: { ev: OSEvent }) {
 
 function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
   const api = useApi();
+  const tx = useT();
+  const tnx = useTn();
   // Tamamlanmış koşuda worktree silinir (404 worktree_not_found): hata değil, nötr bilgi.
   const diff = useLoader(async () => {
     try {
@@ -209,33 +219,33 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
   const hidden = stats.filter((f) => !shown.has(f.path));
   return (
     <Panel
-      title="Diff"
+      title={tx("build.diffView.diff")}
       actions={
         <button type="button" className="text-xs text-ink-2 hover:text-ink" onClick={diff.reload}>
-          yenile
+          {tx("build.diffView.reload")}
         </button>
       }
     >
       <ErrorNote text={diff.error} />
-      {diff.loading && <Empty>Yükleniyor…</Empty>}
+      {diff.loading && <Empty>{tx("build.diffView.loading")}</Empty>}
       {diffData?.truncated && (
         <p role="alert" className="mb-2 rounded border border-signal-amber/40 bg-signal-amber/10 px-2 py-1 text-xs text-signal-amber">
-          Diff çok büyük olduğu için kırpıldı; aşağıdaki metin eksik olabilir. Dosya istatistikleri tamdır.
+          {tx("build.diffView.truncated")}
         </p>
       )}
       {cleaned && (
         <p role="status" data-testid="diff-cleaned" className="rounded border border-line bg-white/5 px-2 py-1 text-xs text-ink">
-          Bu koşunun çalışma alanı temizlendi; değişiklikler birleştirildi veya atıldı.
+          {tx("build.diffView.cleaned")}
         </p>
       )}
       {stats.length > 0 && (
         <p className="mb-2 text-xs text-ink-2" data-testid="diff-summary">
-          {stats.length} dosya ·{" "}
+          {tnx("build.diffView.summary", stats.length)}
           <span className="text-signal-green">+{stats.reduce((n, f) => n + f.added, 0)}</span>{" "}
           <span className="text-signal-red">-{stats.reduce((n, f) => n + f.deleted, 0)}</span>
         </p>
       )}
-      {!diff.loading && !diff.error && !cleaned && files.length === 0 && stats.length === 0 && <Empty>Değişiklik yok.</Empty>}
+      {!diff.loading && !diff.error && !cleaned && files.length === 0 && stats.length === 0 && <Empty>{tx("build.diffView.noChanges")}</Empty>}
       <div className="space-y-4">
         {files.map((f, fi) => (
           <FileDiff
@@ -262,6 +272,8 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
 export const DIFF_COLLAPSE_LINES = 400;
 
 function FileDiff({ file, added, deleted }: { file: DiffFile; added: number; deleted: number }) {
+  const tx = useT();
+  const tnx = useTn();
   const body = useMemo(() => file.lines.filter((l) => l.kind !== "file"), [file]);
   const big = body.length > DIFF_COLLAPSE_LINES;
   const [open, setOpen] = useState(!big);
@@ -277,7 +289,7 @@ function FileDiff({ file, added, deleted }: { file: DiffFile; added: number; del
               aria-expanded={open}
               onClick={() => setOpen((o) => !o)}
             >
-              {open ? "daralt" : `göster (${body.length} satır)`}
+              {open ? tx("build.diffView.collapse") : tnx("build.diffView.expand", body.length)}
             </button>
           )}
           <span>

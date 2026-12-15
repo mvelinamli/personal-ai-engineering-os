@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { ApiClient, ApiRequestError } from "./api/client";
 import type { OSEvent, RunSnapshot } from "./api/types";
 import { RunEventStream, type ProbeResult, type RunStreamOptions, type StreamStatus } from "./api/ws";
+import { msgText, type MsgRef } from "./i18n";
 import { ERROR_CODE_LABEL } from "./lib/labels";
 
 export const ApiContext = createContext<ApiClient | null>(null);
@@ -16,10 +17,18 @@ export function useApi(): ApiClient {
 export function errText(e: unknown): string {
   if (e instanceof ApiRequestError) {
     const friendly = ERROR_CODE_LABEL[e.code];
-    return friendly ? `${friendly} [${e.code}]` : `${e.message} [${e.code}]`;
+    if (friendly) return `${friendly} [${e.code}]`;
+    return `${e.i18n ? msgText(e.i18n) : e.message} [${e.code}]`;
   }
   if (e instanceof Error) return e.message;
   return String(e);
+}
+
+/** Saklanan hata: çeviri başvurusu ya da ham hata; metin çizimde (etkin dile göre) üretilir. */
+export type ErrRef = MsgRef | { readonly err: unknown };
+
+export function errRefText(r: ErrRef): string {
+  return "err" in r ? errText(r.err) : msgText(r);
 }
 
 /** Basit async yükleyici: {data, error, loading, reload}. deps değişince eski veri/hata silinir.

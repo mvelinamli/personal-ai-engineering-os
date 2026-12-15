@@ -5,10 +5,12 @@ import { useRegisterCommands, type Command } from "../../commands/registry";
 import type { Session } from "../../api/types";
 import { useApi, useLoader } from "../../hooks";
 import { useShell } from "../../layout/shellState";
+import { useT } from "../../i18n";
 import { SESSION_MODE_LABEL } from "../../lib/labels";
 
 export function SessionCommands() {
   const api = useApi();
+  const t = useT();
   const { state } = useShell();
   const active = useLoader(() => api.listSessions({ status: "active", limit: 100 }), [api], state.refreshSeq);
   const archived = useLoader(() => api.listSessions({ status: "archived", limit: 100 }), [api], state.refreshSeq);
@@ -19,13 +21,20 @@ export function SessionCommands() {
     useCallback((): Command[] => {
       const mk = (s: Session, isArchived: boolean): Command => ({
         id: `session.open.${s.session_id}`,
-        title: `${isArchived ? "Arşivden oturum aç" : "Oturum aç"}: ${s.title || "(başlıksız)"}`,
-        group: "Oturum",
-        keywords: ["oturum", "session", SESSION_MODE_LABEL[s.mode] ?? s.mode, ...(isArchived ? ["arşiv"] : [])],
+        title: t(isArchived ? "session.cmd.openArchived" : "session.cmd.open", {
+          title: s.title || t("session.untitled"),
+        }),
+        group: t("session.cmd.group"),
+        keywords: [
+          "oturum",
+          "session",
+          SESSION_MODE_LABEL[s.mode] ?? s.mode,
+          ...(isArchived ? [t("session.cmd.archiveKeyword")] : []),
+        ],
         run: ({ dispatch }) => dispatch({ type: "openSession", mode: s.mode, id: s.session_id }),
       });
       return [...(activeList ?? []).map((s) => mk(s, false)), ...(archivedList ?? []).map((s) => mk(s, true))];
-    }, [activeList, archivedList]),
+    }, [activeList, archivedList, t]),
   );
   return null;
 }

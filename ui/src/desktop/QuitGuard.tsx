@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
 import type { RunState } from "../api/types";
+import { t as translate, useT, useTn, type MsgRef } from "../i18n";
 import { ackQuitRequest, confirmQuit, daemonStatus, isTauri, onQuitRequested } from "./bridge";
 
 export interface QuitGuardProps {
@@ -18,13 +19,13 @@ export interface QuitGuardProps {
 
 const INACTIVE: readonly RunState[] = ["COMPLETED", "ABORTED", "ESCALATED", "INTERRUPTED"];
 export const QUIT_CHECK_TIMEOUT_MS = 4000;
-export const EXTERNAL_NOTE = "Daemon dışarıda çalıştığı için koşular sürmeye devam edecek.";
+export const externalNote = (): string => translate("system.quit.externalNote");
 
 /** Söz `signal` iptal edilince reddedilir (alttaki istek iptal edilemiyorsa bile beklenmez). */
 function withAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new Error("zaman aşımı"));
+  if (signal.aborted) return Promise.reject(new Error(translate("system.quit.timeout")));
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Error("zaman aşımı"));
+    const onAbort = () => reject(new Error(translate("system.quit.timeout")));
     signal.addEventListener("abort", onAbort, { once: true });
     p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
@@ -42,9 +43,12 @@ async function decide(api: ApiClient | null, signal: AbortSignal): Promise<Decis
 }
 
 export function QuitGuard({ api }: QuitGuardProps) {
+  const t = useT();
+  const tn = useTn();
   const [active, setActive] = useState<number | null>(null);
   const [quitting, setQuitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorRef, setErrorRef] = useState<MsgRef | null>(null);
+  const error = errorRef ? t(errorRef.key, errorRef.params) : null;
   const [external, setExternal] = useState(false);
   const busy = useRef(false);
   const apiRef = useRef(api);
@@ -54,12 +58,12 @@ export function QuitGuard({ api }: QuitGuardProps) {
     if (busy.current) return;
     busy.current = true;
     setQuitting(true);
-    setError(null);
+    setErrorRef(null);
     confirmQuit().catch((e: unknown) => {
       busy.current = false;
       setQuitting(false);
       setActive(null);
-      setError(`Çıkış tamamlanamadı: ${e instanceof Error ? e.message : String(e)}`);
+      setErrorRef({ key: "system.quit.failed", params: { message: e instanceof Error ? e.message : String(e) } });
     });
   };
 
@@ -73,7 +77,7 @@ export function QuitGuard({ api }: QuitGuardProps) {
       if (busy.current || checking) return;
       checking = true;
       const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), QUIT_CHECK_TIMEOUT_MS);
+      const timer = setTimeout(() => ctl.abort(), QUIT_CHECK_TIMEOUT_MS);
       decide(apiRef.current, ctl.signal)
         .then((d) => {
           if (d.kind === "warn") {
@@ -86,7 +90,7 @@ export function QuitGuard({ api }: QuitGuardProps) {
         })
         .catch(() => quit()) // daemon erişilemez ya da zaman aşımı
         .finally(() => {
-          clearTimeout(t);
+          clearTimeout(timer);
           checking = false;
         });
     }).then((f) => {
@@ -101,14 +105,14 @@ export function QuitGuard({ api }: QuitGuardProps) {
 
   if (!isTauri() || (active === null && !quitting && error === null)) return null;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Çıkış onayı" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+    <div role="dialog" aria-modal="true" aria-label={t("system.quit.aria")} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div className="max-w-md rounded-lg bg-zinc-900 p-5 text-zinc-100 shadow-xl">
         {active !== null && (
-          <p>{active} koşu sürüyor. Çıkarsanız yarıda kalacak (INTERRUPTED) ve daemon kapanacak.</p>
+          <p>{tn("system.quit.active", active)}</p>
         )}
         {quitting && (
           <p role="status" className={active !== null ? "mt-2 text-sm text-zinc-400" : ""}>
-            {external ? `Kapanıyor… ${EXTERNAL_NOTE}` : "Kapanıyor… (daemon durduruluyor, bu 35 sn'ye kadar sürebilir)"}
+            {external ? t("system.quit.closingExternal", { note: externalNote() }) : t("system.quit.closing")}
           </p>
         )}
         {error && (
@@ -123,10 +127,10 @@ export function QuitGuard({ api }: QuitGuardProps) {
             disabled={quitting}
             onClick={() => {
               setActive(null);
-              setError(null);
+              setErrorRef(null);
             }}
           >
-            {error ? "Kapat" : "Vazgeç"}
+            {error ? t("system.quit.close") : t("system.quit.cancel")}
           </button>
           {active !== null && (
             <button
@@ -135,7 +139,7 @@ export function QuitGuard({ api }: QuitGuardProps) {
               disabled={quitting}
               onClick={quit}
             >
-              Yine de çık
+              {t("system.quit.confirm")}
             </button>
           )}
         </div>

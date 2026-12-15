@@ -18,6 +18,7 @@ import { FoldedLine } from "../../components/InlineCards";
 import { useInspectorContent } from "../../components/InspectorDrawer";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
+import { useT, useTn } from "../../i18n";
 import { useProjects } from "../../layout/projects";
 import { useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
@@ -96,6 +97,7 @@ function SessionPicker({
   refreshKey: number;
 }) {
   const api = useApi();
+  const t = useT();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [draftsOnly, setDraftsOnly] = useState(false);
   const drafts = mode === "design" && draftsOnly;
@@ -123,7 +125,7 @@ function SessionPicker({
     !selected || activeList.some((s) => s.session_id === selected) || archivedList.some((s) => s.session_id === selected);
   const label = (s: Session) => {
     const proj = projectName(s.project_id);
-    return `${s.title || "(başlıksız)"}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? " · aktarıldı" : ""}`;
+    return `${s.title || t("session.untitled")}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? ` · ${t("session.picker.promoted")}` : ""}`;
   };
   const clearFilter = () => {
     setProjectId(null);
@@ -133,46 +135,48 @@ function SessionPicker({
     useCallback((): Command[] => {
       const out: Command[] = projectList.map((p) => ({
         id: `session.filter.project.${p.id}`,
-        title: `Oturumları süz: ${p.name}`,
-        group: "Oturum",
+        title: t("session.picker.filterBy", { name: p.name }),
+        group: t("session.cmd.group"),
         keywords: ["süz", "filtre", "proje", "filter"],
         run: () => setProjectId(p.id),
       }));
       if (projectId || drafts)
         out.push({
           id: "session.filter.clear",
-          title: "Süzgeci temizle",
-          group: "Oturum",
+          title: t("session.picker.clearFilter"),
+          group: t("session.cmd.group"),
           keywords: ["süz", "filtre", "temizle", "clear"],
           run: clearFilter,
         });
       if (mode === "design")
         out.push({
           id: "session.filter.drafts",
-          title: draftsOnly ? "Yalnız taslaklar: kapat" : "Yalnız taslaklar: aç",
-          group: "Oturum",
+          title: draftsOnly ? t("session.picker.draftsOff") : t("session.picker.draftsOn"),
+          group: t("session.cmd.group"),
           keywords: ["taslak", "drafts", "süz", "filtre"],
           run: () => setDraftsOnly((v) => !v),
         });
       return out;
       // clearFilter yalnız kararlı set* çağırır
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectList, projectId, drafts, draftsOnly, mode]),
+    }, [projectList, projectId, drafts, draftsOnly, mode, t]),
   );
   return (
     <header className="space-y-1">
       <div className="flex items-center gap-3">
         <h2 className="text-sm font-medium text-ink">{mode === "ask" ? "Ask" : "Design"}</h2>
       <select
-        aria-label="Oturum"
+        aria-label={t("session.picker.session")}
         value={selected ?? ""}
         onChange={(e) => onSelect(e.target.value || null)}
         className="ml-auto max-w-[70%] truncate rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-2"
       >
-        <option value="">{activeList.length + archivedList.length === 0 ? "Oturum yok" : "Yeni oturum / seç…"}</option>
+        <option value="">{activeList.length + archivedList.length === 0 ? t("session.picker.none") : t("session.picker.newOrSelect")}</option>
         {selected && !listed && (
           <option value={selected}>
-            {active.data === null || archived.data === null ? "Seçili oturum yükleniyor…" : "Seçili oturum (süzgeç dışında)"}
+            {active.data === null || archived.data === null
+              ? t("session.picker.loadingSelected")
+              : t("session.picker.outsideFilter")}
           </option>
         )}
         {activeList.map((s) => (
@@ -181,7 +185,7 @@ function SessionPicker({
           </option>
         ))}
         {archivedList.length > 0 && (
-          <optgroup label="Arşiv">
+          <optgroup label={t("session.picker.archive")}>
             {archivedList.map((s) => (
               <option key={s.session_id} value={s.session_id}>
                 {label(s)}
@@ -195,9 +199,13 @@ function SessionPicker({
       {(projectId || drafts) && (
         <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="session-filter">
           <span>
-            süzgeç: {[projectId ? projectName(projectId) : null, drafts ? "taslaklar" : null].filter(Boolean).join(" · ")}
+            {t("session.picker.filter", {
+              value: [projectId ? projectName(projectId) : null, drafts ? t("session.picker.draftsWord") : null]
+                .filter(Boolean)
+                .join(" · "),
+            })}
           </span>
-          <button type="button" aria-label="Süzgeci temizle" className="hover:text-ink" onClick={clearFilter}>
+          <button type="button" aria-label={t("session.picker.clearFilter")} className="hover:text-ink" onClick={clearFilter}>
             ×
           </button>
         </p>
@@ -220,6 +228,8 @@ export function SessionView({
   createSocket?: WsLikeFactory;
 }) {
   const api = useApi();
+  const t = useT();
+  const tn = useTn();
   const { dispatch } = useShell();
   const s = useSession(sessionId, createSocket ? { createSocket } : {});
   const health = useLoader(() => api.providersHealth(), [api]);
@@ -289,48 +299,48 @@ export function SessionView({
     useCallback((): Command[] => {
       if (!session) return [];
       const out: Command[] = [
-        { id: "session.model", title: "Modeli değiştir", group: "Oturum", keywords: ["model", "sağlayıcı", "provider"], run: () => setModelFormOpen(true) },
+        { id: "session.model", title: t("session.chat.changeModel"), group: t("session.cmd.group"), keywords: ["model", "sağlayıcı", "provider"], run: () => setModelFormOpen(true) },
         {
           id: "session.archive",
-          title: session.status === "active" ? "Oturumu arşivle" : "Oturumu etkinleştir",
-          group: "Oturum",
+          title: session.status === "active" ? t("session.cmd.archive") : t("session.cmd.activate"),
+          group: t("session.cmd.group"),
           keywords: ["arşiv", "archive", "etkinleştir", "aktif"],
           run: () => void archive(),
         },
-        { id: "session.delete", title: "Oturumu sil", group: "Oturum", keywords: ["sil", "delete", "kaldır"], run: () => setConfirmDelete(true) },
+        { id: "session.delete", title: t("session.cmd.delete"), group: t("session.cmd.group"), keywords: ["sil", "delete", "kaldır"], run: () => setConfirmDelete(true) },
       ];
       // Yanıt sürerken ask_tools değiştirilemez (model formundaki kutu da kilitlidir).
       if (session.mode === "ask" && !askToolsLocked) {
         out.push({
           id: "session.asktools",
-          title: session.ask_tools ? "Dosya araçlarını kapat" : "Dosya araçlarını aç",
-          group: "Oturum",
+          title: session.ask_tools ? t("session.cmd.toolsOff") : t("session.cmd.toolsOn"),
+          group: t("session.cmd.group"),
           keywords: ["dosya", "araç", "tools", "repo", "okuma"],
           run: () => void setAskTools(!session.ask_tools),
         });
       }
       if (session.mode === "design") {
         if (canCritique && active)
-          out.push({ id: "session.critique", title: "Eleştiri al", group: "Oturum", keywords: ["eleştiri", "critique", "review"], run: () => void startCritique() });
+          out.push({ id: "session.critique", title: t("session.cmd.critique"), group: t("session.cmd.group"), keywords: ["eleştiri", "critique", "review"], run: () => void startCritique() });
         // Defter yoksa sunucu reddeder ve PromoteCard hatayı gösterir; bu yüzden defter koşulu aranmaz.
         if (active)
-          out.push({ id: "session.promote", title: "Build'e aktar", group: "Oturum", keywords: ["promote", "aktar", "build", "spec"], run: () => setPromoteOpen(true) });
+          out.push({ id: "session.promote", title: t("session.promote.title"), group: t("session.cmd.group"), keywords: ["promote", "aktar", "build", "spec"], run: () => setPromoteOpen(true) });
       }
       return out;
-    }, [session, archive, setAskTools, startCritique, canCritique, askToolsLocked, active]),
+    }, [session, archive, setAskTools, startCritique, canCritique, askToolsLocked, active, t]),
   );
 
   if (s.error && !session) return <ErrorNote text={s.error} />;
-  if (!session) return <Empty>{s.loading ? "Oturum yükleniyor…" : "Oturum yok."}</Empty>;
+  if (!session) return <Empty>{s.loading ? t("session.view.loading") : t("session.view.none")}</Empty>;
 
   // Tek birincil eylem (Design): aşamaya göre.
   let action: { label: string; disabled: boolean; run: () => void } | null = null;
   if (design && promotedRunId && !promoteOpen) {
     // Aktarılmış oturumda koşuya geçiş durumdan bağımsızdır (arşivde de).
-    action = { label: "Koşuyu aç", disabled: false, run: () => onOpenRun(promotedRunId, promotedProject) };
+    action = { label: t("session.promote.openRun"), disabled: false, run: () => onOpenRun(promotedRunId, promotedProject) };
   } else if (design && session.status === "active" && !promoteOpen) {
-    if (ledger && !critiqueFresh) action = { label: "Eleştiri Al", disabled: !canCritique, run: () => void startCritique() };
-    else if (ledger) action = { label: "Build'e Aktar", disabled: false, run: () => setPromoteOpen(true) };
+    if (ledger && !critiqueFresh) action = { label: t("session.view.getCritique"), disabled: !canCritique, run: () => void startCritique() };
+    else if (ledger) action = { label: t("session.view.promote"), disabled: false, run: () => setPromoteOpen(true) };
   }
 
   return (
@@ -343,7 +353,7 @@ export function SessionView({
         </TopBarAction>
       )}
       <p className="truncate text-xs text-ink-3" data-testid="session-header">
-        {session.title || "(başlıksız)"} · {session.active_provider}/{session.active_model}
+        {session.title || t("session.untitled")} · {session.active_provider}/{session.active_model}
       </p>
       <ErrorNote text={opErr ?? s.error} />
       <ChatPanel
@@ -368,21 +378,24 @@ export function SessionView({
             ))}
             {s.state.critiquePending && (
               <p className="text-sm text-signal-amber" role="status">
-                Eleştiri hazırlanıyor… (farklı model ailesinden)
+                {t("session.view.critiquePending")}
               </p>
             )}
             {ledger && (
               <div className="flex items-center gap-2 text-sm text-ink-3" data-testid="ledger-line">
                 <span>
-                  Karar Defteri · r{ledger.revision} · {(ledger.decided_items ?? []).length} karar ·{" "}
-                  {(ledger.open_questions ?? []).length} açık soru
+                  {t("session.view.ledgerLine", {
+                    rev: ledger.revision,
+                    decided: tn("session.view.ledgerDecided", (ledger.decided_items ?? []).length),
+                    open: tn("session.view.ledgerOpen", (ledger.open_questions ?? []).length),
+                  })}
                 </span>
                 <button
                   type="button"
                   className="ml-auto text-xs hover:text-ink"
                   onClick={() => dispatch({ type: "openInspector", tab: "ledger", target: { kind: "session", sessionId } })}
                 >
-                  Aç ▸
+                  {t("session.view.open")}
                 </button>
               </div>
             )}
@@ -393,7 +406,7 @@ export function SessionView({
                   className="hover:text-ink hover:underline"
                   onClick={() => onOpenRun(promotedRunId, promotedProject)}
                 >
-                  Build'e aktarıldı · Koşuyu aç
+                  {t("session.view.promotedLine")}
                 </button>
               </FoldedLine>
             )}
@@ -413,13 +426,13 @@ export function SessionView({
       </ChatPanel>
       {confirmDelete && (
         <ConfirmDialog
-          title="Oturumu sil"
-          confirmLabel="Oturumu sil"
+          title={t("session.cmd.delete")}
+          confirmLabel={t("session.cmd.delete")}
           tone="danger"
           onConfirm={remove}
           onCancel={() => setConfirmDelete(false)}
         >
-          <p>Oturum ve tüm turları silinsin mi? (Aktarılmış proje/koşu etkilenmez.)</p>
+          <p>{t("session.view.deleteConfirm")}</p>
         </ConfirmDialog>
       )}
     </div>

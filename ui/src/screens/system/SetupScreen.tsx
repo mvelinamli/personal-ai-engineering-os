@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { Button, ErrorNote } from "../../components/ui";
 import { useApi } from "../../hooks";
+import { useT } from "../../i18n";
 import { BootstrapSummary, useBootstrap } from "./useBootstrap";
 import { DoctorPanel } from "./DoctorPanel";
-import { RESTART_TEXT } from "./systemText";
+import { restartText } from "./systemText";
 
 export function SetupScreen({ onReady }: { onReady: () => void }) {
   const api = useApi();
+  const t = useT();
   const { busy, result, error, run } = useBootstrap();
   const [showDoctor, setShowDoctor] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -28,9 +30,9 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
         if (autoContinue) onReady();
         return true;
       }
-      setNote("Daemon hâlâ kurulum modunda. Yeniden başlatmanız gerekebilir.");
+      setNote(t("system.setup.stillSetup"));
     } catch {
-      setNote("Daemon'a ulaşılamadı. Yeniden başlatıldıysa birkaç saniye sonra tekrar deneyin.");
+      setNote(t("system.setup.unreachable"));
     } finally {
       setChecking(false);
     }
@@ -44,7 +46,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
     if (!r || r.restart_required) return;
     if (r.mode !== "normal") {
       // Süreç içi geçiş başarısız: ipucu özette gösterilir; yeniden deneme yolu açık kalır.
-      setNote("Kurulum modundan çıkılamadı. Aşağıdaki ipucunu inceleyip kurulumu yeniden başlatabilirsiniz.");
+      setNote(t("system.setup.stuck"));
       return;
     }
     const hasInfo = (r.hints?.length ?? 0) > 0 || (r.created_files?.length ?? 0) > 0;
@@ -56,22 +58,20 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
   return (
     <main className="mx-auto flex min-h-full max-w-[560px] flex-col justify-center gap-6 px-6 py-16">
       <header className="space-y-2">
-        <h1 className="text-xl font-semibold text-ink">Kuruluma hoş geldiniz</h1>
+        <h1 className="text-xl font-semibold text-ink">{t("system.setup.welcome")}</h1>
         <p className="text-sm text-ink-2">
-          Personal AI Engineering OS ilk kez açılıyor. Kurulum, ev dizininizdeki <code className="font-mono text-xs">~/.aios</code> klasörüne
-          varsayılan yapılandırma dosyalarını yazar. Var olan hiçbir dosyanın üzerine yazılmaz; hiçbir şey commit edilmez ve hiçbir model
-          çağrılmaz.
+          {t("system.setup.intro")}
         </p>
       </header>
 
       <div className="space-y-3">
         <Button tone="primary" onClick={() => void start()} disabled={busy || checking || pendingContinue}>
-          {busy ? "Kuruluyor…" : "Kurulumu başlat"}
+          {busy ? t("system.setup.installing") : t("system.setup.start")}
         </Button>
         <ErrorNote text={error} />
         {restart && (
           <p role="status" className="rounded border border-signal-amber/40 bg-signal-amber/10 px-2 py-1 text-sm text-signal-amber">
-            {RESTART_TEXT}
+            {restartText()}
           </p>
         )}
         {note && (
@@ -82,22 +82,22 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
         {result && <BootstrapSummary result={result} />}
         {(restart || needsRecheck) && (
           <Button onClick={() => void recheck(true)} disabled={checking}>
-            Yeniden kontrol et
+            {t("system.setup.recheck")}
           </Button>
         )}
         {pendingContinue && (
           <Button tone="primary" onClick={onReady}>
-            Devam et
+            {t("system.setup.continue")}
           </Button>
         )}
       </div>
 
-      <section className="space-y-3 border-t border-line pt-4" aria-label="Sistem sağlığı">
-        <p className="text-sm text-ink-2">İsterseniz önce nelerin eksik olduğunu görebilirsiniz.</p>
+      <section className="space-y-3 border-t border-line pt-4" aria-label={t("system.setup.healthAria")}>
+        <p className="text-sm text-ink-2">{t("system.setup.previewHelp")}</p>
         {showDoctor ? (
           <DoctorPanel />
         ) : (
-          <Button onClick={() => setShowDoctor(true)}>Sistem sağlığını kontrol et</Button>
+          <Button onClick={() => setShowDoctor(true)}>{t("system.doctor.check")}</Button>
         )}
       </section>
     </main>

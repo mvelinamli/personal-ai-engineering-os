@@ -1,6 +1,7 @@
 // Cmd+K komut paleti (Faz 8 B1): modal, odak tuzağı, ok tuşları + Enter + Esc, bulanık arama.
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useEscapeLayer } from "../lib/escapeStack";
+import { useT } from "../i18n";
 import { filterCommands, type Command } from "../commands/registry";
 
 export function CommandPalette({
@@ -27,6 +28,7 @@ function PaletteDialog({
   onClose: () => void;
   onRun: (c: Command) => void;
 }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -72,7 +74,7 @@ function PaletteDialog({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Komut paleti"
+        aria-label={t("shell.palette.label")}
         onKeyDown={onKeyDown}
         onMouseDown={(e) => e.stopPropagation()}
         className="w-full max-w-[560px] overflow-hidden rounded-lg border border-line bg-elevated"
@@ -85,17 +87,17 @@ function PaletteDialog({
           aria-haspopup="listbox"
           aria-controls={listId}
           aria-activedescendant={results[idx] ? `${listId}-${idx}` : undefined}
-          aria-label="Komut ara"
+          aria-label={t("shell.palette.search")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             setActive(0);
           }}
-          placeholder="Komut ara…"
+          placeholder={t("shell.palette.placeholder")}
           className="w-full border-b border-line bg-transparent px-4 py-3 text-sm text-ink placeholder:text-ink-3 focus:outline-none"
         />
-        <ul id={listId} role="listbox" aria-label="Komutlar" className="max-h-[320px] overflow-y-auto py-1">
-          {results.length === 0 && <li className="px-4 py-3 text-sm text-ink-3">Eşleşen komut yok.</li>}
+        <ul id={listId} role="listbox" aria-label={t("shell.palette.list")} className="max-h-[320px] overflow-y-auto py-1">
+          {results.length === 0 && <li className="px-4 py-3 text-sm text-ink-3">{t("shell.palette.empty")}</li>}
           {results.map((c, i) => (
             <li
               key={c.id}

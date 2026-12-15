@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OSEvent, ProviderHealthView } from "../api/types";
 import { errText, useApi, usePageVisible } from "../hooks";
+import { t, useT } from "../i18n";
 import { circuitReason, fmtCountdown, PROVIDER_HEALTH_LABEL as L } from "../lib/labels";
 
 export const HEALTH_POLL_MS = 30_000;
@@ -72,6 +73,7 @@ export function ProviderHealthBar({
   runId?: string | null;
 }) {
   const api = useApi();
+  useT(); // dil değişince yeniden çiz
   const visible = usePageVisible();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -195,7 +197,7 @@ export function ProviderHealthBar({
 
   const reset = async (provider: string) => {
     if (busyRef.current.has(provider)) return;
-    if (!confirm(`${provider} sağlayıcısının devresi sıfırlansın mı? (Sorun giderilmediyse yeniden açılabilir.)`)) return;
+    if (!confirm(t("build.providerHealth.resetConfirm", { provider }))) return;
     busyRef.current.add(provider);
     setBusy(new Set(busyRef.current));
     setResetErrs((prev) => {
@@ -289,7 +291,7 @@ function ProviderBadge({
   const notInstalled = v.binary_found === false;
   const healthy = v.state === "closed";
   const parts = [lk.text];
-  if (lk.timer) parts.push(`${lk.timer} kaldı`);
+  if (lk.timer) parts.push(t("build.providerHealth.remaining", { time: lk.timer }));
   if (notInstalled) parts.push(L.notInstalled);
   const label = `${v.provider}: ${parts.join(", ")}`;
   const tone = healthy && notInstalled ? "border-zinc-700 text-zinc-400" : lk.tone;
@@ -324,7 +326,7 @@ function ProviderBadge({
           type="button"
           disabled={busy}
           onClick={onReset}
-          aria-label={`${v.provider} devresini sıfırla`}
+          aria-label={t("build.providerHealth.resetAria", { provider: v.provider })}
           className="ml-1 rounded bg-zinc-700 px-1.5 text-zinc-100 hover:bg-zinc-600 disabled:opacity-40"
         >
           {busy ? L.resetting : L.reset}

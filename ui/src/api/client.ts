@@ -1,4 +1,5 @@
 // REST istemcisi: Bearer token, ApiError ayrıştırma. Orkestrasyon mantığı YOK; yalnız uç çağrıları.
+import { t, type MsgRef } from "../i18n";
 import type {
   ApiError,
   ApplyFindingResponse,
@@ -104,9 +105,12 @@ export function clearToken(): void {
 export class ApiRequestError extends Error implements ApiError {
   readonly status: number;
   readonly code: string;
+  /** İstemcinin ürettiği (yerelleştirilebilir) hata: `errText` çizimde etkin dile göre çevirir. */
+  readonly i18n: MsgRef | undefined;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, i18n?: MsgRef) {
     super(message);
+    this.i18n = i18n;
     this.name = "ApiRequestError";
     this.status = status;
     this.code = code;
@@ -169,9 +173,12 @@ export function syncTokenProvider(fn: () => string | null = getToken): TokenProv
 
 export type TauriAuthState = "idle" | "ok" | "unverified";
 
-export const UNVERIFIED_MESSAGE =
-  "Bu sunucu doğrulanamadı: 127.0.0.1:7337'deki süreç daemon token'ını kabul etmedi. " +
-  "Token bu sunucuya yeniden gönderilmeyecek; daemon'u yeniden başlatın.";
+export const unverifiedMessage = (): string => t("system.api.unverified");
+
+/** İstemci tarafı yerelleştirilebilir hata (mesaj anında çevrilir; `i18n` çizimde yeniden çevrilir). */
+function localError(status: number, code: string, ref: MsgRef): ApiRequestError {
+  return new ApiRequestError(status, code, t(ref.key, ref.params), ref);
+}
 
 export interface TauriTokenOptions {
   baseUrl?: string;
@@ -262,9 +269,9 @@ export class TauriTokenProvider implements TokenProvider {
     } catch (exc) {
       // Rust hatası (ör. health yanıt vermedi); token içermez.
       const detail = exc instanceof Error ? exc.message : String(exc);
-      throw new ApiRequestError(0, "daemon_unavailable", `Daemon token'ı alınamadı: ${detail}`);
+      throw localError(0, "daemon_unavailable", { key: "system.api.tokenFailed", params: { detail } });
     }
-    if (!tok) throw new ApiRequestError(0, "daemon_unavailable", "Daemon token'ı boş.");
+    if (!tok) throw localError(0, "daemon_unavailable", { key: "system.api.tokenEmpty" });
     let res: Response;
     try {
       res = await this.fetchFn(`${this.base}/api/projects`, {
@@ -273,7 +280,7 @@ export class TauriTokenProvider implements TokenProvider {
       });
     } catch (exc) {
       const detail = exc instanceof Error ? exc.message : String(exc);
-      throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
+      throw localError(0, "network", { key: "system.api.unreachable", params: { base: this.base, detail } });
     }
     if (epoch !== this.epoch) {
       // Doğrulama sürerken reset/reject oldu: bu sonuç bayat.
@@ -292,7 +299,7 @@ export class TauriTokenProvider implements TokenProvider {
 }
 
 function unverifiedError(): ApiRequestError {
-  return new ApiRequestError(401, "unverified", UNVERIFIED_MESSAGE);
+  return localError(401, "unverified", { key: "system.api.unverified" });
 }
 
 export interface ClientOptions {
@@ -379,7 +386,7 @@ export class ApiClient {
       });
     } catch (exc) {
       const detail = exc instanceof Error ? exc.message : String(exc);
-      throw new ApiRequestError(0, "network", `Daemon'a ulaşılamadı (${this.base}): ${detail}`);
+      throw localError(0, "network", { key: "system.api.unreachable", params: { base: this.base, detail } });
     }
   }
 

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ProjectInitResult } from "../../api/types";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { useApi } from "../../hooks";
+import { useT } from "../../i18n";
 import { useShell } from "../../layout/shellState";
 import { useEscapeLayer } from "../../lib/escapeStack";
 import { initErrorText } from "./systemText";
@@ -39,6 +40,7 @@ function findNewProject<T extends { id: string; name: string; path: string }>(li
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const api = useApi();
+  const t = useT();
   const { dispatch } = useShell();
   const titleId = useId();
   const pathRef = useRef<HTMLInputElement>(null);
@@ -94,25 +96,25 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-lg border border-line bg-elevated p-4 shadow-xl"
       >
         <h2 id={titleId} className="text-base font-semibold text-ink">
-          Yeni proje ekle
+          {t("system.newProject.title")}
         </h2>
         {result ? (
           <div className="space-y-3" data-testid="init-result">
             <p role="status" className="text-sm text-signal-green">
-              «{result.project_name}» projesi hazır{result.registered ? " ve kaydedildi" : ""}.
+              {result.registered ? t("system.newProject.readyRegistered", { name: result.project_name }) : t("system.newProject.ready", { name: result.project_name })}
             </p>
             <p className="text-xs text-ink-3">
-              Algılanan dil: {result.detected_language}
-              {result.git_initialized ? " · git deposu başlatıldı" : ""}
+              {t("system.newProject.language", { lang: result.detected_language })}
+              {result.git_initialized ? t("system.newProject.gitInitialized") : ""}
             </p>
-            <FileList title="Yazılan dosyalar" items={result.created_files} />
-            <FileList title="Atlanan (zaten vardı)" items={result.skipped_files} />
-            <FileList title="Algılanan kapılar" items={result.detected_gates} />
-            <FileList title="Notlar" items={result.hints} />
-            <p className="text-xs text-ink-3">Hiçbir şey commit edilmedi; dosyaları inceleyip siz commit edersiniz.</p>
+            <FileList title={t("system.newProject.created")} items={result.created_files} />
+            <FileList title={t("system.newProject.skipped")} items={result.skipped_files} />
+            <FileList title={t("system.newProject.gates")} items={result.detected_gates} />
+            <FileList title={t("system.newProject.hints")} items={result.hints} />
+            <p className="text-xs text-ink-3">{t("system.newProject.notCommitted")}</p>
             <div className="flex justify-end">
               <Button tone="primary" onClick={onClose}>
-                Kapat
+                {t("system.newProject.close")}
               </Button>
             </div>
           </div>
@@ -125,41 +127,41 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             }}
           >
             <label className="block space-y-1 text-sm text-ink">
-              <span>Proje klasörü (mutlak yol)</span>
+              <span>{t("system.newProject.pathLabel")}</span>
               <input
                 ref={pathRef}
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
-                placeholder="/Users/siz/Developer/proje"
+                placeholder={t("system.newProject.pathPlaceholder")}
                 className={inputCls}
                 spellCheck={false}
               />
-              <span className="block text-xs text-ink-3">Proje adı klasör adından türetilir.</span>
+              <span className="block text-xs text-ink-3">{t("system.newProject.nameHelp")}</span>
             </label>
             <label className="flex items-start gap-2 text-sm text-ink">
               <input type="checkbox" checked={initGit} onChange={(e) => setInitGit(e.target.checked)} className="mt-1" />
               <span>
-                Git deposu yoksa başlat
-                <span className="block text-xs text-ink-3">Yalnız <code className="font-mono">git init</code>; commit atılmaz.</span>
+                {t("system.newProject.initGit")}
+                <span className="block text-xs text-ink-3">{t("system.newProject.initGitHelp")}</span>
               </span>
             </label>
             <label className="flex items-start gap-2 text-sm text-ink">
               <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} className="mt-1" />
               <span>
-                Var olan proje dosyasının üzerine yaz
-                <span className="block text-xs text-ink-3">Kapalıyken var olan dosyalara dokunulmaz.</span>
+                {t("system.newProject.overwrite")}
+                <span className="block text-xs text-ink-3">{t("system.newProject.overwriteHelp")}</span>
               </span>
             </label>
             <p className="text-xs text-ink-3">
-              Yalnız <code className="font-mono">.aios/project.yaml</code> gibi proje dosyaları yazılır. Hiçbir şey commit edilmez.
+              {t("system.newProject.writesNote")}
             </p>
             <ErrorNote text={error} />
             <div className="flex justify-end gap-2">
               <Button onClick={onClose} disabled={busy}>
-                Vazgeç
+                {t("system.newProject.cancel")}
               </Button>
               <Button tone="primary" onClick={() => void submit()} disabled={busy || !path.trim()}>
-                {busy ? "Ekleniyor…" : "Projeyi ekle"}
+                {busy ? t("system.newProject.adding") : t("system.newProject.add")}
               </Button>
             </div>
           </form>

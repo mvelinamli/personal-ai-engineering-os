@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../../components/ui";
 import { useApi } from "../../hooks";
+import { useT } from "../../i18n";
 import { SetupScreen } from "./SetupScreen";
 
 type Phase = "checking" | "setup" | "ready" | "unreachable";
@@ -11,6 +12,7 @@ const BACKOFF_MS = [400, 1200];
 
 export function SetupGate({ children }: { children: ReactNode }) {
   const api = useApi();
+  const t = useT();
   const [phase, setPhase] = useState<Phase>("checking");
   const [attempt, setAttempt] = useState(0); // elle yeniden deneme sayacı
   useEffect(() => {
@@ -37,17 +39,17 @@ export function SetupGate({ children }: { children: ReactNode }) {
     return (
       <main className="mx-auto flex min-h-full max-w-[560px] flex-col justify-center gap-3 px-6 py-16">
         <p role="status" className="text-sm text-ink-2">
-          Daemon'a ulaşılamadı. Çalıştığından emin olup tekrar deneyin.
+          {t("system.gate.unreachable")}
         </p>
         <div>
-          <Button onClick={() => setAttempt((a) => a + 1)}>Yeniden dene</Button>
+          <Button onClick={() => setAttempt((a) => a + 1)}>{t("system.gate.retry")}</Button>
         </div>
       </main>
     );
   if (phase === "checking")
     return (
       <p role="status" className="p-6 text-sm text-ink-3">
-        Daemon'a bağlanılıyor…
+        {t("system.gate.connecting")}
       </p>
     );
   if (phase === "setup") return <SetupScreen onReady={() => setPhase("ready")} />;

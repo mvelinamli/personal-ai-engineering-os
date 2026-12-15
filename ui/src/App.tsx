@@ -10,13 +10,14 @@ import {
   getToken,
   setToken,
   TauriTokenProvider,
-  UNVERIFIED_MESSAGE,
+  unverifiedMessage,
 } from "./api/client";
 import { DaemonBanner } from "./components/DaemonBanner";
 import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
-import { ApiContext, errText, useRunView } from "./hooks";
+import { I18nProvider, useT, type MsgRef } from "./i18n";
+import { ApiContext, errRefText, useRunView, type ErrRef } from "./hooks";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { BuildView } from "./screens/build/BuildView";
@@ -36,16 +37,26 @@ type DesktopAuth =
   | { kind: "waiting" }
   | { kind: "unverified" }
   | { kind: "down" }
-  | { kind: "error"; source: "status" | "token"; message: string };
+  | { kind: "error"; source: "status" | "token"; message: ErrRef };
 
 const USABLE: readonly DaemonState[] = ["ready", "external"];
 
+/** Dil sağlayıcısı kabuğun ve kapıların (token / kurulum) DIŞINDA tüm ağacı sarar. */
 export function App({ client }: { client?: ApiClient }) {
+  return (
+    <I18nProvider>
+      <AppInner client={client} />
+    </I18nProvider>
+  );
+}
+
+function AppInner({ client }: { client?: ApiClient }) {
+  useT();
   const desktop = !client && isTauri();
   const [token, setTok] = useState<string | null>(() =>
     client ? client.currentToken() : desktop ? null : getToken(),
   );
-  const [authMsg, setAuthMsg] = useState<string | undefined>();
+  const [authMsg, setAuthMsg] = useState<MsgRef | undefined>();
   const [deskAuth, setDeskAuth] = useState<DesktopAuth>({ kind: "waiting" });
   const [gen, setGen] = useState(0);
   const [statusTry, setStatusTry] = useState(0);
@@ -79,7 +90,7 @@ export function App({ client }: { client?: ApiClient }) {
               // Girilen token silinir ve (geliştirme) env token'ı oturum boyunca yok sayılır;
               // aksi halde kapıya girilen yeni token yerine eski env token kullanılıp döngü oluşur.
               clearToken();
-              setAuthMsg("Token geçersiz ya da daemon yeniden başladı; yeni token gerekli.");
+              setAuthMsg({ key: "shell.gate.tokenInvalid" });
               setTok(null);
             },
       }),
@@ -101,7 +112,7 @@ export function App({ client }: { client?: ApiClient }) {
         })
         .catch((e: unknown) => {
           if (e instanceof ApiRequestError && e.code === "unverified") setDeskAuth({ kind: "unverified" });
-          else setDeskAuth({ kind: "error", source: "token", message: errText(e) });
+          else setDeskAuth({ kind: "error", source: "token", message: { err: e } });
         });
     },
     [provider],
@@ -124,7 +135,7 @@ export function App({ client }: { client?: ApiClient }) {
     [provider, acquire],
   );
 
-  const onStatusError = useCallback((message: string) => {
+  const onStatusError = useCallback((message: ErrRef) => {
     setDeskAuth({ kind: "error", source: "status", message });
   }, []);
 
@@ -172,31 +183,32 @@ export function App({ client }: { client?: ApiClient }) {
 
 /** Tauri'de token yokken: bekleme, hata (tekrar dene) ya da Risk 7 "doğrulanamadı". */
 function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void }) {
+  const t = useT();
   return (
     <div className="mx-auto mt-24 max-w-md space-y-3 rounded-lg border border-line bg-surface p-6">
-      <h1 className="text-lg font-semibold">Daemon bağlantısı</h1>
-      {auth.kind === "waiting" && <p className="text-sm text-ink-2">Daemon'a bağlanılıyor…</p>}
+      <h1 className="text-lg font-semibold">{t("shell.gate.title")}</h1>
+      {auth.kind === "waiting" && <p className="text-sm text-ink-2">{t("shell.gate.connecting")}</p>}
       {auth.kind === "down" && (
         <p role="alert" className="text-sm text-signal-red">
-          Daemon çalışmıyor. Üstteki "Yeniden başlat" düğmesini kullanın.
+          {t("shell.gate.down")}
         </p>
       )}
       {auth.kind === "unverified" && (
         <p role="alert" className="text-sm text-signal-red">
-          {UNVERIFIED_MESSAGE}
+          {unverifiedMessage()}
         </p>
       )}
       {auth.kind === "error" && (
         <>
           <p role="alert" className="text-sm text-signal-amber">
-            {auth.message}
+            {errRefText(auth.message)}
           </p>
           <button
             type="button"
             className="rounded bg-elevated px-3 py-1.5 text-sm"
             onClick={onRetry}
           >
-            Tekrar dene
+            {t("shell.gate.retry")}
           </button>
         </>
       )}

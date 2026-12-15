@@ -6,6 +6,7 @@ import type { PolicyRevision, Rate } from "../../api/types";
 import { Button, inputCls } from "../../components/ui";
 import { errText } from "../../hooks";
 import { fmtPct } from "../../lib/labels";
+import { t, useT } from "../../i18n";
 
 export const th = "px-2 py-1 text-left font-medium text-ink-2";
 export const td = "px-2 py-1";
@@ -29,57 +30,56 @@ export function significance(r: {
 export const DAY_OPTIONS = [7, 30, 90] as const;
 export const DEFAULT_FILTER: LabFilter = { days: 30 };
 
-export const STALE_MESSAGE =
-  "Ayar başka yerde değişti. Sayfayı yenileyip (ya da analizi yeniden çalıştırıp) tekrar deneyin.";
-
 /** Yazma uçlarının hata metni: 409 → yenile mesajı, 422 → daemon'un açıklaması. */
 export function writeErrText(e: unknown): string {
   if (e instanceof ApiRequestError) {
-    if (e.status === 409) return STALE_MESSAGE;
-    if (e.status === 422) return `Değişiklik kabul edilmedi: ${e.message}`;
+    if (e.status === 409) return t("lab.shared.staleMessage");
+    if (e.status === 422) return t("lab.shared.rejected", { message: e.message });
   }
   return errText(e);
 }
 
 export function FilterBar({ value, onApply }: { value: LabFilter; onApply: (f: LabFilter) => void }) {
+  const t = useT();
   const [project, setProject] = useState(value.project ?? "");
   const [days, setDays] = useState(value.days ?? 30);
   const [revision, setRevision] = useState(value.revision ?? "");
   return (
     <form
-      className="flex flex-wrap items-end gap-3 text-xs text-ink-2" aria-label="Lab süzgeci"
+      className="flex flex-wrap items-end gap-3 text-xs text-ink-2" aria-label={t("lab.filter.aria")}
       onSubmit={(e) => {
         e.preventDefault();
         onApply({ project: project.trim() || undefined, days, revision: revision.trim() || undefined });
       }}
     >
       <label className="flex flex-col gap-1">
-        Proje adı
+        {t("lab.filter.project")}
         <input className={`${inputCls} w-40`} value={project} onChange={(e) => setProject(e.target.value)} />
       </label>
       <label className="flex flex-col gap-1">
-        Dönem
+        {t("lab.filter.period")}
         <select className={`${inputCls} w-32`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
           {DAY_OPTIONS.map((d) => (
             <option key={d} value={d}>
-              Son {d} gün
+              {t("lab.filter.days", { d })}
             </option>
           ))}
         </select>
       </label>
       <label className="flex flex-col gap-1">
-        Politika revizyonu
+        {t("lab.filter.revision")}
         <input className={`${inputCls} w-40`} value={revision} onChange={(e) => setRevision(e.target.value)} />
       </label>
-      <Button type="submit">Süz</Button>
+      <Button type="submit">{t("lab.filter.apply")}</Button>
     </form>
   );
 }
 
 export function Insufficient({ n }: { n?: number }) {
+  const t = useT();
   return (
-    <span className="text-ink-3" title="Güvenilir bir sonuç için örnek sayısı yetersiz">
-      yetersiz veri{n !== undefined ? ` (${n})` : ""}
+    <span className="text-ink-3" title={t("lab.shared.insufficientTitle")}>
+      {t("lab.shared.insufficient")}{n !== undefined ? ` (${n})` : ""}
     </span>
   );
 }
@@ -101,13 +101,14 @@ export function RateCell({ rate, min }: { rate: Rate | null | undefined; min: nu
 
 /** Politika farkı satırı: yol, eski → yeni. */
 export function DiffLine({ path, oldValue, newValue }: { path: string; oldValue?: string | null; newValue?: string | null }) {
+  const t = useT();
   return (
     <li className="rounded border border-line bg-canvas px-2 py-1 font-mono text-xs">
       <div className="text-ink-2">{path}</div>
       <div>
-        <span className="text-ink-3 line-through decoration-ink-3/60">{oldValue ?? "(yok)"}</span>
+        <span className="text-ink-3 line-through decoration-ink-3/60">{oldValue ?? t("lab.shared.none")}</span>
         <span className="text-ink-3"> → </span>
-        <span className="text-ink">{newValue ?? "(yok)"}</span>
+        <span className="text-ink">{newValue ?? t("lab.shared.none")}</span>
       </div>
     </li>
   );

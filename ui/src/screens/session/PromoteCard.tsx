@@ -5,6 +5,7 @@ import { Card } from "../../components/InlineCards";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errText, useApi } from "../../hooks";
+import { t, useT } from "../../i18n";
 import { ApiRequestError } from "../../api/client";
 
 interface Props {
@@ -20,11 +21,12 @@ interface Props {
 const SPEC_RE = /^[A-Za-z0-9._-]+\.md$/;
 
 function yesNo(v: boolean): string {
-  return v ? "evet" : "hayır";
+  return v ? t("session.promote.yes") : t("session.promote.no");
 }
 
 export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) {
   const api = useApi();
+  const t = useT();
   const [path, setPath] = useState("");
   const [spec, setSpec] = useState("design-spec.md");
   const [initGit, setInitGit] = useState(false);
@@ -96,92 +98,92 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
   };
 
   return (
-    <Card label="Build'e aktar" testId="promote-card">
-      <h3 className="text-sm font-medium text-ink">Build'e aktar</h3>
+    <Card label={t("session.promote.title")} testId="promote-card">
+      <h3 className="text-sm font-medium text-ink">{t("session.promote.title")}</h3>
       {session.promoted_run_id && !result && (
         <p className="text-sm text-ink-2" data-testid="already-promoted">
-          Bu oturum daha önce Build'e aktarıldı.{" "}
+          {t("session.promote.already")}{" "}
           <button
             type="button"
             className="text-ink underline"
             onClick={() => onOpenRun(session.promoted_run_id!, promotedProject)}
           >
-            Koşuyu aç
+            {t("session.promote.openRun")}
           </button>
           {!promotedProject && (
             <span className="mt-1 block text-xs text-ink-3" data-testid="promoted-project-unknown">
-              Proje bilinmiyor: koşu ayrıntıları açılır ama proje seçili olmadığından sol koşu listesinde
-              görünmeyebilir; listeden görmek için projeyi elle seçin.
+              {t("session.promote.projectUnknown")}
             </span>
           )}
         </p>
       )}
       {result ? (
         <div className="space-y-2 text-sm" data-testid="promote-result">
-          <p className="text-signal-green">Aktarıldı.</p>
-          <p className="break-all text-ink-2">Spec: {result.spec_path}</p>
-          {result.created_repo && <p className="text-ink-3">Yeni git deposu oluşturuldu.</p>}
+          <p className="text-signal-green">{t("session.promote.done")}</p>
+          <p className="break-all text-ink-2">{t("session.promote.specPath", { path: result.spec_path })}</p>
+          {result.created_repo && <p className="text-ink-3">{t("session.promote.createdRepo")}</p>}
           {result.spec_truncated && (
-            <p className="text-signal-amber">Spec isteğe sığmadığı için kırpılarak gömüldü; tam metin dosyada.</p>
+            <p className="text-signal-amber">{t("session.promote.specTruncated")}</p>
           )}
           {result.run_id ? (
             <Button tone="primary" onClick={() => onOpenRun(result.run_id!, result.project_id)}>
-              Koşuyu aç ({result.run_id})
+              {t("session.promote.openRunId", { id: result.run_id })}
             </Button>
           ) : (
             <div className="flex items-center gap-2">
-              <p className="text-ink-3">Build başlatılmadı; proje kaydı hazır.</p>
-              {onClose && <Button onClick={onClose}>Kapat</Button>}
+              <p className="text-ink-3">{t("session.promote.notStarted")}</p>
+              {onClose && <Button onClick={onClose}>{t("session.promote.close")}</Button>}
             </div>
           )}
         </div>
       ) : (
         <div className="space-y-2">
           <label className="block text-xs text-ink-3">
-            Hedef proje dizini (mutlak yol)
+            {t("session.promote.targetDir")}
             <input
               className={`${inputCls} mt-1`}
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="/Users/siz/projeler/yeni-proje"
+              placeholder={t("session.promote.pathPlaceholder")}
             />
             {path.trim() !== "" && !canPrepare && (
               <span className="mt-1 block text-signal-red" data-testid="path-hint">
-                {tildePath ? "'~' desteklenmez; " : ""}Mutlak yol girin (örn. /Users/siz/projeler/yeni-proje).
+                {tildePath ? t("session.promote.tildeUnsupported") : ""}
+                {t("session.promote.absHint")}
               </span>
             )}
           </label>
           <label className="block text-xs text-ink-3">
-            Spec dosya adı (.aios/specs/ altına)
+            {t("session.promote.specName")}
             <input className={`${inputCls} mt-1`} value={spec} onChange={(e) => setSpec(e.target.value)} />
           </label>
-          {!specOk && <p className="text-xs text-signal-red">Yalnızca harf, rakam, . _ - ve .md uzantısı.</p>}
+          {!specOk && <p className="text-xs text-signal-red">{t("session.promote.specNameHint")}</p>}
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={initGit} onChange={(e) => setInitGit(e.target.checked)} />
-            Git deposu yoksa başlat (git init + ilk commit)
+            {t("session.promote.initGit")}
           </label>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={register} onChange={(e) => setRegister(e.target.checked)} />
-            Dizini proje olarak kaydet
+            {t("session.promote.register")}
           </label>
           <ErrorNote text={err} />
           <div className="flex items-center gap-2">
             <Button tone="primary" disabled={busy || !canPrepare || !specOk} onClick={() => void prepare()}>
-              Planı hazırla
+              {t("session.promote.prepare")}
             </Button>
             {onClose && (
               <Button onClick={onClose} disabled={busy}>
-                Vazgeç
+                {t("session.promote.cancel")}
               </Button>
             )}
           </div>
-          <p className="text-xs text-ink-3">Bu adım hiçbir şey yazmaz; önce özeti göreceksiniz.</p>
+          <p className="text-xs text-ink-3">{t("session.promote.prepareNote")}</p>
         </div>
       )}
       {plan && (
         <ConfirmDialog
-          title="Build'e aktarmayı onayla"
-          confirmLabel="Onayla ve uygula"
+          title={t("session.promote.confirmTitle")}
+          confirmLabel={t("session.promote.confirmLabel")}
           tone="success"
           busy={busy}
           error={confirmErr}
@@ -194,12 +196,12 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
           <PlanDetails plan={plan} />
           <label className="mt-3 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={startBuild} onChange={(e) => setStartBuild(e.target.checked)} />
-            Build koşusunu hemen başlat
+            {t("session.promote.startBuild")}
           </label>
           {needForce && (
             <label className="mt-1 flex items-center gap-2 text-sm">
               <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-              Yeniden aktar (önceki aktarma/spec dosyası üzerine)
+              {t("session.promote.force")}
             </label>
           )}
         </ConfirmDialog>
@@ -209,38 +211,38 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
 }
 
 export function PlanDetails({ plan }: { plan: PromotePlan }) {
+  const t = useT();
   return (
     <div className="space-y-2 text-sm" data-testid="promote-plan">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-        <dt className="text-ink-3">Hedef</dt>
+        <dt className="text-ink-3">{t("session.promote.planTarget")}</dt>
         <dd className="break-all">{plan.target_path}</dd>
-        <dt className="text-ink-3">Spec dosyası</dt>
+        <dt className="text-ink-3">{t("session.promote.planSpecFile")}</dt>
         <dd className="break-all">{plan.spec_path}</dd>
         <dt className="text-ink-3">git init</dt>
         <dd>{yesNo(plan.will_init_git)}</dd>
-        <dt className="text-ink-3">Proje kaydı</dt>
+        <dt className="text-ink-3">{t("session.promote.planRegister")}</dt>
         <dd>{yesNo(plan.will_register_project)}</dd>
         <dt className="text-ink-3">project.yaml</dt>
         <dd>{yesNo(plan.will_write_project_yaml)}</dd>
-        <dt className="text-ink-3">Boyut</dt>
+        <dt className="text-ink-3">{t("session.promote.planSize")}</dt>
         <dd>
-          spec {plan.spec_chars} · istek {plan.request_chars} karakter
+          {t("session.promote.planSizeValue", { spec: plan.spec_chars, request: plan.request_chars })}
         </dd>
       </dl>
       {plan.spec_truncated && (
         <p role="alert" className="rounded border border-signal-amber/40 bg-signal-amber/10 p-2 text-signal-amber" data-testid="spec-truncated">
-          Spec isteğe sığmıyor: BUILD isteğine kırpılarak gömülür. Tam metin yalnız spec dosyasında olur
-          (dosya worktree'de yoktur).
+          {t("session.promote.planTruncated")}
         </p>
       )}
       {plan.will_write_project_yaml && (
         <p className="text-signal-amber" data-testid="no-gates">
-          Kapı yok: koşu doğrulaması yalnız denetçiye dayanır.
+          {t("session.promote.planNoGates")}
         </p>
       )}
       {!plan.will_init_git && (
         <p className="text-ink-3">
-          Mevcut depoya dosya yazılır; commit atılmaz, izlenen dosyalara dokunulmaz.
+          {t("session.promote.planExistingRepo")}
         </p>
       )}
       {plan.warnings.length > 0 && (

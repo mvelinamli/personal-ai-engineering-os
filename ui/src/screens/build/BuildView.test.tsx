@@ -7,6 +7,7 @@ import { InspectorContentProvider, InspectorDrawer } from "../../components/Insp
 import { ApiContext, type RunView } from "../../hooks";
 import { ProjectsContext } from "../../layout/projects";
 import { ShellProvider, useShell, type ShellState } from "../../layout/shellState";
+import { expectEnglishUi, useEnglish } from "../../test/en";
 import { BuildView } from "./BuildView";
 import { RUNS_POLL_MS } from "./useRunList";
 
@@ -766,5 +767,31 @@ describe("Koşu seçici canlı güncellenir", () => {
       await vi.advanceTimersByTimeAsync(RUNS_POLL_MS * 3);
     });
     expect(runCalls).toHaveLength(3);
+  });
+});
+
+describe("İngilizce: Build kartları", () => {
+  useEnglish();
+
+  it("Merge kartı İngilizce çizilir; tekil/çoğul bulgu metni", async () => {
+    const mk = (n: number) =>
+      [
+        ev(2, "gate.completed", { scope: "staging", passed: true }),
+        ev(3, "verifier.completed", { approved: true, findings: [] }, "T1"),
+        ev(4, "run.ready_to_merge", {
+          head: "abcdef0123456789",
+          applied_tasks: ["T1"],
+          minor_findings: Array.from({ length: n }, (_, i) => ({ severity: "minor", file_path: `f${i}.py`, issue: "i", suggested_fix: "x", task_id: "T1" })),
+        }),
+      ];
+    const snap = baseSnap({ state: "AWAITING_MERGE_APPROVAL", tasks: [rec("T1", "APPROVED")] });
+    const { ui } = setup((u) => (u.includes("/diff") ? json(200, { diff: "", files: [], truncated: false }) : json(404, { code: "x", message: "x" })));
+    const { rerender } = render(ui(mkView(snap, { events: mk(1) })));
+    const card = within(screen.getByTestId("merge-card"));
+    expect(card.getByTestId("merge-minors")).toHaveTextContent("1 non-blocking finding —");
+    rerender(ui(mkView(snap, { events: mk(2) })));
+    expect(card.getByTestId("merge-minors")).toHaveTextContent("2 non-blocking findings —");
+    expect(card.getByRole("button", { name: "Review diff" })).toBeInTheDocument();
+    expectEnglishUi();
   });
 });

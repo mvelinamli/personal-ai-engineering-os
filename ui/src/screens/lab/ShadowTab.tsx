@@ -15,11 +15,13 @@ import {
   shadowReasonLabel,
   TIER_LABEL,
 } from "../../lib/labels";
+import { useT } from "../../i18n";
 import { Insufficient, RateCell, significance, td, th, writeErrText } from "./shared";
 
 export const SHADOW_PAGE_SIZE = 25;
 
 export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?: number }) {
+  const t = useT();
   const api = useApi();
   const status = useLoader(() => api.labShadowStatus(), [api], refresh);
   const policy = useLoader(() => api.labPolicy(), [api], refresh);
@@ -71,7 +73,7 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
         base_sha256: base.sha256,
       });
       setConfirming(false);
-      setDone(st.enabled ? "Gölge deneyleri kapatıldı." : "Gölge deneyleri açıldı.");
+      setDone(st.enabled ? t("lab.shadow.doneOff") : t("lab.shadow.doneOn"));
       status.reload();
       policy.reload();
     } catch (e) {
@@ -84,7 +86,7 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
   return (
     <div className="space-y-4">
       <Panel
-        title="Gölge durumu"
+        title={t("lab.shadow.statusPanel")}
         actions={
           st && (
             <Button
@@ -92,50 +94,50 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
               disabled={!policy.data || busy}
               onClick={() => void openConfirm()}
             >
-              {st.enabled ? "Gölgeyi kapat" : "Gölgeyi aç"}
+              {st.enabled ? t("lab.shadow.turnOff") : t("lab.shadow.turnOn")}
             </Button>
           )
         }
       >
         <ErrorNote text={status.error ?? policy.error ?? (confirming ? null : toggleErr)} />
         {done && <p role="status" className="mb-2 text-sm text-signal-green">{done}</p>}
-        {!st && !status.error && <Empty>Yükleniyor…</Empty>}
+        {!st && !status.error && <Empty>{t("lab.shadow.loading")}</Empty>}
         {st && (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
-            <dt className="text-ink-3">Durum</dt>
-            <dd className={st.enabled ? "text-ink" : "text-ink-3"}>{st.enabled ? "açık" : "kapalı"}</dd>
+            <dt className="text-ink-3">{t("lab.shadow.status")}</dt>
+            <dd className={st.enabled ? "text-ink" : "text-ink-3"}>{st.enabled ? t("lab.shadow.on") : t("lab.shadow.off")}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-ink-3">Bugünkü deney</dt>
+            <dt className="text-ink-3">{t("lab.shadow.today")}</dt>
             <dd>
-              {st.today_count} / {st.max_per_day} (günlük sınır)
+              {t("lab.shadow.dailyLimit", { count: st.today_count, max: st.max_per_day })}
             </dd>
             <dd className="hidden sm:block" />
-            <dt className="text-ink-3">Bugünkü model çağrısı</dt>
+            <dt className="text-ink-3">{t("lab.shadow.todayCalls")}</dt>
             <dd>{st.today_llm_calls}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-ink-3">Sırada bekleyen</dt>
+            <dt className="text-ink-3">{t("lab.shadow.queue")}</dt>
             <dd>{st.queue_len}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-ink-3">Şu an çalışan</dt>
-            <dd>{st.running ?? "yok"}</dd>
+            <dt className="text-ink-3">{t("lab.shadow.running")}</dt>
+            <dd>{st.running ?? t("lab.shadow.none")}</dd>
             <dd className="hidden sm:block" />
-            <dt className="text-ink-3">Son atlama nedeni</dt>
+            <dt className="text-ink-3">{t("lab.shadow.lastSkip")}</dt>
             <dd>{shadowReasonLabel(st.last_skip_reason)}</dd>
           </dl>
         )}
       </Panel>
 
-      <Panel title="Liderlik tablosu (aday ve birincil model)">
+      <Panel title={t("lab.shadow.leaderboard")}>
         <ErrorNote text={page.error} />
         {(page.data?.leaderboard ?? []).length === 0 ? (
-          <Empty>Henüz karşılaştırma yok.</Empty>
+          <Empty>{t("lab.shadow.noComparisons")}</Empty>
         ) : (
           <Leaderboard rows={page.data?.leaderboard ?? []} />
         )}
       </Panel>
 
       <Panel
-        title="Gölge deneyleri"
+        title={t("lab.shadow.experiments")}
         actions={
           <div className="flex items-center gap-2 text-xs text-ink-2">
             <span>
@@ -143,27 +145,27 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
               {total !== undefined && ` / ${total}`}
             </span>
             <Button disabled={offset === 0 || page.loading} onClick={() => setOffset(Math.max(0, offset - SHADOW_PAGE_SIZE))}>
-              Önceki
+              {t("lab.general.prev")}
             </Button>
             <Button disabled={!hasNext || page.loading} onClick={() => setOffset(offset + SHADOW_PAGE_SIZE)}>
-              Sonraki
+              {t("lab.general.next")}
             </Button>
           </div>
         }
       >
-        {!page.loading && items.length === 0 && <Empty>Kayıt yok.</Empty>}
+        {!page.loading && items.length === 0 && <Empty>{t("lab.general.noRecords")}</Empty>}
         {items.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr>
-                  <th className={th}>Zaman</th>
-                  <th className={th}>Proje / görev</th>
-                  <th className={th}>Tür</th>
-                  <th className={th}>Aday</th>
-                  <th className={th}>Birincil</th>
-                  <th className={th}>Durum</th>
-                  <th className={th}>Kazanan</th>
+                  <th className={th}>{t("lab.general.col.time")}</th>
+                  <th className={th}>{t("lab.shadow.col.projectTask")}</th>
+                  <th className={th}>{t("lab.shadow.col.type")}</th>
+                  <th className={th}>{t("lab.shadow.col.candidate")}</th>
+                  <th className={th}>{t("lab.shadow.col.primary")}</th>
+                  <th className={th}>{t("lab.shadow.col.status")}</th>
+                  <th className={th}>{t("lab.shadow.col.winner")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -186,9 +188,9 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
                         <span className="text-ink-3"> · {shadowReasonLabel(e.status_reason)}</span>
                       )}
                       {e.candidate_tier_would_be && e.verify_tier && e.candidate_tier_would_be !== e.verify_tier && (
-                        <span className="text-signal-amber" title="Aday kendi değişikliğiyle başka bir denetim kademesi seçerdi">
+                        <span className="text-signal-amber" title={t("lab.shadow.tierDiffTitle")}>
                           {" "}
-                          · kademe farkı ({TIER_LABEL[e.verify_tier] ?? e.verify_tier} → {TIER_LABEL[e.candidate_tier_would_be] ?? e.candidate_tier_would_be})
+                          {t("lab.shadow.tierDiff", { from: TIER_LABEL[e.verify_tier] ?? e.verify_tier, to: TIER_LABEL[e.candidate_tier_would_be] ?? e.candidate_tier_would_be })}
                         </span>
                       )}
                     </td>
@@ -203,8 +205,8 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
 
       {confirming && st && (
         <ConfirmDialog
-          title={st.enabled ? "Gölge deneyleri kapatılsın mı?" : "Gölge deneyleri açılsın mı?"}
-          confirmLabel={st.enabled ? "Kapat" : "Aç"}
+          title={st.enabled ? t("lab.shadow.confirmOffTitle") : t("lab.shadow.confirmOnTitle")}
+          confirmLabel={st.enabled ? t("lab.shadow.confirmOff") : t("lab.shadow.confirmOn")}
           tone={st.enabled ? "danger" : "primary"}
           busy={busy}
           error={toggleErr}
@@ -213,11 +215,11 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
         >
           <p>
             {st.enabled
-              ? "Yeni koşular için gölge deneyleri durdurulur. Sürmekte olan deney bitirilir."
-              : `Boştaki kapasitede, günde en fazla ${st.max_per_day} deney çalıştırılır. Bu deneyler kota ve token harcar; asıl işi hiçbir zaman engellemez.`}
+              ? t("lab.shadow.offBody")
+              : t("lab.shadow.onBody", { max: st.max_per_day })}
           </p>
           <p className="text-xs text-ink-3">
-            Politika dosyasında yeni bir revizyon oluşur; Danışman sekmesinden geri alınabilir.
+            {t("lab.shadow.revisionNote")}
           </p>
         </ConfirmDialog>
       )}
@@ -226,20 +228,21 @@ export function ShadowTab({ filter, refresh = 0 }: { filter: LabFilter; refresh?
 }
 
 function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
+  const t = useT();
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-xs">
         <thead>
           <tr>
-            <th className={th}>Aday</th>
-            <th className={th}>Birincil</th>
-            <th className={th}>Tür</th>
-            <th className={`${th} text-right`}>Çift</th>
-            <th className={th}>Aday ilk geçiş</th>
-            <th className={th}>Birincil ilk geçiş</th>
-            <th className={`${th} text-right`}>McNemar p</th>
-            <th className={`${th} text-right`}>Kademe uyuşmazlığı</th>
-            <th className={`${th} text-right`}>Token oranı</th>
+            <th className={th}>{t("lab.shadow.col.candidate")}</th>
+            <th className={th}>{t("lab.shadow.col.primary")}</th>
+            <th className={th}>{t("lab.shadow.col.type")}</th>
+            <th className={`${th} text-right`}>{t("lab.shadow.col.pairs")}</th>
+            <th className={th}>{t("lab.shadow.col.candFpy")}</th>
+            <th className={th}>{t("lab.shadow.col.primFpy")}</th>
+            <th className={`${th} text-right`}>{t("lab.shadow.col.mcnemar")}</th>
+            <th className={`${th} text-right`}>{t("lab.shadow.col.tierMismatch")}</th>
+            <th className={`${th} text-right`}>{t("lab.shadow.col.tokenRatio")}</th>
           </tr>
         </thead>
         <tbody>
@@ -254,7 +257,7 @@ function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
                 <td className={td}>
                   {r.primary_provider}/{r.primary_model}
                 </td>
-                <td className={td}>{r.task_category ? (CATEGORY_LABEL[r.task_category] ?? r.task_category) : "tümü"}</td>
+                <td className={td}>{r.task_category ? (CATEGORY_LABEL[r.task_category] ?? r.task_category) : t("lab.stats.all")}</td>
                 <td className={`${td} text-right`}>{r.n}</td>
                 <td className={td}>{low ? <Insufficient n={r.n} /> : <RateCell rate={r.candidate_fpy} min={0} />}</td>
                 <td className={td}>{low ? <Insufficient /> : <RateCell rate={r.primary_fpy} min={0} />}</td>
@@ -262,9 +265,9 @@ function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
                   className={`${td} text-right ${sig === "better" ? "text-signal-green" : sig === "worse" ? "text-signal-red" : ""}`}
                   title={
                     sig === "better"
-                      ? "Aday istatistiksel olarak anlamlı biçimde daha iyi"
+                      ? t("lab.shadow.sigBetter")
                       : sig === "worse"
-                        ? "Aday istatistiksel olarak anlamlı biçimde daha kötü"
+                        ? t("lab.shadow.sigWorse")
                         : undefined
                   }
                   data-significance={sig ?? undefined}
@@ -272,7 +275,7 @@ function Leaderboard({ rows }: { rows: ShadowLeaderboardRow[] }) {
                   {low ? "—" : fmtP(r.mcnemar_p)}
                 </td>
                 <td className={`${td} text-right`}>{r.tier_mismatch}</td>
-                <td className={`${td} text-right`} title={`${r.token_ratio_n} çiftte ölçüldü`}>
+                <td className={`${td} text-right`} title={t("lab.shadow.tokenRatioTitle", { n: r.token_ratio_n })}>
                   {low ? "—" : fmtRatio(r.median_token_ratio)}
                 </td>
               </tr>
