@@ -5,10 +5,16 @@ kalma) dosyalar da sıkılaştırılır. Alt katman: hiçbir iç modülü import
 """
 
 import contextlib
+import errno
 import os
+import uuid
 from pathlib import Path
 
 _SQLITE_SUFFIXES = ("", "-wal", "-shm", "-journal")
+# Sabit bağ kurulamayan dosya sistemlerinde O_EXCL yedeğine düşülen hatalar.
+_LINK_FALLBACK_ERRNOS = frozenset(
+    {errno.EPERM, errno.ENOTSUP, errno.EXDEV, errno.ENOSYS, errno.EACCES}
+)
 
 
 def prepare_private_db(path: Path) -> None:
@@ -25,3 +31,78 @@ def restrict_sqlite_files(path: Path) -> None:
     for suffix in _SQLITE_SUFFIXES:
         with contextlib.suppress(FileNotFoundError):
             os.chmod(f"{path}{suffix}", 0o600)
+
+
+def ensure_private_dir(path: Path) -> str | None:
+    """`path`'i (yoksa üst dizinleriyle) 0700 açar. Varsa ve gerçek bir dizinse grup/diğer biti açık
+    modu 0700'e sıkılaştırır. Sorun varsa uyarı metni döner (None = sorunsuz): sembolik bağ ya da
+    dizin olmayan hedef izlenmez/değiştirilmez; sahibi başkasıysa ya da `chmod` başarısızsa
+    uyarılır."""
+    if path.is_symlink():
+        return f"{path} sembolik bağ; izin sıkılaştırılmadı"
+    if not path.exists():
+        try:
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(path, 0o700)  # umask / mkdir(parents) üst dizin modları
+        except OSError as exc:
+            return f"{path} oluşturulamadı: {exc.strerror or exc}"
+        return None
+    if not path.is_dir():
+        return f"{path} dizin değil"
+    st = path.stat()
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        return f"{path} başka bir kullanıcıya ait; izin değiştirilmedi"
+    if st.st_mode & 0o077:
+        try:
+            os.chmod(path, 0o700)
+        except OSError as exc:
+            return f"{path} 0700'e sıkılaştırılamadı: {exc.strerror or exc}"
+    return None
+
+
+def _create_excl(path: Path, data: bytes, mode: int) -> bool:
+    try:
+        fd = os.open(
+            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode
+        )
+    except FileExistsError:
+        return False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        raise
+    os.chmod(path, mode)
+    return True
+
+
+def write_private_new(path: Path, data: bytes, mode: int = 0o600) -> bool:
+    """Dosyayı yalnız yoksa yaratır (yarışsız). True = bu çağrı yazdı, False = zaten vardı.
+
+    Önce tam içeriği geçici dosyaya yazar, `os.link(tmp, path)` ile atomik yayımlar (hedef hiçbir
+    zaman yarım içerikle görünmez; `EEXIST` → False). Dosya sistemi sabit bağı desteklemiyorsa
+    (EPERM/ENOTSUP/EXDEV…) doğrudan `O_CREAT|O_EXCL` yoluna düşer. Geçici dosya her durumda silinir.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    tmp_made = False
+    try:
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+            tmp_made = True
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.chmod(tmp, mode)
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        except OSError as exc:
+            if exc.errno not in _LINK_FALLBACK_ERRNOS:
+                raise
+            return _create_excl(path, data, mode)
+        return True
+    finally:
+        if tmp_made:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
