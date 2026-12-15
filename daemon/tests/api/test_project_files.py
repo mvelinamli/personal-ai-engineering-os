@@ -243,3 +243,84 @@ def test_project_info_detection_failure_is_none(
     pid = _project(daemon, repo)
     r = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth)
     assert r.status_code == 200 and r.json()["gates"] is None and r.json()["clean"] is True
+
+
+# --- P6b sertleştirme --------------------------------------------------------------------------
+
+
+def test_file_hidden_and_ignored_rejected(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    (repo / "node_modules" / "pkg.js").write_text("x")
+    (repo / "src" / "__pycache__").mkdir()
+    (repo / "src" / "__pycache__" / "m.pyc").write_text("x")
+    (repo / ".aios" / "worktrees" / "w.txt").write_text("x")
+    for p in (
+        "node_modules/pkg.js",
+        "Node_Modules/pkg.js",
+        "src/__pycache__/m.pyc",
+        ".aios/worktrees/w.txt",
+        "ignored.log",  # .gitignore
+        "build/o",  # yok sayılan dizinin içi
+    ):
+        r = _file(daemon, pid, p)
+        assert (r.status_code, r.json()["code"]) == (403, "path_hidden"), p
+    for p in ("node_modules", ".venv", "build", ".aios/worktrees"):
+        r = _tree(daemon, pid, p)
+        assert (r.status_code, r.json()["code"]) == (403, "path_hidden"), p
+    assert _file(daemon, pid, "a.txt").status_code == 200
+
+
+def test_tree_prefilter_cap(daemon: Daemon, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pid = _project(daemon, repo)
+    big = repo / "many"
+    big.mkdir()
+    for i in range(10):
+        (big / f"f{i:02}.txt").write_text("x")
+    monkeypatch.setattr(project_files, "MAX_TREE_ENTRIES", 2)
+    monkeypatch.setattr(project_files, "TREE_PREFILTER_FACTOR", 2)  # yalnız ilk 4 aday stat
+    calls: list[str] = []
+    real = os.lstat
+
+    def spy(p: object, *a: object, **k: object) -> os.stat_result:
+        calls.append(str(p))
+        return real(p, *a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(project_files.os, "lstat", spy)
+    body = _tree(daemon, pid, "many").json()
+    assert body["truncated"] is True and len(body["entries"]) == 2
+    assert [e["name"] for e in body["entries"]] == ["f00.txt", "f01.txt"]
+    assert len([c for c in calls if c.startswith("f")]) == 4
+
+
+def test_dirfd_walk_rejects_symlink_races(daemon: Daemon, repo: Path) -> None:
+    root = repo
+    os.symlink(repo / "src", repo / "lnk")
+    for kind, parts in (("dir", ("lnk",)), ("file", ("lnk", "b.py")), ("file", ("a.txt", "x"))):
+        with pytest.raises(project_files.ApiException) as ei:
+            os.close(project_files.open_path(root, parts, kind))
+        assert ei.value.code in ("symlink_rejected", "not_found")
+    fd = project_files.open_path(root, ("src", "b.py"), "file")
+    os.close(fd)
+
+
+def test_project_status_uses_no_optional_locks(
+    daemon: Daemon, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aios_daemon.api import projects as projects_mod
+
+    seen: list[tuple[str, ...]] = []
+    real = projects_mod.git
+
+    async def spy(cwd: Path, *args: str, **kw: object):  # type: ignore[no-untyped-def]
+        seen.append(args)
+        return await real(cwd, *args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(projects_mod, "git", spy)
+    pid = _project(daemon, repo)
+    (repo / "dirty.txt").write_text("x")
+    index = repo / ".git" / "index"
+    before = index.stat().st_mtime_ns
+    info = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth).json()
+    assert info["clean"] is False
+    assert any(a[:2] == ("--no-optional-locks", "status") for a in seen)
+    assert index.stat().st_mtime_ns == before

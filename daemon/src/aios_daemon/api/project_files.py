@@ -4,9 +4,15 @@ Güvenlik: yol proje köküne göre çözülür; mutlak yol, `..` ve herhangi bi
 reddedilir. Semboliktir bağlar tümüyle reddedilir (yoldaki hiçbir bileşen symlink olamaz,
 listelerde de görünmezler): kökten kaçış kontrolü yerine "hiç izleme" daha güvenli tercihtir.
 Yazma yoktur. `.gitignore` uyumu `git check-ignore` ile (workspace/git; stdout/stderr ayrı).
+
+TOCTOU (P6b): yol, kök fd'sinden başlayıp her bileşen için `lstat(dir_fd=)` + `O_NOFOLLOW` ile
+açılan fd zinciriyle yürünür; dosya/dizin fd üzerinden okunur (yarış anında symlink'e dönüşse de
+izlenmez). Gizli yollar (`HIDDEN_NAMES`, `.aios/worktrees`, `.gitignore` ile yok sayılanlar) `tree`,
+`file` ve `search` için 403 `path_hidden` döner: listelerde görünmeyen şey API'den okunamaz.
 """
 
 import asyncio
+import errno
 import os
 import stat
 from pathlib import Path, PurePosixPath
@@ -26,6 +32,11 @@ BINARY_SNIFF_BYTES = 8192
 # Her zaman gizlenen dizin adları (liste dışı bırakılır; `.git` ayrıca her yolda yasaktır).
 HIDDEN_NAMES = frozenset({".git", "node_modules", ".venv", "__pycache__"})
 HIDDEN_PATHS = frozenset({".aios/worktrees"})
+_HIDDEN_FOLDED = frozenset(n.casefold() for n in HIDDEN_NAMES)
+# `tree`: ad listesi ucuzdur (stat yok); yalnız sıralanmış ilk 4×tavan aday stat/check-ignore görür.
+TREE_PREFILTER_FACTOR = 4
+_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+_FILE_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
 router = APIRouter(prefix="/api/projects", tags=["project-files"])
 Registry = Annotated[ProjectRegistry, Depends(get_projects)]
@@ -50,42 +61,98 @@ def parse_rel(raw: str) -> tuple[str, ...]:
     return parts
 
 
-def _walk(root: Path, parts: tuple[str, ...]) -> tuple[Path, os.stat_result]:
-    """Bileşenleri kökten tek tek `lstat` ile yürür; symlink → 400, yok → 404."""
-    cur = root
-    st = os.lstat(root)
-    for part in parts:
-        cur = cur / part
-        try:
-            st = os.lstat(cur)
-        except (FileNotFoundError, NotADirectoryError) as exc:
-            raise _bad("not_found", "path not found", 404) from exc
-        except OSError as exc:
-            raise _bad("invalid_path", "path is not accessible") from exc
-        if stat.S_ISLNK(st.st_mode):
-            raise _bad("symlink_rejected", "symbolic links are not followed")
-    return cur, st
+def is_hidden(parts: tuple[str, ...]) -> bool:
+    """Sabit gizleme kuralları (büyük/küçük harf duyarsız: macOS dosya sistemi)."""
+    if any(p.casefold() in _HIDDEN_FOLDED for p in parts):
+        return True
+    joined = "/".join(parts).casefold()
+    return any(joined == h or joined.startswith(h + "/") for h in HIDDEN_PATHS)
 
 
-def _scan(directory: Path, rel: tuple[str, ...]) -> list[TreeEntry]:
-    out: list[TreeEntry] = []
+def _open_child(dirfd: int, name: str, kind: str, last: bool) -> int:
+    """`dirfd` altındaki `name`'i izlemeden açar; `kind` yalnız son bileşende `dir|file`."""
+    want_dir = kind == "dir" or not last
     try:
-        it = list(os.scandir(directory))
+        st = os.lstat(name, dir_fd=dirfd)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise _bad("not_found", "path not found", 404) from exc
+    except OSError as exc:
+        raise _bad("invalid_path", "path is not accessible") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise _bad("symlink_rejected", "symbolic links are not followed")
+    if want_dir and not stat.S_ISDIR(st.st_mode):
+        if not last:
+            raise _bad("not_found", "path not found", 404)
+        raise _bad("not_a_directory", "path is not a directory")
+    if not want_dir and not stat.S_ISREG(st.st_mode):
+        raise _bad("not_a_file", "path is not a regular file")
+    try:
+        fd = os.open(name, _DIR_FLAGS if want_dir else _FILE_FLAGS, dir_fd=dirfd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise _bad("symlink_rejected", "symbolic links are not followed") from exc
+        raise _bad("invalid_path", "path is not readable") from exc
+    ok = stat.S_ISDIR if want_dir else stat.S_ISREG
+    if not ok(os.fstat(fd).st_mode):  # lstat ile open arasında değişti
+        os.close(fd)
+        raise _bad("invalid_path", "path changed while being opened")
+    return fd
+
+
+def open_path(root: Path, parts: tuple[str, ...], kind: str) -> int:
+    """Kökten `parts`'a fd zinciriyle iner; açık fd döner (çağıran kapatır). `kind`: dir|file."""
+    if kind == "file" and not parts:
+        raise _bad("not_a_file", "path is not a file")
+    try:
+        fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError as exc:
+        raise _bad("not_found", "project directory not found", 404) from exc
+    try:
+        for i, part in enumerate(parts):
+            nfd = _open_child(fd, part, kind, i == len(parts) - 1)
+            os.close(fd)
+            fd = nfd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _list(root: Path, parts: tuple[str, ...]) -> tuple[list[TreeEntry], int]:
+    """(sıralı ilk 4×tavan aday girişi, toplam aday sayısı); dizinler stat edilmez (d_type)."""
+    fd = open_path(root, parts, "dir")
+    try:
+        cands: list[tuple[str, bool]] = []
+        with os.scandir(fd) as it:
+            for e in it:
+                rel = (*parts, e.name)
+                if is_hidden(rel):
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        cands.append((e.name, True))
+                    elif e.is_file(follow_symlinks=False):
+                        cands.append((e.name, False))
+                except OSError:
+                    continue
+        cands.sort(key=lambda c: (0 if c[1] else 1, c[0].casefold(), c[0]))
+        keep = cands[: TREE_PREFILTER_FACTOR * MAX_TREE_ENTRIES]
+        entries: list[TreeEntry] = []
+        for name, is_dir in keep:
+            rel_path = "/".join((*parts, name))
+            if is_dir:
+                entries.append(TreeEntry(name=name, path=rel_path, kind="dir"))
+                continue
+            try:
+                size = os.lstat(name, dir_fd=fd).st_size
+            except OSError:
+                continue
+            entries.append(TreeEntry(name=name, path=rel_path, kind="file", size=size))
+        return entries, len(cands)
     except OSError as exc:
         raise _bad("invalid_path", "directory is not readable") from exc
-    for e in it:
-        rel_path = "/".join((*rel, e.name))
-        if e.name in HIDDEN_NAMES or rel_path in HIDDEN_PATHS:
-            continue
-        try:
-            st = e.stat(follow_symlinks=False)
-        except OSError:
-            continue
-        if stat.S_ISDIR(st.st_mode):
-            out.append(TreeEntry(name=e.name, path=rel_path, kind="dir"))
-        elif stat.S_ISREG(st.st_mode):
-            out.append(TreeEntry(name=e.name, path=rel_path, kind="file", size=st.st_size))
-    return out
+    finally:
+        os.close(fd)
 
 
 async def _ignored(root: Path, paths: list[str]) -> set[str]:
@@ -109,6 +176,16 @@ async def _ignored(root: Path, paths: list[str]) -> set[str]:
     return {p for p in res.stdout.split("\0") if p}
 
 
+async def ensure_visible(root: Path, parts: tuple[str, ...], *, is_dir: bool) -> None:
+    """Gizli ya da `.gitignore` ile yok sayılan yol → 403 `path_hidden` (tree/file/search)."""
+    if is_hidden(parts):
+        raise _bad("path_hidden", "path is hidden", 403)
+    if parts:
+        rel = "/".join(parts) + ("/" if is_dir else "")
+        if await _ignored(root, [rel]):
+            raise _bad("path_hidden", "path is ignored by .gitignore", 403)
+
+
 def _sort_key(e: TreeEntry) -> tuple[int, str, str]:
     return (0 if e.kind == "dir" else 1, e.name.casefold(), e.name)
 
@@ -119,34 +196,19 @@ async def project_tree(
 ) -> ProjectTree:
     root = Path(projects.get(project_id).path)
     parts = parse_rel(path)
-
-    def locate() -> list[TreeEntry]:
-        directory, st = _walk(root, parts)
-        if not stat.S_ISDIR(st.st_mode):
-            raise _bad("not_a_directory", "path is not a directory")
-        return _scan(directory, parts)
-
-    entries = await asyncio.to_thread(locate)
+    await ensure_visible(root, parts, is_dir=True)
+    entries, total = await asyncio.to_thread(_list, root, parts)
     ignored = await _ignored(root, [e.path + "/" if e.kind == "dir" else e.path for e in entries])
     entries = [e for e in entries if (e.path + "/" if e.kind == "dir" else e.path) not in ignored]
     entries.sort(key=_sort_key)
-    truncated = len(entries) > MAX_TREE_ENTRIES
+    truncated = len(entries) > MAX_TREE_ENTRIES or total > TREE_PREFILTER_FACTOR * MAX_TREE_ENTRIES
     return ProjectTree(
         path="/".join(parts), entries=entries[:MAX_TREE_ENTRIES], truncated=truncated
     )
 
 
 def _read(root: Path, parts: tuple[str, ...]) -> ProjectFile:
-    if not parts:
-        raise _bad("not_a_file", "path is not a file")
-    target, st = _walk(root, parts)
-    if not stat.S_ISREG(st.st_mode):
-        raise _bad("not_a_file", "path is not a regular file")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError as exc:
-        raise _bad("invalid_path", "file is not readable") from exc
+    fd = open_path(root, parts, "file")
     with os.fdopen(fd, "rb") as fh:
         size = os.fstat(fh.fileno()).st_size
         data = fh.read(MAX_FILE_BYTES)
@@ -169,6 +231,7 @@ async def project_file(
 ) -> ProjectFile:
     root = Path(projects.get(project_id).path)
     parts = parse_rel(path)
+    await ensure_visible(root, parts, is_dir=False)
     return await asyncio.to_thread(_read, root, parts)
 
 

@@ -45,12 +45,14 @@ Design oturumunun Karar Defteri orta alanda ayrı sekme olarak da açılabilir. 
 Panel açık/kapalı durumları, boyutları ve açık sekmeler `localStorage`'da; okunamazsa varsayılanlar. F6 bölgeler arası odak.
 
 ### D7 — Salt okunur dosya erişimi (K-09, K-10; onaylandı, iki adımlı)
-Adım (a): Gezgin için `tree` ve `file` uçları; adım (b): `search` ayrı pakette, sonra. Hepsi salt okunur; yalnız kayıtlı proje kökü altında,
+Adım (a): Gezgin için `tree` ve `file` uçları; adım (b): `search` (P6b, aşağıda). Hepsi salt okunur; yalnız kayıtlı proje kökü altında,
 `.gitignore`'a uyarak, boyut ve sonuç sınırlarıyla; `git` çağrıları `workspace/git` üzerinden, `start_new_session=True`,
 stdout/stderr ayrı. UI'da dosya düzenleme yoktur.
 - `GET /api/projects/{id}/tree?path=<göreli dizin>` → `ProjectTree{path, entries[{name, path, kind: file|dir, size?}], truncated}`: tek seviye, dizinler önce sonra ada göre; `.git`, `node_modules`, `.venv`, `__pycache__`, `.aios/worktrees` ve `git check-ignore` ile yok sayılanlar gizli; tavan 2000 giriş.
 - `GET /api/projects/{id}/file?path=<göreli dosya>` → `ProjectFile{path, size, binary, content?, truncated}`: tavan 1 MiB, UTF-8 (geçersiz baytlar değiştirilir); NUL içeren dosya `binary=true`, `content=null`.
 - Güvenlik: mutlak yol, `..`, `\`, NUL ve her `.git` bileşeni → 400 `invalid_path`; **symlink'ler tümüyle reddedilir** (yoldaki herhangi bir bileşen symlink ise 400 `symlink_rejected`, listelerde görünmez); yok → 404 `not_found`; tür uyumsuzluğu → 400 `not_a_directory`/`not_a_file`. Yazma ucu yoktur.
+- **P6b — `GET /api/projects/{id}/search?q=&path=&regex=false&case=false&limit=200`** → `ProjectSearch{query, path, matches[{path, line, column?, text}], truncated, engine: git|walk}`. `q` 1–500 karakter, tek satır (NUL/`\n` → 400 `invalid_query`); `limit` 1–1000; `case=false` (varsayılan) büyük/küçük harfe duyarsız. Motor `git grep --untracked --exclude-standard -I -z --column` (izlenen + izlenmeyen-ama-yok-sayılmayan; izlenen dosyalar ignore'da olsa da aranır, `check-ignore` ile tutarlı), sabit dize `-F`, `regex=true` → ERE `-E` (geçersiz ifade → 400 `invalid_query`); kalıp `-e` ile, yollar `--` sonrası `:(literal)`/`:(exclude)` pathspec'leriyle (seçenek enjeksiyonu yok). Repo değilse/git yoksa saf Python yürüyüşü (`engine=walk`, Python `re`; gizli adlar, >1 MiB, ikili, symlink atlanır; `.gitignore` uygulanamaz). 10 sn zaman aşımı ve `limit` aşımı kısmi sonuç + `truncated`; satır 400 karakterde kesilir; sütun karakter tabanlı. `path` kapsamı `parse_rel`/symlink/gizli kurallarına tabi.
+- **P6b sertleştirme:** (1) `file`, `tree` ve `search` kapsamı gizli (`HIDDEN_NAMES`, `.aios/worktrees`, büyük/küçük harf duyarsız) veya `.gitignore` ile yok sayılan yolda **403 `path_hidden`** döner (`.env` türü dosyalar API'den okunamaz). (2) Yol, kök fd'sinden bileşen başına `lstat(dir_fd=)` + `O_NOFOLLOW` ile açılır; son dosya `O_NOFOLLOW|O_NONBLOCK` + `fstat` `S_ISREG`; liste `os.scandir(fd)` (TOCTOU kapalı). (3) `tree`: ad listesi d_type ile (stat yok), sıralanıp yalnız ilk 4×tavan aday stat/`check-ignore` görür; aşım `truncated`. (4) `ProjectInfo` zenginleştirmesi `git --no-optional-locks status` kullanır (`.git/index` yazılmaz) ve en çok 6 eşzamanlı.
 - `ProjectInfo`'ya isteğe bağlı `branch`, `clean`, `gates` eklendi (yalnız `GET /api/projects[/{id}]`'te hesaplanır; hata → null).
 
 ### D8 — Kapsam dışı (K-11)
@@ -90,5 +92,6 @@ K-10 salt okunur · K-11 terminal yok (sekme de yok).
 - Aşama 0: tamam (2026-12-15). **Taban ölçüm:** 32 UI test dosyası / 483 test (`npm run test -- --run`); her aşama sonunda sayı ≥ 483.
 - Aşama 1 (durum modeli): tamam; UI hâlâ eski düzende.
 - Aşama 4A (P4, koşu/merge/proje ekranları): tamam; `RunScreen` (alt sekmeler), `MergeView` (reddet = koşuyu iptal), `ChangesPanel` (⇧⌘G, görev diff'lerinden), `ProjectOverview` (`ProjectInfo` branch/clean/gates için `meta` yuvası hazır, bağlanmadı); dar pencerede karar bekleyen BUILD koşusunda orta alan öne geçer. UI: 37 dosya / 551 test.
-- Aşama 6 P6a: tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (daemon + üretilmiş tipler); `search` (P6b) bekliyor.
-- Aşama 3, 4B, 5, 6b, 7: diğer paketlerde / bekliyor.
+- Aşama 6 P6a: tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (daemon + üretilmiş tipler); `search` P6b'de.
+- Aşama 6 P6b: tamam — `search` ucu (`git grep` + saf Python yedeği) ve `file`/`tree` sertleştirmesi (gizli/ignore → 403 `path_hidden`, dir_fd yürüyüşü, `--no-optional-locks`, eşzamanlılık sınırı, tree ön süzgeç tavanı).
+- Aşama 3, 4B, 5, 7: diğer paketlerde / bekliyor.

@@ -143,6 +143,7 @@ class ProjectRegistry:
 
 _STATUS_TIMEOUT = 5.0
 _MAX_MANIFEST_BYTES = 256 * 1024
+_ENRICH_CONCURRENCY = 6  # çok projede aynı anda en fazla bu kadar `git status`
 
 
 def _parse_status(out: str) -> tuple[str | None, bool]:
@@ -162,7 +163,17 @@ def _parse_status(out: str) -> tuple[str | None, bool]:
 
 async def _git_state(path: Path) -> tuple[str | None, bool | None]:
     try:
-        res = await git(path, "status", "--porcelain", "-b", check=False, timeout=_STATUS_TIMEOUT)
+        # --no-optional-locks: status `.git/index`'i yenilemeye/yazmaya çalışmaz, çalışan
+        # ajanların git işlemleriyle kilit çekişmesine girmez.
+        res = await git(
+            path,
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-b",
+            check=False,
+            timeout=_STATUS_TIMEOUT,
+        )
     except Exception:
         return None, None
     if not res.ok:
@@ -188,11 +199,17 @@ def _detect_gates(path: Path) -> list[GateSpec] | None:
     return list(det.gates)
 
 
-async def enrich(project: ProjectInfo) -> ProjectInfo:
+async def enrich(project: ProjectInfo, sem: asyncio.Semaphore | None = None) -> ProjectInfo:
     path = Path(project.path)
-    (branch, clean), gates = await asyncio.gather(
-        _git_state(path), asyncio.to_thread(_detect_gates, path)
-    )
+    if sem is None:
+        (branch, clean), gates = await asyncio.gather(
+            _git_state(path), asyncio.to_thread(_detect_gates, path)
+        )
+    else:
+        async with sem:
+            (branch, clean), gates = await asyncio.gather(
+                _git_state(path), asyncio.to_thread(_detect_gates, path)
+            )
     return project.model_copy(update={"branch": branch, "clean": clean, "gates": gates})
 
 
@@ -206,7 +223,8 @@ Hub = Annotated[OrchestratorHub, Depends(get_hub)]
 
 @router.get("")
 async def list_projects(projects: Registry) -> list[ProjectInfo]:
-    return list(await asyncio.gather(*(enrich(p) for p in projects.list_all())))
+    sem = asyncio.Semaphore(_ENRICH_CONCURRENCY)  # döngüye bağlı: istek başına oluşturulur
+    return list(await asyncio.gather(*(enrich(p, sem) for p in projects.list_all())))
 
 
 @router.post("", status_code=201)
