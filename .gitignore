@@ -20,3 +20,22 @@ ui/.env.*
 desktop/node_modules/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/schemas/
+
+# local / secrets / artifacts
+.claude/
+/.aios/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+.env
+.env.*
+!.env.example
+daemon.token
+*.token
+.mypy_cache/
+.coverage
+htmlcov/
+.idea/
+.vscode/

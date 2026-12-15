@@ -30,7 +30,7 @@ def home(tmp_path: Path) -> Path:
 def proj(tmp_path: Path) -> Path:
     p = tmp_path / "proj"
     p.mkdir()
-    run_git(p, "init", "-q")
+    run_git(p, "init", "-q", "-b", "main")
     return p
 
 
@@ -70,12 +70,12 @@ def test_rust_go_empty(proj: Path, home: Path, tmp_path: Path) -> None:
     assert do(proj, home).detected_language == "rust"
     g = tmp_path / "g"
     g.mkdir()
-    run_git(g, "init", "-q")
+    run_git(g, "init", "-q", "-b", "main")
     (g / "go.mod").write_text("module x")
     assert do(g, home).detected_language == "go"
     e = tmp_path / "e"
     e.mkdir()
-    run_git(e, "init", "-q")
+    run_git(e, "init", "-q", "-b", "main")
     r = do(e, home)
     assert r.detected_language == "unknown" and r.detected_gates == []
     assert any("kapı" in h for h in r.hints)

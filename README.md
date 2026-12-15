@@ -14,10 +14,16 @@ the result with a different model family, and hands you a merge card. Determinis
 owns the queue, worktrees, budgets and circuit breakers; LLMs only read their own context slice and
 produce decisions or code.
 
-<!-- Screenshots: add images under docs/images/ and reference them here, e.g.
-![Build view](docs/images/build.png)
+![System Health](docs/images/settings.png)
+*System Health: environment diagnosis and driver status.*
+
+![Command palette](docs/images/palette.png)
+*Command palette (`Cmd+K` / `Ctrl+K`).*
+
 ![AI Lab](docs/images/lab.png)
--->
+*AI Lab: shadow A/B experiments and statistics.*
+
+> The UI is currently in Turkish.
 
 ## Why aios?
 
@@ -72,6 +78,10 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONT
 ## Quick start
 
 ```bash
+# 0. Clone the repository
+git clone https://github.com/mvelinamli/personal-ai-engineering-os.git
+cd personal-ai-engineering-os
+
 # 1. Install the daemon and generate ~/.aios config (existing files are never overwritten)
 cd daemon && uv sync
 uv run aios bootstrap
@@ -79,14 +89,17 @@ uv run aios bootstrap
 # 2. Check your environment (exit code 0 ok, 1 warnings, 2 blocking problems)
 uv run aios doctor
 
-# 3. Start the daemon, then the UI in a second terminal
+# 3. Start the daemon (from daemon/)
 uv run aios serve
+
+# In a second terminal, from the repository root:
 cd ui && npm ci && npm run dev        # open http://localhost:5173
 ```
 
 Prefer the desktop app (Tauri, macOS)? It starts and stops the daemon for you:
 
 ```bash
+# from the repository root
 cd ui && npm ci && cd ../desktop && npm ci
 npx tauri dev                          # or: npx tauri build --debug --bundles app
 ```
@@ -171,8 +184,8 @@ Three files, all with commented templates in [examples/](examples/):
   design, and you can promote the result to a Build run.
 - **Build**: describe a task; review and approve the plan; sub-agents work in isolated worktrees;
   a different model verifies; you get a **merge card** to accept or reject.
-- Shortcuts: `Cmd+K` command palette, `Cmd+B` toggle the sidebar, `Cmd+I` open the inspector
-  drawer, `Cmd+Enter` or `Ctrl+Enter` send (both work on every platform).
+- Shortcuts: `Cmd+K` / `Ctrl+K` command palette, `Cmd+B` / `Ctrl+B` sidebar, `Cmd+I` / `Ctrl+I` inspector
+  drawer (Cmd on macOS, Ctrl elsewhere); `Cmd+Enter` or `Ctrl+Enter` sends on every platform.
 - **AI Lab**: optional shadow A/B experiments and a deterministic statistics advisor; policy
   changes are written only after your approval.
 

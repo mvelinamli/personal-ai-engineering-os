@@ -14,10 +14,16 @@ Yalnızca Ana Ajan ile konuşursunuz; o işi böler, alt ajanları yalıtılmı�
 worktree'ler, bütçeler ve devre kesiciler deterministik Python koduyla (0 token) yönetilir; LLM'ler
 yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 
-<!-- Ekran görüntüleri: görselleri docs/images/ altına ekleyip burada bağlayın, ör.
-![Build görünümü](docs/images/build.png)
+![Sistem Sağlığı](docs/images/settings.png)
+*Sistem Sağlığı: ortam teşhisi ve sürücü durumu.*
+
+![Komut paleti](docs/images/palette.png)
+*Komut paleti (`Cmd+K` / `Ctrl+K`).*
+
 ![AI Lab](docs/images/lab.png)
--->
+*AI Lab: gölge A/B deneyleri ve istatistikler.*
+
+> Arayüz şu an Türkçedir.
 
 ## Neden aios?
 
@@ -73,6 +79,10 @@ Ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ve [CONTRIBUTING.tr.m
 ## Hızlı kurulum
 
 ```bash
+# 0. Depoyu klonlayın
+git clone https://github.com/mvelinamli/personal-ai-engineering-os.git
+cd personal-ai-engineering-os
+
 # 1. Daemon'u kurun ve ~/.aios yapılandırmasını üretin (var olan dosyaların üzerine yazılmaz)
 cd daemon && uv sync
 uv run aios bootstrap
@@ -80,14 +90,17 @@ uv run aios bootstrap
 # 2. Ortamı denetleyin (çıkış kodu 0 tamam, 1 uyarı, 2 engelleyici sorun)
 uv run aios doctor
 
-# 3. Daemon'u başlatın, ikinci terminalde UI'ı açın
+# 3. Daemon'u başlatın (daemon/ içinden)
 uv run aios serve
+
+# İkinci terminalde, depo kök dizininden:
 cd ui && npm ci && npm run dev        # http://localhost:5173 adresini açın
 ```
 
 Masaüstü uygulamasını (Tauri, macOS) tercih ederseniz daemon'u sizin yerinize başlatır ve durdurur:
 
 ```bash
+# depo kök dizininden
 cd ui && npm ci && cd ../desktop && npm ci
 npx tauri dev                          # ya da: npx tauri build --debug --bundles app
 ```
@@ -172,8 +185,8 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
   Build koşusuna yükseltebilirsiniz.
 - **Build**: görevi tarif edin; planı inceleyip onaylayın; alt ajanlar yalıtılmış worktree'lerde
   çalışır; farklı bir model denetler; kabul ya da reddetmeniz için bir **merge kartı** gelir.
-- Kısayollar: `Cmd+K` komut paleti, `Cmd+B` kenar çubuğunu aç/kapat, `Cmd+I` müfettiş çekmecesi,
-  `Cmd+Enter` ya da `Ctrl+Enter` gönder (her platformda ikisi de çalışır).
+- Kısayollar: `Cmd+K` / `Ctrl+K` komut paleti, `Cmd+B` / `Ctrl+B` kenar çubuğu, `Cmd+I` / `Ctrl+I` müfettiş
+  çekmecesi (macOS'ta Cmd, diğer platformlarda Ctrl); `Cmd+Enter` ya da `Ctrl+Enter` her platformda gönderir.
 - **AI Lab**: isteğe bağlı gölge A/B deneyleri ve deterministik istatistik danışmanı; politika
   değişiklikleri yalnız onayınızdan sonra yazılır.
 
