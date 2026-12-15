@@ -6,6 +6,7 @@ import { RUN_STATE_LABEL } from "../lib/labels";
 import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
 import { FileTree } from "./FileTree";
+import { SearchPanel } from "./SearchPanel";
 import { projectTab, runTab } from "./tabs";
 import {
   LAB_SECTIONS,
@@ -36,14 +37,7 @@ export function Sidebar({ projects, drafts }: { projects: readonly ProjectInfo[]
       {state.view === "workspace" && a === "explorer" && <Explorer projects={projects} drafts={drafts} />}
       {state.view === "workspace" && a === "runs" && <RunsList />}
       {state.view === "workspace" && a === "changes" && <ChangesPanel />}
-      {state.view === "workspace" && a === "search" && (
-        <section className="space-y-1">
-          <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">
-            {t("shell.activity.search")}
-          </h2>
-          <p className="px-2 text-xs text-ink-3">{t("shell.sidebar.later")}</p>
-        </section>
-      )}
+      {state.view === "workspace" && a === "search" && <SearchPanel />}
     </nav>
   );
 }
@@ -60,6 +54,7 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
     <>
       <button
         type="button"
+        data-closes-overlay=""
         onClick={() => dispatch({ type: "openSession", mode: "design", id: null })}
         className="rounded border border-line bg-elevated px-2 py-1.5 text-left text-sm text-ink hover:bg-white/10"
       >
@@ -70,6 +65,7 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
           <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.projects")}</h2>
           <button
             type="button"
+            data-closes-overlay=""
             aria-label={t("shell.nav.addProject")}
             title={t("shell.nav.addProject")}
             onClick={() => dispatch({ type: "setNewProject", open: true })}
@@ -83,6 +79,7 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
           <button
             key={p.id}
             type="button"
+            data-closes-overlay=""
             title={p.path}
             aria-current={state.activeProjectId === p.id ? "true" : undefined}
             onClick={() => {
@@ -112,6 +109,7 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
           <button
             key={s.session_id}
             type="button"
+            data-closes-overlay=""
             aria-current={state.selectedSession.design === s.session_id ? "true" : undefined}
             onClick={() => dispatch({ type: "openSession", mode: "design", id: s.session_id })}
             className={navCls(state.mode === "design" && state.selectedSession.design === s.session_id)}
@@ -139,6 +137,7 @@ function RunsList() {
           <button
             key={r.run_id}
             type="button"
+            data-closes-overlay=""
             title={r.request}
             aria-current={state.activeRunId === r.run_id ? "true" : undefined}
             onClick={() => {
@@ -184,6 +183,7 @@ function LabSections() {
         <button
           key={id}
           type="button"
+          data-closes-overlay=""
           aria-current={state.labSection === id ? "true" : undefined}
           onClick={() => dispatch({ type: "setLabSection", section: id })}
           className={navCls(state.labSection === id)}
@@ -213,6 +213,7 @@ function SettingsSections() {
         <button
           key={id}
           type="button"
+          data-closes-overlay=""
           aria-current={state.settingsSection === id ? "true" : undefined}
           onClick={() => dispatch({ type: "setSettingsSection", section: id })}
           className={navCls(state.settingsSection === id)}

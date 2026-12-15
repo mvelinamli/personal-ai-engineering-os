@@ -4,11 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiRequestError } from "../../api/client";
 import type { ProjectFile } from "../../api/types";
 import { Empty, ErrorNote } from "../../components/ui";
-import { errText, useApi } from "../../hooks";
+import { errRefText, useApi, type ErrRef } from "../../hooks";
 import { useT } from "../../i18n";
 import type { EditorTab } from "../../layout/shellState";
 import { useOptionalShell } from "../../layout/shellState";
 import { fileBaseName } from "../../layout/tabs";
+
+const INITIAL_LINES = 2000;
+const CHUNK = 2000;
 
 export function FileView({ tab }: { tab: EditorTab }) {
   const api = useApi();
@@ -18,22 +21,25 @@ export function FileView({ tab }: { tab: EditorTab }) {
   const path = tab.ref.path ?? "";
   const target = Number(tab.ref.line);
   const [data, setData] = useState<ProjectFile | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrRef | null>(null);
+  // Çok büyük dosyalarda ilk çizim sınırlıdır; "daha fazla" ile genişler. Hedef satır sınırın dışındaysa sınır ona yükselir.
+  const [limit, setLimit] = useState(INITIAL_LINES);
   useEffect(() => {
     let alive = true;
     setData(null);
     setError(null);
+    setLimit(INITIAL_LINES);
     api
       .projectFile(projectId, path)
       .then((f) => alive && setData(f))
       .catch((e: unknown) => {
         if (!alive) return;
-        setError(e instanceof ApiRequestError && e.code === "not_found" ? t("shell.file.notFound") : errText(e));
+        setError(e instanceof ApiRequestError && e.code === "not_found" ? { key: "shell.file.notFound" } : { err: e });
       });
     return () => {
       alive = false;
     };
-  }, [api, projectId, path, t]);
+  }, [api, projectId, path]);
   const lineRef = useRef<HTMLDivElement>(null);
   // Yeniden açılmış (kalıcı) sekmeler başlığı yoldan alır.
   useEffect(() => {
@@ -48,6 +54,7 @@ export function FileView({ tab }: { tab: EditorTab }) {
   useEffect(() => {
     if (lines.length > 0 && Number.isFinite(target)) lineRef.current?.scrollIntoView?.({ block: "center" });
   }, [lines, target]);
+  const shown = Math.min(lines.length, Math.max(limit, Number.isFinite(target) ? target + CHUNK : 0));
   const digits = String(lines.length).length;
 
   return (
@@ -60,7 +67,7 @@ export function FileView({ tab }: { tab: EditorTab }) {
         {lines.length > 0 && <span className="text-xs text-ink-3">{t("shell.file.lines", { n: lines.length })}</span>}
       </header>
       {error && (
-        <ErrorNote text={t("shell.file.error", { detail: error })} />
+        <ErrorNote text={t("shell.file.error", { detail: errRefText(error) })} />
       )}
       {!data && !error && <Empty>{t("shell.file.loading")}</Empty>}
       {data?.binary && <Empty>{t("shell.file.binary", { size: data.size })}</Empty>}
@@ -77,7 +84,7 @@ export function FileView({ tab }: { tab: EditorTab }) {
           tabIndex={0}
           className="overflow-x-auto rounded border border-line bg-surface py-2 font-mono text-xs leading-5"
         >
-          {lines.map((text, i) => {
+          {lines.slice(0, shown).map((text, i) => {
             const n = i + 1;
             const hit = n === target;
             return (
@@ -95,6 +102,15 @@ export function FileView({ tab }: { tab: EditorTab }) {
               </div>
             );
           })}
+          {shown < lines.length && (
+            <button
+              type="button"
+              onClick={() => setLimit(shown + CHUNK)}
+              className="sticky left-0 m-2 rounded border border-line px-2 py-1 text-ink-2 hover:bg-white/10"
+            >
+              {t("shell.file.showMore", { n: lines.length - shown })}
+            </button>
+          )}
         </div>
       )}
     </div>

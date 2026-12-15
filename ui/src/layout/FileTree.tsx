@@ -220,6 +220,7 @@ function Level(p: LevelProps) {
             onFocus={(ev) => {
               if (ev.target === ev.currentTarget) p.onFocus(e.path);
             }}
+            data-closes-overlay={isDir ? undefined : ""}
             className="list-none focus:outline-none [&:focus>div]:bg-white/10"
           >
             <div
@@ -233,7 +234,7 @@ function Level(p: LevelProps) {
               // Girinti: sabit sınıf basamakları (JSX `style=` yok; CSP).
               data-depth={p.depth}
             >
-              <span aria-hidden="true" className={`shrink-0 text-ink-3 ${INDENT[Math.min(p.depth, INDENT.length - 1)]}`}>
+              <span aria-hidden="true" className={`shrink-0 text-ink-3 ${indent(p.depth)}`}>
                 {isDir ? (expanded ? "▾" : "▸") : ""}
               </span>
               <span className="truncate">{e.name}</span>
@@ -241,7 +242,7 @@ function Level(p: LevelProps) {
             {expanded && (
               <ul role="group">
                 {child?.status === "loading" && (
-                  <li role="none" className={`py-0.5 text-xs text-ink-3 ${INDENT[Math.min(p.depth + 1, INDENT.length - 1)]}`}>
+                  <li role="none" className={`py-0.5 text-xs text-ink-3 ${indent(p.depth + 1)}`}>
                     {t("shell.tree.loading")}
                   </li>
                 )}
@@ -251,7 +252,7 @@ function Level(p: LevelProps) {
                   </li>
                 )}
                 {child?.status === "ok" && child.entries.length === 0 && (
-                  <li role="none" className={`py-0.5 text-xs text-ink-3 ${INDENT[Math.min(p.depth + 1, INDENT.length - 1)]}`}>
+                  <li role="none" className={`py-0.5 text-xs text-ink-3 ${indent(p.depth + 1)}`}>
                     {t("shell.tree.empty")}
                   </li>
                 )}
@@ -273,7 +274,6 @@ function Level(p: LevelProps) {
 /** Derinliğe göre girinti (Tailwind sabit sınıfları; dinamik sınıf adı üretilmez). */
 const INDENT = [
   "ml-0 w-3",
-  "ml-0 w-3",
   "ml-3 w-3",
   "ml-6 w-3",
   "ml-9 w-3",
@@ -282,3 +282,5 @@ const INDENT = [
   "ml-16 w-3",
   "ml-20 w-3",
 ] as const;
+
+const indent = (depth: number) => INDENT[Math.min(Math.max(depth - 1, 0), INDENT.length - 1)];

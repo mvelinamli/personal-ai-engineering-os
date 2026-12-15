@@ -17,7 +17,7 @@ import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
 import { I18nProvider, useT, type MsgRef } from "./i18n";
-import { ApiContext, errRefText, useRunView, type ErrRef } from "./hooks";
+import { ApiContext, errRefText, useRunView, type ErrRef, type RunView } from "./hooks";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { BuildView } from "./screens/build/BuildView";
@@ -232,7 +232,12 @@ export function Shell({ gen }: { gen: number }) {
   const { view: tab, mode } = state;
   const runId = state.activeRunId;
   const setRunId = useCallback((id: string | null) => dispatch({ type: "setRun", runId: id }), [dispatch]);
-  const view = useRunView(runId);
+  const rv = useRunView(runId);
+  // Bağlam değeri yalnız alanlar değişince yenilenir (alt panel her Shell çiziminde sorunları yeniden hesaplamasın).
+  const view = useMemo<RunView>(
+    () => ({ snapshot: rv.snapshot, events: rv.events, status: rv.status, statusDetail: rv.statusDetail, error: rv.error, refresh: rv.refresh }),
+    [rv.snapshot, rv.events, rv.status, rv.statusDetail, rv.error, rv.refresh],
+  );
   // Daemon yeniden hazır olunca (gen artar) ekranlar yeniden kurulur ve seçili koşu yenilenir.
   const refreshRun = useRef(view.refresh);
   refreshRun.current = view.refresh;

@@ -40,6 +40,7 @@ import type {
   ProjectCreate,
   ProjectInfo,
   ProjectFile,
+  ProjectSearch,
   ProjectTree,
   ProjectInitRequest,
   ProjectInitResult,
@@ -411,6 +412,12 @@ export class ApiClient {
   /** `GET /api/projects/{id}/file?path=`: salt okunur dosya içeriği (ADR-010 D7). */
   projectFile = (id: string, path: string) =>
     this.request<ProjectFile>("GET", `/api/projects/${enc(id)}/file${qs({ path })}`);
+  /** `GET /api/projects/{id}/search`: salt okunur içerik araması (ADR-010 D7). */
+  projectSearch = (id: string, q: { q: string; path?: string; regex?: boolean; case?: boolean; limit?: number }) =>
+    this.request<ProjectSearch>(
+      "GET",
+      `/api/projects/${enc(id)}/search${qs({ q: q.q, path: q.path, regex: q.regex ? true : undefined, case: q.case ? true : undefined, limit: q.limit })}`,
+    );
   deleteProject = (id: string) => this.request<void>("DELETE", `/api/projects/${enc(id)}`);
 
   // --- koşular ---

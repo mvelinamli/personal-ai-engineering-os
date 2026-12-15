@@ -62,6 +62,7 @@ export function ChangesPanel() {
               <button
                 key={f.path}
                 type="button"
+                data-closes-overlay=""
                 title={f.path}
                 onClick={() => open(g.taskId, f.path)}
                 className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-sm text-ink-2 hover:bg-white/5 hover:text-ink"
