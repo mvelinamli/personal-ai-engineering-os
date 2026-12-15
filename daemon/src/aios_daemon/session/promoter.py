@@ -8,11 +8,13 @@ gerekirse ``git init`` + ilk commit, proje kaydı, koşu başlatma). Orkestratö
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import re
 import shutil
 import tempfile
+import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Iterable
@@ -41,6 +43,7 @@ from aios_daemon.workspace.git import GitError, git, git_out
 SPECS_REL = Path(".aios") / "specs"
 PROJECT_YAML_REL = Path(".aios") / "project.yaml"
 INITIAL_COMMIT_MESSAGE = "aios: ilk commit (Promote: .aios/project.yaml + şartname)"
+SPECS_PROTECTED_GLOB = ".aios/specs/**"
 PLAN_TTL = timedelta(minutes=15)
 MAX_PLANS = 64
 
@@ -70,8 +73,8 @@ def truncate_request(header: str, spec: str, path_hint: str, limit: int) -> tupl
     if len(header) + len(spec) <= limit:
         return header + spec, False
     note = (
-        f"\n\n[... kırpıldı; tam metin: {path_hint} — dosya worktree'de yoktur, "
-        "gerekirse kullanıcıya sor]"
+        f"\n\n[... kırpıldı; tam metin: {path_hint} — bu yol salt okunur referanstır; dosya "
+        "worktree'de yoktur; oluşturma/yazma, gerekirse kullanıcıya sor]"
     )
     budget = max(0, limit - len(header) - len(note))
     cut = spec[:budget]
@@ -137,8 +140,15 @@ def render_project_yaml(config: ProjectConfig) -> str:
 def skeleton_project_config(name: str, language: str) -> ProjectConfig:
     """Kapısız iskelet; ``model_validate`` ile doğrulanır (geçersiz iskelet yazılmaz)."""
     try:
+        base = ProjectConfig.model_validate({"project_name": name, "primary_language": language})
         return ProjectConfig.model_validate(
-            {"project_name": name, "primary_language": language, "base_branch": "main", "gates": []}
+            {
+                "project_name": name,
+                "primary_language": language,
+                "base_branch": "main",
+                "gates": [],
+                "protected_paths": [*base.protected_paths, SPECS_PROTECTED_GLOB],
+            }
         )
     except ValidationError as exc:  # pragma: no cover - sabit girdi, savunma
         raise PromoteError(422, "config_invalid", f"project.yaml iskeleti geçersiz: {exc}") from exc
@@ -150,6 +160,34 @@ def skeleton_project_config(name: str, language: str) -> ProjectConfig:
 def _is_system_root_symlink(path: Path) -> bool:
     """macOS'un ``/var``, ``/tmp``, ``/etc`` gibi sistem sahipli kök bağları kaçış değildir."""
     return path.parent == Path(path.anchor) and str(path.resolve()).startswith("/private/")
+
+
+def _cf_parts(p: Path) -> tuple[str, ...]:
+    """Harf duyarsız (macOS APFS/HFS+) karşılaştırma anahtarı: NFC + casefold bileşenleri."""
+    return tuple(unicodedata.normalize("NFC", x).casefold() for x in p.parts)
+
+
+def _samefile(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def same_path(a: Path, b: Path) -> bool:
+    """Aynı dizin mi: harf duyarsız bileşen eşitliği ya da dosya sistemi kimliği (samefile)."""
+    return _cf_parts(a) == _cf_parts(b) or _samefile(a, b)
+
+
+def paths_overlap(target: Path, root: Path) -> bool:
+    """``target``, ``root``un altında/üstünde ya da aynısı mı (her iki yön). Harf duyarsız ve
+    var olan atalar için dosya sistemi kimliğiyle (``~/.AIOS/x`` yasak kökü atlatamaz)."""
+    t, r = _cf_parts(target), _cf_parts(root)
+    if t[: len(r)] == r or r[: len(t)] == t:
+        return True
+    return any(_samefile(a, root) for a in (target, *target.parents)) or any(
+        _samefile(a, target) for a in (root, *root.parents)
+    )
 
 
 def check_spec_filename(name: str) -> str:
@@ -196,11 +234,11 @@ def check_target_path(
     exists = target.exists()
     if exists and not target.is_dir():
         raise PromoteError(422, "invalid_path", f"dizin değil: {target}")
-    if target == Path(target.anchor) or target == home.expanduser().resolve():
+    if target == Path(target.anchor) or same_path(target, home.expanduser().resolve()):
         raise PromoteError(422, "forbidden_path", f"kök ya da ev dizini hedef olamaz: {target}")
     for root in forbidden_roots:
         r = root.expanduser().resolve()
-        if target.is_relative_to(r) or r.is_relative_to(target):
+        if paths_overlap(target, r):
             raise PromoteError(422, "forbidden_path", f"aios dizinleriyle çakışıyor: {target}")
     if exists:
         return target, None
@@ -269,6 +307,7 @@ class Promoter:
         self.clock = clock
         self.lookup = lookup
         self._plans: dict[str, _Plan] = {}
+        self._locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
     # -- doğrulama (yazmaz) --------------------------------------------------------------------
 
@@ -282,7 +321,7 @@ class Promoter:
         probe_dir = target if exists else ancestor
         assert probe_dir is not None
         top = await _toplevel(probe_dir)
-        is_git = exists and top is not None and top == target
+        is_git = exists and top is not None and same_path(top, target)
         if top is not None and not is_git:
             raise PromoteError(
                 409,
@@ -290,6 +329,11 @@ class Promoter:
                 f"hedef başka bir git reposunun içinde ya da kökü değil: {top}",
             )
         spec_path = spec_path_in(target, name)
+        for p in (target / ".aios", target / SPECS_REL):
+            if p.exists() and not p.is_dir():
+                raise PromoteError(422, "invalid_path", f"dizin olmalı ama dosya: {p}")
+        if spec_path.exists() and not spec_path.is_file():
+            raise PromoteError(422, "invalid_path", f"spec yolu bir dosya değil: {spec_path}")
         if is_git:
             if await _is_tracked(target, SPECS_REL / name):
                 raise PromoteError(
@@ -395,17 +439,39 @@ class Promoter:
 
     async def confirm(self, session: Session, req: PromoteConfirmRequest) -> PromoteResponse:
         """Planı tek kullanımlık tüketir, yolları yeniden doğrular, yazar, koşuyu başlatır.
-        Çağıran (S5) dönen ``run_id``'yi ``promoted_run_id``'ye bağlar ve kalıcı olayı yazar."""
+        Çağıran (S5) dönen ``run_id``'yi ``promoted_run_id``'ye bağlar ve kalıcı olayı yazar.
+
+        Plan, oturum/süre doğrulaması GEÇTİKTEN sonra tüketilir (başka oturum planı yakalayamaz);
+        sonraki her hata (already_promoted, spec_exists, ...) planı tüketmiş olur → yeniden prepare.
+        Aynı hedef yoluna (harf duyarsız) eşzamanlı confirm'ler sıraya girer."""
         now = self.clock.now()
-        plan = self._plans.pop(req.plan_id, None)
-        if plan is None or plan.session_id != session.session_id or plan.expires < now:
+        plan = self._plans.get(req.plan_id)
+        if plan is None or plan.session_id != session.session_id:
             raise PromoteError(404, "plan_not_found", "plan bulunamadı ya da süresi doldu")
+        if plan.expires < now:
+            del self._plans[req.plan_id]
+            raise PromoteError(404, "plan_not_found", "plan bulunamadı ya da süresi doldu")
+        del self._plans[req.plan_id]
         if session.promoted_run_id is not None and not req.force:
             raise PromoteError(
                 409, "already_promoted", "oturum zaten promote edildi (yeni spec adıyla force)"
             )
+        key = _lock_key(plan.request.target_project_path)
+        lock, n = self._locks.get(key) or (asyncio.Lock(), 0)
+        self._locks[key] = (lock, n + 1)
+        try:
+            async with lock:
+                return await self._confirm_locked(plan, req)
+        finally:
+            lk, n = self._locks[key]
+            if n <= 1:
+                del self._locks[key]
+            else:
+                self._locks[key] = (lk, n - 1)
+
+    async def _confirm_locked(self, plan: _Plan, req: PromoteConfirmRequest) -> PromoteResponse:
         pr = plan.request
-        tgt = await self._inspect(pr)  # yazmadan önce yeniden doğrula
+        tgt = await self._inspect(pr)  # yazmadan önce, kilit altında yeniden doğrula
         if tgt.spec_path.exists() and not req.force:
             raise PromoteError(409, "spec_exists", f"{tgt.spec_path.name} zaten var (force ile)")
         project_id = self._registered_id(tgt.path)
@@ -425,14 +491,29 @@ class Promoter:
         except (OSError, GitError) as exc:
             created.rollback()
             raise PromoteError(500, "promote_write_failed", f"yazım başarısız: {exc}") from exc
+        # Bundan sonraki hatalarda dosyalar KALIR (ADR-008 D12; kullanıcı yeniden deneyebilir).
         if project_id is None and pr.register_project:
-            project_id = await self.registrar.register(str(tgt.path), tgt.project_name)
+            try:
+                project_id = await self.registrar.register(str(tgt.path), tgt.project_name)
+            except PromoteError:
+                raise
+            except Exception as exc:
+                raise PromoteError(
+                    502, "register_failed", f"proje kaydı başarısız (dosyalar kaldı): {exc}"
+                ) from exc
         rel = f"{SPECS_REL.as_posix()}/{pr.spec_filename}"
         request_text, truncated = _request_text(plan.document, rel)
         run_id: str | None = None
         if req.start_build:
             assert project_id is not None
-            run_id = await self.run_starter.start(project_id, request_text)
+            try:
+                run_id = await self.run_starter.start(project_id, request_text)
+            except PromoteError:
+                raise
+            except Exception as exc:
+                raise PromoteError(
+                    502, "build_start_failed", f"BUILD başlatılamadı (dosyalar kaldı): {exc}"
+                ) from exc
         return PromoteResponse(
             project_id=project_id or "",
             spec_path=rel,
@@ -454,8 +535,19 @@ class Promoter:
         self._plans[plan.plan_id] = plan
 
 
+def _lock_key(raw: str) -> str:
+    try:
+        resolved = str(Path(raw).expanduser().resolve(strict=False))
+    except (ValueError, OSError, RuntimeError):
+        resolved = raw
+    return unicodedata.normalize("NFC", resolved).casefold()
+
+
 def _request_text(document: str, rel: str) -> tuple[str, bool]:
-    header = f"Şu tasarımı uygula (kaynak: {rel}):\n\n"
+    header = (
+        f"Şu tasarımı uygula (kaynak: {rel}; bu yol salt okunur referanstır, dosya worktree'de "
+        "yoktur; oluşturma/yazma):\n\n"
+    )
     return truncate_request(header, document, rel, PROMOTE_REQUEST_MAX_CHARS)
 
 
@@ -524,6 +616,9 @@ def _shallow_names(target: Path, cap: int = 500) -> tuple[str, ...]:
     return tuple(names[:cap])
 
 
+# Küresel hook/excludes etkisizleştirilir (yeni repo işlemleri).
+_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.excludesFile=/dev/null")
+
 # --- yazım ---------------------------------------------------------------------------------------
 
 
@@ -533,7 +628,8 @@ class _Created:
     def __init__(self) -> None:
         self.files: list[Path] = []
         self.dirs: list[Path] = []
-        self.repo_root: Path | None = None
+        self.backups: list[tuple[Path, bytes]] = []
+        self.repo_root: Path | None = None  # yalnız BU çağrının kendi git init'i yarattıysa set
 
     def rollback(self) -> None:
         if self.repo_root is not None and (self.repo_root / ".git").is_dir():
@@ -541,6 +637,9 @@ class _Created:
         for f in reversed(self.files):
             with contextlib.suppress(OSError):
                 f.unlink()
+        for path, content in reversed(self.backups):  # force ile ezilen spec geri gelir
+            with contextlib.suppress(OSError):
+                path.write_bytes(content)
         for d in reversed(self.dirs):
             with contextlib.suppress(OSError):
                 d.rmdir()
@@ -563,6 +662,8 @@ def atomic_write(path: Path, text: str, created: _Created | None = None) -> None
         raise PromoteError(422, "symlink_not_allowed", f"sembolik bağ: {path}")
     _mkdirs(path.parent, created or _Created())
     existed = path.exists()
+    if existed and created is not None:
+        created.backups.append((path, path.read_bytes()))
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -592,12 +693,14 @@ def _write_into_existing(tgt: _Target, document: str, created: _Created) -> None
 async def _write_new_repo(tgt: _Target, document: str, created: _Created) -> None:
     """Yeni repo (promoter yaratır): init -b main, iskelet, şartname, İLK COMMIT (U15)."""
     _mkdirs(tgt.path, created)
+    if (tgt.path / ".git").exists():  # kilit altında: başkası araya girdiyse onun .git'ine dokunma
+        raise PromoteError(409, "target_changed", f"hedefte .git belirdi: {tgt.path}")
     created.repo_root = tgt.path
-    await git(tgt.path, "init", "-q", "-b", "main")
+    await git(tgt.path, *_SAFE, "init", "-q", "-b", "main")
     cfg = skeleton_project_config(tgt.project_name, guess_language(document, tgt.existing_names))
     if tgt.will_write_yaml:
         atomic_write(tgt.path / PROJECT_YAML_REL, render_project_yaml(cfg), created)
     atomic_write(tgt.spec_path, document, created)
-    await git(tgt.path, "add", "--", ".aios")
-    await git(tgt.path, "commit", "-q", "-m", INITIAL_COMMIT_MESSAGE)
+    await git(tgt.path, *_SAFE, "add", "-f", "--", ".aios")
+    await git(tgt.path, *_SAFE, "commit", "-q", "-m", INITIAL_COMMIT_MESSAGE)
     created.repo_root = None  # commit tamam: artık geri alınmaz

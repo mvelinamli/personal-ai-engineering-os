@@ -18,6 +18,9 @@ from aios_daemon.session.promoter import (
     check_spec_filename,
     check_target_path,
     guess_language,
+    paths_overlap,
+    same_path,
+    skeleton_project_config,
     spec_path_in,
     truncate_request,
 )
@@ -228,3 +231,52 @@ def test_draft_store_rejects_symlink_dir(tmp_path: Path) -> None:
     os.symlink(out, root / "0123456789ab")
     with pytest.raises(DraftPathError):
         DraftStore(root).path_for("0123456789ab")
+
+
+@pytest.mark.parametrize("variant", [".AIOS", ".Aios/worktrees", ".aios/Drafts/x", ".AIOS/x/y"])
+def test_case_variants_of_forbidden_roots_rejected(
+    variant: str, env: tuple[Path, Path, Path]
+) -> None:
+    home, _, _ = env
+    with pytest.raises(PromoteError) as ei:
+        _check(str(home / variant), env)
+    assert ei.value.code == "forbidden_path"
+
+
+def test_case_variant_of_home_and_parent_of_root_rejected(env: tuple[Path, Path, Path]) -> None:
+    home, _, _ = env
+    variant = home.parent / home.name.upper()
+    for raw in (str(variant), str(home)):
+        with pytest.raises(PromoteError) as ei:
+            _check(raw, env)
+        assert ei.value.code == "forbidden_path"
+
+
+def test_same_path_and_overlap_helpers(env: tuple[Path, Path, Path]) -> None:
+    assert same_path(Path("/A/b"), Path("/a/B"))
+    assert paths_overlap(Path("/x/.AIOS/z"), Path("/x/.aios"))
+    assert paths_overlap(Path("/x"), Path("/X/.aios"))
+    assert not paths_overlap(Path("/x/proj"), Path("/x/.aios"))
+
+
+def test_truncation_note_and_header_say_read_only() -> None:
+    out, cut = truncate_request("H:\n", "satır\n" * 100, ".aios/specs/a.md", 300)
+    assert cut and "salt okunur referanstır" in out and "oluşturma/yazma" in out
+    assert len(out) <= 300
+
+
+def test_skeleton_protects_specs() -> None:
+    cfg = skeleton_project_config("p", "python")
+    assert cfg.protected_paths == [".env*", ".aios/project.yaml", ".aios/specs/**"]
+
+
+def test_drafts_tighten_perms_and_remove_tmp(tmp_path: Path) -> None:
+    root = tmp_path / "drafts"
+    root.mkdir(mode=0o755)
+    root.chmod(0o755)
+    store = DraftStore(root)
+    d = store.ensure("0123456789ab")
+    assert os.stat(root).st_mode & 0o777 == 0o700 and os.stat(d).st_mode & 0o777 == 0o700
+    (d / ".spec.md.abcd").write_text("artık")
+    (d / ".ledger.json.zz").write_text("artık")
+    assert store.remove("0123456789ab") == [] and not d.exists()

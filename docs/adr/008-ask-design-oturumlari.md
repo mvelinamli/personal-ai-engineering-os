@@ -473,6 +473,39 @@ Orkestratör/koşu hattı **değişmez**; yan etki yalnız (a) hedef dizinde dos
 (c) mevcut `start_run`. `Orchestrator` sınırı (`base_branch` çözümü, kirli ağaç) hata verirse Promote
 hatası olarak yüzeye çıkar, yazılan spec dosyası kalır (kullanıcı kaybı yok).
 
+**S4-F düzeltmeleri (bağımsız denetim sonrası):**
+- **Hata kodları:** 422 `not_design_session`, `empty_spec`, `invalid_spec_filename`, `invalid_path`
+  (göreli/`..`/NUL/dizin değil; `.aios` ya da `.aios/specs` düz dosya; spec yolu dosya değil),
+  `symlink_not_allowed`, `forbidden_path`, `project_not_registered`; 404 `plan_not_found`
+  (yok/başka oturum/süresi dolmuş); 409 `already_promoted`, `not_git_repo`, `dir_not_empty`,
+  `not_repo_root`, `spec_exists`, `spec_tracked`, `target_changed` (kilit altında `.git` belirdi);
+  500 `promote_write_failed` (yazım/git hatası; rollback uygulanır); 502 `register_failed` ve
+  `build_start_failed` (port hatası; `PromoteError` ile sarılır, **dosyalar kalır**, kullanıcı kaybı yok).
+- **`force`'un iki anlamı:** (1) `already_promoted`'ı aşar (aynı oturumdan bilinçli yeniden promote);
+  (2) `spec_exists`'i aşar (var olan **izlenmeyen** spec dosyasının üzerine yazar). `spec_tracked`
+  (izlenen dosya) `force` ile de aşılmaz.
+- **Plan ömrü:** bellek içi, 15 dakika, en çok 64 (en eskisi atılır), tek kullanımlık, daemon
+  yeniden başlayınca kaybolur. `confirm` planı önce `get` ile bulur; yok/başka oturum/süresi dolmuş ise
+  404 (başka oturumun planı **tüketilmez**). Oturum+süre doğrulaması geçince plan tüketilir; sonraki
+  her hata (`already_promoted`, `spec_exists`, yazım/port hatası...) planı tüketmiş olur → yeniden prepare.
+- **Rollback kapsamı:** yalnız bu `confirm`'in yarattığı dosya/dizinler geri alınır; `.git` yalnız bu
+  çağrının kendi `git init`'i yarattıysa silinir (init öncesi `.git` yokluğu kilit altında doğrulanır, aksi
+  `target_changed`). `force` ile ezilen mevcut spec yazımdan önce yedeklenir ve hata olursa geri yazılır.
+  Kayıt/BUILD başlatma hatalarında rollback **yok** (yazım tamamlanmıştır; dosyalar kalır).
+- **Harf duyarsızlığı (macOS):** yasak kök/ev dizini/`not_repo_root` karşılaştırmaları NFC+casefold
+  bileşenleriyle ve var olan atalar için `os.path.samefile` ile yapılır, **her iki yönde** (alt ve üst
+  dizin); `~/.AIOS/x`, `~/.Aios/worktrees` reddedilir. Büyük/küçük harfe duyarlı dosya sistemlerinde
+  yalnız harf farkıyla ayrışan kardeş dizinler de reddedilir (bilinçli aşırı temkin).
+- **Eşzamanlılık kilidi:** `Promoter` içinde hedef yola (çözülmüş, NFC+casefold anahtar) göre
+  `asyncio.Lock`; `_inspect`'ten `RunStarter.start` dönüşüne kadar tutulur. Aynı hedef için iki confirm
+  sıraya girer; ikincisi yeniden doğrulamada anlamlı 409 alır (`spec_exists`/`spec_tracked`) ve ilk
+  deponun `.git`'ine asla dokunmaz.
+- **Yeni repo git işlemleri:** `-c core.hooksPath=/dev/null -c core.excludesFile=/dev/null` ve
+  `git add -f -- .aios` (küresel hook/excludes etkisiz).
+- **BUILD isteği ve koruma:** istek başlığı ve kırpma notu yolun "salt okunur referans; dosya worktree'de
+  yoktur; oluşturma/yazma" olduğunu açıkça söyler (ajan dosyayı yeniden yaratıp merge'de çakışmasın);
+  iskelet `project.yaml` `protected_paths`'e varsayılanlara ek olarak `.aios/specs/**` koyar.
+
 ### D13 — Token, maliyet ve telemetri (ADR-001/007 ile ilişki)
 - **ADR-001 uygulanmaz:** oturumlarda precheck/autofix/gate/kademe/`max_attempts`/parmak izi yok; tek
   istisna yeniden-deneme tavanı: hata durumunda **otomatik yeniden deneme yoktur** (kullanıcı yeniden
@@ -691,6 +724,10 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   yarıda bırakabilir; spec dosyası kalır (D12). Untracked `.aios/specs/` dosyasının merge/entegrasyonu
   (ve kirli ağaç denetimini) engellemediği S4/G entegrasyon testiyle doğrulanır; engelliyorsa
   dosya `.git/info/exclude`'a değil, yazım yeri değişikliği olarak yeniden kullanıcıya sorulur.
+- **Mevcut `project.yaml`'li projelerde kalan risk (S4-F):** `.aios/specs/**` koruması yalnız iskeletle
+  yazılan yeni `project.yaml`'e girer; var olan dosyaya dokunulmaz. Orada yalnız istek metnindeki "salt
+  okunur referans" uyarısı (a) korur; ajan yine de dosyayı worktree'de yaratırsa untracked spec ile
+  merge çakışması `worktree_dirty` eskalasyonuna döner (kullanıcıya görünür; veri kaybı yok).
 - **Delta halkası bellek:** oturum sayısı × `delta_ring_chars`; yalnız uçuştaki turlarda tutulur.
 - **`local_http` SSE** yerel model kurulana dek yalnız mock testlidir.
 
