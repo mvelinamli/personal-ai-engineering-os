@@ -142,6 +142,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Search
+         * @description `case=true` büyük/küçük harfe duyarlı; varsayılan duyarsız.
+         */
+        get: operations["project_search_api_projects__project_id__search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -1692,6 +1712,38 @@ export interface components {
             hints?: string[];
         };
         /**
+         * ProjectSearch
+         * @description `GET /api/projects/{id}/search`: read-only content search (ADR-010 D7, P6b).
+         */
+        ProjectSearch: {
+            /**
+             * Query
+             * @description The query as received.
+             */
+            query: string;
+            /**
+             * Path
+             * @description Search scope, project-relative directory ('' = whole project).
+             */
+            path: string;
+            /**
+             * Matches
+             * @description Matches ordered by path, then line.
+             */
+            matches: components["schemas"]["SearchMatch"][];
+            /**
+             * Truncated
+             * @description True if the result cap, the time limit or the file/size caps cut the search.
+             */
+            truncated: boolean;
+            /**
+             * Engine
+             * @description 'git' = git grep (tracked + untracked-not-ignored); 'walk' = non-git fallback.
+             * @enum {string}
+             */
+            engine: "git" | "walk";
+        };
+        /**
          * ProjectTree
          * @description `GET /api/projects/{id}/tree`: one directory level (read-only, ADR-010 D7).
          */
@@ -1988,6 +2040,32 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * SearchMatch
+         * @description One matching line of a project search.
+         */
+        SearchMatch: {
+            /**
+             * Path
+             * @description Project-relative POSIX path of the file.
+             */
+            path: string;
+            /**
+             * Line
+             * @description 1-based line number.
+             */
+            line: number;
+            /**
+             * Column
+             * @description 1-based character column of the first match, if known.
+             */
+            column?: number | null;
+            /**
+             * Text
+             * @description The matching line, cut at 400 characters.
+             */
+            text: string;
         };
         /** SendTurnRequest */
         SendTurnRequest: {
@@ -2906,6 +2984,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectFile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_search_api_projects__project_id__search_get: {
+        parameters: {
+            query: {
+                q: string;
+                path?: string;
+                regex?: boolean;
+                case?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSearch"];
                 };
             };
             /** @description Validation Error */

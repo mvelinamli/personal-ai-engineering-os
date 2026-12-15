@@ -73,6 +73,31 @@ class ProjectFile(BaseModel):
     truncated: bool = Field(description="True if content was cut at the size cap.")
 
 
+class SearchMatch(BaseModel):
+    """One matching line of a project search."""
+
+    path: str = Field(description="Project-relative POSIX path of the file.")
+    line: int = Field(description="1-based line number.")
+    column: int | None = Field(
+        default=None, description="1-based character column of the first match, if known."
+    )
+    text: str = Field(description="The matching line, cut at 400 characters.")
+
+
+class ProjectSearch(BaseModel):
+    """`GET /api/projects/{id}/search`: read-only content search (ADR-010 D7, P6b)."""
+
+    query: str = Field(description="The query as received.")
+    path: str = Field(description="Search scope, project-relative directory ('' = whole project).")
+    matches: list[SearchMatch] = Field(description="Matches ordered by path, then line.")
+    truncated: bool = Field(
+        description="True if the result cap, the time limit or the file/size caps cut the search."
+    )
+    engine: Literal["git", "walk"] = Field(
+        description="'git' = git grep (tracked + untracked-not-ignored); 'walk' = non-git fallback."
+    )
+
+
 # --- koşular ------------------------------------------------------------------------------------
 
 
