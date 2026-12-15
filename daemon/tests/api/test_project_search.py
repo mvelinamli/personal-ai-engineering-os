@@ -175,17 +175,13 @@ def test_non_git_fallback(daemon: Daemon, repo: Path) -> None:
     paths = {p for p, _ in _paths(body)}
     # .gitignore uygulanamaz (repo yok) ama sabit gizlemeler, ikili, büyük dosya, symlink atlanır.
     assert paths == {"src/a.py", "top.txt", "untracked.txt", "secret.env", "build/o.txt"}
-    assert _paths(_search(daemon, pid, "^hel+o", regex="true", case="true").json()) == [
-        ("build/o.txt", 1),
-        ("secret.env", 1),
-        ("src/a.py", 2),
-        ("untracked.txt", 1),
-    ]
+    r = _search(daemon, pid, "^hel+o", regex="true")
+    assert (r.status_code, r.json()["code"]) == (400, "regex_unsupported")
+    r = _search(daemon, pid, "(a+)+$", regex="true")  # ReDoS kalıbı asla çalıştırılmaz
+    assert (r.status_code, r.json()["code"]) == (400, "regex_unsupported")
     assert _paths(_search(daemon, pid, "hello", path="src", case="true").json()) == [
         ("src/a.py", 2)
     ]
-    r = _search(daemon, pid, "(x", regex="true")
-    assert (r.status_code, r.json()["code"]) == (400, "invalid_query")
     body = _search(daemon, pid, "hello", limit=1).json()
     assert body["truncated"] is True and len(body["matches"]) == 1
 
@@ -198,3 +194,74 @@ def test_timeout_returns_partial_truncated(
     monkeypatch.setattr(project_search, "SEARCH_TIMEOUT", -1.0)
     body = _search(daemon, pid, "hello").json()
     assert body["truncated"] is True and body["matches"] == []
+
+
+def test_non_git_fixed_string_column(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    shutil.rmtree(repo / ".git")
+    body = _search(daemon, pid, "NEEDLE").json()
+    assert body["engine"] == "walk"
+    assert [(m["path"], m["column"]) for m in body["matches"]] == [("caf.txt", 10)]
+
+
+def test_git_timeout_kills_and_truncates(
+    daemon: Daemon, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = _project(daemon, repo)
+    real_run = project_search.run
+    seen: list[Any] = []
+
+    async def slow(args: Any, *a: Any, **kw: Any):
+        seen.append(args)
+        kw["timeout"] = 0.0
+        return await real_run(args, *a, **kw)
+
+    monkeypatch.setattr(project_search, "run", slow)
+    body = _search(daemon, pid, "hello").json()
+    assert body["engine"] == "git" and body["truncated"] is True
+    assert seen
+
+
+def test_oversized_line_is_truncated_not_500(
+    daemon: Daemon, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = _project(daemon, repo)
+    monkeypatch.setattr("aios_daemon.osutil.proc._STREAM_LIMIT", 4096)
+    (repo / "wide.txt").write_text("hello " + "z" * 20000 + "\n")
+    r = _search(daemon, pid, "hello")
+    assert r.status_code == 200
+    assert r.json()["truncated"] is True
+
+
+def test_trailing_cr_preserved(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    (repo / "crlf.txt").write_bytes(b"zzcr line\r\n")
+    m = _search(daemon, pid, "zzcr").json()["matches"]
+    assert [x["text"] for x in m] == ["zzcr line\r"]
+
+
+@pytest.mark.parametrize("p", [":(top)", ":!src", ":(glob)**", "*", "[a]src", "s?c"])
+def test_pathspec_magic_in_path_is_literal(daemon: Daemon, repo: Path, p: str) -> None:
+    pid = _project(daemon, repo)
+    r = _search(daemon, pid, "hello", path=p)
+    assert r.status_code in (400, 404), (p, r.text)
+    assert "matches" not in r.json()
+
+
+def test_pathspec_magic_named_dir_is_literal(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    (repo / "[a]").mkdir()
+    (repo / "[a]" / "x.txt").write_text("hello bracket\n")
+    (repo / "a").mkdir()
+    (repo / "a" / "y.txt").write_text("hello plain\n")
+    body = _search(daemon, pid, "hello", path="[a]").json()
+    assert _paths(body) == [("[a]/x.txt", 1)]
+
+
+def test_filename_with_colon(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    (repo / "we:ird.txt").write_text("colon needle\n")
+    body = _search(daemon, pid, "colon needle").json()
+    assert [(m["path"], m["line"], m["text"]) for m in body["matches"]] == [
+        ("we:ird.txt", 1, "colon needle")
+    ]

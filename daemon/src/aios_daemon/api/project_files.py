@@ -93,7 +93,12 @@ def _open_child(dirfd: int, name: str, kind: str, last: bool) -> int:
             raise _bad("symlink_rejected", "symbolic links are not followed") from exc
         raise _bad("invalid_path", "path is not readable") from exc
     ok = stat.S_ISDIR if want_dir else stat.S_ISREG
-    if not ok(os.fstat(fd).st_mode):  # lstat ile open arasında değişti
+    try:
+        good = ok(os.fstat(fd).st_mode)
+    except BaseException:
+        os.close(fd)
+        raise
+    if not good:  # lstat ile open arasında değişti
         os.close(fd)
         raise _bad("invalid_path", "path changed while being opened")
     return fd

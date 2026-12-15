@@ -45,6 +45,7 @@ async def run(
     env: Mapping[str, str] | None = None,
     stdin: bytes | None = None,
     on_stdout_line: Callable[[str], None] | None = None,
+    line_strip: str = "\r\n",
 ) -> ProcResult:
     """Komutu çalıştırır. İkili bulunamazsa FileNotFoundError yükselir."""
     started = time.monotonic()
@@ -68,7 +69,7 @@ async def run(
             line = raw.decode(errors="replace")
             out_lines.append(line)
             if on_stdout_line is not None:
-                on_stdout_line(line.rstrip("\r\n"))
+                on_stdout_line(line.rstrip(line_strip))
 
     async def pump_err() -> None:
         assert proc.stderr is not None

@@ -4,15 +4,15 @@ Motor: `git grep --untracked --exclude-standard` (izlenen + izlenmeyen ama yok s
 dosyalar; izlenen dosyalar `.gitignore`'da olsa da aranır, `tree`/`check-ignore` ile aynı).
 Varsayılan sabit dize (`-F`); `regex=true` iken POSIX ERE (`-E`). Kalıp her zaman `-e <kalıp>`
 ile, yollar `--` sonrasında `:(literal)`/`:(exclude)` pathspec'leriyle verilir (seçenek
-enjeksiyonu yok). `git` yoksa ya da proje repo değilse saf Python yürüyüşüne düşülür (Python `re`
-söz dizimi; aynı gizleme kuralları, ikili/büyük dosyalar atlanır, symlink izlenmez, dir_fd ile).
+enjeksiyonu yok). `git` yoksa ya da proje repo değilse saf Python yürüyüşüne düşülür (yalnız
+sabit dize; `regex=true` → 400 `regex_unsupported`, kullanıcı regex'i süreç içinde çalıştırılmaz:
+ReDoS riski; aynı gizleme kuralları, ikili/büyük dosyalar atlanır, symlink izlenmez, dir_fd ile).
 Zaman aşımı → kısmi sonuç + `truncated`. Alt süreç: `osutil.proc.run` (start_new_session,
 stdout/stderr ayrı).
 """
 
 import asyncio
 import os
-import re
 import stat
 import time
 from pathlib import Path
@@ -41,7 +41,6 @@ MAX_LIMIT = 1000
 MAX_LINE_CHARS = 400
 SEARCH_TIMEOUT = 10.0
 _MAX_DEPTH = 40
-_REGEX_LINE_CAP = 2000  # fallback'te katastrofik regex maliyetini sınırlar
 
 router = APIRouter(prefix="/api/projects", tags=["project-search"])
 Registry = Annotated[ProjectRegistry, Depends(get_projects)]
@@ -115,8 +114,13 @@ async def _git_search(
         )
 
     try:
-        res = await run(args, cwd=root, timeout=SEARCH_TIMEOUT, on_stdout_line=on_line)
-    except _Enough:
+        res = await run(
+            args, cwd=root, timeout=SEARCH_TIMEOUT, on_stdout_line=on_line, line_strip="\n"
+        )
+    except (
+        _Enough,
+        ValueError,
+    ):  # ValueError: tek satır akış sınırını aştı (süreç grubu öldürüldü)
         truncated = True
     except OSError:  # git yok
         return None
@@ -138,11 +142,9 @@ async def _git_search(
 def _walk_search(
     root: Path, q: str, parts: tuple[str, ...], regex: bool, case: bool, limit: int
 ) -> ProjectSearch:
-    flags = 0 if case else re.IGNORECASE
-    try:
-        pattern = re.compile(q if regex else re.escape(q), flags)
-    except re.error as exc:
-        raise _bad("invalid_query", "invalid search expression") from exc
+    if regex:  # kullanıcı regex'i kesilemez ve GIL'i tutar (ReDoS) → yalnız git motorunda
+        raise _bad("regex_unsupported", "Regex search requires a git repository")
+    needle = q if case else q.lower()
     deadline = time.monotonic() + SEARCH_TIMEOUT
     matches: list[SearchMatch] = []
     state = {"truncated": False}
@@ -174,10 +176,10 @@ def _walk_search(
         for no, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
             if stop():
                 return
-            m = pattern.search(line[:_REGEX_LINE_CAP])
-            if m:
+            idx = (line if case else line.lower()).find(needle)
+            if idx >= 0:
                 matches.append(
-                    SearchMatch(path=rel, line=no, column=m.start() + 1, text=line[:MAX_LINE_CHARS])
+                    SearchMatch(path=rel, line=no, column=idx + 1, text=line[:MAX_LINE_CHARS])
                 )
 
     def scan_dir(dirfd: int, rel: tuple[str, ...], depth: int) -> None:
