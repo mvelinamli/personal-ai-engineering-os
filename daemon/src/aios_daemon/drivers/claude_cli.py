@@ -60,6 +60,12 @@ def build_command(binary: str, model_id: str, req: InvokeRequest) -> list[str]:
         cmd += ["--append-system-prompt", req.system_prompt]
     if req.output_schema is not None:
         cmd += ["--json-schema", json.dumps(req.output_schema, ensure_ascii=False)]
+    if req.stream_text:
+        cmd.append("--include-partial-messages")
+    if req.deny_read_globs:
+        # Değişken uzunluklu seçenek (<tools...>): her kural ayrı argüman; prompt stdin'den
+        # gittiği için sonrasında konumsal argüman yok, yine de en sona konur (ADR-008 K2).
+        cmd += ["--disallowedTools", *req.deny_read_globs]
     return cmd
 
 
@@ -83,6 +89,10 @@ class StreamState:
     rate_status: str = "allowed"
     resets_at: datetime | None = None
     texts: list[str] = field(default_factory=list[str])
+    stream_text: bool = False
+    # message_delta durumu (ADR-008 D10): toplam ofset; bu metin bloğu için delta geldi mi.
+    _offset: int = 0
+    _streamed: bool = False
 
     def feed(self, line: str) -> list[NormalizedEvent]:
         """Bir JSONL satırını işler; üretilen olayları döner. Bozuk satır atlanır."""
@@ -104,7 +114,26 @@ class StreamState:
             return self._rate_limit(_as_dict(obj.get("rate_limit_info")))
         if kind == "assistant":
             return self._assistant(_as_dict(obj.get("message")))
+        if kind == "stream_event" and self.stream_text and obj.get("parent_tool_use_id") is None:
+            return self._stream_event(_as_dict(obj.get("event")))
         return []
+
+    def _stream_event(self, event: dict[str, Any]) -> list[NormalizedEvent]:
+        if event.get("type") != "content_block_delta":
+            return []
+        delta = _as_dict(event.get("delta"))
+        if delta.get("type") != "text_delta":
+            return []
+        chunk = delta.get("text")
+        if not isinstance(chunk, str) or not chunk:
+            return []
+        self._streamed = True
+        return [self._delta(chunk)]
+
+    def _delta(self, chunk: str) -> NormalizedEvent:
+        ev = NormalizedEvent(kind="message_delta", summary=chunk, raw_meta={"offset": self._offset})
+        self._offset += len(chunk)
+        return ev
 
     def _rate_limit(self, info: dict[str, Any]) -> list[NormalizedEvent]:
         status = str(info.get("status", "allowed"))
@@ -135,6 +164,11 @@ class StreamState:
             elif btype == "text":
                 body = str(block.get("text", ""))
                 self.texts.append(body)
+                if self.stream_text:
+                    if not self._streamed and body:
+                        # Degrade: kısmi akış gelmediyse tam mesaj tek delta olur.
+                        events.append(self._delta(body))
+                    self._streamed = False
                 events.append(NormalizedEvent(kind="message", summary=_clip(body)))
             elif btype == "tool_use":
                 name = str(block.get("name", ""))
@@ -156,9 +190,11 @@ def _clip(value: Any, limit: int = 200) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def parse_stream(lines: Iterable[str]) -> tuple[StreamState, list[NormalizedEvent]]:
+def parse_stream(
+    lines: Iterable[str], *, stream_text: bool = False
+) -> tuple[StreamState, list[NormalizedEvent]]:
     """Saf yardımcı: tüm satırları işler (testler ve toplu ayrıştırma için)."""
-    state = StreamState()
+    state = StreamState(stream_text=stream_text)
     events: list[NormalizedEvent] = []
     for line in lines:
         events.extend(state.feed(line))
@@ -230,7 +266,7 @@ class ClaudeCliAdapter(ProviderAdapter):
 
     async def _invoke(self, req: InvokeRequest, on_event: EventCallback | None) -> InvokeResult:
         cmd = build_command(self.binary, self._model_id(req), req)
-        state = StreamState()
+        state = StreamState(stream_text=req.stream_text)
 
         def on_line(line: str) -> None:
             for ev in state.feed(line):

@@ -58,6 +58,7 @@ class MockAdapter(ProviderAdapter):
         json_schema: bool = True,
         delay: float = 0.0,
         healthy: bool = True,
+        deltas: Sequence[str] = (),
     ) -> None:
         self.name = name
         self.capabilities = AdapterCapabilities(
@@ -70,6 +71,7 @@ class MockAdapter(ProviderAdapter):
         self._script = list(script)
         self._delay = delay
         self._healthy = healthy
+        self._deltas = tuple(deltas)
         self._index = 0
         self.calls: list[InvokeRequest] = []
         self.active = 0
@@ -96,6 +98,15 @@ class MockAdapter(ProviderAdapter):
                 on_event(NormalizedEvent(kind="message", summary=f"{self.name}: mock çağrı"))
             if self._delay > 0:
                 await asyncio.sleep(self._delay)
+            if on_event is not None and req.stream_text:
+                offset = 0
+                for chunk in self._deltas:
+                    on_event(
+                        NormalizedEvent(
+                            kind="message_delta", summary=chunk, raw_meta={"offset": offset}
+                        )
+                    )
+                    offset += len(chunk)
             step = self._next_step()
             if callable(step):
                 out: Any = step(req)

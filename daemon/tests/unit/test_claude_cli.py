@@ -225,3 +225,64 @@ def test_invoke_bad_workdir_is_crash_not_unavailable(tmp_path: Path) -> None:
     not_dir.write_text("x")
     res = run(_adapter(binary).invoke(_req(workdir=not_dir)))
     assert res.error_kind == "crash"
+
+
+# --- ADR-008 D10: message_delta + deny_read_globs ---
+
+
+def test_command_stream_text_and_deny_globs() -> None:
+    base = build_command("claude", "m", _req())
+    assert "--include-partial-messages" not in base
+    assert "--disallowedTools" not in base
+    req = _req().model_copy(
+        update={"stream_text": True, "deny_read_globs": ("Read(**/.env*)", "Read(**/*.pem)")}
+    )
+    cmd = build_command("claude", "m", req)
+    assert "--include-partial-messages" in cmd
+    i = cmd.index("--disallowedTools")
+    assert cmd[i + 1 :] == ["Read(**/.env*)", "Read(**/*.pem)"]
+
+
+def test_command_many_deny_globs_stay_separate_args() -> None:
+    rules = tuple(f"Read(**/pat{i})" for i in range(50))
+    cmd = build_command("claude", "m", _req().model_copy(update={"deny_read_globs": rules}))
+    assert cmd[cmd.index("--disallowedTools") + 1 :] == list(rules)
+
+
+def test_partial_fixture_emits_ordered_deltas() -> None:
+    state, events = parse_stream(_lines("claude_stream_partial.jsonl"), stream_text=True)
+    deltas = [e for e in events if e.kind == "message_delta"]
+    assert [d.summary for d in deltas] == ["Hello there", ", friend!"]
+    assert [d.raw_meta["offset"] for d in deltas] == [0, 11]
+    assert [e.kind for e in events] == ["message_delta", "message_delta", "message"]
+    assert state.result is not None and state.result["result"] == "Hello there, friend!"
+
+
+def test_partial_fixture_without_stream_text_has_no_delta() -> None:
+    state, events = parse_stream(_lines("claude_stream_partial.jsonl"))
+    assert [e.kind for e in events] == ["message"]
+    assert state.result is not None and state.result["result"] == "Hello there, friend!"
+
+
+def test_full_message_degrades_to_single_delta() -> None:
+    _, events = parse_stream(_lines("claude_stream_success.jsonl"), stream_text=True)
+    assert all(e.kind != "message_delta" or e.raw_meta["offset"] == 0 for e in events)
+    _, plain = parse_stream(_lines("claude_stream_success.jsonl"))
+    assert [e.kind for e in events if e.kind != "message_delta"] == [e.kind for e in plain]
+
+
+def test_invoke_stream_text_result_unchanged(tmp_path: Path) -> None:
+    fx = FIX / "claude_stream_partial.jsonl"
+    binary = _fake_bin(tmp_path, f'cat > /dev/null\ncat "{fx}"\n')
+    seen: list[NormalizedEvent] = []
+    res = run(
+        _adapter(binary).invoke(
+            _req(workdir=tmp_path).model_copy(update={"stream_text": True}), seen.append
+        )
+    )
+    assert res.ok and res.raw_output == "Hello there, friend!"
+    assert [e.kind for e in seen] == ["message_delta", "message_delta", "message"]
+    seen2: list[NormalizedEvent] = []
+    res2 = run(_adapter(binary).invoke(_req(workdir=tmp_path), seen2.append))
+    assert res2.raw_output == res.raw_output
+    assert [e.kind for e in seen2] == ["message"]

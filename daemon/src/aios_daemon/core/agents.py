@@ -114,6 +114,8 @@ class AgentRunner:
             return None
 
         def cb(ev: Any) -> None:
+            if getattr(ev, "kind", "") == "message_delta":
+                return  # ADR-008 D10: delta runs.db/WS'ye sızmaz (savunma)
             with contextlib.suppress(Exception):
                 sink(
                     "task.progress",

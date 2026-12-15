@@ -144,6 +144,8 @@ class StreamState:
     cached: int = 0
     tokens_out: int = 0
     events: list[NormalizedEvent] = field(default_factory=list[NormalizedEvent])
+    stream_text: bool = False
+    _offset: int = 0
 
     def feed(self, line: str) -> list[NormalizedEvent]:
         """Bir satırı işler; yeni NormalizedEvent'leri döner. Bozuk/bilinmeyen → atla."""
@@ -183,6 +185,16 @@ class StreamState:
                     text = str(it.get("text") or it.get("command") or it.get("type"))
                     if kind == "message":
                         self.last_message = str(it.get("text") or "")
+                        if self.stream_text and self.last_message:
+                            # Token delta yok (ADR-008 D10): tam mesaj tek delta (degrade).
+                            new.append(
+                                NormalizedEvent(
+                                    kind="message_delta",
+                                    summary=self.last_message,
+                                    raw_meta={"offset": self._offset},
+                                )
+                            )
+                            self._offset += len(self.last_message)
                     new.append(
                         NormalizedEvent(kind=cast("Any", kind), summary=text[:200], raw_meta=it)
                     )
@@ -190,8 +202,8 @@ class StreamState:
         return new
 
 
-def parse_stream(text: str) -> StreamState:
-    state = StreamState()
+def parse_stream(text: str, *, stream_text: bool = False) -> StreamState:
+    state = StreamState(stream_text=stream_text)
     for line in text.splitlines():
         state.feed(line)
     return state
@@ -290,7 +302,7 @@ class CodexCliAdapter(ProviderAdapter):
             self._binary, req, model, schema_path=schema_path, last_message_path=last_path
         )
         prompt = f"{req.system_prompt}\n\n{req.prompt}" if req.system_prompt else req.prompt
-        state = StreamState()
+        state = StreamState(stream_text=req.stream_text)
 
         def on_line(line: str) -> None:
             for ev in state.feed(line):

@@ -161,3 +161,58 @@ def test_health_check() -> None:
         raise httpx.ConnectError("x", request=r)
 
     assert not asyncio.run(_adapter(h).health_check())
+
+
+def _sse(*pieces: str) -> bytes:
+    lines = ["data: " + json.dumps({"choices": [{"delta": {"content": p}}]}) for p in pieces]
+    lines.append(
+        "data: "
+        + json.dumps({"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 2}})
+    )
+    lines.append("data: [DONE]")
+    return ("\n\n".join(lines) + "\n\n").encode()
+
+
+def test_stream_text_sse_deltas_and_final_result() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return httpx.Response(
+            200, content=_sse("ab", "cd", "e"), headers={"content-type": "text/event-stream"}
+        )
+
+    seen: list[NormalizedEvent] = []
+    res = asyncio.run(
+        _adapter(h).invoke(_req().model_copy(update={"stream_text": True}), seen.append)
+    )
+    assert sent[0]["stream"] is True
+    assert res.ok and res.raw_output == "abcde"
+    assert (res.tokens_in, res.tokens_out) == (4, 2)
+    deltas = [e for e in seen if e.kind == "message_delta"]
+    assert [e.summary for e in deltas] == ["ab", "cd", "e"]
+    assert [e.raw_meta["offset"] for e in deltas] == [0, 2, 4]
+    assert seen[-1].kind == "message"
+
+
+def test_no_stream_text_sends_stream_false_and_no_delta() -> None:
+    sent: list[dict[str, Any]] = []
+    inner = _ok("x")
+
+    def h(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return inner(req)
+
+    seen: list[NormalizedEvent] = []
+    asyncio.run(_adapter(h).invoke(_req(), seen.append))
+    assert sent[0]["stream"] is False
+    assert all(e.kind != "message_delta" for e in seen)
+
+
+def test_stream_text_http_error_status() -> None:
+    res = asyncio.run(
+        _adapter(lambda _: httpx.Response(429)).invoke(
+            _req().model_copy(update={"stream_text": True})
+        )
+    )
+    assert res.error_kind == "quota_limit"
