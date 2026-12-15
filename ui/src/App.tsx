@@ -27,6 +27,7 @@ import { SetupGate } from "./screens/system/SetupGate";
 import { SessionScreen } from "./screens/session/SessionScreen";
 import { AppShell } from "./layout/AppShell";
 import { ShellProvider, useShell, type ShellMode } from "./layout/shellState";
+import { runTab } from "./layout/tabs";
 
 /** Çalışma Alanı modu (ADR-008 D14): ASK/DESIGN oturumları ya da mevcut BUILD ekranı. */
 export type WorkMode = ShellMode;
@@ -217,6 +218,7 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
 }
 
 function Shell({ gen }: { gen: number }) {
+  const t = useT();
   const { state, dispatch } = useShell();
   const { view: tab, mode } = state;
   const runId = state.activeRunId;
@@ -232,29 +234,36 @@ function Shell({ gen }: { gen: number }) {
     }
   }, [gen, dispatch]);
 
+  const agentPane =
+    mode === "build" ? (
+      <p className="text-sm text-ink-3" data-testid="agent-build-hint">
+        {t("shell.agent.buildHint")}
+      </p>
+    ) : (
+      <SessionScreen
+        key={`${mode}-${gen}`}
+        mode={mode}
+        selected={state.selectedSession[mode]}
+        onSelect={(id) => dispatch({ type: "selectSession", mode, id })}
+        onListChanged={() => dispatch({ type: "refreshSidebar" })}
+        onOpenRun={(rid, pid) => {
+          // Promote sonrası: BUILD ekranında koşuyu aç (koşu sekmesi `ref.projectId` taşır).
+          if (pid) {
+            dispatch({ type: "setProject", projectId: pid });
+            dispatch({ type: "openTab", tab: runTab(pid, rid) });
+          }
+          setRunId(rid);
+          dispatch({ type: "setMode", mode: "build" });
+          dispatch({ type: "setView", view: "workspace" });
+        }}
+      />
+    );
+
   return (
-    <AppShell>
+    <AppShell agent={agentPane}>
       <SessionCommands />
       <div key={gen}>
-        {(tab === "workspace" || tab === "session") &&
-          (mode === "build" ? (
-            <BuildView view={view} />
-          ) : (
-            <SessionScreen
-              key={mode}
-              mode={mode}
-              selected={state.selectedSession[mode]}
-              onSelect={(id) => dispatch({ type: "selectSession", mode, id })}
-              onListChanged={() => dispatch({ type: "refreshSidebar" })}
-              onOpenRun={(rid, pid) => {
-                // Promote sonrası: BUILD ekranında koşuyu aç.
-                if (pid) dispatch({ type: "setProject", projectId: pid });
-                setRunId(rid);
-                dispatch({ type: "setMode", mode: "build" });
-                dispatch({ type: "setView", view: "workspace" });
-              }}
-            />
-          ))}
+        {tab === "workspace" && <BuildView view={view} />}
         {tab === "lab" && <Lab />}
         {tab === "settings" && <SettingsScreen events={view.events} runId={runId} />}
       </div>

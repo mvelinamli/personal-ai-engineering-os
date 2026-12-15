@@ -14,7 +14,6 @@ import type {
 } from "../../api/types";
 import type { WsLike } from "../../api/ws";
 import { ApiContext } from "../../hooks";
-import { InspectorContentProvider, InspectorDrawer } from "../../components/InspectorDrawer";
 import { builtinCommands, CommandRegistry, CommandRegistryContext } from "../../commands/registry";
 import { ProjectsContext } from "../../layout/projects";
 import { TopBarSlotContext } from "../../layout/topBarSlot";
@@ -535,10 +534,7 @@ function Env({
         <ProjectsContext.Provider value={{ projects, loaded: true, error: null }}>
           <ShellProvider initial={{ selectedSession: { ask: "s1", design: "s1" } }}>
             <TopBarSlotContext.Provider value={slot}>
-              <InspectorContentProvider>
-                {children}
-                <InspectorDrawer />
-              </InspectorContentProvider>
+              {children}
             </TopBarSlotContext.Provider>
           </ShellProvider>
         </ProjectsContext.Provider>
@@ -590,7 +586,7 @@ describe("SessionScreen (snapshot + WS)", () => {
       </Env>,
     );
     await waitFor(() => expect(sockets).toHaveLength(1));
-    // Karar Defteri çekmecede: akıştaki özet satırından açılır.
+    // Karar Defteri satır içi: akıştaki özet satırından açılır.
     fireEvent.click(await screen.findByRole("button", { name: "Aç ▸" }));
     const snapIdx = order.findIndex((u) => u.includes("/snapshot"));
     const wsIdx = order.findIndex((u) => u.startsWith("WS "));
@@ -879,19 +875,22 @@ describe("Design: üst çubuktaki tekil bağlamsal eylem", () => {
     expect(t.titles()).not.toContain("Build'e aktar");
   });
 
-  it("eleştiri kartı akışta (çekmecede değil) görünür; Karar Defteri özeti çekmeceyi 'ledger' sekmesinde açar", async () => {
+  it("eleştiri kartı akışta görünür; Karar Defteri özeti defteri satır içi açar/kapar (çekmece yok)", async () => {
     screenSetup({ ledger: ledger({ revision: 2 }), critiques: [critiqueCard()] });
     const card = await screen.findByTestId("critique-c1");
     expect(within(card).getByText("Yarış durumu")).toBeInTheDocument();
     const line = await screen.findByTestId("ledger-line");
     expect(line).toHaveTextContent("r2");
     expect(line).toHaveTextContent("1 karar");
+    expect(screen.queryByText("SQLite kullan")).toBeNull();
+    const toggle = within(line).getByRole("button", { name: "Aç ▸" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("SQLite kullan")).toBeInTheDocument();
     expect(screen.queryByLabelText("Müfettiş çekmecesi")).toBeNull();
-    fireEvent.click(within(line).getByRole("button", { name: "Aç ▸" }));
-    const drawer = await screen.findByLabelText("Müfettiş çekmecesi");
-    expect(within(drawer).getByRole("tab", { name: "Karar Defteri" })).toHaveAttribute("aria-selected", "true");
-    expect(await within(drawer).findByText("SQLite kullan")).toBeInTheDocument();
-    expect(within(drawer).queryByTestId("critique-c1")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.queryByText("SQLite kullan")).toBeNull();
   });
 
   it("oturum ekranında mod seçici giriş kutusunun yanında 3'lü (Ask · Design · Build)", async () => {

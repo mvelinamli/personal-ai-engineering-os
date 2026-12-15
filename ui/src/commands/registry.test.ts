@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   initialShellState,
-  shellReducer,
   type ShellAction,
 } from "../layout/shellState";
 import {
@@ -56,15 +55,11 @@ describe("yeni kabuk komutları (ADR-010 Aşama 1)", () => {
       ]);
   });
 
-  it("inspector.* komutları Aşama 2'ye dek çalışmaya devam eder", () => {
-    const { actions } = run("inspector.open.diff", { activeRunId: "r1" });
-    const s = actions.reduce(
-      shellReducer,
-      initialShellState({ activeRunId: "r1" }),
-    );
-    expect(s.inspectorOpen).toBe(true);
-    expect(run("inspector.toggle").actions).toEqual([
-      { type: "toggleInspector" },
-    ]);
+  it("müfettiş (inspector.*) komutları kalktı; yerine run.subtab.* ve bölge komutları var", () => {
+    const ids = new CommandRegistry();
+    ids.register(builtinCommands);
+    const all = ids.list({ shell: initialShellState(), dispatch: () => {}, projects: [] }).map((c) => c.id);
+    expect(all.filter((id) => id.startsWith("inspector"))).toEqual([]);
+    expect(all).toEqual(expect.arrayContaining(["run.subtab.changes", "panel.toggle", "agent.toggle", "sidebar.toggle"]));
   });
 });

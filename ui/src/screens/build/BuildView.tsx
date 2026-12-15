@@ -9,9 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { Command } from "../../commands/registry";
 import { useRegisterCommands } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { DagInspector } from "../../components/inspector/DagInspector";
-import { DiffInspector } from "../../components/inspector/DiffInspector";
-import { useInspectorContent } from "../../components/InspectorDrawer";
+import { RunSubTabs } from "../../components/RunSubTabs";
 import {
   EscalationCard,
   FoldedLine,
@@ -28,6 +26,7 @@ import { TERMINAL_RUN_STATES } from "../../api/types";
 import { errText, useApi, type RunView } from "../../hooks";
 import { t, useT, useTn } from "../../i18n";
 import { useProjects } from "../../layout/projects";
+import { runTab } from "../../layout/tabs";
 import { useShell } from "../../layout/shellState";
 import { finalGateRed } from "../../lib/dag";
 import { RUN_STATE_LABEL, describeEvent, fmtTime, shortenPaths } from "../../lib/labels";
@@ -51,7 +50,15 @@ export function BuildView({ view }: { view: RunView }) {
   const confirmDelete = !!projectId && state.deleteProjectRequest === projectId;
   const closeDelete = () => dispatch({ type: "requestDeleteProject", projectId: null });
 
-  const selectRun = useCallback((id: string | null) => dispatch({ type: "setRun", runId: id }), [dispatch]);
+  // Koşu seçmek koşu sekmesi açar (`ref.projectId` ile: proje değişince kapanabilsin).
+  const selectRun = useCallback(
+    (id: string | null) => {
+      dispatch({ type: "setRun", runId: id });
+      if (id && projectId) dispatch({ type: "openTab", tab: runTab(projectId, id, runs.items.find((r) => r.run_id === id)?.request) });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dispatch, projectId, runs.items],
+  );
 
   // Proje düzeyi komutlar (Cmd+K): ikincil düğmelerin yeni yeri.
   useRegisterCommands(
@@ -154,13 +161,15 @@ export function BuildView({ view }: { view: RunView }) {
       ) : (
         projectId && <Empty>{tx("build.view.writeRequest")}</Empty>
       )}
-      <BuildComposer
-        projectId={projectId}
-        onStarted={(id) => {
-          reloadRuns();
-          selectRun(id);
-        }}
-      />
+      {state.mode === "build" && (
+        <BuildComposer
+          projectId={projectId}
+          onStarted={(id) => {
+            reloadRuns();
+            selectRun(id);
+          }}
+        />
+      )}
       {confirmDelete && project && (
         <ConfirmDialog
           title={tx("build.view.deleteTitle")}
@@ -291,16 +300,7 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
   const act = useRunAction(api, view);
   const snap = view.snapshot;
   const [confirm, setConfirm] = useState<Confirm | null>(null);
-  const openInspector = useCallback(
-    (tab: "diff" | "dag") => dispatch({ type: "openInspector", tab, target: { kind: "run", runId } }),
-    [dispatch, runId],
-  );
-
-  // Çekmece içerikleri: Diff (eski Denetim ekranı) ve DAG bu koşuya bağlıdır.
-  const diffNode = useMemo(() => <DiffInspector key={runId} runId={runId} view={view} />, [runId, view]);
-  const dagNode = useMemo(() => <DagInspector view={view} />, [view]);
-  useInspectorContent("diff", diffNode);
-  useInspectorContent("dag", dagNode);
+  const openSub = useCallback((tab: "changes" | "graph") => dispatch({ type: "setRunSubTab", tab }), [dispatch]);
 
   const state = snap?.state;
   const terminal = state ? TERMINAL_RUN_STATES.includes(state) : true;
@@ -368,6 +368,7 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
         <Empty>{tx("build.view.loading")}</Empty>
       ) : (
         <>
+          <div data-testid="run-flow" className="space-y-4">
           <p className="whitespace-pre-wrap break-words text-sm text-ink [overflow-wrap:anywhere]" title={runId}>
             {snap.request}
           </p>
@@ -386,7 +387,7 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
               snap={snap}
               events={view.events}
               act={act}
-              onDiff={() => openInspector("diff")}
+              onDiff={() => openSub("changes")}
               onRequestMerge={() => setConfirm({ kind: "merge" })}
             />
           )}
@@ -399,9 +400,11 @@ function RunFlow({ runId, view }: { runId: string; view: RunView }) {
               onRequestSkip={(taskId, affected) => setConfirm({ kind: "skip", taskId, affected })}
             />
           )}
-          {RUNNING_RUN_STATES.includes(snap.state) && <PulseRow snap={snap} onDetail={() => openInspector("dag")} />}
+          {RUNNING_RUN_STATES.includes(snap.state) && <PulseRow snap={snap} onDetail={() => openSub("graph")} />}
           {snap.state === "COMPLETED" && <FoldedLine tone="green" testId="run-done">{tx("build.view.doneMerged")}</FoldedLine>}
           {snap.state === "ABORTED" && <FoldedLine tone="red" testId="run-done">{tx("build.view.aborted")}</FoldedLine>}
+          </div>
+          <RunSubTabs runId={runId} view={view} />
         </>
       )}
       {confirm &&

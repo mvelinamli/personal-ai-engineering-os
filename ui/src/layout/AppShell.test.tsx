@@ -33,7 +33,7 @@ function Probe() {
   const s = useShellState();
   return (
     <p data-testid="probe">
-      {s.view}|{s.mode}|{s.activeProjectId ?? "-"}|{s.inspectorOpen ? "insp" : "noinsp"}
+      {s.view}|{s.mode}|{s.activeProjectId ?? "-"}|{s.panelOpen ? "panel" : "nopanel"}
     </p>
   );
 }
@@ -76,34 +76,34 @@ describe("AppShell", () => {
     const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
     expect(await within(nav).findByRole("button", { name: "demo" })).toBeInTheDocument();
     expect(await within(nav).findByRole("button", { name: "Fikir A" })).toBeInTheDocument();
-    fireEvent.click(within(nav).getByRole("button", { name: "AI Lab" }));
+    const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
+    fireEvent.click(within(bar).getByRole("button", { name: "AI Lab" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("lab|build");
-    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Ayarlar" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("settings|");
     fireEvent.click(within(nav).getByRole("button", { name: "demo" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("workspace|build|p1");
     fireEvent.click(within(nav).getByRole("button", { name: "Fikir A" }));
-    expect(screen.getByTestId("probe")).toHaveTextContent("session|design|p1");
+    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|design|p1");
     fireEvent.click(within(nav).getByRole("button", { name: "+ Yeni" }));
-    expect(screen.getByTestId("probe")).toHaveTextContent("session|design");
+    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|design");
+    expect(screen.getByRole("complementary", { name: "Ajan paneli" })).toBeInTheDocument();
   });
 
   it("kabuk render edilirken ve görünüm değişirken Danışman analizi (Lab dışı) hiç çağrılmaz", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "labAdvisorAnalyze");
     setup(client);
-    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
-    fireEvent.click(within(nav).getByRole("button", { name: "AI Lab" }));
-    fireEvent.click(within(nav).getByRole("button", { name: "Ayarlar" }));
+    const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
+    fireEvent.click(within(bar).getByRole("button", { name: "AI Lab" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Ayarlar" }));
     await act(async () => {});
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it("Cmd+I müfettiş bayrağını değiştirir; üst çubukta eylem yuvası vardır", () => {
+  it("üst çubukta eylem yuvası vardır (topBarAction korunur)", () => {
     setup();
     expect(within(screen.getByTestId("topbar-action")).getByRole("button", { name: "Eylem" })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("|insp");
   });
 
   it("CircuitPill yalnız bir devre OPEN iken görünür", async () => {
@@ -122,28 +122,29 @@ describe("AppShell", () => {
 
   it("Ctrl yalnız mac dışında, Cmd yalnız mac'te kabul edilir", () => {
     const { unmount } = setup(makeClient(), false);
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("noinsp");
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", ctrlKey: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("|insp");
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", metaKey: true });
+    expect(screen.getByTestId("probe")).toHaveTextContent("nopanel");
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", ctrlKey: true });
+    expect(screen.getByTestId("probe")).toHaveTextContent("|panel");
     unmount();
+    localStorage.clear(); // düzen kalıcıdır: ikinci kurulum temiz başlasın
     setup(makeClient(), true);
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", ctrlKey: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("noinsp");
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("|insp");
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", ctrlKey: true });
+    expect(screen.getByTestId("probe")).toHaveTextContent("nopanel");
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", metaKey: true });
+    expect(screen.getByTestId("probe")).toHaveTextContent("|panel");
   });
 
   it("kısayollar e.code ile çalışır (Latin olmayan düzen), isComposing/repeat yok sayılır", () => {
     setup();
-    fireEvent.keyDown(window, { key: "и", code: "KeyI", metaKey: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("|insp");
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true, isComposing: true });
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true, repeat: true });
-    expect(screen.getByTestId("probe")).toHaveTextContent("|insp");
+    fireEvent.keyDown(window, { key: "о", code: "KeyJ", metaKey: true });
+    expect(screen.getByTestId("probe")).toHaveTextContent("|panel");
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", metaKey: true, isComposing: true });
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", metaKey: true, repeat: true });
+    expect(screen.getByTestId("probe")).toHaveTextContent("|panel");
   });
 
-  it("yazı alanında Cmd+B/I tetiklenmez ve engellenmez; Cmd+K tetiklenir", () => {
+  it("yazı alanında Cmd+B/J/L tetiklenmez ve engellenmez; Cmd+K tetiklenir", () => {
     render(
       <ApiContext.Provider value={makeClient()}>
         <ShellProvider>
@@ -159,15 +160,17 @@ describe("AppShell", () => {
       const el = screen.getByLabelText(name);
       el.focus();
       expect(fireEvent.keyDown(el, { key: "b", code: "KeyB", metaKey: true })).toBe(true); // preventDefault yok
-      fireEvent.keyDown(el, { key: "i", code: "KeyI", metaKey: true });
+      fireEvent.keyDown(el, { key: "j", code: "KeyJ", metaKey: true });
+      fireEvent.keyDown(el, { key: "l", code: "KeyL", metaKey: true });
       expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
-      expect(screen.getByTestId("probe")).toHaveTextContent("noinsp");
+      expect(screen.getByRole("complementary", { name: "Ajan paneli" })).toBeInTheDocument();
+      expect(screen.getByTestId("probe")).toHaveTextContent("nopanel");
     }
     fireEvent.keyDown(screen.getByLabelText("alan"), { key: "k", code: "KeyK", metaKey: true });
     expect(screen.getByRole("dialog", { name: "Komut paleti" })).toBeInTheDocument();
   });
 
-  it("Cmd+K paleti açar, Esc kapatır ve odak tetikleyiciye döner; açıkken B/I çalışmaz ve arka plan inert", async () => {
+  it("Cmd+K paleti açar, Esc kapatır ve odak tetikleyiciye döner; açıkken B/J çalışmaz ve arka plan inert", async () => {
     render(
       <ApiContext.Provider value={makeClient()}>
         <ShellProvider>
@@ -185,9 +188,9 @@ describe("AppShell", () => {
     expect(input).toHaveFocus();
     expect(trigger.closest("[inert]")).not.toBeNull();
     fireEvent.keyDown(window, { key: "b", code: "KeyB", metaKey: true });
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", metaKey: true });
     expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
-    expect(screen.getByTestId("probe")).toHaveTextContent("noinsp");
+    expect(screen.getByTestId("probe")).toHaveTextContent("nopanel");
     // Tab odağı girişte tutar
     fireEvent.keyDown(input, { key: "Tab" });
     expect(input).toHaveFocus();
@@ -255,39 +258,9 @@ describe("AppShell", () => {
   });
 });
 
-describe("AppShell · çekmece, Esc yığını ve yenileme", () => {
+describe("AppShell · yenileme", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => localStorage.clear());
-
-  it("Cmd+I çekmeceyi açar/kapar (DOM'da yalnız açıkken var); palet çekmecenin üstünde Esc ile önce kapanır", async () => {
-    setup();
-    expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
-    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
-    const drawer = screen.getByRole("complementary", { name: "Müfettiş çekmecesi" });
-    fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
-    expect(await screen.findByRole("dialog", { name: "Komut paleti" })).toBeInTheDocument();
-    expect(drawer).toHaveAttribute("inert"); // palet açıkken çekmece de etkisiz
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Komut paleti" })).toBeNull();
-    expect(screen.getByRole("complementary", { name: "Müfettiş çekmecesi" })).not.toHaveAttribute("inert");
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
-    expect(screen.getByTestId("probe")).toHaveTextContent("noinsp");
-  });
-
-  it("palet komutları: müfettiş sekmeleri çekmeceyi ilgili sekmede açar", async () => {
-    setup();
-    for (const [name, tab] of [
-      [/DAG'ı aç/, "DAG"],
-      [/Karar Defteri'ni aç/, "Karar Defteri"],
-      [/AST Dilimi'ni aç/, "AST Dilimi"],
-      [/Diff'i aç/, "Diff"],
-    ] as const) {
-      fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
-      fireEvent.click(await screen.findByRole("option", { name }));
-      expect(screen.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
-    }
-  });
 
   it("refreshSidebar yenilemede eski liste görünür kalır (stale-while-revalidate, yanıp sönme yok)", async () => {
     let release: (() => void) | null = null;
@@ -329,22 +302,6 @@ describe("AppShell · çekmece, Esc yığını ve yenileme", () => {
 });
 
 describe("shellReducer", () => {
-  it("openInspector açar, sekmeyi/hedefi ayarlar (hedef verilmezse korur); proje değişince hedef sıfırlanır", () => {
-    let s = initialShellState({ activeProjectId: "p1" });
-    expect(s.inspectorOpen).toBe(false);
-    expect(s.inspectorTab).toBe("diff");
-    s = shellReducer(s, { type: "openInspector", tab: "dag", target: { kind: "run", runId: "r1" } });
-    expect(s).toMatchObject({ inspectorOpen: true, inspectorTab: "dag", inspectorTarget: { kind: "run", runId: "r1" } });
-    s = shellReducer(s, { type: "openInspector", tab: "ledger" });
-    expect(s.inspectorTarget).toEqual({ kind: "run", runId: "r1" });
-    s = shellReducer(s, { type: "openInspector", tab: "ledger", target: { kind: "session", sessionId: "s1" } });
-    expect(s.inspectorTarget).toEqual({ kind: "session", sessionId: "s1" });
-    s = shellReducer(s, { type: "setInspectorTab", tab: "ast" });
-    expect(s.inspectorTab).toBe("ast");
-    s = shellReducer(s, { type: "setProject", projectId: "p2" });
-    expect(s.inspectorTarget).toBeNull();
-  });
-
   it("proje değişince aktif koşu sıfırlanır; aynı proje koşuyu korur; refreshSidebar sayacı artar", () => {
     let s = initialShellState({ activeProjectId: "p1", activeRunId: "r1" });
     s = shellReducer(s, { type: "setProject", projectId: "p1" });

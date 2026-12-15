@@ -1,0 +1,137 @@
+// Sol panel (260px, ⌘B): etkinliğe göre içerik. Gezgin: projeler + taslaklar; Koşular: etkin projenin koşuları;
+// Ara/Değişiklikler: sonraki aşamada (yer tutucu). Lab/Ayarlar açıkken Gezgin içeriği (proje geçişi kaybolmasın) görünür.
+import type { ProjectInfo } from "../api/types";
+import { useT } from "../i18n";
+import { RUN_STATE_LABEL } from "../lib/labels";
+import { useRunList } from "../screens/build/useRunList";
+import { projectTab, runTab } from "./tabs";
+import { useShell } from "./shellState";
+
+interface Draft {
+  session_id: string;
+  title: string;
+}
+
+export function Sidebar({ projects, drafts }: { projects: readonly ProjectInfo[]; drafts: readonly Draft[] }) {
+  const t = useT();
+  const { state } = useShell();
+  const a = state.activity;
+  return (
+    <nav
+      aria-label={t("shell.nav.main")}
+      data-region="sidebar"
+      tabIndex={-1}
+      className="flex w-[var(--sidebar-w)] shrink-0 flex-col gap-4 overflow-y-auto bg-surface p-3 focus:outline-none"
+    >
+      {(state.view !== "workspace" || a === "explorer") && <Explorer projects={projects} drafts={drafts} />}
+      {state.view === "workspace" && a === "runs" && <RunsList />}
+      {state.view === "workspace" && (a === "search" || a === "changes") && (
+        <section className="space-y-1">
+          <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">
+            {t(a === "search" ? "shell.activity.search" : "shell.activity.changes")}
+          </h2>
+          <p className="px-2 text-xs text-ink-3">{t("shell.sidebar.later")}</p>
+        </section>
+      )}
+    </nav>
+  );
+}
+
+const navCls = (active: boolean) =>
+  `block w-full truncate rounded px-2 py-1.5 text-left text-sm ${
+    active ? "bg-white/10 text-ink" : "text-ink-2 hover:bg-white/5 hover:text-ink"
+  }`;
+
+function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; drafts: readonly Draft[] }) {
+  const t = useT();
+  const { state, dispatch } = useShell();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => dispatch({ type: "openSession", mode: "design", id: null })}
+        className="rounded border border-line bg-elevated px-2 py-1.5 text-left text-sm text-ink hover:bg-white/10"
+      >
+        {t("shell.nav.new")}
+      </button>
+      <section aria-label={t("shell.nav.projects")} className="min-h-0 space-y-1">
+        <div className="flex items-center justify-between">
+          <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.projects")}</h2>
+          <button
+            type="button"
+            aria-label={t("shell.nav.addProject")}
+            title={t("shell.nav.addProject")}
+            onClick={() => dispatch({ type: "setNewProject", open: true })}
+            className="rounded px-1.5 text-sm text-ink-2 hover:bg-white/10 hover:text-ink"
+          >
+            {t("shell.nav.addProjectBtn")}
+          </button>
+        </div>
+        {projects.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.nav.noProjects")}</p>}
+        {projects.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            title={p.path}
+            aria-current={state.activeProjectId === p.id ? "true" : undefined}
+            onClick={() => {
+              dispatch({ type: "setProject", projectId: p.id });
+              dispatch({ type: "setMode", mode: "build" });
+              dispatch({ type: "setView", view: "workspace" });
+              dispatch({ type: "openTab", tab: projectTab(p) });
+            }}
+            className={navCls(state.activeProjectId === p.id)}
+          >
+            {p.name}
+          </button>
+        ))}
+      </section>
+      <section aria-label={t("shell.nav.drafts")} className="min-h-0 space-y-1">
+        <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.drafts")}</h2>
+        {drafts.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.nav.noDrafts")}</p>}
+        {drafts.map((s) => (
+          <button
+            key={s.session_id}
+            type="button"
+            aria-current={state.selectedSession.design === s.session_id ? "true" : undefined}
+            onClick={() => dispatch({ type: "openSession", mode: "design", id: s.session_id })}
+            className={navCls(state.mode === "design" && state.selectedSession.design === s.session_id)}
+          >
+            {s.title}
+          </button>
+        ))}
+      </section>
+    </>
+  );
+}
+
+function RunsList() {
+  const t = useT();
+  const { state, dispatch } = useShell();
+  const projectId = state.activeProjectId;
+  const runs = useRunList(projectId, state.activeRunId, null);
+  return (
+    <section aria-label={t("shell.sidebar.runs")} className="min-h-0 space-y-1">
+      <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.sidebar.runs")}</h2>
+      {!projectId && <p className="px-2 text-xs text-ink-3">{t("shell.sidebar.pickProject")}</p>}
+      {projectId && runs.items.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.sidebar.noRuns")}</p>}
+      {projectId &&
+        runs.items.map((r) => (
+          <button
+            key={r.run_id}
+            type="button"
+            title={r.request}
+            aria-current={state.activeRunId === r.run_id ? "true" : undefined}
+            onClick={() => {
+              dispatch({ type: "setRun", runId: r.run_id });
+              dispatch({ type: "setView", view: "workspace" });
+              dispatch({ type: "openTab", tab: runTab(projectId, r.run_id, r.request) });
+            }}
+            className={navCls(state.activeRunId === r.run_id)}
+          >
+            <span className="text-ink-3">{RUN_STATE_LABEL[r.state] ?? r.state}</span> · {r.request}
+          </button>
+        ))}
+    </section>
+  );
+}

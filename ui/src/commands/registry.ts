@@ -5,8 +5,6 @@ import { LOCALE_NAME, t, type Locale } from "../i18n";
 import type { ProjectInfo } from "../api/types";
 import type {
   ActivityView,
-  InspectorTab,
-  InspectorTarget,
   RunSubTab,
   ShellAction,
   ShellMode,
@@ -114,13 +112,6 @@ const MODE_LABEL: Record<ShellMode, string> = {
   build: "Build",
 };
 
-const INSPECTOR_COMMANDS: { tab: InspectorTab; keywords: string[] }[] = [
-  { tab: "diff", keywords: ["diff", "denetim", "audit", "değişiklik"] },
-  { tab: "dag", keywords: ["dag", "görev", "graf"] },
-  { tab: "ledger", keywords: ["karar", "defter", "ledger"] },
-  { tab: "ast", keywords: ["ast", "bağlam", "dilim", "slice"] },
-];
-
 const ACTIVITY_COMMANDS: readonly Exclude<ActivityView, "lab" | "settings">[] =
   ["explorer", "search", "changes", "runs"];
 
@@ -131,21 +122,7 @@ const RUN_SUBTAB_COMMANDS: { tab: RunSubTab; keywords: string[] }[] = [
   { tab: "ledger", keywords: ["ledger", "decision"] },
 ];
 
-function inspectorTargetFor(
-  tab: InspectorTab,
-  s: ShellState,
-): InspectorTarget | null {
-  if (tab === "ledger") {
-    const id =
-      s.view === "session" && s.mode !== "build"
-        ? s.selectedSession[s.mode]
-        : null;
-    return id ? { kind: "session", sessionId: id } : null;
-  }
-  return s.activeRunId ? { kind: "run", runId: s.activeRunId } : null;
-}
-
-/** Yerleşik komutlar (B1; C1'de müfettiş sekme komutları eklendi). */
+/** Yerleşik komutlar (B1; ADR-010: etkinlik/bölge/koşu alt sekme komutları). */
 export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   ...projects.map<Command>((p) => ({
     id: `project.switch.${p.id}`,
@@ -223,19 +200,6 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     keywords: ["ayarlar", "sağlık", "health", "doctor", "settings"],
     run: ({ dispatch }) => dispatch({ type: "setView", view: "settings" }),
   },
-  ...INSPECTOR_COMMANDS.map<Command>((c) => ({
-    id: `inspector.open.${c.tab}`,
-    title: t(`shell.cmd.open.${c.tab}`),
-    group: t("shell.cmd.group.inspector"),
-    keywords: c.keywords,
-    // Hedef etkin bağlamdan türetilir: Diff/DAG/AST aktif koşuyu, Karar Defteri aktif oturumu gösterir.
-    run: ({ dispatch }) =>
-      dispatch({
-        type: "openInspector",
-        tab: c.tab,
-        target: inspectorTargetFor(c.tab, shell),
-      }),
-  })),
   {
     id: "sidebar.toggle",
     title: shell.sidebarOpen
@@ -290,15 +254,6 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     keywords: c.keywords,
     run: ({ dispatch }) => dispatch({ type: "setRunSubTab", tab: c.tab }),
   })),
-  {
-    id: "inspector.toggle",
-    title: shell.inspectorOpen
-      ? t("shell.cmd.inspectorClose")
-      : t("shell.cmd.inspectorOpen"),
-    group: t("shell.cmd.group.view"),
-    keywords: ["inspector", "müfettiş", "çekmece", "diff", "dag", "cmd+i"],
-    run: ({ dispatch }) => dispatch({ type: "toggleInspector" }),
-  },
   // Dil komutları: her dil kendi adıyla görünür ("Language: English" / "Dil: Türkçe").
   {
     id: "language.en",
