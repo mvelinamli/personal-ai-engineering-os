@@ -10,21 +10,13 @@ yeniden deneme yok). ``apply_finding`` saf bir yardımcıdır (saat parametre).
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import ValidationError
 
 from aios_daemon.contracts.config import ModelRef, Profile, SessionLimits
 from aios_daemon.contracts.drivers import InvokeRequest, InvokeResult, ModelFamily
-from aios_daemon.contracts.session import (
-    LEDGER_ITEM_MAX_CHARS,
-    LEDGER_LIST_MAX,
-    CritiqueCard,
-    CritiqueFinding,
-    DecisionLedger,
-    SessionTime,
-    clamp_text,
-)
+from aios_daemon.contracts.session import CritiqueCard, DecisionLedger, SessionTime
 from aios_daemon.drivers.base import apply_schema_check, extract_json
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.session.families import (
@@ -33,12 +25,19 @@ from aios_daemon.session.families import (
     pick_cross_family,
     resolve_candidates,
 )
-from aios_daemon.session.ledger import render_ledger, similar
+from aios_daemon.session.ledger import (
+    CANDIDATE_MARK,
+    FindingApplyError,
+    apply_finding,
+    render_ledger,
+)
 
+__all__ = ["CANDIDATE_MARK", "FindingApplyError", "apply_finding"]
+
+_SEVERITIES = frozenset(["critical", "tradeoff", "simplification"])
 CritiqueStatus = Literal["ok", "no_cross_family", "schema_error", "failed"]
 
 DESIGN_CRITIC_PROFILE = "design_critic"
-CANDIDATE_MARK = "[aday] "
 
 CRITIQUE_OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -71,10 +70,6 @@ SYSTEM_PROMPT = (
 )
 
 
-class FindingApplyError(ValueError):
-    """Bulgu deftere işlenemedi (liste dolu / geçersiz indeks)."""
-
-
 @dataclass(frozen=True)
 class CritiqueOutcome:
     status: CritiqueStatus
@@ -91,7 +86,8 @@ class CritiqueOutcome:
 
 
 def default_critic_profile() -> Profile:
-    """``design_critic`` yoksa kod içi varsayılan (ADR D5/D9): google pro, claude sonnet."""
+    """``design_critic`` yoksa kod içi varsayılan (ADR D5/D9): google pro, claude sonnet
+    (maliyet: opus değil); ``run_critique`` aktif aileye göre süzer."""
     return Profile(
         candidates=[
             ModelRef(provider="google_cli", model="pro"),
@@ -124,7 +120,13 @@ async def run_critique(
 ) -> CritiqueOutcome:
     """Tek eleştiri denemesi. ``workdir`` nötr dizin (proje değil)."""
     active = pool.family_of(active_provider) or family_for(active_provider, active_model)
-    cands = resolve_candidates(profile.chain(), pool.family_of)
+    if active is None:
+        return CritiqueOutcome(
+            "no_cross_family", detail=f"aktif aile çözülemedi (sağlayıcı={active_provider})"
+        )
+    # Yalnız havuzda kayıtlı sağlayıcılar aday olabilir (ad tabanlı yedek yalnız aktif aile için)
+    registered = [r for r in profile.chain() if pool.family_of(r.provider) is not None]
+    cands = resolve_candidates(registered, pool.family_of)
     picked = pick_cross_family(active, cands)
     if picked is None:
         return CritiqueOutcome(
@@ -141,6 +143,13 @@ async def run_critique(
         timeout_sec=limits.aux_timeout_sec,
     )
     res = await pool.invoke(profile, req, exclude_families=exclude_families_for(active))
+    if not res.provider and res.error_kind == "unavailable":  # hiçbir aday çağrılmadı
+        return CritiqueOutcome(
+            "no_cross_family",
+            result=res,
+            active_family=active,
+            detail=f"uygun çapraz aile adayı yok: {res.error_detail}"[:300],
+        )
     res = apply_schema_check(res, req)
     if res.error_kind == "schema_error":
         return CritiqueOutcome(
@@ -160,13 +169,28 @@ async def run_critique(
             "schema_error", result=res, active_family=active, detail="JSON ayrıştırılamadı"
         )
     family = pool.family_of(res.provider) or picked.family
+    findings_raw: Any = parsed.get("findings")
+    raw_list: list[Any] = list(findings_raw) if isinstance(findings_raw, list) else []  # pyright: ignore[reportUnknownArgumentType]
+    good: list[Any] = []
+    dropped = 0
+    for f in raw_list:
+        if isinstance(f, dict) and cast("dict[str, Any]", f).get("severity") in _SEVERITIES:
+            good.append(f)
+        else:
+            dropped += 1
+    good = good[: limits.critique_max_findings]
+    if not good and not parsed.get("summary"):
+        return CritiqueOutcome(
+            "schema_error",
+            result=res,
+            active_family=active,
+            detail=f"geçerli bulgu/özet yok ({dropped} bulgu atıldı)",
+        )
     try:
-        findings: Any = parsed.get("findings")
-        if isinstance(findings, list):
-            parsed = {**parsed, "findings": findings[: limits.critique_max_findings]}  # pyright: ignore[reportUnknownVariableType]
         card = CritiqueCard.clamped(
             {
                 **parsed,
+                "findings": good,
                 "critique_id": critique_id,
                 "session_id": session_id,
                 "based_on_ledger_rev": ledger.revision,
@@ -180,30 +204,5 @@ async def run_critique(
         return CritiqueOutcome(
             "schema_error", result=res, active_family=active, detail=f"şema: {str(e)[:200]}"
         )
-    return CritiqueOutcome("ok", card=card, result=res, active_family=active)
-
-
-def apply_finding(
-    ledger: DecisionLedger, finding: CritiqueFinding, now: SessionTime
-) -> DecisionLedger:
-    """Karar Defterine İşle: bulgudan YENİ revizyon (saf).
-
-    critical/tradeoff → ``open_questions``; simplification → ``decided_items`` ADAYI
-    (``[aday]`` işaretli; otomatik terfi yok). Benzer öğe varsa liste değişmez ama revizyon
-    artar. ``based_on_turn_idx`` korunur; depo ``reason='finding'`` yazar."""
-    text = clamp_text(
-        f"{finding.title}: {finding.detail}" if finding.detail else finding.title,
-        LEDGER_ITEM_MAX_CHARS - len(CANDIDATE_MARK),
-    )
-    if finding.severity == "simplification":
-        key, item = "decided_items", CANDIDATE_MARK + text
-    else:
-        key, item = "open_questions", text
-    items: list[str] = list(getattr(ledger, key))
-    if not any(similar(item, x) for x in items):
-        if len(items) >= LEDGER_LIST_MAX:
-            raise FindingApplyError(f"{key} dolu ({LEDGER_LIST_MAX})")
-        items.append(item)
-    return ledger.model_copy(
-        update={key: items, "revision": ledger.revision + 1, "updated_at": now}
-    )
+    note = f"{dropped} geçersiz bulgu atıldı" if dropped else ""
+    return CritiqueOutcome("ok", card=card, result=res, active_family=active, detail=note)

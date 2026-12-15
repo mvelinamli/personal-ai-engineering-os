@@ -202,7 +202,8 @@ Plandaki modeller korunur; düzeltmeler:
   makinede dosya düzenlenmeden çalışır, U19):
   `ask_default` → `coder_standard` zinciri (claude sonnet; K6); `design_default` → claude sonnet (K6);
   `design_critic`
-  → `verifier_full.candidates` ∪ `planner_default` zinciri, aile süzgeciyle (D9);
+  → kod içi varsayılan `google_cli/pro` → `claude_cli/sonnet` (opus değil: maliyet), aktif aileye göre
+  süzülür (D9); profil tanımlıysa o kullanılır;
   `ledger_compressor` → `triage` zinciri (claude haiku) — K1. `config_templates/routing.yaml`'a
   bu dört profil yorum satırı örneğiyle eklenir; canlı politika dosyasına **dokunulmaz** (yazım
   yalnız REST + insan onayı, ADR-007 D10). **Danışman koruması (B1):** `lab/policy_patch.NEVER_MUTATED`
@@ -343,9 +344,22 @@ istem; birim testlenir).
   sayısı eşiği (`ledger_max_dropped_decisions`, varsayılan 1) aşarsa güncelleme **reddedilir** (yalnız
   yeni tur kanıtı varsa öğe düşebilir: her düşen karar için ona atıf yapan **ayrı** bir
   `revised_decisions` girdisi gerekir, bir gerekçe en çok bir düşüşü karşılar; gerekçesiz düşüşler eşiğe
-  sayılır). Benzerlik: durak kelimesiz Jaccard ≥ 0.5 ya da küçük kümede ≥ 3 anlamlı kelime ve ≥ %80
-  içerme; olumsuzlama çevrimi ("kullan" ↔ "kullanma", "use" ↔ "don't use") benzer sayılmaz. Güncelleme
+  sayılır). Atıf: karar ≤2 anlamlı kelimeyse %100 eşleşme, ayrıca gerekçede karar metninde olmayan en az
+  2 yeni anlamlı kelime (düz kopya geçmez). **Koruma sessiz düşüşü önler, kötü niyetli/uydurma gerekçeyi
+  önlemez;** `revised_decisions` kullanıcıya görünür kalır. Benzerlik: durak kelimesiz Jaccard ≥ 0.5 ya da küçük kümede ≥ 3 anlamlı kelime ve ≥ %80
+  içerme; olumsuzlama çevrimi (çekimli Türkçe dahil: ortak kök + tek tarafta `-ma/-me/-mı…`
+  biçimbirimi, "değil/yok/-sız", not/never pariteleri; yanlış "farklı" yalnız gereksiz ret doğurur) ("kullan" ↔ "kullanma", "use" ↔ "don't use") benzer sayılmaz. Güncelleme
   başarılıysa `session.ledger_updated` (kalıcı olay).
+  **Normalize/olumsuzluk bilinen sınırları (D-F2):** `casefold` sonrası U+0307 silinir ve `ı`→`i`
+  katlanır (büyük harf / İ-ı ile atlatma kapalı). Çekimli işaretçiler: `değildir/değiliz/…`, `yoktur`,
+  `cannot`, `hiçbir`, `olmaz`. Ortak önek `m` ile bitince (`kullanmış`↔`kullanmamış`) ve daralma
+  (`istiyoruz`↔`istemiyoruz`) ele alınır. *Bilinen sınır:* ünsüz yumuşaması (`ediyoruz`↔`etmiyoruz`) yakalanmaz.
+  *Bilinen sınır:* mastar/isim-fiil `-mak/-ma` olumsuz sayılabilir (`Postgres kullanmak` ≠ `kullanacağız`)
+  → gereksiz ret, sessiz kayıp değil. *Kapsam dışı:* zıt anlamlı sözcükler (avoid, disable/enable, stop
+  using); yanlış-benzer riski vardır. *Parite sınırı:* çift olumsuzlama paritesi (`değil … yok`) çift
+  sayıda işaretçiyi olumlu sayar. *m5:* sıkıştırıcı `<tur`'u `‹tur` yazsa da `normalize` noktalamayı
+  attığından karşılaştırma bunu "değişti" görmez (testli). *m6:* `_tail_pairs` sınırsız olabilir ama
+  `build_design_prompt` bütçe döngüsü en eski çifti düşürür; sabit kısım aşılırsa `over_budget`.
 - **Girdi sınırı:** kapsanmamış turlar EN ESKİDEN başlayarak sığdığı kadar alınır; `based_on_turn_idx` =
   istemde gerçekten yer alan son idx (kalanlar sonraki sıkıştırmada ele alınır). Kapsanmamış tur yoksa
   `skipped` (model çağrısı yok).
@@ -359,7 +373,10 @@ istem; birim testlenir).
 ### D9 — Çapraz aile eleştirisi (`session/critique.py`, saf `families.py`)
 - Eleştirmen ailesi ≠ oturumun **aktif model ailesi** (`pool.family_of(active_provider)`). Havuz
   çağrısı `exclude_families={aktif aile}` ile `design_critic` zincirinden yapılır: aktif claude ise
-  gemini (`google_cli/pro`), aktif gemini ise claude (`opus`) seçilir. Eşleşecek aile yoksa/devre
+  gemini (`google_cli/pro`), aktif gemini ise claude (`sonnet`; maliyet için varsayılan opus değil) seçilir. Adaylar yalnız havuzda
+  **kayıtlı** sağlayıcılardır (`pool.family_of(provider) is not None`); ad tabanlı yedek eşleme yalnız
+  aktif aile içindir. Aktif aile çözülemezse yine 409 (`aktif aile çözülemedi`); havuz hiç aday
+  çağırmadan biterse (`result.provider==""`, `unavailable`) de `no_cross_family`. Eşleşecek aile yoksa/devre
   açıksa **409 `no_cross_family`** (aynı aileye düşmek yok; plan kuralı).
 - Eleştirmene yalnız güncel `DecisionLedger` gider (ham sohbet değil); nötr `workdir`, `text_only`.
   gemini'nin `workspace_refusal`'ı taslak dizininde tetiklenmez (D5).
@@ -367,8 +384,16 @@ istem; birim testlenir).
   `schema_error` olursa kart üretilmez, tur hatası olarak bildirilir (otomatik yeniden deneme yok).
 - "Karar Defterine İşle" (`POST /api/sessions/{id}/critiques/{cid}/apply` + `finding_index`): saf
   `ledger.apply_finding` bulguyu `open_questions` (critical/tradeoff) ya da `decided_items` **adayı**
-  olarak ekler, `ledger_revisions.reason='finding'`. Karar öğesine otomatik terfi yok: kullanıcı
+  olarak ekler, `ledger_revisions.reason='finding'`. `apply_finding(...) -> (defter, eklendi)`:
+  benzer öğe varsa (`[aday] ` öneki atılarak) defter DEĞİŞMEDEN döner, revizyon artmaz, `eklendi=False`
+  (S5 "zaten var" gösterir); liste doluysa `FindingApplyError`. Geçersiz severity'li/dict olmayan tek
+  bulgu atılır (sayısı `CritiqueOutcome.detail`'e), tüm kart düşmez; geçerli bulgu ve özet yoksa
+  `schema_error`. Karar öğesine otomatik terfi yok: kullanıcı
   onayı = tıklamanın kendisi.
+- **S5 notları (kod yok):** `result.provider==""` ise `session_calls` satırı yazılmaz (çağrı olmadı);
+  `DesignPrompt.over_budget` ise S5 uyarı (`limit_warning`) yayınlar ve yeni mesaj üst sınırı servis
+  katmanında uygulanır. Defter/eleştirmen istemindeki veri `neutralize` (NFKC benzeri elle katlama — `unicodedata` saf modül izin listesinde yok; tam genişlik, sıfır genişlik, soft hyphen, LRM/RLM, bidi denetimi, 〈〉 + boşluklu/tam genişlik
+  ayraç dayanıklı; `tur`, `yeni_mesaj`, `turlar`, `karar_defteri`) ile etkisizleştirilir.
 - Eleştiri ham sohbette `role="critique"` turu olarak görünür (kart); sonraki turların bağlamına
   eklenmez (yalnız deftere işlenirse etkiler).
 

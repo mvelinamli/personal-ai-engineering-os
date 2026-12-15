@@ -44,13 +44,14 @@ def _render_turn(t: ChatTurn) -> str:
 
 
 def _tail_pairs(hist: Sequence[ChatTurn], pairs: int) -> list[ChatTurn]:
-    """Son ``pairs`` kullanıcı+asistan çifti (en çok ``2*pairs`` mesaj); kullanıcıyla başlar."""
+    """Son ``pairs`` KULLANICI mesajı ve her birinden sonra gelen asistan yanıtları; kullanıcıyla
+    başlar (seçim mesaj sayısına değil kullanıcı mesajı sayısına göre)."""
     if pairs <= 0:
         return []
-    tail = list(hist[-2 * pairs :])
-    while tail and tail[0].role != "user":
-        tail.pop(0)
-    return tail
+    user_pos = [i for i, t in enumerate(hist) if t.role == "user"]
+    if not user_pos:
+        return []
+    return list(hist[user_pos[-pairs:][0] :])
 
 
 def build_design_prompt(

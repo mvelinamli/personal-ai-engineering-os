@@ -38,16 +38,15 @@ profiles:
 
   # ASK / DESIGN oturumları (ADR-008). Tanımlı değilse kod içi varsayılanlar kullanılır
   # (ask_default/design_default → claude sonnet, ledger_compressor → triage zinciri, design_critic →
-  # verifier_full ∪ planner_default zinciri; oturum modeli kullanıcı seçer, eleştirmen daima farklı aile).
+  # google_cli/pro → claude_cli/sonnet, aktif aileye göre süzülür; oturum modeli kullanıcı seçer,
+  # eleştirmen daima farklı aile).
   # Örnek (yorumdan çıkarın):
   #   ask_default:
   #     primary: { provider: "claude_cli", model: "sonnet" }
   #   design_default:
   #     primary: { provider: "claude_cli", model: "sonnet" }
   #   design_critic:
-  #     candidates:
-  #       - { provider: "google_cli", model: "pro" }
-  #       - { provider: "claude_cli", model: "opus" }
+  #     candidates: [{ provider: "google_cli", model: "pro" }, { provider: "claude_cli", model: "sonnet" }]
   #   ledger_compressor:
   #     primary: { provider: "claude_cli", model: "haiku" }
 
