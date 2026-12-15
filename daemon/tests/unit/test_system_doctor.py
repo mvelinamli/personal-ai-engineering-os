@@ -383,3 +383,109 @@ def test_runner_gets_merged_path_not_in_output(home: Path) -> None:
     doctor(home, runner=r)
     assert r.envs and all(e is not None and "/login/bin" in e["PATH"] for e in r.envs)
     assert all(c[1:] == ["--version"] for c in r.calls)
+
+
+def _set_host_port(d: Path, host: str, port: int) -> str:
+    text = (d / "config.yaml").read_text()
+    return text.replace('host: "127.0.0.1"', f'host: "{host}"', 1).replace(
+        "port: 7337", f"port: {port}", 1
+    )
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "example.com", "::1"])
+def test_daemon_non_loopback_host_forced_to_127(home: Path, host: str) -> None:
+    d = make_config(home)
+    text = _set_host_port(d, host, 9911)
+    (d / "config.yaml").write_text(text)
+    http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
+    rep = doctor(home, http=http)
+    assert by_id(rep)["config.app_config"].status == "pass"
+    daemon_urls = [u for u in http.urls if "/api/health" in u]
+    assert daemon_urls == ["http://127.0.0.1:9911/api/health"]
+
+
+def test_daemon_localhost_host_kept(home: Path) -> None:
+    d = make_config(home)
+    text = _set_host_port(d, "localhost", 9911)
+    (d / "config.yaml").write_text(text)
+    http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
+    doctor(home, http=http)
+    assert [u for u in http.urls if "/api/health" in u] == ["http://localhost:9911/api/health"]
+
+
+def test_daemon_foreign_service_warns(home: Path) -> None:
+    make_config(home)
+    url = "http://127.0.0.1:7337/api/health"
+    for body in ("<html>nginx</html>", json.dumps({"hello": "x"}), json.dumps([1])):
+        routes = {**ROUTES, url: HttpResponse(200, body)}
+        item = by_id(doctor(home, http=FakeHttp(dict(routes))))["daemon.health"]
+        assert item.status == "warn" and "başka bir servis" in item.detail
+
+
+def test_local_llm_ollama_native_format(home: Path) -> None:
+    make_config(home)
+    url = "http://127.0.0.1:11434/v1/models"
+    native = HttpResponse(200, json.dumps({"models": [{"name": "qwen2.5-coder:latest"}]}))
+    item = by_id(doctor(home, http=FakeHttp({**ROUTES, url: native})))["local_llm.local"]
+    assert item.status == "pass"
+
+
+def test_local_llm_404_without_v1_hints_v1(home: Path) -> None:
+    d = make_config(home)
+    text = (
+        (d / "config.yaml")
+        .read_text()
+        .replace("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434")
+    )
+    (d / "config.yaml").write_text(text)
+    routes = {**ROUTES, "http://127.0.0.1:11434/models": HttpResponse(404, "")}
+    item = by_id(doctor(home, http=FakeHttp(dict(routes))))["local_llm.local"]
+    assert item.status == "warn" and item.fix_hint and "/v1" in item.fix_hint
+    # /v1 ile biten base_url'de 404 → /v1 ipucu yok
+    routes2 = {**ROUTES, "http://127.0.0.1:11434/v1/models": HttpResponse(404, "")}
+    item2 = by_id(doctor(home, http=FakeHttp(dict(routes2))))["local_llm.local"]
+    assert item2.fix_hint and "/v1 ekleyin" not in item2.fix_hint
+
+
+def test_binary_tilde_rejected_by_config_with_clear_detail(home: Path) -> None:
+    # Şema '~' içeren binary'yi zaten reddeder; doctor bunu app_config fail'i olarak gösterir
+    # (savunmacı ~ açılımı _Ctx.version_of'ta, home'a göre; şema geçildiğinde de güvenli).
+    d = make_config(home)
+    text = (d / "config.yaml").read_text().replace('binary: "codex"', 'binary: "~/bin/codex"')
+    (d / "config.yaml").write_text(text)
+    item = by_id(doctor(home))["config.app_config"]
+    assert item.status == "fail" and "~" in item.detail
+
+
+def test_version_of_expands_tilde_against_home(home: Path) -> None:
+    from aios_daemon.system.doctor import _Ctx  # pyright: ignore[reportPrivateUsage]
+
+    seen: list[str] = []
+
+    def which(name: str, path: str | None = None) -> str | None:
+        seen.append(name)
+        return name
+
+    ctx = _Ctx(home, {}, FakeRunner(), FakeHttp({}), which, "/usr/bin", {})
+    found, _ = asyncio.run(ctx.version_of("~/bin/codex"))
+    assert found == str(home / "bin" / "codex") and seen == [found]
+
+
+def test_version_output_scrubbed(home: Path) -> None:
+    make_config(home)
+    runner = FakeRunner({"claude": CommandResult(0, f"claude {SECRET}\n", "")})
+    rep = doctor(home, runner=runner, env={"PATH": "/usr/bin", "API_TOKEN": SECRET})
+    assert SECRET not in rep.model_dump_json()
+
+
+def test_login_resolver_empty_falls_back_to_injected_env(home: Path) -> None:
+    make_config(home)
+
+    async def empty() -> Mapping[str, str]:
+        return {}
+
+    runner = FakeRunner()
+    rep = doctor(home, runner=runner, env={"PATH": "/gui/bin", "FOO": "bar"}, login=empty)
+    assert by_id(rep)["core.login_path"].status == "warn"
+    assert runner.envs and all(e is not None and e["FOO"] == "bar" for e in runner.envs)
+    assert all(e is not None and e["PATH"] == "/gui/bin" for e in runner.envs)

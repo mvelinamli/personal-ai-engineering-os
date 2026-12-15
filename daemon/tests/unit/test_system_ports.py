@@ -101,3 +101,21 @@ def test_which_uses_given_path(tmp_path: Path) -> None:
     which = ShutilWhich()
     assert which("tool-x", str(tmp_path)) == str(exe)
     assert which("tool-x", "/nonexistent-dir") is None
+
+
+def test_http_client_ignores_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    seen: dict[str, object] = {}
+    real = httpx.AsyncClient
+
+    def spy(*args: object, **kwargs: object) -> httpx.AsyncClient:
+        seen.update(kwargs)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "AsyncClient", spy)
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="ok")
+
+    res = asyncio.run(_probe(httpx.MockTransport(handler)).get("http://127.0.0.1:1/", timeout=1))
+    assert res.status == 200 and seen["trust_env"] is False

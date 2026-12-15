@@ -119,6 +119,7 @@ class _Ctx:
 
     async def version_of(self, binary: str) -> tuple[str | None, str]:
         """(çözülmüş yol | None, ilk satır sürüm metni | hata metni)."""
+        binary = str(_expand(binary, self.home)) if binary.startswith("~") else binary
         found = self.which(binary, self.search_path)
         if found is None:
             return None, "bulunamadı"
@@ -129,7 +130,8 @@ class _Ctx:
             return found, f"--version {CMD_TIMEOUT_SEC:g} sn içinde yanıt vermedi"
         if not res.ok:
             return found, f"--version çıkış kodu {res.returncode}"
-        return found, _first_line(res.stdout) or _first_line(res.stderr) or "sürüm okunamadı"
+        line = _first_line(res.stdout) or _first_line(res.stderr) or "sürüm okunamadı"
+        return found, _scrub(line, self.env)
 
 
 async def _check_git(ctx: _Ctx) -> DoctorCheckItem:
@@ -327,6 +329,25 @@ async def _check_provider(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCh
     return _item("provider", name, "pass", f"{base} {text}")
 
 
+def _model_ids(payload: Any) -> set[str]:
+    """OpenAI (``data[].id``) ve Ollama yerel (``models[].name|model``) biçimleri."""
+    ids: set[str] = set()
+    if not isinstance(payload, dict):
+        return ids
+    top = cast("dict[str, Any]", payload)
+    for key, fields in (("data", ("id",)), ("models", ("name", "model"))):
+        raw: Any = top.get(key)
+        if not isinstance(raw, list):
+            continue
+        for m in cast("list[Any]", raw):
+            if isinstance(m, dict):
+                entry = cast("dict[str, Any]", m)
+                for f in fields:
+                    if entry.get(f):
+                        ids.add(str(entry[f]))
+    return ids
+
+
 def _model_present(model: str, ids: set[str]) -> bool:
     return model in ids or f"{model}:latest" in ids
 
@@ -348,20 +369,13 @@ async def _check_local(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCheck
             "yerel sunucuyu başlatın: ollama serve",
         )
     if resp.status != 200:
-        return _item(
-            "local_llm",
-            name,
-            "warn",
-            f"{url} HTTP {resp.status} döndü",
-            "yerel sunucuyu denetleyin: ollama serve",
-        )
+        hint = "yerel sunucuyu denetleyin: ollama serve"
+        if resp.status == 404 and not cfg.base_url.rstrip("/").endswith("/v1"):
+            hint = "base_url'e /v1 ekleyin (örn. http://127.0.0.1:11434/v1)"
+        return _item("local_llm", name, "warn", f"{url} HTTP {resp.status} döndü", hint)
     try:
         payload: Any = json.loads(resp.body)
-        raw: Any = (
-            cast("dict[str, Any]", payload).get("data") if isinstance(payload, dict) else None
-        )
-        data = cast("list[Any]", raw) if isinstance(raw, list) else []
-        ids = {str(cast("dict[str, Any]", m).get("id", "")) for m in data if isinstance(m, dict)}
+        ids = _model_ids(payload)
     except (ValueError, AttributeError):
         return _item("local_llm", name, "warn", f"{url} geçerli JSON döndürmedi", None)
     ids.discard("")
@@ -393,12 +407,24 @@ async def _check_daemon(ctx: _Ctx, settings: DaemonSettings) -> DoctorCheckItem:
     if resp.status != 200:
         return _item("daemon", "health", "warn", f"{url} HTTP {resp.status} döndü", "aios serve")
     mode = ""
+    is_aios = False
     try:
         payload: Any = json.loads(resp.body)
         if isinstance(payload, dict):
-            mode = str(cast("dict[str, Any]", payload).get("mode", ""))
+            body = cast("dict[str, Any]", payload)
+            is_aios = body.get("status") == "ok"  # contracts.api.HealthResponse
+            mode = str(body.get("mode", ""))
     except ValueError:
         pass
+    if not is_aios:
+        return _item(
+            "daemon",
+            "health",
+            "warn",
+            f"{url} aios health şemasında yanıt vermedi; port başka bir servis tarafından "
+            "kullanılıyor olabilir",
+            "config.yaml'daki daemon.port değerini denetleyin",
+        )
     if mode == "setup":
         return _item(
             "daemon",
@@ -468,6 +494,8 @@ async def _run(
         login_env = dict(await (login_resolver or resolve_login_env)())
     except Exception:
         login_env = {}
+    if not login_env:  # çözülemedi → enjekte edilen env (login PATH'i boş kalır → uyarı)
+        login_env = {k: v for k, v in env.items() if k != "PATH"}
     gui_path = env.get("PATH", "")
     login_path = login_env.get("PATH", "")
     search_path = os.pathsep.join(p for p in (login_path, gui_path) if p)

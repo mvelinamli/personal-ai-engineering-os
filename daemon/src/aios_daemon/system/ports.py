@@ -97,7 +97,10 @@ class HttpxProbe:
         try:
             async with (
                 httpx.AsyncClient(
-                    timeout=timeout, follow_redirects=False, transport=self._transport
+                    timeout=timeout,
+                    follow_redirects=False,
+                    transport=self._transport,
+                    trust_env=False,  # HTTP_PROXY vb. yerel yoklamaları etkilemesin
                 ) as client,
                 client.stream("GET", url, headers=dict(headers or {})) as resp,
             ):
