@@ -29,3 +29,8 @@ export function runTab(
     ref: { projectId, runId },
   };
 }
+
+/** Birleştirme onayı sekmesi (orta alan); koşu sekmesi gibi `ref.projectId` taşır. */
+export function mergeTab(projectId: string, runId: string, title: string): EditorTab {
+  return { id: `merge:${runId}`, kind: "merge", title, ref: { projectId, runId } };
+}

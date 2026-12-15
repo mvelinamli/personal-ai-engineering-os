@@ -22,8 +22,14 @@ class GitError(RuntimeError):
         super().__init__(f"{cmd} → exit {result.exit_code}: {result.stderr.strip()[:500]}")
 
 
-async def git(cwd: Path, *args: str, check: bool = True, timeout: float = 120.0) -> ProcResult:
-    res = await run(("git", *AIOS_IDENTITY, *args), cwd=cwd, timeout=timeout)
+async def git(
+    cwd: Path,
+    *args: str,
+    check: bool = True,
+    timeout: float = 120.0,
+    stdin: bytes | None = None,
+) -> ProcResult:
+    res = await run(("git", *AIOS_IDENTITY, *args), cwd=cwd, timeout=timeout, stdin=stdin)
     if check and not res.ok:
         raise GitError(res)
     return res

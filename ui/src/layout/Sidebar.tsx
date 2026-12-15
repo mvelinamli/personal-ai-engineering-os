@@ -3,6 +3,7 @@
 import type { ProjectInfo } from "../api/types";
 import { useT, type MessageKey } from "../i18n";
 import { RUN_STATE_LABEL } from "../lib/labels";
+import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
 import { projectTab, runTab } from "./tabs";
 import {
@@ -33,10 +34,11 @@ export function Sidebar({ projects, drafts }: { projects: readonly ProjectInfo[]
       {state.view === "settings" && <SettingsSections />}
       {state.view === "workspace" && a === "explorer" && <Explorer projects={projects} drafts={drafts} />}
       {state.view === "workspace" && a === "runs" && <RunsList />}
-      {state.view === "workspace" && (a === "search" || a === "changes") && (
+      {state.view === "workspace" && a === "changes" && <ChangesPanel />}
+      {state.view === "workspace" && a === "search" && (
         <section className="space-y-1">
           <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">
-            {t(a === "search" ? "shell.activity.search" : "shell.activity.changes")}
+            {t("shell.activity.search")}
           </h2>
           <p className="px-2 text-xs text-ink-3">{t("shell.sidebar.later")}</p>
         </section>

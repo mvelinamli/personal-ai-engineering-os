@@ -108,6 +108,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Tree */
+        get: operations["project_tree_api_projects__project_id__tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project File */
+        get: operations["project_file_api_projects__project_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -1256,6 +1290,26 @@ export interface components {
             /** Zero Streak */
             zero_streak: number;
         };
+        /** GateSpec */
+        GateSpec: {
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "build" | "lint" | "typecheck" | "test";
+            /** Command */
+            command: string;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+            /**
+             * Timeout Sec
+             * @default 600
+             */
+            timeout_sec: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1537,6 +1591,37 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /**
+         * ProjectFile
+         * @description `GET /api/projects/{id}/file`: file content (read-only, ADR-010 D7).
+         */
+        ProjectFile: {
+            /**
+             * Path
+             * @description Project-relative POSIX path.
+             */
+            path: string;
+            /**
+             * Size
+             * @description File size in bytes.
+             */
+            size: number;
+            /**
+             * Binary
+             * @description True if the file looks binary; content is then null.
+             */
+            binary: boolean;
+            /**
+             * Content
+             * @description UTF-8 text (invalid bytes replaced); null for binary files.
+             */
+            content?: string | null;
+            /**
+             * Truncated
+             * @description True if content was cut at the size cap.
+             */
+            truncated: boolean;
+        };
         /** ProjectInfo */
         ProjectInfo: {
             /** Id */
@@ -1550,6 +1635,21 @@ export interface components {
              * Format: date-time
              */
             added_at: string;
+            /**
+             * Branch
+             * @description Current branch name; null if unknown or not a git repo.
+             */
+            branch?: string | null;
+            /**
+             * Clean
+             * @description True if the working tree has no changes (untracked too); null if unknown.
+             */
+            clean?: boolean | null;
+            /**
+             * Gates
+             * @description Gate commands detected from project files; null if undetected.
+             */
+            gates?: components["schemas"]["GateSpec"][] | null;
         };
         /** ProjectInitRequest */
         ProjectInitRequest: {
@@ -1590,6 +1690,27 @@ export interface components {
             registered: boolean;
             /** Hints */
             hints?: string[];
+        };
+        /**
+         * ProjectTree
+         * @description `GET /api/projects/{id}/tree`: one directory level (read-only, ADR-010 D7).
+         */
+        ProjectTree: {
+            /**
+             * Path
+             * @description Listed directory, project-relative POSIX path ('' = root).
+             */
+            path: string;
+            /**
+             * Entries
+             * @description Directories first, then files; by name.
+             */
+            entries: components["schemas"]["TreeEntry"][];
+            /**
+             * Truncated
+             * @description True if the entry list was cut at the entry cap.
+             */
+            truncated: boolean;
         };
         /** PromoteConfirmRequest */
         PromoteConfirmRequest: {
@@ -2457,6 +2578,30 @@ export interface components {
             task_category: string;
             miss: components["schemas"]["Rate"];
         };
+        /** TreeEntry */
+        TreeEntry: {
+            /**
+             * Name
+             * @description Entry file or directory name.
+             */
+            name: string;
+            /**
+             * Path
+             * @description Project-relative POSIX path.
+             */
+            path: string;
+            /**
+             * Kind
+             * @description Entry kind; symlinks are never listed.
+             * @enum {string}
+             */
+            kind: "file" | "dir";
+            /**
+             * Size
+             * @description Size in bytes (files only).
+             */
+            size?: number | null;
+        };
         /**
          * TurnAccepted
          * @description ``POST .../turns`` 202: ``turn_id`` asistan turudur (= ``in_flight.turn_id``).
@@ -2696,6 +2841,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_tree_api_projects__project_id__tree_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTree"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_file_api_projects__project_id__file_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFile"];
+                };
             };
             /** @description Validation Error */
             422: {

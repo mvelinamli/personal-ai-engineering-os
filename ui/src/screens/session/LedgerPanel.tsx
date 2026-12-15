@@ -12,6 +12,8 @@ interface Props {
   lastChange: LedgerChange | null;
   busy: boolean;
   onRevert: (revision: number) => void;
+  /** Açılışta seçili bölüm (orta alandaki "spec" sekmesi `spec` ile açar). */
+  initialTab?: "ledger" | "spec" | "revs";
 }
 
 function Section({ title, items, tone }: { title: string; items: string[]; tone?: string }) {
@@ -30,10 +32,10 @@ function Section({ title, items, tone }: { title: string; items: string[]; tone?
   );
 }
 
-export function LedgerPanel({ ledger, revisions, lastChange, busy, onRevert }: Props) {
+export function LedgerPanel({ ledger, revisions, lastChange, busy, onRevert, initialTab = "ledger" }: Props) {
   const t = useT();
   const tn = useTn();
-  const [tab, setTab] = useState<"ledger" | "spec" | "revs">("ledger");
+  const [tab, setTab] = useState<"ledger" | "spec" | "revs">(initialTab);
   const tabs: [typeof tab, string][] = [
     ["ledger", t("session.ledger.tabLedger")],
     ["spec", t("session.ledger.tabSpec")],

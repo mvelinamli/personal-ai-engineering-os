@@ -504,22 +504,6 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/api/projects/Q"))).toBe(true));
   });
 
-  it("Cmd+Enter IME bileşimi sırasında istek göndermez", async () => {
-    const { ui, calls } = setup();
-    render(ui(mkView(null)));
-    const box = screen.getByLabelText("Yeni istek");
-    fireEvent.change(box, { target: { value: "x" } });
-    fireEvent.keyDown(box, { key: "Enter", metaKey: true, isComposing: true });
-    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true, isComposing: true });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
-    // bileşim bittikten sonra aynı kısayol gönderir (testin gerçekten ayırt ettiğini doğrular)
-    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/runs"))).toBe(true));
-  });
-
   it("Koşuyu yenile komutu view.refresh çağırır; koşu listesini yenile listeyi yeniden ister", async () => {
     const refresh = vi.fn();
     const { ui, calls, runCommand } = setup();
@@ -614,45 +598,24 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
     expect(screen.getByLabelText("Koşu")).toBeInTheDocument();
   });
 
-  it("yeni istek: POST startRun, koşu seçilir; proje yokken giriş kapalı; Mod seçici kabuk modunu değiştirir", async () => {
-    const { ui, calls } = setup((u, init) => (init?.method === "POST" && u.endsWith("/api/runs") ? json(202, { run_id: "N1" }) : json(404, { code: "x", message: "x" })), { runId: null });
-    render(ui(mkView(null)));
-    const box = screen.getByLabelText("Yeni istek");
-    const send = screen.getByRole("button", { name: "İsteği gönder" });
-    expect(send).toBeDisabled();
-    fireEvent.change(box, { target: { value: " bir şey yap " } });
-    fireEvent.click(send);
-    await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/api/runs"))?.body).toEqual({ project_id: "P", request: "bir şey yap" }));
-    await waitFor(() => expect(shellRef.activeRunId).toBe("N1"));
-    expect(box).toHaveValue("");
-    const group = screen.getByRole("group", { name: "Çalışma modu" });
-    expect(within(group).getByRole("button", { name: "Build" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(within(group).getByRole("button", { name: "Ask" }));
-    expect(shellRef.mode).toBe("ask");
-  });
-
-  it("Cmd+Enter isteği gönderir; başlatma hatası gösterilir", async () => {
-    const { ui } = setup((u) => (u.endsWith("/api/runs") ? json(400, { code: "empty_request", message: "boş" }) : json(404, { code: "x", message: "x" })), { runId: null });
-    render(ui(mkView(null)));
-    const box = screen.getByLabelText("Yeni istek");
-    fireEvent.change(box, { target: { value: "x" } });
-    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    expect(await screen.findByRole("alert")).toHaveTextContent("boş");
-  });
-
-  it("proje yokken giriş kutusu devre dışıdır", () => {
-    const { ui } = setup(undefined, { projectId: null, runId: null, projects: [] });
-    render(ui(mkView(null)));
-    expect(screen.getByLabelText("Yeni istek")).toBeDisabled();
-  });
-
-  it("görünür düğme sayısı: plan onayı senaryosunda 6 düğme (eski ekranda aynı senaryoda 16)", () => {
+  it("görünür düğme sayısı: plan onayı senaryosunda 2 düğme (mod seçici ve istek kutusu ajan panelinde)", () => {
     const plan = { summary: "p", tasks: [] } as unknown as RunSnapshot["plan"];
     const { ui } = setup();
     render(ui(mkView(baseSnap({ state: "AWAITING_PLAN_APPROVAL", plan }))));
-    // Mod seçici 3 + İsteği gönder + Planı Onayla + Revize Et = 6. Eski: mod 3 + Denetim/Diff 1 + proje 1 + sil 1 +
-    // Proje ekle 1 + yenile 1 + İsteği gönder 1 + 3 koşu öğesi + İptal et 1 + Onayla/Revize/Reddet 3 = 16.
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Planı Onayla", "Revize Et", "Ask", "Design", "Build", "İsteği gönder"]);
+    // Orta alanda yalnız Planı Onayla + Revize Et kalır; mod seçici ve istek kutusu ajan panelindedir (ADR-010 P3).
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Planı Onayla", "Revize Et"]);
+  });
+});
+
+describe("ajan paneli koşu başlatınca liste tazelenir", () => {
+  it("kabuk refreshSeq artınca koşu listesi yeniden istenir (ilk çizimde fazladan istek yok)", async () => {
+    const { ui, calls } = setup();
+    const { rerender } = render(ui(mkView(null)));
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("/api/runs?"))).toHaveLength(1));
+    act(() => ctxRef.dispatch({ type: "refreshSidebar" }));
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("/api/runs?"))).toHaveLength(2));
+    rerender(ui(mkView(null)));
+    expect(calls.filter((c) => c.url.includes("/api/runs?"))).toHaveLength(2);
   });
 });
 

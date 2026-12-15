@@ -218,8 +218,8 @@ describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
     tauriWith(st("ready"), ["GIZLI_T1"]);
     render(<App />);
     await demoInMain();
-    act(() => screen.getByRole("button", { name: "Ask" }).click());
-    expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
+    act(() => screen.getByRole("button", { name: "Sor" }).click());
+    expect(screen.getByRole("button", { name: "Sor" })).toHaveAttribute("aria-pressed", "true");
     // Oturum seçici (akışın üstünde): listede kayıtlı oturum seçilir.
     const picker = await screen.findByRole("combobox", { name: "Oturum" });
     await waitFor(() => expect(within(picker).getAllByRole("option", { name: /Soru oturumu/ }).length).toBeGreaterThan(0));

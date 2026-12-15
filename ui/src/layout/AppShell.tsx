@@ -65,7 +65,7 @@ const REGION_ORDER = ["sidebar", "center", "panel", "agent"] as const;
 /** F6: görünür bölgeler arasında odak döngüsü (sol → orta → alt → sağ); Shift+F6 geriye. */
 export function cycleRegionFocus(root: ParentNode, back: boolean): void {
   const regions = REGION_ORDER.map((r) => root.querySelector<HTMLElement>(`[data-region="${r}"]`)).filter(
-    (el): el is HTMLElement => el !== null && el.closest(".hidden") === null,
+    (el): el is HTMLElement => el !== null && el.closest(".hidden, [hidden]") === null,
   );
   if (regions.length === 0) return;
   const cur = regions.findIndex((el) => el.contains(document.activeElement));
@@ -77,6 +77,7 @@ export function AppShell({
   children,
   agent,
   topBarAction,
+  centerFirst = false,
   registry: injected,
   isMac: isMacProp,
 }: {
@@ -86,6 +87,8 @@ export function AppShell({
   agent?: ReactNode;
   /** Üst çubuğun sağındaki tek bağlamsal eylem yuvası. */
   topBarAction?: ReactNode;
+  /** < 900px'te orta alan, ajan panelinin yerine görünür (BUILD'de karar bekleyen koşu: plan/merge onayı, ESCALATED). */
+  centerFirst?: boolean;
   registry?: CommandRegistry;
   /** Platform taklidi (test); verilmezse tarayıcıdan algılanır. */
   isMac?: boolean;
@@ -182,7 +185,8 @@ export function AppShell({
     // Zaten etkin etkinliğe yeniden tıklamak açık kaplamayı kapatır; aksi halde açar.
     setOverlayOpen(!(showOverlay && btn.getAttribute("aria-current") === "page"));
   };
-  const showAgent = state.agentOpen || narrowCenter;
+  const centerHidden = narrowCenter && !centerFirst;
+  const showAgent = narrowCenter ? !centerFirst : state.agentOpen;
   const panelMax = Math.floor((typeof window === "undefined" ? 800 : window.innerHeight) * 0.5);
   const sizes = state.sizes;
   useLayoutEffect(() => {
@@ -211,7 +215,7 @@ export function AppShell({
       dispatch({ type: "setProject", projectId: pid });
       return;
     }
-    if (activeTab.kind === "run" && activeTab.ref.runId && activeTab.ref.runId !== activeRunId)
+    if ((activeTab.kind === "run" || activeTab.kind === "merge") && activeTab.ref.runId && activeTab.ref.runId !== activeRunId)
       dispatch({ type: "setRun", runId: activeTab.ref.runId });
     else if (activeTab.kind === "project" && activeRunId !== null) dispatch({ type: "setRun", runId: null });
     // Yalnız sekme/proje değişimine tepki verir: BuildView'de elle koşu bırakmak sekmeyi geri çağırmaz.
@@ -344,7 +348,7 @@ export function AppShell({
             )}
             <div
               data-testid="center-region"
-              className={narrowCenter ? "hidden" : "flex min-w-0 flex-1 flex-col"}
+              className={centerHidden ? "hidden" : "flex min-w-0 flex-1 flex-col"}
             >
               <EditorTabs />
               <main
@@ -374,32 +378,31 @@ export function AppShell({
                 </>
               )}
             </div>
-            {showAgent && (
-              <>
-                {!narrowCenter && (
-                  <Resizer
-                    label={t("shell.resize.agent")}
-                    region="agent"
-                    axis="x"
-                    sign={-1}
-                    value={sizes.agent}
-                    target={rootRef}
-                    cssVar="--agent-w"
-                    onChange={(v) => setSize("agent", v)}
-                  />
-                )}
-                <aside
-                  aria-label={t("shell.agent.aria")}
-                  data-region="agent"
-                  tabIndex={-1}
-                  className={`min-h-0 overflow-y-auto bg-surface p-4 focus:outline-none ${
-                    narrowCenter ? "min-w-0 flex-1" : "w-[var(--agent-w)] shrink-0"
-                  }`}
-                >
-                  <TopBarSlotContext.Provider value={slotEl}>{agent}</TopBarSlotContext.Provider>
-                </aside>
-              </>
+            {showAgent && !narrowCenter && (
+              <Resizer
+                label={t("shell.resize.agent")}
+                region="agent"
+                axis="x"
+                sign={-1}
+                value={sizes.agent}
+                target={rootRef}
+                cssVar="--agent-w"
+                onChange={(v) => setSize("agent", v)}
+              />
             )}
+            {/* Ajan paneli kapalıyken DOM'da kalır (gizli + inert): yazılmakta olan mesaj ve WebSocket korunur. */}
+            <aside
+              aria-label={t("shell.agent.aria")}
+              data-region="agent"
+              tabIndex={-1}
+              hidden={!showAgent}
+              inert={!showAgent}
+              className={`min-h-0 min-w-0 overflow-y-auto overflow-x-hidden bg-surface p-4 focus:outline-none ${
+                narrowCenter ? "min-w-0 flex-1" : "w-[var(--agent-w)] shrink-0"
+              }`}
+            >
+              <TopBarSlotContext.Provider value={showAgent ? slotEl : null}>{agent}</TopBarSlotContext.Provider>
+            </aside>
           </div>
           <StatusBar>
             <CircuitPill providers={providers} onClick={() => dispatch({ type: "setView", view: "settings" })} />
