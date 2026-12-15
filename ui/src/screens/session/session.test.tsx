@@ -631,14 +631,17 @@ describe("useSession yaşam döngüsü", () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it("unmount WS'yi normal kodla kapatır ve kapanış sonrası yeniden bağlanmaz", async () => {
+  it("unmount WS'yi normal kodla kapatır; geç kapanış olayı yeni soket açmaz", async () => {
     const { sockets, unmount } = setupScreen();
     await waitFor(() => expect(sockets).toHaveLength(1));
     act(() => sockets[0]!.onopen?.(new Event("open")));
     unmount();
     expect(sockets[0]!.closed).toEqual([1000]);
-    // stop() dinleyicileri söker: geç gelen kapanış yeniden bağlanma zamanlayıcısı kurmaz.
-    expect(sockets[0]!.onclose).toBeNull();
+    // Davranış: unmount sonrası geç gelen kapanış (varsa) yeniden bağlanma başlatmaz.
+    vi.useFakeTimers();
+    sockets[0]!.onclose?.({ code: 1006 } as CloseEvent);
+    vi.advanceTimersByTime(120_000);
+    expect(sockets).toHaveLength(1);
   });
 
   it("unmount bekleyen yeniden bağlanma zamanlayıcısını temizler; sonra yeni soket açılmaz", async () => {
