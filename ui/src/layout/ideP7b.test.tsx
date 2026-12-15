@@ -240,6 +240,45 @@ describe("SearchPanel", () => {
   });
 });
 
+describe("SearchPanel proje değişimi", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  function Switch() {
+    const { dispatch } = useShell();
+    return <button onClick={() => dispatch({ type: "setProject", projectId: "p2" })}>switch</button>;
+  }
+  function mountSwitch(initial: Partial<ShellState>) {
+    const f = vi.fn(async () => json(SEARCH()));
+    const api = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: f as typeof fetch });
+    render(
+      <ApiContext.Provider value={api}>
+        <ShellProvider initial={initial}>
+          <SearchPanel />
+          <Switch />
+          <Probe />
+        </ShellProvider>
+      </ApiContext.Provider>,
+    );
+  }
+
+  it("proje değişince sonuçlar ve bekleyen arama sıfırlanır", async () => {
+    mountSwitch({ activeProjectId: "p1" });
+    type("foo");
+    await tick(300);
+    expect(screen.getAllByTestId("search-group").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText("switch"));
+    expect(screen.queryAllByTestId("search-group")).toHaveLength(0);
+    expect(screen.getByRole("status")).toHaveTextContent("Type to search");
+  });
+
+  it("proje sonradan gelince girdi odak alır", () => {
+    mountSwitch({});
+    expect(screen.queryByLabelText("Search in project")).toBeNull();
+    fireEvent.click(screen.getByText("switch"));
+    expect(input()).toHaveFocus();
+  });
+});
+
 describe("kaplama kapanışı", () => {
   beforeEach(() => {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1000 });
@@ -248,10 +287,27 @@ describe("kaplama kapanışı", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
   });
 
-  function overlayShell(activity: "search" | "explorer") {
+  function overlayShell(activity: "search" | "explorer" | "runs" | "changes") {
     const f = vi.fn(async (u: string | URL | Request) => {
       const url = String(u);
       if (url.includes("/search")) return json(SEARCH());
+      if (url.includes("/diff"))
+        return json({ diff: "", files: [{ path: "src/a.ts", added: 1, deleted: 1 }], truncated: false });
+      if (url.endsWith("/snapshot"))
+        return json({
+          run_id: "A",
+          state: "AWAITING_MERGE_APPROVAL",
+          request: "r",
+          base_commit: "abc",
+          tasks: [{ task_id: "T1", state: "APPROVED", attempt: 1, fingerprints: [], telemetry_event_ids: [] }],
+          last_seq_id: 1,
+          created_at: "2026-12-13T10:00:00Z",
+          updated_at: "2026-12-13T10:00:00Z",
+        });
+      if (url.includes("/api/runs?"))
+        return json([
+          { run_id: "A", project_id: "p1", state: "COMPLETED", request: "ilk istek", task_count: 1, created_at: "2026-12-13T10:00:00Z", updated_at: "2026-12-13T10:00:00Z" },
+        ]);
       if (url.includes("/tree"))
         return json({ path: "", entries: [{ name: "a.ts", path: "a.ts", kind: "file" }], truncated: false });
       return json([]);
@@ -259,7 +315,7 @@ describe("kaplama kapanışı", () => {
     const api = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: f as typeof fetch });
     render(
       <ApiContext.Provider value={api}>
-        <ShellProvider initial={{ activeProjectId: "p1", activity }}>
+        <ShellProvider initial={{ activeProjectId: "p1", activeRunId: "A", activity }}>
           <AppShell isMac>
             <Probe />
           </AppShell>
@@ -267,7 +323,8 @@ describe("kaplama kapanışı", () => {
       </ApiContext.Provider>,
     );
     act(() => void window.dispatchEvent(new Event("resize")));
-    fireEvent.keyDown(window, { code: activity === "search" ? "KeyF" : "KeyE", key: "f", metaKey: true, shiftKey: true });
+    const code = { search: "KeyF", explorer: "KeyE", changes: "KeyG", runs: "KeyE" }[activity];
+    fireEvent.keyDown(window, { code, key: "f", metaKey: true, shiftKey: true });
   }
 
   it("arama sonucuna tıklamak kaplamayı kapatır ve sekmeyi açar", async () => {
@@ -300,6 +357,33 @@ describe("kaplama kapanışı", () => {
     const item = await screen.findByRole("treeitem");
     item.focus();
     fireEvent.keyDown(item, { key: "Enter" });
+    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+  });
+
+  it("arama anahtarları ve grup başlığı kaplamayı kapatmaz", async () => {
+    overlayShell("search");
+    fireEvent.change(input(), { target: { value: "foo" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Match case" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use regular expression" }));
+    const header = await screen.findByRole("button", { name: /src\/a\.ts/ });
+    fireEvent.click(header);
+    expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+  });
+
+  it("koşu öğesi kaplamayı kapatır", async () => {
+    overlayShell("runs");
+    // "runs" etkinliği ⇧⌘E ile seçilemez; etkinliği doğrudan seç.
+    expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+    act(() => void fireEvent.click(screen.getByRole("button", { name: "Runs" })));
+    fireEvent.click(await screen.findByRole("button", { name: /ilk istek/ }));
+    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+  });
+
+  it("değişiklikler öğesi kaplamayı kapatır", async () => {
+    overlayShell("changes");
+    expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /src\/a\.ts/ }));
     expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
   });
 
@@ -348,6 +432,26 @@ describe("FileView küçük düzeltmeleri", () => {
     fireEvent.click(screen.getByText("tr"));
     await waitFor(() => expect(screen.getByText("Salt okunur")).toBeInTheDocument());
     expect(urls).toHaveLength(1);
+  });
+
+  it("hata iletisi dil değişince yeniden çekmeden güncellenir", async () => {
+    const tab = fileTab("p1", "gone.txt");
+    const f = vi.fn(async () => json({ code: "not_found", message: "x" }, 404));
+    const api = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: f as typeof fetch });
+    render(
+      <I18nProvider>
+        <ApiContext.Provider value={api}>
+          <ShellProvider initial={{ tabs: [tab], activeTabId: tab.id }}>
+            <LocaleBtn />
+            <FileView tab={tab} />
+          </ShellProvider>
+        </ApiContext.Provider>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/was not found/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("tr"));
+    expect(await screen.findByText(/Dosya bulunamadı/)).toBeInTheDocument();
+    expect(f).toHaveBeenCalledTimes(1);
   });
 
   it("çok büyük dosyada ilk çizim sınırlıdır; 'daha fazla' devamını gösterir", async () => {

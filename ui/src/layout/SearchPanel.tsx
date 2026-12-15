@@ -121,9 +121,25 @@ export function SearchPanel() {
     };
   }, [run, query, projectId]);
 
-  // Odak: açılışta ve ⇧⌘F olayında girdiye.
+  // Proje değişince eski sonuçlar yeni projeyle açılamasın: sayaç artar, zamanlayıcı ve sonuç temizlenir.
+  const prevProject = useRef(projectId);
+  useEffect(() => {
+    if (prevProject.current === projectId) return;
+    prevProject.current = projectId;
+    seq.current += 1;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    setResult(null);
+    setError(null);
+    setStatus("idle");
+    setCollapsed(new Set());
+  }, [projectId]);
+
+  // Odak: açılışta, proje hazır olunca (girdi o zaman çizilir) ve ⇧⌘F olayında girdiye.
   useEffect(() => {
     inputRef.current?.focus();
+  }, [projectId]);
+  useEffect(() => {
     const on = () => inputRef.current?.focus();
     window.addEventListener(FOCUS_SEARCH_EVENT, on);
     return () => window.removeEventListener(FOCUS_SEARCH_EVENT, on);

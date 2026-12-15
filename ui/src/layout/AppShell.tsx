@@ -333,8 +333,8 @@ export function AppShell({
                 aria-label={t("shell.sidebar.overlay.aria")}
                 className="absolute inset-y-0 left-12 z-30 flex border-r border-line shadow-xl"
                 onClick={(e) => {
-                  // Gezinme (proje, koşu, taslak, bölüm düğmeleri; dosya satırları `data-closes-overlay`) kaplamayı kapatır.
-                  if (e.target instanceof Element && e.target.closest("button, a, [data-closes-overlay]")) setOverlayOpen(false);
+                  // Yalnız açıkça işaretli gezinme öğeleri (`data-closes-overlay`) kaplamayı kapatır; anahtar/grup başlığı kapatmaz.
+                  if (e.target instanceof Element && e.target.closest("[data-closes-overlay]")) setOverlayOpen(false);
                 }}
                 onKeyDownCapture={(e) => {
                   // Klavyeyle dosya açma (Enter/Boşluk) tıklama üretmez; aynı kapanışı uygula.
