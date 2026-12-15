@@ -186,6 +186,22 @@ describe("ChatPanel", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("session_est_tokens: gönderim başarısız olursa onay sıfırlanır, yeniden denemede tekrar sorulur", async () => {
+    let st: SessionViewState = { ...INITIAL_SESSION_STATE, session: session() };
+    st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
+    const onSend = vi.fn(async () => false); // gönderim başarısız
+    const confirmFn = vi.fn(() => true);
+    render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(confirmFn).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Mesaj")).toHaveValue("x"); // metin korunur
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(confirmFn).toHaveBeenCalledTimes(2); // onay sessizce geçerli sayılmadı
+  });
+
   it("bayat akış (halka boşluğu) göstergesi çıkar", () => {
     let st = sessionReducer(INITIAL_SESSION_STATE, {
       kind: "snapshot",

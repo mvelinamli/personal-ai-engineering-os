@@ -1,8 +1,8 @@
 # ADR-008: ASK ve DESIGN oturumları (Faz 7.5) — salt okunur kod soru-cevabı, repo-bağımsız tasarım atölyesi, Karar Defteri, çapraz aile eleştirisi, Promote to Build
 
 - **Durum:** KABUL, UYGULANDI (2026-12-15). K1–K6 kullanıcı kararlarıyla kapatıldı ("Kullanıcı
-  kararları" bölümü); B0, A1, S1–S5, D, E ve G tamam ("Uygulama durumu"). Kalan: elle duman listesi
-  (kullanıcıya bırakıldı) ve ertelenen işler (DoD tablosu).
+  kararları" bölümü); B0, A1, S1–S5, D, E, G ve toparlama paketleri (T1–T3, G-F) tamam ("Uygulama
+  durumu"). Kalan: elle duman listesi (kullanıcıya bırakıldı) ve DoD tablosundaki ertelenenler.
 - **Kapsam:** Faz 7.5 — `contracts/session.py` (yeni), `contracts/drivers.py`
   (`message_delta`, `InvokeRequest.stream_text`), `contracts/config.py` (`DaemonSettings`,
   `SessionLimits`), `drivers/{claude_cli,google_cli,codex_cli,local_http,mock}.py` (akış),
@@ -952,10 +952,10 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
   - **Promote:** yalnız mutlak (`/…`) yol kabul edilir (`~` sunucuda `invalid_path`); "yeniden aktar" kutusu
     `promoted_run_id` ya da `already_promoted`/`spec_exists` hatasından türetilir. **m3:** `promoted_run_id` ile açılan
     "Koşuyu aç" `session.project_id` varsa onu iletir; yoksa (taslak) proje bilinmediğini belirten bir not gösterilir
-    (koşu ekranı proje gerektirmeden açılır). `Session.promoted_project_id` daemon işi olarak ertelendi.
+    (koşu ekranı proje gerektirmeden açılır). `Session.promoted_project_id` sonradan T1'de yapıldı (göç 2).
   - **DoD 11:** `App.tauri.test.tsx` Tauri token akışında Ask modu, token'lı oturum listesi/snapshot ve token'lı WS URL'ini doğrular.
   - **Ertelenenler:** `AskContextPanel` (snapshot dilim bilgisi taşımıyor), Lab "Oturum kullanımı" kartı,
-    `Session.promoted_project_id`, elle duman listesi (kullanıcıya bırakıldı).
+    elle duman listesi (kullanıcıya bırakıldı).
   - **API notları:** model listesi yok (model alanı serbest metin); `ledger_updated` gövde taşımaz (arayüz `GET /ledger` ile
     çeker); `turn_started` metin taşımaz (bilinmeyen kullanıcı turu için snapshot yeniden çekilir).
 - **D — tamam (2026-12-15):** oturum REST/WS API, wiring, log redaksiyonu, tipler (merge 638b065).
@@ -994,6 +994,8 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
     kullanır); elle `ls -la ~/.aios` karşılaştırması da yapıldı (yalnız üst dizinin mtime'ı, gerçek bir
     daemon'un çalışmasından, değişti; `~/.aios` içeriği değişmedi).
 
+- **G-F — tamam (2026-12-15):** e2e gizli dosya kontrolü pozitif/negatif (`app.py` dosya haritasında var, `secrets.py` ve sembolü yok), aile değişimi sıkıştırması için `revs_after > revs_before` ve `llm` revizyonu iddiası; `change_model` iptalinde görev bitişi beklenir (`_busy` erken açılmaz) + test; `ledger._parse_verb` `lru_cache(65536)`; claude `message_stop` artık durumu sıfırlamaz (yalnız sonraki `message_start`/`result`; `assistant` satırı sonradan gelse çift delta yok); `backup_too_large` etiketi; `resyncAttempts` tur sınırlarında sıfırlanır, `user_idx` yok/negatifse eksik tur izi tutulmaz; ChatPanel gönderim başarısızlığında onay sıfırlama ve `turn_completed` tampon değişimi testleri. WS `recv_json` zaten 5 sn zaman aşımlıydı (değişiklik gerekmedi).
+
 **DoD değerlendirmesi (G, 2026-12-15):**
 
 | # | Durum | Not |
@@ -1004,13 +1006,13 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
 | 4 DESIGN bağlamı | karşılandı | 4. turda sıkıştırma, defter + son 3 tur istem sınırı, kota/hata → son 6 tur penceresi, geçersiz çıktı defteri ezmez, silme koruması, revizyon geri alma (birim/entegrasyon + e2e 4./5. tur). |
 | 5 Model değiştirme | karşılandı | Aile değişiminde önce sıkıştırma; kota → sessiz yedek yok (`turn_failed`); e2e aile değişimi akışı. |
 | 6 Çapraz eleştiri | karşılandı | claude→google, tek aile→409, istem yalnız defter, `summary` kırpma, bulgu uygulama (e2e dahil). Gerçek gemini eleştirmeni (`schema_error` yolu) yalnız mock/fixture ile; canlı çağrı yapılmadı. |
-| 7 Promote | karşılandı | Yeni dizin (git init + ilk commit + `project.yaml` + spec), mevcut repoda commit yok, yol reddi, `prepare` yazmaz, 20 000 sınırı, sahte ve **gerçek `OrchestratorHub`** ile koşu, `promoted_run_id`, ikinci promote 409 (e2e). Kalan risk: kirli ağaçta untracked spec ile `worktree_dirty` eskalasyonu (Riskler bölümü). `Session.promoted_project_id` ertelendi. |
+| 7 Promote | karşılandı | Yeni dizin (git init + ilk commit + `project.yaml` + spec), mevcut repoda commit yok, yol reddi, `prepare` yazmaz, 20 000 sınırı, sahte ve **gerçek `OrchestratorHub`** ile koşu, `promoted_run_id`, ikinci promote 409 (e2e). Kalan risk: kirli ağaçta untracked spec ile `worktree_dirty` eskalasyonu (Riskler bölümü). `Session.promoted_project_id` T1'de yapıldı (göç 2; confirm başarılıysa yazılır). |
 | 8 API/WS | karşılandı | Tokensiz ret (REST+WS, e2e), 202 + WS akışı, `since_seq` boşluksuz/tekrarsız, `in_flight`+`offset`, ikinci tur 409, iptal→`interrupted`, kapanış/açılış temizliği (`daemon_restart`), günlük redaksiyonu (D, API-F). |
-| 9 Mimari | karşılandı | `test_import_rules` yeni kurallarla yeşil; `core/orchestrator.py`, `core/dag.py`, `core/state_machine.py` 7.5 diff'inde yok. `core/agents._bridge` (delta düşürme) ve `core/compressor`/`shadow_runner` küçük 7.5 dokunuşları A1/B1'de belgelendi. |
+| 9 Mimari | karşılandı | `test_import_rules` yeni kurallarla yeşil; `core/orchestrator.py`, `core/dag.py`, `core/state_machine.py` 7.5 diff'inde yok. 7.5'te `core/` altında yalnız `core/agents._bridge` değişti (+2 satır, delta düşürme; `git diff 1306da3~1..HEAD -- daemon/src/aios_daemon/core` ile doğrulandı); `core/compressor` ve `shadow_runner` değişmedi. |
 | 10 Lab/Faz 7 | karşılandı (not) | `ExecutionTelemetry`, istatistik/gölge değişmedi; `lab/policy_patch.py`'ye yalnız danışman oturum koruması eklendi (B1). Tüm Faz 7 testleri yeşil. Gerçek makine `routing_policy.yaml`'ıyla elle doğrulama yapılmadı (profilsiz yüklenir testi fikstürle). |
-| 11 Tipler/UI | kısmen | `gen:types:check` yeşil, `SessionEvent` tipleri `events.gen.ts`'te, vitest (mod anahtarı, canlı akış, model değişimi, eleştiri kartı, Promote, WS kopma/`offset`), Tauri token akışı testi. **Elle duman listesi kullanıcıya bırakıldı.** **Ertelendi:** `AskContextPanel` (snapshot dilim bilgisi taşımıyor), Lab "Oturum kullanımı" kartı, `Session.promoted_project_id`. |
-| 12 Kapılar | karşılandı | daemon ruff/format/pyright/pytest, ui typecheck/test/build/gen:types:check, Rust fmt/clippy/test (kod değişmedi) + `cargo clean`; sayılar G commit mesajında/raporunda. |
+| 11 Tipler/UI | kısmen | `gen:types:check` yeşil, `SessionEvent` tipleri `events.gen.ts`'te, vitest (mod anahtarı, canlı akış, model değişimi, eleştiri kartı, Promote, WS kopma/`offset`), Tauri token akışı testi. **Elle duman listesi kullanıcıya bırakıldı.** **Ertelendi:** `AskContextPanel` (snapshot dilim bilgisi taşımıyor), Lab "Oturum kullanımı" kartı. (`Session.promoted_project_id` T1'de yapıldı.) |
+| 12 Kapılar | karşılandı | daemon ruff/format/pyright/pytest, ui typecheck/test/build/gen:types:check, Rust fmt/clippy/test (kod değişmedi) + `cargo clean`. G-F sonrası sayılar: daemon pytest 2349 passed, 1 skipped, 4 deselected (ruff/format/pyright temiz); UI vitest 21 dosya / 295 test, typecheck/build/`gen:types:check` yeşil. |
 
 **Kapsam dışı kalanlar (özet):** claude Grep/Glob için deny kuralı canlı doğrulaması; Gemini canlı doğrulaması
 (ASK `workspace_refusal`, `delta:true`, eleştirmen); elle duman listesi; `AskContextPanel`; Lab oturum kullanımı kartı;
-`Session.promoted_project_id`; `local_http` SSE gerçek yerel modelle.
+`local_http` SSE gerçek yerel modelle.

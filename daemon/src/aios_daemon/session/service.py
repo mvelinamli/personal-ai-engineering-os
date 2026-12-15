@@ -14,6 +14,7 @@ ve somut sürücü import etmez, yalnız ``ProviderPool`` ile konuşur. Başlıc
 """
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from collections import deque
@@ -1064,6 +1065,9 @@ class SessionService:
                 except asyncio.CancelledError:
                     # çağıran koptu: izlenen sıkıştırma yetim kalmasın, _busy erken açılmasın
                     task.cancel()
+                    # görevin gerçekten bitmesini bekle (aksi halde _busy bir tur erken açılır)
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.wait({task})
                     raise
                 self._check_alive(session_id)
                 if task.cancelled():

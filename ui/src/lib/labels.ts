@@ -95,6 +95,7 @@ export const ERROR_CODE_LABEL: Record<string, string> = {
   dir_not_empty: "Hedef dizin dolu ve git deposu değil; boş bir dizin seçin.",
   not_repo_root: "Hedef, git deposunun kökü olmalı.",
   spec_exists: "Bu adda bir spec dosyası zaten var; başka ad seçin ya da \"Yeniden aktar\"ı işaretleyin.",
+  backup_too_large: "Mevcut dosya yedeklenemeyecek kadar büyük.",
   spec_tracked: "Bu spec dosyası git tarafından izleniyor; başka bir ad seçin.",
   target_changed: "Hedef dizin onaydan sonra değişti; planı yeniden hazırlayın.",
   promote_write_failed: "Dosyalar yazılamadı; hiçbir şey değiştirilmedi.",

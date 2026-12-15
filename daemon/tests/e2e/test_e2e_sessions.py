@@ -124,6 +124,10 @@ def test_ask_end_to_end_read_only_with_deny_rules(tmp_path: Path) -> None:
     binary, rec = _fake_claude(tmp_path)
     repo = git_repo(tmp_path / "repo")
     (repo / ".env").write_text("SECRET_TOKEN=ÇOK_GİZLİ_DEĞER\n")
+    # AST ile ayrıştırılabilir gizli dosya (deseni `secrets*`): süzgeç olmasa dilime girerdi
+    (repo / "secrets.py").write_text(
+        "def gizli_anahtar_fonksiyonu():\n    return 'ÇOK_GİZLİ_DEĞER_PY'\n"
+    )
     (repo / "app.py").write_text("def merhaba():\n    return 1\n")
     from tests.e2e.helpers import sh_git
 
@@ -185,6 +189,13 @@ def test_ask_end_to_end_read_only_with_deny_rules(tmp_path: Path) -> None:
     # çalışma dizini = proje kökü (nötr dizin değil); gizli dosya içeriği isteme sızmadı
     assert Path(call["cwd"]).resolve() == repo.resolve()
     assert "ÇOK_GİZLİ_DEĞER" not in call["stdin"]
+    assert (
+        "ÇOK_GİZLİ_DEĞER_PY" not in call["stdin"]
+        and "gizli_anahtar_fonksiyonu" not in call["stdin"]
+    )
+    # pozitif kontrol: normal kaynak dosya dilime girdi (negatif kontrol bu sayede anlamlı)
+    assert "app.py — 1 sembol: merhaba" in call["stdin"]
+    assert "secrets.py" not in call["stdin"]  # süzgeç olmasa dosya haritasında sembolüyle görünürdü
     assert "merhaba() ne yapar?" in call["stdin"]
     # ASK worktree açmaz, depoyu değiştirmez
     assert sh_git(repo, "worktree", "list", "--porcelain") == wt_before
@@ -228,7 +239,10 @@ def test_design_full_flow_to_promote_and_build(design4: SessionDaemon) -> None:
     r = c.patch(f"/api/sessions/{sid}/model", json={"provider": "codex", "model": "m"}, headers=h)
     assert r.status_code == 200 and r.json()["active_family"] == "google"
     revs_after = len(c.get(f"/api/sessions/{sid}/ledger/revisions", headers=h).json())
-    assert revs_after >= revs_before  # aile değişimi sıkıştırması (en az bir revizyon eski kalmaz)
+    # aile değişimi sıkıştırması gerçekten koştu: yeni revizyon eklendi, sonuncusu 'llm' kaynaklı
+    revs_list = c.get(f"/api/sessions/{sid}/ledger/revisions", headers=h).json()
+    assert revs_after > revs_before
+    assert any(rv["reason"] == "llm" for rv in revs_list)
 
     # tek aile (eleştirmen de google): çapraz eleştiri yok
     r = c.post(f"/api/sessions/{sid}/critique", headers=h)

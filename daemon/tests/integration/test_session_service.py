@@ -1167,6 +1167,37 @@ def test_change_model_caller_cancel_cancels_tracked_compression(tmp_path: Path) 
     run(body, tmp_path)
 
 
+def test_change_model_caller_cancel_waits_for_compression_task_end(tmp_path: Path) -> None:
+    """İptal sonrası görev gerçekten bitmeden ``change_model`` dönmez (``_busy`` erken açılmaz)."""
+
+    async def body(env: Env) -> None:
+        sid = await _design_with_three_turns(env)
+        gate = asyncio.Event()
+        state = {"cleaned": False}
+        orig = env.brain.__call__
+
+        async def slow(req: InvokeRequest) -> InvokeResult:
+            if "Karar Defteri sıkıştırıcısı" in (req.system_prompt or ""):
+                try:
+                    await gate.wait()
+                except asyncio.CancelledError:
+                    await asyncio.sleep(0.05)  # iptal sonrası temizlik
+                    state["cleaned"] = True
+                    raise
+            return await orig(req)
+
+        _set_script(env.claude, slow)
+        change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+        await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
+        change.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await change
+        assert state["cleaned"] is True  # change_model dönmeden görev bitti
+        assert sid not in env.svc._busy  # pyright: ignore
+
+    run(body, tmp_path)
+
+
 def test_change_model_unexpected_compress_error_is_wrapped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
