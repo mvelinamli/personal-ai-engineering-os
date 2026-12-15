@@ -469,7 +469,7 @@ Hepsi mevcut token/Host/Origin korumasının arkasında; hata gövdeleri `api/er
 - `GET /api/sessions/{id}/snapshot` → oturum, son N tur, defter, son `seq`, `in_flight`, son eleştiriler.
 - `GET /api/sessions/{id}/turns?before_idx=&limit=` → sayfalı geçmiş.
 - `POST /api/sessions/{id}/turns` {content} → **202** {turn_id}; yanıt WS'ten akar. Aynı oturumda uçuşta
-  tur varsa 409 `turn_in_flight`; içerik sınırı `max_user_turn_chars`.
+  tur varsa 409 `turn_in_progress`; içerik sınırı `max_user_turn_chars`.
 - `POST /api/sessions/{id}/turns/cancel` → uçuştaki turu iptal eder (alt süreç grubu sonlanır; yarım
   metin `status='interrupted'` olarak saklanır).
 - `PATCH /api/sessions/{id}/model` {provider, model} → 200; DESIGN'da aile değiştiyse önce sıkıştırma
@@ -531,7 +531,8 @@ Adımlar:
    `PromotePlan.spec_truncated = true` ve onay ekranında uyarı gösterilir; **reddetme yok**
    (eski `spec_too_large` 422 kaldırıldı). Kırpma saf bir işlev olarak S4'te yazılır ve testlenir
    (başlık hiçbir zaman kırpılmaz; sonuç her zaman ≤ sınır). `run_id` → `sessions.promoted_run_id`;
-   `session_events`'e kalıcı olay. Aynı oturumdan ikinci Promote: 409 `already_promoted` (yeni spec
+   Promote olayı YAZILMAZ (S5 notu): bağ yalnız `promoted_run_id` ile kurulur; olay türü gerekirse
+   ileride bir sözleşme değişikliğiyle eklenir. Aynı oturumdan ikinci Promote: 409 `already_promoted` (yeni spec
    dosyası adıyla bilinçli yeniden promote için `force: true`, yeni koşu).
 7. **Eşzamanlılık:** proje kaydı + koşu başlatma `hub.project_lock(project_id)` altında (mevcut kilit;
    `RunStarter` gerçeği `api/`'de bunu zaten uygular).
@@ -627,6 +628,9 @@ hatası olarak yüzeye çıkar, yazılan spec dosyası kalır (kullanıcı kayb�
 - **Daemon kapanışı:** `SessionService.shutdown()` uçuştaki turları iptal eder (alt süreç grubu sonlanır —
   mevcut `start_new_session=True` + `osutil.proc` kalıbı), yarım tur `interrupted` yazılır. **Açılışta**
   `status='streaming'` kalmış turlar `interrupted` yapılır (reconciler kalıbı; runs.db'ye dokunulmaz).
+- **Restart sonrası `interrupted` turlar:** açılışta `interrupted/daemon_restart` yapılan turlar için olay
+  akışına `turn_failed` DÜŞMEZ (olay yazmak abonesiz oturumlara gereksiz satır ekler). İstemci bağlanınca
+  snapshot'ı okur (turun durumu `status='interrupted'`, `error_kind='daemon_restart'`).
 - **Hata:** sürücü hataları `turn_failed(error_kind)` olur; `quota_limit` UI'da "bu oturum modelini değiştir"
   ipucuyla; yedek zinciri yok (D5).
 - **Telemetri sızıntısı yok:** ADR-007 gölge/danışman girdileri sessions.db'yi okumaz; `lab/` `session/`'ı
@@ -854,4 +858,21 @@ Kullanıcıya sorulmayan, ADR'de **kararlaştırılmış** noktalar: tek sekme/�
     doğrudan alınır; başka iş parçacığından gelirse `call_soon_threadsafe`.
   - **Mod koruması:** servis kendi çağrılarında yalnız `text_only`; ASK `run_ask` içinde `read_only`/`text_only`;
     `workspace_write` hiçbir yolda üretilmez (testle tüm mock çağrıları denetlenir).
+- **S5-F — bağımsız denetim düzeltmeleri (2026-12-15):**
+  - **Arka plan görevi hataları:** `_spawn` ortak done-callback'iyle iptal dışı istisnayı `logger.error` ile
+    (oturum id'si + istisna türü; içerik/token yok) loglar. Görevler oturum id'sine göre izlenir.
+  - **`_finalize` güvenliği:** `_active` temizliği `try/finally` içindedir; depo/yayın hatasında tur en iyi
+    çabayla `failed`/`internal_error` işaretlenir, oturum kilitlenmez (`_finalize_interrupted` de aynı).
+  - **`change_model` ↔ sıkıştırma yarışı:** aile değişiminde süren arka plan sıkıştırması beklenir, sonra aile
+    değişimi sıkıştırması kurallara göre uygulanır (başarısızlık sonrası tekrar engeli korunur); sonra model değişir.
+  - **`delete_session`:** oturumun arka plan görevleri (sıkıştırma, eleştiri) iptal edilir ve beklenir;
+    `_do_critique` silinmiş oturum için taslak dizinini yeniden yaratmaz (404 `session_not_found`).
+  - **Silme penceresi (karar):** silme süresince oturum "siliniyor" işaretlenir; bu sırada `send_turn`,
+    `change_model`, `critique`/`start_critique` ve ikinci `delete_session` 409 `session_deleting` alır
+    (404 yerine 409 seçildi: oturum henüz vardır, işlem geçici olarak reddedilir).
+  - **Tek eleştiri:** oturum başına tek eleştiri; ikincisi (`start_critique` ve `critique`) 409 `critique_in_progress`.
+  - **Kapanış:** `shutdown` sonrası `start_critique`, `critique`, `change_model` 503 `shutting_down`.
+  - **Yeni hata kodları:** 409 `critique_in_progress`, 409 `session_deleting` (S5 listesine eklenir).
+  - **Bilinen sınır:** iptal edilen sağlayıcı çağrısı `session_calls`'a yazılmaz; çağrının gerçekten yapılıp
+    yapılmadığı belirsizdir (kod değişikliği istenmedi).
 - D, E, G: bekliyor.

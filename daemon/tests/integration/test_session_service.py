@@ -1043,3 +1043,187 @@ def test_delete_session_cancels_inflight_and_closes_feed(tmp_path: Path) -> None
         assert env.svc.in_flight(s.session_id) is None
 
     run(body, tmp_path)
+
+
+# --- S5-F: denetim düzeltmeleri ---------------------------------------------
+
+
+def _design_with_three_turns(env: Env) -> Coroutine[Any, Any, str]:
+    async def go() -> str:
+        s = env.design()
+        for i in range(3):
+            await env.turn(s.session_id, f"m{i}")
+        return s.session_id
+
+    return go()
+
+
+def test_background_task_exception_is_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body(env: Env) -> None:
+        import aios_daemon.session.service as mod
+
+        async def boom(*a: Any, **k: Any) -> Any:
+            raise RuntimeError("gizli-icerik")
+
+        monkeypatch.setattr(mod, "compress_ledger", boom)
+        sid = await _design_with_three_turns(env)
+        with caplog.at_level("ERROR"):
+            await env.turn(sid, "m3")  # 4. tur → sıkıştırma tetiklenir ve patlar
+        msgs = [r.getMessage() for r in caplog.records if "arka plan görevi" in r.getMessage()]
+        assert len(msgs) == 1
+        assert sid in msgs[0] and "RuntimeError" in msgs[0] and "gizli-icerik" not in msgs[0]
+        assert env.svc.in_flight(sid) is None
+
+    run(body, tmp_path)
+
+
+def test_finalize_store_failure_does_not_lock_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env) -> None:
+        s = env.design()
+        real = env.store.update_session
+        calls = {"n": 0}
+
+        def flaky(*a: Any, **k: Any) -> Any:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("sqlite patladı")
+            return real(*a, **k)
+
+        monkeypatch.setattr(env.store, "update_session", flaky)
+        started = env.svc.send_turn(s.session_id, "x")
+        await env.svc.wait_idle()
+        assert env.svc.in_flight(s.session_id) is None
+        t = env.store.get_turn(started.turn_id)
+        assert t is not None and t.status == "failed" and t.error_kind == "internal_error"
+        # oturum kilitli değil: yeni tur başlar, iptal 409 no_turn_in_progress
+        with pytest.raises(SessionError) as ei:
+            await env.svc.cancel_turn(s.session_id)
+        assert ei.value.code == "no_turn_in_progress"
+        await env.turn(s.session_id, "tekrar")
+        assert env.store.list_turns(s.session_id)[-1].status == "complete"
+
+    run(body, tmp_path)
+
+
+def test_change_model_waits_for_background_compression(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        sid = await _design_with_three_turns(env)
+        gate = asyncio.Event()
+        orig = env.brain.__call__
+
+        async def slow(req: InvokeRequest) -> InvokeResult:
+            if "Karar Defteri sıkıştırıcısı" in (req.system_prompt or ""):
+                await gate.wait()
+            return await orig(req)
+
+        _set_script(env.claude, slow)
+        env.svc.send_turn(sid, "m3")  # 4. tur → bitince arka plan sıkıştırma (kapıda bekler)
+        await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
+        assert env.svc.in_flight(sid) is None
+        change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+        await asyncio.sleep(0.05)
+        assert not change.done()  # süren sıkıştırma bitmeden model değişmez
+        assert env.store.get_session(sid).active_provider == "claude_cli"  # pyright: ignore
+        gate.set()
+        new = await change
+        assert new.active_provider == "google_cli"
+        assert env.brain.compress_calls == 1  # yeniden sıkıştırma yok (defter güncel)
+        types = env.types(sid)
+        assert types.index("session.ledger_updated") < types.index("session.model_changed")
+
+    run(body, tmp_path)
+
+
+def test_change_model_after_failed_background_compression_does_not_retry(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        env.brain.compress_error = "quota_limit"
+        sid = await _design_with_three_turns(env)
+        await env.turn(sid, "m3")  # arka plan sıkıştırma başarısız
+        assert env.brain.compress_calls == 1
+        await env.svc.change_model(sid, "google_cli", "pro")
+        assert env.brain.compress_calls == 1  # tekrar engeli korunur
+
+    run(body, tmp_path)
+
+
+def test_delete_session_cancels_background_tasks_and_blocks_new_turn(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        s = env.design()
+        _seed_ledger(env, s.session_id)
+        gate = asyncio.Event()
+
+        async def slow(req: InvokeRequest) -> InvokeResult:
+            await gate.wait()
+            return _text("google_cli", json.dumps(CRITIQUE_JSON))
+
+        _set_script(env.google, slow)
+        env.svc.start_critique(s.session_id)
+        await _until(lambda: len(env.google.calls) == 1, "eleştiri çağrısı")
+        deleting = asyncio.ensure_future(env.svc.delete_session(s.session_id))
+        await asyncio.sleep(0)
+        # silme sürerken yeni tur / eleştiri / model değişimi reddedilir
+        with pytest.raises(SessionError) as ei:
+            env.svc.send_turn(s.session_id, "x")
+        assert (ei.value.status, ei.value.code) == (409, "session_deleting")
+        await deleting
+        assert env.store.get_session(s.session_id) is None
+        assert not (tmp_path / "drafts" / s.session_id).exists()
+        assert not env.svc._bg  # pyright: ignore[reportPrivateUsage]
+        assert env.store.list_critiques(s.session_id) == []
+
+    run(body, tmp_path)
+
+
+def test_critique_not_reentrant_per_session(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        s = env.design()
+        _seed_ledger(env, s.session_id)
+        gate = asyncio.Event()
+
+        async def slow(req: InvokeRequest) -> InvokeResult:
+            await gate.wait()
+            return _text("google_cli", json.dumps(CRITIQUE_JSON))
+
+        _set_script(env.google, slow)
+        env.svc.start_critique(s.session_id)
+        for call in (
+            lambda: env.svc.start_critique(s.session_id),
+            lambda: env.svc.critique(s.session_id),
+        ):
+            with pytest.raises(SessionError) as ei:
+                await asyncio.wait_for(_aw(call()), 1)
+            assert (ei.value.status, ei.value.code) == (409, "critique_in_progress")
+        gate.set()
+        await env.svc.wait_idle()
+        assert len(env.store.list_critiques(s.session_id)) == 1
+        env.svc.start_critique(s.session_id)  # bitince yeniden serbest
+        await env.svc.wait_idle()
+
+    run(body, tmp_path)
+
+
+async def _aw(x: Any) -> Any:
+    if asyncio.iscoroutine(x):
+        return await x
+    return x
+
+
+def test_closing_rejects_critique_and_change_model(tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        s = env.design()
+        _seed_ledger(env, s.session_id)
+        await env.svc.shutdown()
+        with pytest.raises(SessionError) as e1:
+            env.svc.start_critique(s.session_id)
+        with pytest.raises(SessionError) as e2:
+            await env.svc.critique(s.session_id)
+        with pytest.raises(SessionError) as e3:
+            await env.svc.change_model(s.session_id, "google_cli", "pro")
+        for e in (e1, e2, e3):
+            assert (e.value.status, e.value.code) == (503, "shutting_down")
+
+    run(body, tmp_path)

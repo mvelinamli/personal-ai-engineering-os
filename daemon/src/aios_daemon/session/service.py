@@ -253,6 +253,12 @@ class SessionService:
         self._feeds: dict[str, set[Subscription]] = {}
         self._bg: set[asyncio.Task[Any]] = set()
         self._compressing: set[str] = set()
+        self._compress_tasks: dict[str, asyncio.Task[Any]] = {}  # oturum → arka plan sıkıştırma
+        self._sess_tasks: dict[
+            str, set[asyncio.Task[Any]]
+        ] = {}  # oturuma bağlı arka plan görevleri
+        self._deleting: set[str] = set()  # silinmekte olan oturumlar (409 session_deleting)
+        self._critiquing: set[str] = set()  # oturum başına tek eleştiri
         self._stale: set[str] = set()  # sıkıştırma başarısız → pencere modu (K1)
         self._compress_failed_at: dict[str, int] = {}  # oturum → başarısızlıktaki kullanıcı turu
         self._closing = False
@@ -283,9 +289,33 @@ class SessionService:
         self._bg.add(task)
         task.add_done_callback(self._bg.discard)
 
-    def _spawn(self, coro: Any) -> "asyncio.Task[Any]":
+    def _spawn(self, coro: Any, session_id: str | None = None) -> "asyncio.Task[Any]":
+        """Arka plan görevi başlatır. Bitişte istisna varsa (iptal hariç) oturum id'si ve istisna
+        türü loglanır (içerik/token loglanmaz). ``session_id`` verilirse görev oturuma bağlanır
+        (``delete_session`` iptal eder)."""
         task = asyncio.get_running_loop().create_task(coro)
         self._track(task)
+        if session_id is not None:
+            self._sess_tasks.setdefault(session_id, set()).add(task)
+
+        def _done(t: "asyncio.Task[Any]") -> None:
+            if session_id is not None:
+                group = self._sess_tasks.get(session_id)
+                if group is not None:
+                    group.discard(t)
+                    if not group:
+                        del self._sess_tasks[session_id]
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                logger.error(
+                    "arka plan görevi başarısız (oturum=%s, istisna=%s)",
+                    session_id or "-",
+                    type(exc).__name__,
+                )
+
+        task.add_done_callback(_done)
         return task
 
     def _drop_subscription(self, sub: Subscription) -> None:
@@ -521,9 +551,24 @@ class SessionService:
         """Uçuştaki turu iptal eder, satırları ve taslak dizinini siler. Taslakta beklenmeyen
         dosya kaldıysa adlarını döner (dizine dokunulmaz). Proje/koşu etkilenmez."""
         self._require(session_id)
-        if session_id in self._active:
-            await self._interrupt_turn(self._active[session_id], "cancelled")
-        self.store.delete_session(session_id)
+        if session_id in self._deleting:
+            raise SessionError(409, "session_deleting", "oturum siliniyor")
+        self._deleting.add(session_id)
+        try:
+            fl = self._active.get(session_id)
+            if fl is not None:
+                await self._interrupt_turn(fl, "cancelled")
+            # arka plan sıkıştırma/eleştiri görevleri iptal edilir ve beklenir
+            me = asyncio.current_task()
+            bg = [t for t in self._sess_tasks.get(session_id, ()) if t is not me and not t.done()]
+            for t in bg:
+                t.cancel()
+            if bg:
+                await asyncio.wait(bg)
+            self._compress_tasks.pop(session_id, None)
+            self.store.delete_session(session_id)
+        finally:
+            self._deleting.discard(session_id)
         for sub in tuple(self._feeds.get(session_id, ())):
             sub.close()
         self._stale.discard(session_id)
@@ -571,12 +616,14 @@ class SessionService:
         yayar ve turu arka planda başlatır (REST 202). Hatalar ``SessionError``:
         404 session_not_found, 409 session_archived / turn_in_progress / turn_limit_reached /
         project_dir_missing, 404 project_not_found, 413 message_too_large, 422 empty_message,
-        429 too_many_turns."""
+        409 session_deleting, 429 too_many_turns, 503 shutting_down."""
         if self._closing:
             raise SessionError(503, "shutting_down", "daemon kapanıyor")
         self._loop = asyncio.get_running_loop()
         session = self._require(session_id)
         limits = self._limits()
+        if session_id in self._deleting:
+            raise SessionError(409, "session_deleting", "oturum siliniyor")
         if session.status != "active":
             raise SessionError(409, "session_archived", "oturum arşivlenmiş")
         if session_id in self._active or session_id in self._busy:
@@ -649,7 +696,7 @@ class SessionService:
             },
         )
         self._usage_warnings(session_id, history, content, limits)
-        fl.task = self._spawn(self._run_turn(fl, session, content, history, limits))
+        fl.task = self._spawn(self._run_turn(fl, session, content, history, limits), session_id)
         return TurnStarted(asst.turn_id, user.turn_id, user.idx, asst.idx)
 
     def _usage_warnings(
@@ -827,9 +874,51 @@ class SessionService:
             return
 
     def _finalize(self, fl: _InFlight, session: Session, out: _Outcome) -> None:
+        """Turu kapatır. Depo/yayın hatası olsa bile ``_active`` temizlenir (oturum kilitlenmez);
+        hata durumunda tur en iyi çabayla ``failed``/``internal_error`` işaretlenir."""
         if fl.finalized:
             return
         fl.finalized = True
+        sid = fl.session_id
+        ok = False
+        try:
+            self._finalize_body(fl, session, out)
+            ok = out.ok
+        except Exception as exc:
+            logger.exception("tur kapatılamadı (%s, %s)", sid, type(exc).__name__)
+            self._mark_internal_failure(fl)
+        finally:
+            if self._active.get(sid) is fl:
+                del self._active[sid]
+        if ok and session.mode == "design" and not self._closing:
+            self._compress_tasks[sid] = self._spawn(self._compress(sid, family_changed_=False), sid)
+
+    def _mark_internal_failure(self, fl: _InFlight) -> None:
+        """En iyi çaba: tur ``failed``/``internal_error`` yazılır, olay yayılır; hatalar yutulur."""
+        sid = fl.session_id
+        try:
+            self.store.update_turn(fl.turn_id, status="failed", error_kind="internal_error")
+        except Exception:
+            logger.warning("tur failed işaretlenemedi (%s)", sid, exc_info=True)
+            return
+        try:
+            self._emit(
+                sid,
+                "session.turn_failed",
+                {
+                    "turn_id": fl.turn_id,
+                    "idx": fl.idx,
+                    "error_kind": "internal_error",
+                    "detail": "tur kapatılırken iç hata",
+                    "partial_text": fl.text,
+                    "interrupted": False,
+                    "hints": _hints_for("internal_error"),
+                },
+            )
+        except Exception:
+            logger.warning("turn_failed yayılamadı (%s)", sid, exc_info=True)
+
+    def _finalize_body(self, fl: _InFlight, session: Session, out: _Outcome) -> None:
         sid = fl.session_id
         res = out.result
         fields: dict[str, Any] = {"content": out.text}
@@ -875,10 +964,6 @@ class SessionService:
                     "hints": _hints_for(out.error_kind),
                 },
             )
-        if self._active.get(sid) is fl:
-            del self._active[sid]
-        if out.ok and session.mode == "design" and not self._closing:
-            self._spawn(self._compress(sid, family_changed_=False))
 
     def _finalize_interrupted(self, fl: _InFlight, reason: str) -> None:
         """İptal/kapanış: yarım metin ``interrupted`` olarak saklanır. Idempotent."""
@@ -886,25 +971,27 @@ class SessionService:
             return
         fl.finalized = True
         sid = fl.session_id
-        self.store.update_turn(
-            fl.turn_id, content=fl.text, status="interrupted", error_kind=reason[:64]
-        )
-        self.store.update_session(sid, self._now())
-        self._emit(
-            sid,
-            "session.turn_failed",
-            {
-                "turn_id": fl.turn_id,
-                "idx": fl.idx,
-                "error_kind": reason,
-                "detail": "tur iptal edildi",
-                "partial_text": fl.text,
-                "interrupted": True,
-                "hints": [],
-            },
-        )
-        if self._active.get(sid) is fl:
-            del self._active[sid]
+        try:
+            self.store.update_turn(
+                fl.turn_id, content=fl.text, status="interrupted", error_kind=reason[:64]
+            )
+            self.store.update_session(sid, self._now())
+            self._emit(
+                sid,
+                "session.turn_failed",
+                {
+                    "turn_id": fl.turn_id,
+                    "idx": fl.idx,
+                    "error_kind": reason,
+                    "detail": "tur iptal edildi",
+                    "partial_text": fl.text,
+                    "interrupted": True,
+                    "hints": [],
+                },
+            )
+        finally:
+            if self._active.get(sid) is fl:
+                del self._active[sid]
 
     async def _interrupt_turn(self, fl: _InFlight, reason: str) -> None:
         fl.cancel_reason = reason
@@ -926,8 +1013,13 @@ class SessionService:
 
     async def change_model(self, session_id: str, provider: str, model: str) -> Session:
         """DESIGN'da aile değişirse ÖNCE sıkıştırma (D8), sonra model değişir. Uçuşta tur varsa
-        409; geçersiz sağlayıcı/model 422."""
+        409; geçersiz sağlayıcı/model 422; kapanışta 503 shutting_down; silinirken 409
+        session_deleting."""
+        if self._closing:
+            raise SessionError(503, "shutting_down", "daemon kapanıyor")
         s = self._require(session_id)
+        if session_id in self._deleting:
+            raise SessionError(409, "session_deleting", "oturum siliniyor")
         if session_id in self._active or session_id in self._busy:
             raise SessionError(409, "turn_in_progress", "uçuşta tur varken model değişmez")
         self._validate_model(provider, model)
@@ -939,6 +1031,10 @@ class SessionService:
         self._busy.add(session_id)
         try:
             if s.mode == "design" and changed:
+                # süren arka plan sıkıştırması bitmeden model değişmez (D8: önce sıkıştır)
+                bg = self._compress_tasks.get(session_id)
+                if bg is not None and not bg.done():
+                    await asyncio.wait({bg})
                 await self._compress(session_id, family_changed_=True)
             self.store.update_session(
                 session_id, self._now(), active_provider=provider, active_model=model
@@ -1093,7 +1189,18 @@ class SessionService:
 
     # --- eleştiri ------------------------------------------------------------------------------
 
+    def _begin_critique(self, session_id: str) -> None:
+        if session_id in self._critiquing:
+            raise SessionError(
+                409, "critique_in_progress", "bu oturumda bir eleştiri zaten sürüyor"
+            )
+        self._critiquing.add(session_id)
+
     def _preflight_critique(self, session: Session) -> DecisionLedger:
+        if self._closing:
+            raise SessionError(503, "shutting_down", "daemon kapanıyor")
+        if session.session_id in self._deleting:
+            raise SessionError(409, "session_deleting", "oturum siliniyor")
         if session.mode != "design":
             raise SessionError(422, "not_design_session", "eleştiri yalnız design oturumunda")
         ledger = self.store.get_ledger(session.session_id)
@@ -1110,6 +1217,8 @@ class SessionService:
     async def _do_critique(self, session: Session, ledger: DecisionLedger) -> CritiqueCard:
         sid = session.session_id
         limits = self._limits()
+        if self.store.get_session(sid) is None:  # silinmiş oturum için taslak dizini yaratılmaz
+            raise SessionError(404, "session_not_found", "oturum bulunamadı")
         out = await run_critique(
             self.pool,
             critic_profile(self._policy.current().profiles),
@@ -1159,10 +1268,15 @@ class SessionService:
 
     async def critique(self, session_id: str) -> CritiqueCard:
         """Çapraz aile eleştirisi (bekler). 409 no_cross_family, 422 no_ledger/not_design_session,
-        502 critique_failed/critique_schema_error."""
+        409 critique_in_progress/session_deleting, 502 critique_failed/critique_schema_error,
+        503 shutting_down."""
         session = self._require(session_id)
         ledger = self._preflight_critique(session)
-        return await self._do_critique(session, ledger)
+        self._begin_critique(session_id)
+        try:
+            return await self._do_critique(session, ledger)
+        finally:
+            self._critiquing.discard(session_id)
 
     def start_critique(self, session_id: str) -> None:
         """REST 202: ön denetimler SENKRON (409/422 hemen), eleştiri arka planda; kart
@@ -1170,6 +1284,7 @@ class SessionService:
         self._loop = asyncio.get_running_loop()
         session = self._require(session_id)
         ledger = self._preflight_critique(session)
+        self._begin_critique(session_id)
 
         async def _bg() -> None:
             try:
@@ -1179,8 +1294,10 @@ class SessionService:
             except Exception:
                 logger.exception("eleştiri beklenmedik hata verdi (%s)", session_id)
                 self._warn(session_id, "critique_failed", "beklenmedik hata", error_code="internal")
+            finally:
+                self._critiquing.discard(session_id)
 
-        self._spawn(_bg())
+        self._spawn(_bg(), session_id)
 
     def apply_critique_finding(
         self, session_id: str, critique_id: str, finding_index: int
