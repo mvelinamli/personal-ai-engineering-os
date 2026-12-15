@@ -17,6 +17,12 @@ export function StatusBar({ children }: { children?: ReactNode }) {
       <span data-testid="status-project" className="truncate">
         {project ? t("shell.status.project", { name: project.name }) : t("shell.status.noProject")}
       </span>
+      {project?.branch && (
+        <span data-testid="status-branch" className="truncate">
+          {t("shell.status.branch", { branch: project.branch })}
+          {typeof project.clean === "boolean" && ` · ${project.clean ? t("shell.status.clean") : t("shell.status.dirty")}`}
+        </span>
+      )}
       {state.activeRunId && <span className="truncate">{t("shell.status.run", { id: state.activeRunId })}</span>}
       <div className="ml-auto flex items-center gap-3">{children}</div>
     </footer>

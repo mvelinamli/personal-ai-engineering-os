@@ -16,10 +16,12 @@ import { useProjects } from "../../layout/projects";
 import { runTab } from "../../layout/tabs";
 import { useShell } from "../../layout/shellState";
 import { RUN_STATE_LABEL, fmtTime } from "../../lib/labels";
+import { FileView } from "../files/FileView";
 import { MergeView } from "./MergeView";
 import { ProjectOverview } from "./ProjectOverview";
 import { RunScreen } from "./RunScreen";
 import { useRunList } from "./useRunList";
+import { BREAKPOINT_CENTER, useViewportWidth } from "../../layout/useViewportWidth";
 
 export function BuildView({ view }: { view: RunView }) {
   const api = useApi();
@@ -35,6 +37,9 @@ export function BuildView({ view }: { view: RunView }) {
   // Etkin sekme türü (ADR-010): `project` → ProjectOverview, `merge` → MergeView, aksi halde koşu ekranı.
   const activeTab = state.tabs.find((x) => x.id === state.activeTabId) ?? null;
   const tabKind = state.view === "workspace" ? activeTab?.kind : undefined;
+  const fileTabActive = tabKind === "file" ? activeTab : null;
+  // Ajan paneli gerçekten görünür mü: dar pencerede (< 900px) orta alan açıkken ajan paneli gizlidir.
+  const agentVisible = useViewportWidth() >= BREAKPOINT_CENTER && state.agentOpen;
   const reloadRuns = runs.reload;
   // Ajan paneli yeni koşu başlatınca (BUILD isteği) kabuk `refreshSeq`'i artırır: koşu listesi tazelenir.
   const refreshSeq = state.refreshSeq;
@@ -102,7 +107,7 @@ export function BuildView({ view }: { view: RunView }) {
 
   return (
     <div className="space-y-6">
-      {projectId && (
+      {projectId && !fileTabActive && (
         <header className="flex items-center gap-3">
           <h2 className="min-w-0 truncate text-sm font-medium text-ink" title={project?.path}>
             {project?.name ?? tx("build.view.project")}
@@ -158,18 +163,19 @@ export function BuildView({ view }: { view: RunView }) {
         <ProjectOverview
           key={project.id}
           project={project}
-          // TODO(ProjectInfo branch/clean/gates): daemon alanları üretilmiş tiplere girince `meta` buradan bağlanır.
-          meta={undefined}
+          meta={{ branch: project.branch ?? null, clean: project.clean ?? null, gates: project.gates ?? null }}
           error={err}
         />
       )}
-      {tabKind === "project" ? null : tabKind === "merge" && runId ? (
+      {fileTabActive ? (
+        <FileView key={fileTabActive.id} tab={fileTabActive} />
+      ) : tabKind === "project" ? null : tabKind === "merge" && runId ? (
         <MergeView key={runId} runId={runId} view={view} />
       ) : runId ? (
         <RunScreen key={runId} runId={runId} view={view} />
       ) : (
         projectId &&
-        (state.agentOpen ? (
+        (agentVisible ? (
           <Empty>{tx("build.view.writeRequest")}</Empty>
         ) : (
           <div className="space-y-2" data-testid="open-agent-hint">

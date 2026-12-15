@@ -146,6 +146,10 @@ export function AppShell({
   const sidebarVisible = showSidebar || showOverlay;
   const overlayModeRef = useRef(overlayMode);
   overlayModeRef.current = overlayMode;
+  // Genişlik 900–1200 aralığından çıkınca kaplama durumu sıfırlanır (geri dönünce eski açık hâl kendiliğinden belirmesin).
+  useEffect(() => {
+    if (!overlayMode) setOverlayOpen(false);
+  }, [overlayMode]);
   const toggleSidebar = useCallback(() => {
     if (overlayModeRef.current) setOverlayOpen((o) => !o);
     else dispatch({ type: "toggleSidebar" });
@@ -248,7 +252,9 @@ export function AppShell({
         if (!activity || paletteOpen || isEditableTarget(e.target)) return;
         e.preventDefault();
         dispatch({ type: "setActivity", activity });
-        dispatch({ type: "setSidebar", open: true });
+        // 900–1200px: sol panel yerleşimde değil, kaplama olarak açılır.
+        if (overlayModeRef.current) setOverlayOpen(true);
+        else dispatch({ type: "setSidebar", open: true });
         return;
       }
       if (e.code === "KeyK") {

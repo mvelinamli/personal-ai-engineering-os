@@ -17,6 +17,10 @@ export interface ApiError {
 
 export type ProjectCreate = S["ProjectCreate"];
 export type ProjectInfo = S["ProjectInfo"];
+export type GateSpec = S["GateSpec"];
+export type ProjectTree = S["ProjectTree"];
+export type TreeEntry = S["TreeEntry"];
+export type ProjectFile = S["ProjectFile"];
 // Sistem teşhisi / kurulum / proje başlatma (ADR-009).
 export type DoctorReport = S["DoctorReport"];
 export type DoctorCheckItem = S["DoctorCheckItem"];

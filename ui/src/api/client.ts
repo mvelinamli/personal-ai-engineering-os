@@ -39,6 +39,8 @@ import type {
   PlanReviseBody,
   ProjectCreate,
   ProjectInfo,
+  ProjectFile,
+  ProjectTree,
   ProjectInitRequest,
   ProjectInitResult,
   ProviderHealthList,
@@ -403,6 +405,12 @@ export class ApiClient {
   systemDoctor = () => this.request<DoctorReport>("GET", "/api/system/doctor");
   /** `POST /api/system/bootstrap`: eksik ~/.aios yapısını üretir; kurulum modunda süreç içi normal moda geçirir. */
   systemBootstrap = () => this.request<BootstrapResult>("POST", "/api/system/bootstrap");
+  /** `GET /api/projects/{id}/tree?path=`: tek dizin seviyesi (salt okunur; ADR-010 D7). */
+  projectTree = (id: string, path = "") =>
+    this.request<ProjectTree>("GET", `/api/projects/${enc(id)}/tree${qs({ path })}`);
+  /** `GET /api/projects/{id}/file?path=`: salt okunur dosya içeriği (ADR-010 D7). */
+  projectFile = (id: string, path: string) =>
+    this.request<ProjectFile>("GET", `/api/projects/${enc(id)}/file${qs({ path })}`);
   deleteProject = (id: string) => this.request<void>("DELETE", `/api/projects/${enc(id)}`);
 
   // --- koşular ---

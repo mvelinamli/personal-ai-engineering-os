@@ -456,4 +456,7 @@ export const buildTr: Record<keyof typeof buildEn, string> = {
   "build.project.clean": "temiz",
   "build.project.dirty": "kaydedilmemiş değişiklik",
   "build.project.gates": "Algılanan kalite kapıları",
+  "build.errorCode.symlink_rejected": "Sembolik bağlantılar izlenmez; bu yol reddedildi.",
+  "build.errorCode.not_a_directory": "Yol bir klasör değil.",
+  "build.errorCode.not_a_file": "Yol bir dosya değil.",
 };
