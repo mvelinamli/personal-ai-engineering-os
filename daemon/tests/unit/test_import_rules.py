@@ -2,6 +2,8 @@
 
 contracts ◄ config/workspace/drivers/lab/context ◄ core ◄ api
                                                  ◄ session ◄ api   (ADR-008: core ile kardeş)
+                                                 ◄ system  ◄ api   (ADR-009: core ile kardeş)
+aios_daemon/cli.py: en üst giriş katmanı (ADR-009 D2); kimse import etmez.
 """
 
 import ast
@@ -20,6 +22,7 @@ LOWER_LAYERS = (
     "config",
     "context",
     "session",
+    "system",
     "contracts",
     "osutil",
 )
@@ -624,3 +627,151 @@ def test_session_rules_catch_violations() -> None:
     assert _hits({"aios_daemon.drivers.mock"}, SESSION_ALLOWED_INTERNAL) == []
     assert _hits({"aios_daemon.workspace.git"}, SESSION_ALLOWED_INTERNAL) != []
     assert _hits({"aios_daemon.workspace.worktree"}, SESSION_ALLOWED_INTERNAL) == []
+
+
+# --- ADR-009 D2: system/ katmanı (core/ ile kardeş), saf modüller, kapalı dünya, cli --
+SYSTEM_PURE_MODULES = (
+    "system/report.py",
+    "system/detect.py",
+)
+SYSTEM_IO_MODULES = (
+    "system/__init__.py",
+    "system/ports.py",
+    "system/doctor.py",
+    "system/initializer.py",
+    "system/bootstrap.py",
+)
+# system/ yalnız bunları import eder; core/session/lab/api/context yasak.
+SYSTEM_ALLOWED_INTERNAL = (
+    "aios_daemon.contracts",
+    "aios_daemon.osutil",
+    "aios_daemon.config",
+    "aios_daemon.workspace.git",
+    "aios_daemon.workspace.globs",
+    "aios_daemon.system",
+)
+SYSTEM_FORBIDDEN = (
+    "aios_daemon.core",
+    "aios_daemon.session",
+    "aios_daemon.lab",
+    "aios_daemon.api",
+    "aios_daemon.context",
+    "aios_daemon.drivers",
+    "aios_daemon.cli",
+)
+SYSTEM_PURE_IMPURE = (
+    *(i for i in IMPURE_IMPORTS if i not in ("aios_daemon.lab", "aios_daemon.drivers")),
+    *SYSTEM_FORBIDDEN,
+    "aios_daemon.config",
+    "aios_daemon.drivers",
+    "aios_daemon.osutil",
+    "aios_daemon.workspace",
+    "aios_daemon.system.ports",
+    "aios_daemon.system.doctor",
+    "aios_daemon.system.initializer",
+    "aios_daemon.system.bootstrap",
+)
+SYSTEM_PURE_STDLIB = SESSION_PURE_STDLIB
+SYSTEM_PURE_PRESENT = [m for m in SYSTEM_PURE_MODULES if (PKG / m).is_file()]
+CLI_ALLOWED_INTERNAL = (
+    "aios_daemon.system",
+    "aios_daemon.config",
+    "aios_daemon.contracts",
+    "aios_daemon.osutil",
+    "aios_daemon.cli",
+)
+CLI_FORBIDDEN = ("aios_daemon.api", "aios_daemon.core", "aios_daemon.session")
+
+
+def test_system_layer_exists() -> None:
+    assert (PKG / "system" / "__init__.py").is_file()
+    assert set(SYSTEM_PURE_PRESENT) == set(SYSTEM_PURE_MODULES)  # saf modüller Ö+A1'de mevcut
+
+
+def test_system_import_allowlist() -> None:
+    bad: dict[str, list[str]] = {}
+    for f in _files("system"):
+        internal = _hits(_imports(f), ("aios_daemon",))
+        outside = [i for i in internal if not _hits({i}, SYSTEM_ALLOWED_INTERNAL)]
+        if outside:
+            bad[str(f.relative_to(PKG))] = outside
+    assert bad == {}
+
+
+def test_system_never_imports_forbidden_layers() -> None:
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in _files("system")
+        if (h := _hits(_imports(f), SYSTEM_FORBIDDEN))
+    }
+    assert bad == {}
+
+
+@pytest.mark.parametrize("layer", ["core", "session", "lab", "drivers", "context", "config"])
+def test_lower_layers_never_import_system(layer: str) -> None:
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in _files(layer)
+        if (h := _hits(_imports(f), ("aios_daemon.system",)))
+    }
+    assert bad == {}
+
+
+@pytest.mark.parametrize("module", SYSTEM_PURE_PRESENT)
+def test_system_pure_modules_import_nothing_impure(module: str) -> None:
+    path = PKG / module
+    imports = _imports(path)
+    assert _hits(imports, SYSTEM_PURE_IMPURE) == []
+    internal = _hits(imports, ("aios_daemon",))
+    allowed = (
+        "aios_daemon.contracts",
+        *("aios_daemon." + m.removesuffix(".py").replace("/", ".") for m in SYSTEM_PURE_MODULES),
+    )
+    assert [i for i in internal if not _hits({i}, allowed)] == []
+    external = [i for i in imports if not i.startswith("aios_daemon")]
+    assert [i for i in external if not _hits({i}, SYSTEM_PURE_STDLIB)] == []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    calls = {
+        n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    assert calls & CLOCK_CALLS == set()
+
+
+def test_system_modules_closed_world() -> None:
+    known = set(SYSTEM_PURE_MODULES) | set(SYSTEM_IO_MODULES)
+    unknown = sorted(
+        str(f.relative_to(PKG)) for f in _files("system") if str(f.relative_to(PKG)) not in known
+    )
+    assert unknown == [], f"system/ altında sınıflandırılmamış modül: {unknown}"
+    assert set(SYSTEM_PURE_MODULES).isdisjoint(SYSTEM_IO_MODULES)
+
+
+def test_cli_is_top_entry_layer() -> None:
+    """cli.py (varsa) yalnız system/config/contracts/osutil import eder; kimse onu import etmez."""
+    cli = PKG / "cli.py"
+    if cli.is_file():
+        imports = _imports(cli)
+        assert _hits(imports, CLI_FORBIDDEN) == []
+        internal = _hits(imports, ("aios_daemon",))
+        assert [i for i in internal if not _hits({i}, CLI_ALLOWED_INTERNAL)] == []
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in sorted(PKG.rglob("*.py"))
+        if f != cli and (h := _hits(_imports(f), ("aios_daemon.cli",)))
+    }
+    assert bad == {}
+
+
+def test_system_rules_catch_violations() -> None:
+    assert _hits({"aios_daemon.core.orchestrator"}, SYSTEM_FORBIDDEN) != []
+    assert _hits({"aios_daemon.session.store"}, SYSTEM_FORBIDDEN) != []
+    assert _hits({"aios_daemon.drivers.registry"}, SYSTEM_FORBIDDEN) != []
+    assert _hits({"aios_daemon.drivers.claude_cli"}, SYSTEM_ALLOWED_INTERNAL) == []
+    assert _hits({"aios_daemon.drivers.registry"}, SYSTEM_ALLOWED_INTERNAL) == []
+    assert _hits({"aios_daemon.drivers.pool"}, SYSTEM_ALLOWED_INTERNAL) == []
+    assert _hits({"aios_daemon.workspace.git"}, SYSTEM_ALLOWED_INTERNAL) != []
+    assert _hits({"aios_daemon.system.doctor"}, SYSTEM_PURE_IMPURE) != []
+    assert _hits({"aios_daemon.system.report"}, SYSTEM_PURE_IMPURE) == []
+    assert _hits({"aios_daemon.api.app"}, CLI_FORBIDDEN) != []
