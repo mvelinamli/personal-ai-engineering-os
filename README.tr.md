@@ -74,6 +74,27 @@ tıkla bootstrap yapar. Şablonlardan elle başlamak da mümkündür:
 Masaüstü uygulaması şu an yalnız macOS arm64, imzasız ve yalnız debug derlemedir; bkz.
 [ADR-003](docs/adr/003-tauri-ince-kabuk.md).
 
+### LLM olmadan deneme (mock sürücü)
+
+CLI, abonelik ya da token gerekmez: [examples/config.mock.example.yaml](examples/config.mock.example.yaml)
+sağlayıcıyı yerleşik `mock` sürücüyle tanımlar (hazır yanıtlar; süreç başlatmaz, ağa çıkmaz). Gerçek
+`~/.aios` dizininize dokunmamak için geçici bir `HOME` kullanın:
+
+```bash
+cd daemon
+export AIOS_TRY_HOME="$(mktemp -d)"
+export UV_CACHE_DIR="$(uv cache dir)"              # uv önbelleği kalsın; HOME değişmek üzere
+HOME="$AIOS_TRY_HOME" uv run aios bootstrap        # routing_policy.yaml yazar (ve gerçek sürücülü config)
+cp ../examples/config.mock.example.yaml "$AIOS_TRY_HOME/.aios/config.yaml"
+HOME="$AIOS_TRY_HOME" uv run aios doctor           # mock sağlayıcı hazır görünür
+HOME="$AIOS_TRY_HOME" uv run aios serve            # 1. terminal (Ctrl+C ile durdurun)
+curl http://127.0.0.1:7337/api/health              # 2. terminal: {"status":"ok","mode":"normal"}
+```
+
+`aios serve` için `--port` bayrağı yoktur; 7337 doluysa kopyalanan config'te `daemon.port` değerini
+değiştirin. İşiniz bitince `$AIOS_TRY_HOME` dizinini silin. Mock sürücü yalnız daemon'u ve UI'ı denemek
+içindir, gerçek iş için değildir.
+
 ### Proje ekleme
 
 ```bash

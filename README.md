@@ -74,6 +74,26 @@ see [examples/config.example.yaml](examples/config.example.yaml) and
 The desktop app is currently macOS arm64, unsigned, debug builds only; see
 [ADR-003](docs/adr/003-tauri-ince-kabuk.md).
 
+### Try it without an LLM (mock driver)
+
+No CLI, subscription or token needed: [examples/config.mock.example.yaml](examples/config.mock.example.yaml)
+defines the provider with the built-in `mock` driver (canned replies, no processes, no network). Use
+a throwaway `HOME` so your real `~/.aios` is never touched:
+
+```bash
+cd daemon
+export AIOS_TRY_HOME="$(mktemp -d)"
+export UV_CACHE_DIR="$(uv cache dir)"              # keep uv's cache; HOME is about to change
+HOME="$AIOS_TRY_HOME" uv run aios bootstrap        # writes routing_policy.yaml (and a real-driver config)
+cp ../examples/config.mock.example.yaml "$AIOS_TRY_HOME/.aios/config.yaml"
+HOME="$AIOS_TRY_HOME" uv run aios doctor           # mock provider shows as ready
+HOME="$AIOS_TRY_HOME" uv run aios serve            # terminal 1 (stop with Ctrl+C)
+curl http://127.0.0.1:7337/api/health              # terminal 2: {"status":"ok","mode":"normal"}
+```
+
+`aios serve` has no `--port` flag; if 7337 is busy, edit `daemon.port` in the copied config. Delete
+`$AIOS_TRY_HOME` when done. The mock driver is for trying the daemon and UI only, not for real work.
+
 ### Add a project
 
 ```bash

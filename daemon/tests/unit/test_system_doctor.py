@@ -147,6 +147,16 @@ def test_all_good_is_ready_with_fixed_order(home: Path) -> None:
     assert doctor(home).model_dump() == rep.model_dump()  # deterministik
 
 
+def test_mock_driver_counts_as_ready_provider(home: Path) -> None:
+    d = home / ".aios"
+    (d / "worktrees").mkdir(parents=True)
+    cfg = TEMPLATES.parent.parent / "examples" / "config.mock.example.yaml"
+    (d / "config.yaml").write_text(cfg.read_text())
+    (d / "routing_policy.yaml").write_text((TEMPLATES / "routing.yaml").read_text())
+    item = by_id(doctor(home))["provider.claude_cli"]
+    assert item.status == "pass" and "mock" in item.detail
+
+
 def test_git_too_old_and_missing(home: Path) -> None:
     make_config(home)
     r = FakeRunner({"git": CommandResult(0, "git version 2.29.3\n", "")})
