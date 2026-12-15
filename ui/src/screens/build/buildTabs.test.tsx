@@ -97,6 +97,18 @@ describe("MergeView", () => {
     expect(screen.getByTestId("merge-file")).toHaveTextContent("+new line");
   });
 
+  it("dosya gezintisi düğmedir; konumu (hash) değiştirmez ve dosyaya kaydırır", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    wrap(client(), { activeProjectId: "P", activeRunId: "A" }, <MergeView runId="A" view={mkView(snapOf())} />);
+    await screen.findByTestId("merge-split");
+    const nav = screen.getByRole("navigation");
+    expect(nav.querySelector("a")).toBeNull();
+    fireEvent.click(within(nav).getAllByRole("button")[0]!);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe("");
+  });
+
   it("birleştir onayı POST /merge atar", async () => {
     wrap(client(), { activeProjectId: "P", activeRunId: "A" }, <MergeView runId="A" view={mkView(snapOf())} />);
     await screen.findByTestId("merge-split");

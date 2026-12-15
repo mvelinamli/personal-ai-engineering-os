@@ -342,7 +342,7 @@ describe("kaplama kapanışı", () => {
     fireEvent.change(input(), { target: { value: "foo" } });
     fireEvent.keyDown(input(), { key: "Enter" });
     fireEvent.keyDown(await screen.findByRole("button", { name: "Line 3: const foo = 1;" }), { key: "Enter" });
-    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("sidebar-overlay")).toBeNull());
   });
 
   it("dosya ağacı satırına tıklamak (div) kaplamayı kapatır; klasör kapatmaz", async () => {
@@ -357,6 +357,31 @@ describe("kaplama kapanışı", () => {
     const item = await screen.findByRole("treeitem");
     item.focus();
     fireEvent.keyDown(item, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("sidebar-overlay")).toBeNull());
+  });
+
+  it("düğmede Boşluk: keydown/keyup kaplamayı sökmez, tıklama eylemi yapar ve kapatır", async () => {
+    overlayShell("runs");
+    act(() => void fireEvent.click(screen.getByRole("button", { name: "Runs" })));
+    const btn = await screen.findByRole("button", { name: /ilk istek/ });
+    fireEvent.keyDown(btn, { key: " ", code: "Space" });
+    await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+    expect(screen.getByTestId("sidebar-overlay")).toBeInTheDocument();
+    expect(btn.isConnected).toBe(true);
+    fireEvent.keyUp(btn, { key: " ", code: "Space" });
+    fireEvent.click(btn);
+    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+    expect(st.activeRunId).toBe("A");
+  });
+
+  it("düğmede Enter: keydown sonrası düğme yerinde kalır, tıklama kaplamayı kapatır", async () => {
+    overlayShell("runs");
+    act(() => void fireEvent.click(screen.getByRole("button", { name: "Runs" })));
+    const btn = await screen.findByRole("button", { name: /ilk istek/ });
+    fireEvent.keyDown(btn, { key: "Enter", code: "Enter" });
+    await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+    expect(btn.isConnected).toBe(true);
+    fireEvent.click(btn);
     expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
   });
 

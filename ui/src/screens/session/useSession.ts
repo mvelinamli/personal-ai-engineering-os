@@ -129,6 +129,7 @@ export function useSession(
   const mode = state.session?.mode;
   // Orta alan sekmesinde yapılan geri alma: gövde yeniden çekilir (`ledger_updated` gelmeyebilir).
   const [revertTick, setRevertTick] = useState(0);
+  const handledRevertTick = useRef(0);
   useEffect(
     () =>
       onLedgerReverted((sid) => {
@@ -139,7 +140,10 @@ export function useSession(
   useEffect(() => {
     if (mode !== "design") return;
     let live = true;
-    if (dirty !== null || revertTick > 0) {
+    // Geri alma işareti yalnız bir kez işlenir; sonraki tazelemelerde gereksiz defter çekimi olmaz.
+    const reverted = revertTick !== handledRevertTick.current;
+    handledRevertTick.current = revertTick;
+    if (dirty !== null || reverted) {
       api
         .sessionLedger(sessionId)
         .then((l) => live && dispatch({ kind: "ledgerLoaded", ledger: l }))

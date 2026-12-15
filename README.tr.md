@@ -14,6 +14,7 @@ Yalnızca Ana Ajan ile konuşursunuz; o işi böler, alt ajanları yalıtılmı�
 worktree'ler, bütçeler ve devre kesiciler deterministik Python koduyla (0 token) yönetilir; LLM'ler
 yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 
+<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
 ![Sistem Sağlığı](docs/images/settings.png)
 *Sistem Sağlığı: ortam teşhisi ve sürücü durumu.*
 
@@ -43,7 +44,7 @@ yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 
 ## Ne değildir
 
-- Bir IDE ya da editör klonu değildir: IDE'nizin yanında çalışır ve git depolarınız üzerinde iş yapar.
+- Bir IDE ya da editör klonu değildir: arayüz IDE benzeri bir düzen kullanır ama dosyalar salt okunurdur; IDE'nizin yanında çalışır ve git depolarınız üzerinde iş yapar.
 - SaaS değildir: API anahtarı ve barındırılan bir hizmet yoktur; her şey loopback üzerinde yerelde çalışır.
 
 ## Mimari
@@ -185,10 +186,59 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
   Build koşusuna yükseltebilirsiniz.
 - **Build**: görevi tarif edin; planı inceleyip onaylayın; alt ajanlar yalıtılmış worktree'lerde
   çalışır; farklı bir model denetler; kabul ya da reddetmeniz için bir **merge kartı** gelir.
-- Kısayollar: `Cmd+K` / `Ctrl+K` komut paleti, `Cmd+B` / `Ctrl+B` kenar çubuğu, `Cmd+I` / `Ctrl+I` müfettiş
-  çekmecesi (macOS'ta Cmd, diğer platformlarda Ctrl); `Cmd+Enter` ya da `Ctrl+Enter` her platformda gönderir.
+- Kısayollar: [Klavye kısayolları](#klavye-kısayolları) bölümüne bakın; `Cmd+Enter` ya da `Ctrl+Enter` her platformda gönderir.
 - **AI Lab**: isteğe bağlı gölge A/B deneyleri ve deterministik istatistik danışmanı; politika
   değişiklikleri yalnız onayınızdan sonra yazılır.
+
+## IDE benzeri düzen
+
+Arayüz beş bölgeli bir IDE düzenidir (ADR-010):
+
+- **Etkinlik çubuğu** (sol kenar): Gezgin, Ara, Değişiklikler, Koşular, AI Lab ve Ayarlar. Her biri sol
+  paneldeki listeyi değiştirir.
+- **Sol panel**: projeler ve tembel dosya ağacı, arama, koşuya göre değişiklikler, koşular ve Lab/Ayarlar
+  bölümleri. Dar pencerelerde (900-1200px) kaplama olarak açılır.
+- **Editör sekmeleri** (orta): seçilen öğe sekme olarak açılır: koşu (Değişiklikler, Görev grafiği, AST
+  dilimi ve Karar Defteri alt sekmeleriyle), birleştirme görünümü, proje özeti, salt okunur dosya ya da
+  tasarım spec'i.
+- **Alt panel** (`Olaylar` ve `Sorunlar`): etkin koşunun canlı olay akışı; kapı hataları, bulgular ve
+  yükseltme nedenleri. Gömülü terminal bilerek yoktur.
+- **Ajan paneli** (sağ, kalıcı): Ask / Design / Build kipleri, oturum seçici ve geçmiş. Ekran ya da proje
+  değişince oturumu, mesajları ve yazılmakta olan metni korur. Etkin sekme yalnızca bağlam olarak
+  *önerilir* (kesikli çip); token tasarrufu için kendiliğinden eklenmez.
+- **Durum çubuğu**: daemon, etkin projenin dalı/temiz durumu ve kapı durumu.
+
+**Salt okunur dosya görüntüleyici ve arama.** Gezgin projenin dosya ağacını gösterir ve dosyaları salt
+okunur görüntüleyicide açar (tek tık = ön izleme sekmesi, çift tık = kalıcı sekme); Ara, proje genelinde
+metin araması yapar (`git grep`; git deposu dışında saf Python yedeği) ve eşleşmeyi satırında açar.
+Arayüzde dosya düzenleme yoktur. Daemon bunun için üç salt okunur uç sunar; kayıtlı proje kökleriyle
+sınırlıdır, `.gitignore`'a uyar, symlink'leri ve gizli yolları reddeder:
+`GET /api/projects/{id}/tree`, `/file` ve `/search` (bkz. ADR-010 D7).
+
+<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
+
+### Klavye kısayolları
+
+macOS'ta `Cmd`, Windows ve Linux'ta `Ctrl`. Palet dışındaki harf kısayolları bir metin alanında
+yazarken yok sayılır.
+
+| Kısayol | İşlev |
+|---------|-------|
+| `Cmd/Ctrl+K` | Komut paleti |
+| `Cmd/Ctrl+B` | Sol paneli aç/kapat |
+| `Cmd/Ctrl+J` | Alt paneli aç/kapat |
+| `Cmd/Ctrl+L` | Ajan panelini aç/kapat |
+| `Cmd/Ctrl+N` | Yeni oturum |
+| `Cmd/Ctrl+I` | Etkin koşunun Değişiklikler alt sekmesini aç |
+| `Shift+Cmd/Ctrl+E` | Gezgin |
+| `Shift+Cmd/Ctrl+F` | Ara (arama kutusuna odaklanır) |
+| `Shift+Cmd/Ctrl+G` | Değişiklikler |
+| `F6` / `Shift+F6` | Bölgeler arası odak (ileri / geri) |
+| `Cmd/Ctrl+Enter` | Ajan panelinde mesajı gönder |
+
+`Cmd/Ctrl+W` bilerek bağlı değildir (masaüstü uygulamasında pencereyi gizler); sekmeyi x düğmesiyle ya
+da palet komutu "Sekmeyi kapat" ile kapatın. `Cmd/Ctrl+L` ve `Cmd/Ctrl+N` masaüstü uygulamasında çalışır;
+tarayıcıda tarayıcının kendi kısayollarıyla çakışabilir, aynı işlemler paletten de yapılabilir.
 
 ## Güvenlik notları
 
@@ -211,7 +261,8 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
   [006 Google sürücüsü ve devre kesici](docs/adr/006-google-surucu-kalici-devre-kesici.md),
   [007 AI Lab](docs/adr/007-golge-ab-istatistik-lab-danismani.md),
   [008 Ask/Design oturumları](docs/adr/008-ask-design-oturumlari.md),
-  [009 teşhis, init ve arayüz](docs/adr/009-sistem-teshis-init-arayuz.md)
+  [009 teşhis, init ve arayüz](docs/adr/009-sistem-teshis-init-arayuz.md),
+  [010 IDE düzeni](docs/adr/010-ide-duzeni.md)
 - [Katkı rehberi](CONTRIBUTING.tr.md)
 
 ## Sorumluluk reddi ve üçüncü taraf araçlar

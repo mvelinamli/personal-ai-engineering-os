@@ -238,6 +238,14 @@ function DiffView({ runId, taskId, focus }: { runId: string; taskId: string; foc
   const statOf = new Map(stats.map((f) => [f.path, f]));
   const shown = new Set(files.map((f) => f.path));
   const hidden = stats.filter((f) => !shown.has(f.path));
+  // Odaklanan yol diff'te yoksa (veya worktree temizlenmişse) bekleyen odak isteği yine de temizlenir.
+  const focusPath = focus?.path ?? null;
+  const focusNonce = focus?.nonce ?? null;
+  const settled = !diff.loading && (diff.data !== null || diff.error !== null);
+  useEffect(() => {
+    if (focusNonce === null || !settled) return;
+    if (!files.some((f) => f.path === focusPath)) clearDiffFocus();
+  }, [focusNonce, focusPath, settled, files]);
   return (
     <Panel
       title={tx("build.diffView.diff")}

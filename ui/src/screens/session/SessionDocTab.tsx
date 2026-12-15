@@ -61,6 +61,8 @@ export function SessionDocTab({ tab }: { tab: EditorTab }) {
       setLedger(l);
       // Ajan panelindeki defter satırı da tazelensin (ledgerBus).
       emitLedgerReverted(sessionId);
+      // Revizyon listesi de bu sekmede tazelensin.
+      void load();
     } catch (e) {
       if (alive.current) setErr(errText(e));
     } finally {

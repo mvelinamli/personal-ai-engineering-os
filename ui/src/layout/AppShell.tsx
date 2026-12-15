@@ -337,9 +337,15 @@ export function AppShell({
                   if (e.target instanceof Element && e.target.closest("[data-closes-overlay]")) setOverlayOpen(false);
                 }}
                 onKeyDownCapture={(e) => {
-                  // Klavyeyle dosya açma (Enter/Boşluk) tıklama üretmez; aynı kapanışı uygula.
-                  if ((e.key === "Enter" || e.key === " ") && e.target instanceof Element && e.target.closest("[data-closes-overlay]"))
-                    setOverlayOpen(false);
+                  // Düğmelerde Enter/Boşluk zaten tıklama üretir (Boşluk keyup'ta) ve kapanışı tıklama yapar; keydown'da
+                  // sökmek düğmeyi tıklamadan önce yok ederdi. Öğenin kendi tuş işleyicisi eylemi yapıp varsayılanı
+                  // engellediyse (ağaç satırı, arama sonucu: tıklama gelmez) olay bitince kapat.
+                  if ((e.key === "Enter" || e.key === " ") && e.target instanceof Element && e.target.closest("[data-closes-overlay]")) {
+                    const native = e.nativeEvent;
+                    setTimeout(() => {
+                      if (native.defaultPrevented) setOverlayOpen(false);
+                    }, 0);
+                  }
                 }}
               >
                 <Sidebar projects={projectList} drafts={draftList} />

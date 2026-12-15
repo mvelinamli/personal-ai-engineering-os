@@ -1,6 +1,6 @@
 # ADR-010: IDE düzeni — sol gezinme, sekmeli orta alan, sağda kalıcı ajan paneli
 
-- **Durum:** KABUL (2026-12-15, kullanıcı onayı). K-07…K-11 kapatıldı (aşağıda "Kapatılan sorular").
+- **Durum:** KABUL — uygulandı (2026-12-15; Aşama 0–7 tamam). K-07…K-11 kapatıldı (aşağıda "Kapatılan sorular").
 - **Kapsam:** `ui/src/layout/*`, `ui/src/components/*`, `ui/src/screens/*`, `ui/src/commands/registry.ts`, `ui/src/styles/tokens.css`;
   Aşama 6 (K-09 a) için `daemon/src/aios_daemon/api/projects.py` (salt okunur dosya ağacı / dosya / arama uçları) ve testleri.
 - **Değiştirdiği kararlar:** ADR-009 D11'in şu maddeleri:
@@ -89,14 +89,22 @@ K-10 salt okunur · K-11 terminal yok (sekme de yok).
 - (−) Gezgin/Ara daemon'a yeni yüzey ekler (salt okunur da olsa güvenlik incelemesi gerekir).
 
 ## Uygulama durumu
-- Aşama 0: tamam (2026-12-15). **Taban ölçüm:** 32 UI test dosyası / 483 test (`npm run test -- --run`); her aşama sonunda sayı ≥ 483.
-- Aşama 1 (durum modeli): tamam; UI hâlâ eski düzende.
-- Aşama 3 (ajan paneli): tamam. `SessionScreen` parçalandı (`SessionPicker`, `Composer`+`ModeSelector` ajan paneline taşındı, mod adları i18n: Ask/Design/Build · Sor/Tasarla/İnşa); bağlam önerisi (`ContextChip`, tıklanınca mesaja `@run:`/`@file:`/`@spec:` yazar, otomatik eklenmez); Karar Defteri/spec orta alanda `spec` türü ön izleme sekmesi (`SessionDocTab`, `ref.projectId` proje bağlıysa); BUILD isteği kutusu ajan panelinde (`BuildRequestPanel`; koşu sekmesi açar); kapalı ajan paneli DOM'da gizli+inert kalır (yazılan metin ve WebSocket korunur). UI testleri: 39 dosya / 554 test. Ertelenen: spec dosya içeriği için okuma ucu yok (spec sekmesi defterin `active_spec_markdown` ön izlemesini gösterir).
-- Aşama 4A (P4, koşu/merge/proje ekranları): tamam; `RunScreen` (alt sekmeler), `MergeView` (reddet = koşuyu iptal), `ChangesPanel` (⇧⌘G, görev diff'lerinden), `ProjectOverview` (`ProjectInfo` branch/clean/gates için `meta` yuvası hazır, bağlanmadı); dar pencerede karar bekleyen BUILD koşusunda orta alan öne geçer. UI: 37 dosya / 551 test.
-- Aşama 6 P6a: tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (daemon + üretilmiş tipler); `search` P6b'de.
-- Aşama P3-F (entegrasyon): tamam; ajan paneli ile P4 birleşti (spec sekmesi koşu/merge/proje yönlendirmesinden önceliklidir; `ProjectOverview` istek yuvası "istek panelini aç" düğmesine döndü; kapalı ajan panelinde BUILD ipucu).
-- Aşama 4 B (P5): tamam. Lab/Ayarlar bölümleri sol panelde (`labSection`/`settingsSection`, kabuk durumu), komut paleti gruplu, Yeni Proje ön izlemesi, Kurulum yeni görünüm; 900–1200px arası sol panel kaplama olarak açılır (aria-pressed gerçek görünürlüğü yansıtır). Lab süzgeci şimdilik orta alanda kalır.
-- Aşama 5 + dosya UI (P7a): tamam. Alt panel Olaylar (etkin koşunun canlı akışı, düzey süzgeci, dibe sabitleme) ve Sorunlar (kapı hataları, bulgular, yükseltme nedenleri; dosya:satır → dosya sekmesi, aksi halde koşu alt sekmesi) + sayaç rozetleri; Gezgin'de tembel dosya ağacı (`role=tree`, klavye) ve `file` sekmesi için salt okunur `FileView` (ön izleme/kalıcı, ikili/kesik/hata durumları); `ProjectOverview` ve durum çubuğu `ProjectInfo.branch/clean/gates`'e bağlandı; kaplama düzeltmeleri (⇧⌘E/F/G, genişlikle sıfırlama). Ara paneli (P6b) hâlâ yer tutucu. UI: 48 dosya / 634 test.
-- Aşama 6 P6b: tamam — `search` ucu (`git grep` + saf Python yedeği) ve `file`/`tree` sertleştirmesi (gizli/ignore → 403 `path_hidden`, dir_fd yürüyüşü, `--no-optional-locks`, eşzamanlılık sınırı, tree ön süzgeç tavanı).
-- Aşama 5b (P7b, arama paneli UI): tamam. `SearchPanel` (300 ms bekletmeli arama, eski yanıt koruması, dosyaya göre gruplu sonuçlar, vurgu, hata/walk/kesik bildirimleri, klavye, ⇧⌘F odağı), sonuç tıklamasıyla satıra açılan dosya sekmesi, kaplamada dosya/sonuç seçince kapanış; P7a küçük düzeltmeleri (`RunView` bağlamı memo, FileTree girinti, FileView dil değişiminde yeniden çekmeme ve büyük dosyada "daha fazla").
-- Aşama 7 (temizlik): bekliyor.
+Kapanış: **uygulandı (2026-12-15)**. Aşamalar:
+- **Aşama 0** (taban): tamam. Taban ölçüm 32 UI test dosyası / 483 test; her aşama sonunda sayı ≥ 483.
+- **Aşama 1** (durum modeli, D11): tamam; `ShellState` genişledi, eski `view` türetilmiş uyumluluk alanı olarak kaldı (`setView` ince sarmalayıcı).
+- **Aşama 2** (kabuk iskeleti, P2): tamam. Beş bölgeli ızgara (`AppShell`: etkinlik çubuğu, sol panel, orta alan, alt panel, ajan paneli, durum çubuğu), sürükle-boyutlandır `Resizer`, F6 odak döngüsü; `InspectorDrawer` ve 780px tuval kaldırıldı.
+- **Aşama 3** (ajan paneli, P3): tamam. `SessionScreen` parçalandı (`SessionPicker`, `Composer`+`ModeSelector`; mod adları i18n: Ask/Design/Build · Sor/Tasarla/İnşa); bağlam önerisi (`ContextChip`, otomatik eklenmez); Karar Defteri/spec orta alanda `spec` sekmesi (`SessionDocTab`); BUILD isteği kutusu ajan panelinde (`BuildRequestPanel`); kapalı ajan paneli DOM'da gizli+inert kalır (metin ve WebSocket korunur).
+- **Aşama 4A** (P4, koşu/merge/proje): tamam. `RunScreen` alt sekmeleri, `MergeView` (reddet = koşuyu iptal), `ChangesPanel` (⇧⌘G), `ProjectOverview`. **P3-F** entegrasyonu: spec sekmesi koşu/merge/proje yönlendirmesinden önceliklidir.
+- **Aşama 4B** (P5): tamam. Lab/Ayarlar bölümleri sol panelde, gruplu komut paleti, Yeni Proje ön izlemesi, Kurulum yeni görünüm; 900–1200px arası sol panel kaplama.
+- **Aşama 5** (P7a): tamam. Alt panel Olaylar/Sorunlar + rozetler; Gezgin'de tembel dosya ağacı ve salt okunur `FileView`; `ProjectInfo` durum çubuğuna ve proje özetine bağlandı. **5b** (P7b): `SearchPanel` (bekletmeli arama, eski yanıt koruması, gruplu/vurgulu sonuçlar, ⇧⌘F), sonuçtan satıra açılan dosya sekmesi, kaplama kapanış kuralları.
+- **Aşama 6** (daemon): **P6a** tamam — `tree`/`file` uçları ve `ProjectInfo` genişletmesi (üretilmiş tipler dahil). **P6b** tamam — `search` ucu (`git grep` + saf Python yedeği) ve `file`/`tree` sertleştirmesi (D7).
+- **Aşama 7** (P8, temizlik ve belge): tamam. Kullanılmayan i18n anahtarları (`shell.agent.buildHint`, `shell.sidebar.section`, `shell.tabs.project`), `inspector-slide-in` animasyonu ve kullanılmayan dışa aktarımlar silindi; kaplama klavye düzeltmesi (düğmede Enter/Boşluk tıklamayı yok etmez), `splitRows` not satırı eşlemesi, `MergeView` dosya gezintisi düğme + `scrollIntoView`, `SessionDocTab` geri alma sonrası revizyon tazeleme, `useSession` geri alma işaretinin tek kez işlenmesi, `DiffInspector` odak temizliği; README.md/README.tr.md IDE düzeni bölümü ve kısayol tablosu.
+
+**Son sayılar:** UI 49 dosya / 675 test (taban 483); daemon son tam koşuda 2667 test geçti. Kapılar: UI typecheck/test/build/`gen:types:check` yeşil.
+
+**Ertelenenler / bilinçli yokluklar:**
+- AST dilimi alt sekmesi "yakında" boş durumu gösterir (daemon verisi yok).
+- Lab süzgeç çubuğu hâlâ orta alanda (sol panele taşınmadı).
+- Spec dosyası içeriği için okuma ucu yok; spec sekmesi defterin `active_spec_markdown` ön izlemesini gösterir.
+- README ekran görüntüleri yeni düzeni göstermiyor (`<!-- TODO: yeni IDE düzeni ekran görüntüleri -->`).
+- Terminal sekmesi bilerek yoktur (D8, K-11).
