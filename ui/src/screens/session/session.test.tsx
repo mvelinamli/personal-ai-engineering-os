@@ -1211,7 +1211,7 @@ describe("Faz 8 C2-F düzeltmeleri", () => {
     });
     const registry = new CommandRegistry();
     render(
-      <Env client={client} registry={registry}>
+      <Env client={client} registry={registry} projects={[{ id: "p1", name: "demo" } as ProjectInfo]}>
         <SessionScreen
           mode="design"
           selected={null}
@@ -1249,9 +1249,55 @@ describe("Faz 8 C2-F düzeltmeleri", () => {
     expect(screen.getByTestId("session-filter")).toHaveTextContent(
       "süzgeç: demo · taslaklar",
     );
+    // Her iki liste (aktif + arşiv) süzgeç parametrelerini taşır.
+    for (const status of ["active", "archived"]) {
+      await waitFor(() =>
+        expect(
+          urls.some(
+            (u) =>
+              u.includes(`status=${status}`) &&
+              u.includes("project_id=p1") &&
+              u.includes("drafts_only=true"),
+          ),
+        ).toBe(true),
+      );
+    }
+    // Süzgeçsiz ilk istekler bu parametreleri taşımaz; proje listesi ayrıca çekilmez (useProjects).
+    expect(
+      urls.filter((u) => u.includes("/api/sessions?") && !u.includes("project_id")).length,
+    ).toBeGreaterThan(0);
+    expect(urls.filter((u) => u.endsWith("/api/projects"))).toHaveLength(0);
     run("Süzgeci temizle");
     await waitFor(() =>
       expect(screen.queryByTestId("session-filter")).toBeNull(),
     );
+  });
+
+  it("süzgeç seçili oturumu gizlediğinde seçici yanlış değer göstermez: seçili oturum ayrı seçenekle temsil edilir", async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/api/sessions?") && u.includes("status=active"))
+        return json(200, u.includes("drafts_only=true") ? [] : [session({ session_id: "s1", title: "Seçili" })]);
+      if (u.includes("/snapshot"))
+        return json(200, { session: session({ session_id: "s1", title: "Seçili" }), turns: [], ledger: ledger({ revision: 1 }), last_seq: 0, in_flight: null, critiques: [] });
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const registry = new CommandRegistry();
+    render(
+      <Env client={client} registry={registry}>
+        <SessionScreen mode="design" selected="s1" onSelect={() => {}} onOpenRun={() => {}} createSocket={(url) => new FakeSocket(url)} />
+      </Env>,
+    );
+    const select = (await screen.findByRole("combobox", { name: "Oturum" })) as HTMLSelectElement;
+    await waitFor(() => expect(within(select).getByRole("option", { name: /Seçili/ })).toBeInTheDocument());
+    expect(select.value).toBe("s1");
+    const ctx = { shell: initialShellState(), dispatch: vi.fn(), projects: [] };
+    act(() => registry.list(ctx).find((c) => c.title === "Yalnız taslaklar: aç")!.run(ctx));
+    await waitFor(() =>
+      expect(within(select).getByRole("option", { name: "Seçili oturum (süzgeç dışında)" })).toBeInTheDocument(),
+    );
+    expect(select.value).toBe("s1");
+    expect(select.selectedOptions[0]).toHaveTextContent("süzgeç dışında");
   });
 });

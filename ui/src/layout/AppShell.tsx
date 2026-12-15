@@ -14,6 +14,7 @@ import {
   type CommandContext,
 } from "../commands/registry";
 import { useApi, useLoader, usePageVisible } from "../hooks";
+import { NewProjectDialog } from "../screens/system/NewProjectDialog";
 import { LabNavButton } from "./LabNavButton";
 import { ProjectsContext, type ProjectsCtx } from "./projects";
 import { TopBarSlotContext } from "./topBarSlot";
@@ -131,7 +132,7 @@ export function AppShell({
     <CommandRegistryContext.Provider value={registry}>
       <ProjectsContext.Provider value={projectsCtx}>
         <InspectorContentProvider>
-          <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen}>
+          <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen || state.newProjectOpen}>
             {state.sidebarOpen && (
               <nav
                 aria-label="Ana gezinme"
@@ -145,7 +146,18 @@ export function AppShell({
                   + Yeni
                 </button>
                 <section aria-label="Projeler" className="min-h-0 space-y-1">
-                  <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Projeler</h2>
+                  <div className="flex items-center justify-between">
+                    <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Projeler</h2>
+                    <button
+                      type="button"
+                      aria-label="Yeni proje ekle"
+                      title="Yeni proje ekle"
+                      onClick={() => dispatch({ type: "setNewProject", open: true })}
+                      className="rounded px-1.5 text-sm text-ink-2 hover:bg-white/10 hover:text-ink"
+                    >
+                      + Proje
+                    </button>
+                  </div>
                   {projectList.length === 0 && <p className="px-2 text-xs text-ink-3">Proje yok.</p>}
                   {projectList.map((p) => (
                     <button
@@ -209,7 +221,8 @@ export function AppShell({
               </main>
             </div>
           </div>
-          <InspectorDrawer inert={state.paletteOpen} />
+          <InspectorDrawer inert={state.paletteOpen || state.newProjectOpen} />
+          {state.newProjectOpen && <NewProjectDialog onClose={() => dispatch({ type: "setNewProject", open: false })} />}
           <CommandPalette
             open={state.paletteOpen}
             commands={commands}

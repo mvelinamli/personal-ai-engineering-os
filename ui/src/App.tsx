@@ -13,16 +13,16 @@ import {
   UNVERIFIED_MESSAGE,
 } from "./api/client";
 import { DaemonBanner } from "./components/DaemonBanner";
-import { ProviderHealthBar } from "./components/ProviderHealthBar";
 import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
-import type { OSEvent } from "./api/types";
 import { ApiContext, errText, useRunView } from "./hooks";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { BuildView } from "./screens/build/BuildView";
 import { SessionCommands } from "./screens/session/SessionCommands";
+import { SettingsScreen } from "./screens/system/SettingsScreen";
+import { SetupGate } from "./screens/system/SetupGate";
 import { SessionScreen } from "./screens/session/SessionScreen";
 import { AppShell } from "./layout/AppShell";
 import { ShellProvider, useShell, type ShellMode } from "./layout/shellState";
@@ -146,9 +146,11 @@ export function App({ client }: { client?: ApiClient }) {
       />
       {token ? (
         <ApiContext.Provider value={api}>
-          <ShellProvider>
-            <Shell gen={gen} />
-          </ShellProvider>
+          <SetupGate>
+            <ShellProvider>
+              <Shell gen={gen} />
+            </ShellProvider>
+          </SetupGate>
         </ApiContext.Provider>
       ) : desktop ? (
         <DesktopGate auth={deskAuth} onRetry={retry} />
@@ -242,19 +244,8 @@ function Shell({ gen }: { gen: number }) {
             />
           ))}
         {tab === "lab" && <Lab />}
-        {tab === "settings" && <SettingsPlaceholder events={view.events} runId={runId} />}
+        {tab === "settings" && <SettingsScreen events={view.events} runId={runId} />}
       </div>
     </AppShell>
-  );
-}
-
-/** GEÇİCİ: Ayarlar görünümü yer tutucu; sağlayıcı sağlık çubuğu burada (sonraki paket yeniden yazar). */
-function SettingsPlaceholder({ events, runId }: { events: OSEvent[]; runId: string | null }) {
-  return (
-    <section aria-label="Ayarlar" className="space-y-4">
-      <h2 className="text-base font-semibold text-ink">Ayarlar / Sistem Sağlığı</h2>
-      <p className="text-sm text-ink-2">Ayar ekranı sonraki pakette gelecek. Sağlayıcı durumu:</p>
-      <ProviderHealthBar events={events} runId={runId} />
-    </section>
   );
 }
