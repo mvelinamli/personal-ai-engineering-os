@@ -1,5 +1,8 @@
 """`python -m aios_daemon.api [--config ~/.aios/config.yaml]` — daemon'u loopback'te başlatır.
 
+`config.yaml` YOKSA daemon çıkmaz: kurulum modunda (`DaemonSettings()` varsayılanları) açılır
+(ADR-009 D8; `api/runtime.py`). Var ama bozuk config → eskisi gibi çıkış 2.
+
 Çıkış kodları (ADR-003 §5): 0 normal kapanış; 2 yapılandırma / bağlama / açılış hatası;
 3 aynı `aios_home` için daemon zaten çalışıyor (masaüstü kabuğu bu durumda health'i yeniden
 dener ve mevcut daemon'a `external` olarak bağlanır).
@@ -8,6 +11,7 @@ dener ve mevcut daemon'a `external` olarak bağlanır).
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -19,8 +23,10 @@ from aios_daemon.api.app import (
     release_instance_lock,
 )
 from aios_daemon.api.logging_redact import uvicorn_log_config
+from aios_daemon.api.runtime import AppRuntime
 from aios_daemon.api.security import InsecureBindError, ensure_loopback
 from aios_daemon.config.loader import ConfigError, load_app_config
+from aios_daemon.contracts.config import DaemonSettings
 
 EXIT_STARTUP_ERROR = 2
 EXIT_ALREADY_RUNNING = 3
@@ -44,11 +50,50 @@ def _report_already_running(exc: DaemonAlreadyRunning) -> int:
     return EXIT_ALREADY_RUNNING
 
 
+def _run_uvicorn(app: Any, bind: str, port: int) -> None:
+    # access_log kapalı (gürültü); asıl koruma: uvicorn.error/access günlükçülerindeki ve
+    # işleyicilerdeki TokenRedactFilter WS el sıkışma satırındaki ?token= değerini maskeler.
+    uvicorn.run(
+        app,
+        host=bind,
+        port=port,
+        access_log=False,
+        log_level="info",
+        log_config=uvicorn_log_config(),
+    )
+
+
+def _setup_mode(config_path: Path) -> int:
+    """config.yaml yok: kısıtlı kurulum modu (süreç içi geçiş `AppRuntime`'da). Kilit alınmaz;
+    tam uygulama geçişte kendi lifespan'ında alır (başarısızlık → 503 setup_failed)."""
+    try:
+        settings = DaemonSettings()
+        bind = ensure_loopback(settings.host)
+        runtime = AppRuntime(settings=settings, config_path=config_path)
+    except (InsecureBindError, ValueError) as exc:
+        print(f"aios-daemon açılamadı: {exc}", file=sys.stderr)
+        return EXIT_STARTUP_ERROR
+    print(
+        f"aios-daemon: {config_path} yok; kurulum modunda açılıyor "
+        "(POST /api/system/bootstrap ya da `aios bootstrap`)",
+        file=sys.stderr,
+    )
+    try:
+        _run_uvicorn(runtime, bind, settings.port)
+    except SystemExit as exc:
+        if exc.code != _UVICORN_STARTUP_FAILURE:
+            raise
+        return EXIT_STARTUP_ERROR
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aios-daemon")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
     args = parser.parse_args(argv)
     config_path: Path = args.config.expanduser()
+    if not config_path.exists() and not config_path.is_symlink():
+        return _setup_mode(config_path)
     try:
         settings = load_app_config(config_path).daemon
         bind = ensure_loopback(settings.host)
@@ -61,17 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, InsecureBindError, ValueError) as exc:
         print(f"aios-daemon açılamadı: {exc}", file=sys.stderr)
         return EXIT_STARTUP_ERROR
-    # access_log kapalı (gürültü); asıl koruma: uvicorn.error/access günlükçülerindeki ve
-    # işleyicilerdeki TokenRedactFilter WS el sıkışma satırındaki ?token= değerini maskeler.
     try:
-        uvicorn.run(
-            app,
-            host=bind,
-            port=settings.port,
-            access_log=False,
-            log_level="info",
-            log_config=uvicorn_log_config(),
-        )
+        _run_uvicorn(app, bind, settings.port)
     except SystemExit as exc:
         if exc.code != _UVICORN_STARTUP_FAILURE:
             raise

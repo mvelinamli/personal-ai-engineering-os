@@ -95,8 +95,14 @@ def _check_forbidden(path: Path, home: Path, aios_home: Path) -> None:
     if aios_ident is not None and aios_ident in _chain_idents(path):
         raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
     # aios_home path'in altında mı (path ev dizini gibi bir üst dizin mi)? Var olmayan aios_home
-    # için var olan en yakın atalarına bakılır.
-    if me in _chain_idents(aios_home) or me in _chain_idents(home):
+    # için var olan en yakın atalarına bakılır. (Ev zincirini ayrıca taramak gereksizdir: ev
+    # dizininin kendisi yukarıda reddedildi; ``aios_home`` ev altındayken ataları zaten ev
+    # zincirini kapsar. ``aios_home`` ev dışına verilirse ev'in ataları bilerek reddedilmez.)
+    # Zincirdeki bir halkada ``stat`` hatası (izin) o halkayı atlar (``_ident`` → None):
+    # erişilemeyen bir ata içinde yazamayacağımız ve diğer halkalar/kök/ev denetimi yine
+    # uygulandığı için güvenlik kaybı yoktur; hedefin kendisi okunamazsa yukarıda
+    # ``invalid_project`` verilir.
+    if me in _chain_idents(aios_home):
         raise InitError("forbidden_path", f"aios dizinleriyle çakışıyor: {path}")
 
 

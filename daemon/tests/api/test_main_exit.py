@@ -107,3 +107,52 @@ def test_other_uvicorn_startup_failure_exits_2(
     config, _ = _write_config(tmp_path)
     monkeypatch.setattr(main_mod.uvicorn, "run", _uvicorn_startup_failure)
     assert main_mod.main(["--config", str(config)]) == 2
+
+
+def test_missing_config_starts_setup_mode_not_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """config.yaml yok → çıkış 2 değil, kurulum modu uygulaması (ADR-009 D8)."""
+    from fastapi.testclient import TestClient
+
+    from aios_daemon.api.runtime import AppRuntime
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    served: dict[str, Any] = {}
+
+    def fake_run(app: Any, **kw: Any) -> None:
+        served.update(app=app, **kw)
+        with TestClient(app, base_url="http://127.0.0.1:7337") as client:
+            served["health"] = client.get("/api/health").json()
+
+    monkeypatch.setattr(main_mod.uvicorn, "run", fake_run)
+    assert main_mod.main(["--config", str(tmp_path / ".aios" / "config.yaml")]) == 0
+    assert isinstance(served["app"], AppRuntime)
+    assert served["host"] == "127.0.0.1" and served["port"] == 7337
+    assert served["health"] == {"status": "ok", "mode": "setup"}
+    assert "kurulum modunda" in capsys.readouterr().err
+    assert not (tmp_path / ".aios" / "daemon.token").exists()  # kapanışta silindi
+
+
+def test_setup_mode_uvicorn_startup_failure_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(main_mod.uvicorn, "run", _uvicorn_startup_failure)
+    assert main_mod.main(["--config", str(tmp_path / "yok" / "config.yaml")]) == 2
+
+
+def test_existing_but_broken_config_is_not_setup_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    called: list[object] = []
+
+    def fake_run(*a: Any, **k: Any) -> None:
+        called.append(a)
+
+    monkeypatch.setattr(main_mod.uvicorn, "run", fake_run)
+    bad = tmp_path / "config.yaml"
+    bad.write_text("version: [")
+    assert main_mod.main(["--config", str(bad)]) == 2
+    assert called == []

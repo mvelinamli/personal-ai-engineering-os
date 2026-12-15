@@ -21,6 +21,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** System Doctor */
+        get: operations["system_doctor_api_system_doctor_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** System Bootstrap */
+        post: operations["system_bootstrap_api_system_bootstrap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/init": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Projects Init */
+        post: operations["projects_init_api_projects_init_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -812,6 +863,31 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** BootstrapResult */
+        BootstrapResult: {
+            /** Created Files */
+            created_files?: string[];
+            /** Skipped Files */
+            skipped_files?: string[];
+            /**
+             * Mode
+             * @default normal
+             * @enum {string}
+             */
+            mode: "setup" | "normal";
+            /** Hints */
+            hints?: string[];
+            /**
+             * Restart Required
+             * @default false
+             */
+            restart_required: boolean;
+            /**
+             * Blocked
+             * @default false
+             */
+            blocked: boolean;
+        };
         /**
          * CategoryEscalation
          * @description Kategori × eskalasyon nedeni; payda denenmiş (``attempts > 0``) görev.
@@ -1039,6 +1115,37 @@ export interface components {
             /** Patterns */
             patterns?: string[];
         };
+        /** DoctorCheckItem */
+        DoctorCheckItem: {
+            /** Id */
+            id: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "core" | "config" | "provider" | "local_llm" | "daemon";
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pass" | "warn" | "fail";
+            /** Detail */
+            detail: string;
+            /** Fix Hint */
+            fix_hint?: string | null;
+        };
+        /** DoctorReport */
+        DoctorReport: {
+            /**
+             * Overall Status
+             * @enum {string}
+             */
+            overall_status: "ready" | "degraded" | "blocked";
+            /** Checks */
+            checks?: components["schemas"]["DoctorCheckItem"][];
+        };
         /**
          * EscalationReason
          * @enum {string}
@@ -1153,15 +1260,6 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
-        };
-        /** HealthResponse */
-        HealthResponse: {
-            /**
-             * Status
-             * @default ok
-             * @constant
-             */
-            status: "ok";
         };
         /** InFlightTurn */
         InFlightTurn: {
@@ -1452,6 +1550,46 @@ export interface components {
              * Format: date-time
              */
             added_at: string;
+        };
+        /** ProjectInitRequest */
+        ProjectInitRequest: {
+            /** Project Path */
+            project_path: string;
+            /**
+             * Init Git If Missing
+             * @default false
+             */
+            init_git_if_missing: boolean;
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+        };
+        /** ProjectInitResult */
+        ProjectInitResult: {
+            /** Project Name */
+            project_name: string;
+            /** Detected Language */
+            detected_language: string;
+            /** Created Files */
+            created_files?: string[];
+            /** Detected Gates */
+            detected_gates?: string[];
+            /** Skipped Files */
+            skipped_files?: string[];
+            /**
+             * Git Initialized
+             * @default false
+             */
+            git_initialized: boolean;
+            /**
+             * Registered
+             * @default false
+             */
+            registered: boolean;
+            /** Hints */
+            hints?: string[];
         };
         /** PromoteConfirmRequest */
         PromoteConfirmRequest: {
@@ -2176,6 +2314,24 @@ export interface components {
              */
             insufficient_data: boolean;
         };
+        /**
+         * SystemHealth
+         * @description ``GET /api/health`` gövdesi (``contracts.api.HealthResponse`` bunun takma adıdır).
+         */
+        SystemHealth: {
+            /**
+             * Status
+             * @default ok
+             * @constant
+             */
+            status: "ok";
+            /**
+             * Mode
+             * @default normal
+             * @enum {string}
+             */
+            mode: "setup" | "normal";
+        };
         /** TaskContract */
         TaskContract: {
             /** Task Id */
@@ -2361,7 +2517,80 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HealthResponse"];
+                    "application/json": components["schemas"]["SystemHealth"];
+                };
+            };
+        };
+    };
+    system_doctor_api_system_doctor_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoctorReport"];
+                };
+            };
+        };
+    };
+    system_bootstrap_api_system_bootstrap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BootstrapResult"];
+                };
+            };
+        };
+    };
+    projects_init_api_projects_init_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectInitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInitResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

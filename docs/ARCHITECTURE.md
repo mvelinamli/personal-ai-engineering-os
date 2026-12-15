@@ -341,7 +341,7 @@ uygulama `api/ws_events.py`): `ws://127.0.0.1:7337/ws/events?token=T[&after_seq=
 * `GET /api/projects` / `GET /api/projects/{id}` — kayıtlı projeler (`ProjectInfo{id, name, path, added_at}`).
 * `POST /api/projects` — `{path, name?}`. Yol mutlak olmalı, symlink'ler çözülür; var olan bir git reposunun **kök** dizini olmalı; `/`, ev dizini, `~/.aios` ve worktree kökü (ya da bunları kapsayan dizinler) reddedilir (422); aynı gerçek yol ikinci kez 409.
 * `DELETE /api/projects/{id}` — yalnız kaydı siler (repo/worktree'ye dokunmaz); etkin (terminal/INTERRUPTED olmayan) koşusu varsa 409 `project_busy` (yeniden başlatma sonrası ESCALATED kalan koşu da sayılır; `abort` ile ABORTED olunca proje serbest kalır). `start_run` ile silme aynı proje kilidi altında sıralanır: başlatılmakta olan koşu silmeyi 409'a düşürür.
-* `GET /api/health` — token'sız; yalnız `{"status":"ok"}` döner.
+* `GET /api/health` — token'sız; yalnız `{"status":"ok","mode":"setup"|"normal"}` döner (ADR-009 D8). Kurulum modunda (config.yaml yok) yalnız bu uç ve `/api/system/*` çalışır; diğer HTTP uçları/WS **503 `setup_required`** (geçiş başarısızsa `setup_failed`). `GET /api/system/doctor` (`DoctorReport`), `POST /api/system/bootstrap` (`BootstrapResult`; güvenlik reddi 409 `unsafe_home`; kurulum modunda başarıyla süreç içi normal moda geçirir, host/port/token_path/aios_home farkı → `restart_required`), `POST /api/projects/init` (`ProjectInitResult`; 400 `invalid_project`/`not_git_repo`, 403 `forbidden_path`/`unsafe_target`, 500 `init_failed`; başarıda projeyi kaydeder) — hepsi token/Origin/Host korumalı. CLI: `aios doctor|init|bootstrap|serve` (`cli.py`).
 
 **Yerel güvenlik modeli (Faz 4):**
 * **Yalnız loopback:** daemon `127.0.0.1`'e bağlanır; `daemon.host` loopback değilse açılış reddedilir.
@@ -572,7 +572,7 @@ personal-ai-os/
 │       ├── context/                 # tree-sitter AST bağlam dilimleyici (v0.2, ADR-004; 0 token)
 │       ├── session/                 # ASK/DESIGN oturumları (Faz 7.5, ADR-008): ask_runner, service, ledger*, critique, promoter, store (sessions.db); core/ ile kardeş
 │       ├── system/                  # doctor/init/bootstrap (Faz 8, ADR-009): report, detect (saf), ports, doctor, initializer, bootstrap; core/ ile kardeş
-│       ├── cli.py                   # `aios` giriş katmanı (doctor/init/bootstrap/serve; ADR-009)
+│       ├── cli.py                   # `aios` giriş katmanı (doctor/init/bootstrap/serve; ADR-009); API tarafı: api/routes_system.py + api/runtime.py (kurulum modu, AppRuntime)
 │       └── api/                     # FastAPI server, routes, WebSocket event_bus
 ├── ui/                              # Vite + React + TypeScript + Tailwind (Build 3 ekran + Ask/Design oturum ekranı; mod anahtarı)
 └── desktop/                         # Thin Tauri v2 kabuğu (pencere, tray, daemon_boot.rs)

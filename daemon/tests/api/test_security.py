@@ -26,7 +26,7 @@ from tests.api.conftest import ALLOWED_ORIGIN, BASE_URL, PORT, Daemon, build_app
 def test_health_without_token_leaks_nothing(daemon: Daemon) -> None:
     r = daemon.client.get("/api/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    assert r.json() == {"status": "ok", "mode": "normal"}
 
 
 @pytest.mark.parametrize(

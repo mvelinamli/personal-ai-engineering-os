@@ -67,6 +67,37 @@ describe("ApiClient", () => {
     await expect(c.deleteProject("p")).resolves.toBeUndefined();
   });
 
+  it("systemDoctor / systemBootstrap / initProject doğru uç ve gövdeyle çağrılır", async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/system/doctor")) return json(200, { overall_status: "ready", checks: [] });
+      if (url.endsWith("/api/system/bootstrap")) {
+        return json(200, { created_files: ["/h/.aios/config.yaml"], skipped_files: [], mode: "normal", hints: [], restart_required: false, blocked: false });
+      }
+      return json(200, { project_name: "p", detected_language: "python", created_files: [], detected_gates: [], skipped_files: [], git_initialized: false, registered: true, hints: [] });
+    });
+    const c = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as unknown as typeof fetch });
+    await expect(c.systemDoctor()).resolves.toMatchObject({ overall_status: "ready" });
+    await expect(c.systemBootstrap()).resolves.toMatchObject({ mode: "normal", restart_required: false });
+    await expect(c.initProject({ project_path: "/r", init_git_if_missing: true })).resolves.toMatchObject({ registered: true });
+    const calls = fetchFn.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([u, i]) => `${i.method} ${u}`)).toEqual([
+      "GET http://x/api/system/doctor",
+      "POST http://x/api/system/bootstrap",
+      "POST http://x/api/projects/init",
+    ]);
+    expect(JSON.parse(calls[2]![1].body as string)).toEqual({ project_path: "/r", init_git_if_missing: true });
+    expect(new Headers(calls[0]![1].headers).get("authorization")).toBe("Bearer t");
+  });
+
+  it("503 setup_required ApiError olarak yüzeye çıkar", async () => {
+    const c = new ApiClient({
+      baseUrl: "http://x",
+      token: () => "t",
+      fetch: async () => json(503, { code: "setup_required", message: "kurulum gerekli" }),
+    });
+    await expect(c.listProjects()).rejects.toMatchObject({ status: 503, code: "setup_required" });
+  });
+
   it("listRuns çıplak RunSummary[] döndürür ve süzgeci sorguya yazar", async () => {
     const fetchFn = vi.fn(async () => json(200, [{ run_id: "r1", state: "COMPLETED", request: "x", task_count: 2 }]));
     const c = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn });
