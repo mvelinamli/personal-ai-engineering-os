@@ -1,13 +1,13 @@
 // Orta alan "Karar Defteri" / "spec" sekmesi (ADR-010 P3): `kind: "spec"` sekmesi. Ajan panelindeki
 // oturumun defterini HTTP ile okur (ikinci WebSocket açmaz); panel defteri değiştirince tazelenir.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DecisionLedger, LedgerRevisionInfo } from "../../api/types";
 import { Empty, ErrorNote } from "../../components/ui";
 import { errText, useApi } from "../../hooks";
 import { useT } from "../../i18n";
 import type { EditorTab } from "../../layout/shellState";
 import { LedgerPanel } from "./LedgerPanel";
-import { onLedgerChanged } from "./ledgerBus";
+import { emitLedgerReverted, onLedgerChanged } from "./ledgerBus";
 
 export function SessionDocTab({ tab }: { tab: EditorTab }) {
   const api = useApi();
@@ -19,17 +19,30 @@ export function SessionDocTab({ tab }: { tab: EditorTab }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Yalnız en son yükleme sonucu uygulanır; bileşen sökülünce setState yapılmaz.
+  const seq = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
     if (!sessionId) return;
+    const mine = ++seq.current;
+    const current = () => alive.current && seq.current === mine;
     try {
       const [l, r] = await Promise.all([api.sessionLedger(sessionId), api.ledgerRevisions(sessionId)]);
+      if (!current()) return;
       setLedger(l);
       setRevisions(r);
       setErr(null);
     } catch (e) {
-      setErr(errText(e));
+      if (current()) setErr(errText(e));
     } finally {
-      setLoaded(true);
+      if (current()) setLoaded(true);
     }
   }, [api, sessionId]);
 
@@ -43,12 +56,15 @@ export function SessionDocTab({ tab }: { tab: EditorTab }) {
   const revert = async (revision: number) => {
     setBusy(true);
     try {
-      setLedger(await api.revertLedger(sessionId, revision));
-      await load();
+      const l = await api.revertLedger(sessionId, revision);
+      if (!alive.current) return;
+      setLedger(l);
+      // Ajan panelindeki defter satırı da tazelensin (ledgerBus).
+      emitLedgerReverted(sessionId);
     } catch (e) {
-      setErr(errText(e));
+      if (alive.current) setErr(errText(e));
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   };
 

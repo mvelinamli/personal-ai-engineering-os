@@ -219,7 +219,13 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
   );
 }
 
-function Shell({ gen }: { gen: number }) {
+/** Kullanıcı kararı bekleyen koşu durumları (dar pencerede orta alan öne geçer). */
+function needsAttention(state: string | undefined): boolean {
+  return state === "AWAITING_PLAN_APPROVAL" || state === "AWAITING_MERGE_APPROVAL" || state === "ESCALATED" || state === "INTERRUPTED";
+}
+
+/** Kabuk içeriği (test için dışa açık). */
+export function Shell({ gen }: { gen: number }) {
   useT(); // dil değişince yeniden çiz
   const { state, dispatch } = useShell();
   const { view: tab, mode } = state;
@@ -266,7 +272,7 @@ function Shell({ gen }: { gen: number }) {
   const docTab = tab === "workspace" && activeTab?.kind === "spec" ? activeTab : null;
 
   return (
-    <AppShell agent={agentPane}>
+    <AppShell agent={agentPane} centerFirst={mode === "build" && tab === "workspace" && needsAttention(view.snapshot?.state)}>
       <SessionCommands />
       <div key={gen}>
         {docTab && <SessionDocTab key={docTab.id} tab={docTab} />}

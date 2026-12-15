@@ -13,3 +13,18 @@ export function onLedgerChanged(l: Listener): () => void {
     listeners.delete(l);
   };
 }
+
+// Orta alan sekmesinde geri alma (revert) yapılınca ajan panelindeki defter satırı tazelensin diye ayrı kanal
+// (`emitLedgerChanged` panelin kendi yayınıdır; aynı kanalı dinlemek döngü yaratırdı).
+const revertListeners = new Set<Listener>();
+
+export function emitLedgerReverted(sessionId: string): void {
+  for (const l of [...revertListeners]) l(sessionId);
+}
+
+export function onLedgerReverted(l: Listener): () => void {
+  revertListeners.add(l);
+  return () => {
+    revertListeners.delete(l);
+  };
+}

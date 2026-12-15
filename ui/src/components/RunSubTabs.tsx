@@ -1,10 +1,12 @@
 // Koşu sekmesinin alt sekmeleri (ADR-010 D11; eski müfettiş çekmecesinin yeri): Görev grafiği · Değişiklikler ·
-// AST dilimi · Karar Defteri. Etkin alt sekme kabuk durumundadır (`runSubTab`); ⌘I "Değişiklikler"i açar.
+// AST dilimi · Karar Defteri. Yalnız etkin alt sekme bağlanır (DagInspector istek atmaz, saf türetimdir;
+// DiffInspector yalnız "Değişiklikler" açılınca diff ister). Etkin alt sekme kabuk durumundadır (`runSubTab`); ⌘I "Değişiklikler"i açar.
 import { useCallback, useId, useRef, type KeyboardEvent } from "react";
 import { useT, type MessageKey } from "../i18n";
 import type { RunView } from "../hooks";
 import { RUN_SUB_TABS, useShell, type RunSubTab } from "../layout/shellState";
 import { DagInspector } from "./inspector/DagInspector";
+import { useDiffFocus } from "../screens/build/diffFocus";
 import { DiffInspector } from "./inspector/DiffInspector";
 
 const LABEL: Record<RunSubTab, MessageKey> = {
@@ -18,6 +20,7 @@ export function RunSubTabs({ runId, view }: { runId: string; view: RunView }) {
   const t = useT();
   const { state, dispatch } = useShell();
   const tab = state.runSubTab;
+  const focus = useDiffFocus(runId);
   const baseId = useId();
   const refs = useRef<Partial<Record<RunSubTab, HTMLButtonElement | null>>>({});
   const select = useCallback((next: RunSubTab) => dispatch({ type: "setRunSubTab", tab: next }), [dispatch]);
@@ -63,7 +66,7 @@ export function RunSubTabs({ runId, view }: { runId: string; view: RunView }) {
       </div>
       <div role="tabpanel" id={`${baseId}-panel`} aria-labelledby={`${baseId}-tab-${tab}`}>
         {tab === "graph" && <DagInspector view={view} />}
-        {tab === "changes" && <DiffInspector key={runId} runId={runId} view={view} />}
+        {tab === "changes" && <DiffInspector key={runId} runId={runId} view={view} focus={focus} />}
         {tab === "ast" && <p className="text-sm text-ink-3">{t("shell.run.astSoon")}</p>}
         {tab === "ledger" && <p className="text-sm text-ink-3">{t("build.drawer.empty.ledger")}</p>}
       </div>

@@ -75,6 +75,7 @@ export function AppShell({
   children,
   agent,
   topBarAction,
+  centerFirst = false,
   registry: injected,
   isMac: isMacProp,
 }: {
@@ -84,6 +85,8 @@ export function AppShell({
   agent?: ReactNode;
   /** Üst çubuğun sağındaki tek bağlamsal eylem yuvası. */
   topBarAction?: ReactNode;
+  /** < 900px'te orta alan, ajan panelinin yerine görünür (BUILD'de karar bekleyen koşu: plan/merge onayı, ESCALATED). */
+  centerFirst?: boolean;
   registry?: CommandRegistry;
   /** Platform taklidi (test); verilmezse tarayıcıdan algılanır. */
   isMac?: boolean;
@@ -134,7 +137,8 @@ export function AppShell({
   const narrowSidebar = width < BREAKPOINT_SIDEBAR;
   const narrowCenter = width < BREAKPOINT_CENTER;
   const showSidebar = state.sidebarOpen && !narrowSidebar && !narrowCenter;
-  const showAgent = state.agentOpen || narrowCenter;
+  const centerHidden = narrowCenter && !centerFirst;
+  const showAgent = narrowCenter ? !centerFirst : state.agentOpen;
   const panelMax = Math.floor((typeof window === "undefined" ? 800 : window.innerHeight) * 0.5);
   const sizes = state.sizes;
   useLayoutEffect(() => {
@@ -163,7 +167,7 @@ export function AppShell({
       dispatch({ type: "setProject", projectId: pid });
       return;
     }
-    if (activeTab.kind === "run" && activeTab.ref.runId && activeTab.ref.runId !== activeRunId)
+    if ((activeTab.kind === "run" || activeTab.kind === "merge") && activeTab.ref.runId && activeTab.ref.runId !== activeRunId)
       dispatch({ type: "setRun", runId: activeTab.ref.runId });
     else if (activeTab.kind === "project" && activeRunId !== null) dispatch({ type: "setRun", runId: null });
     // Yalnız sekme/proje değişimine tepki verir: BuildView'de elle koşu bırakmak sekmeyi geri çağırmaz.
@@ -271,7 +275,7 @@ export function AppShell({
             )}
             <div
               data-testid="center-region"
-              className={narrowCenter ? "hidden" : "flex min-w-0 flex-1 flex-col"}
+              className={centerHidden ? "hidden" : "flex min-w-0 flex-1 flex-col"}
             >
               <EditorTabs />
               <main

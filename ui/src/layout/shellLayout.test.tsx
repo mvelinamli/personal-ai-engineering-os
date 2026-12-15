@@ -432,13 +432,13 @@ describe("etkinlik çubuğu", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Ayarlar");
   });
 
-  it("Ara ve Değişiklikler sol panelde 'sonraki aşamada' yer tutucusu gösterir", () => {
+  it("Ara sol panelde yer tutucu, Değişiklikler koşusuz boş durum gösterir", () => {
     setup();
     const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
     fireEvent.click(within(bar).getByRole("button", { name: "Ara" }));
     expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toHaveTextContent("Sonraki aşamada gelecek.");
     fireEvent.click(within(bar).getByRole("button", { name: "Değişiklikler" }));
-    expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toHaveTextContent("Sonraki aşamada gelecek.");
+    expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toHaveTextContent("Değişen dosyalarını görmek için bir koşu açın.");
   });
 
   it("Koşular: proje yokken ipucu; projeyle koşu listesi; tıklama koşu sekmesi açar (ref.projectId)", async () => {
