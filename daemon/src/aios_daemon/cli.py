@@ -87,13 +87,23 @@ async def _default_doctor() -> DoctorReport:
     )
 
 
+DOCTOR_TIMEOUT_SEC = 30.0  # API'deki gibi toplam üst sınır (takılan sonda/ağ kontrolü)
+
+
 def _cmd_doctor(args: argparse.Namespace, doctor: DoctorFn | None) -> int:
     run = doctor or _default_doctor
 
     async def go() -> DoctorReport:
-        return await run()
+        return await asyncio.wait_for(run(), DOCTOR_TIMEOUT_SEC)
 
-    report = asyncio.run(go())
+    try:
+        report = asyncio.run(go())
+    except TimeoutError:
+        print(
+            f"aios doctor: teşhis {DOCTOR_TIMEOUT_SEC:g} sn içinde bitmedi (zaman aşımı)",
+            file=sys.stderr,
+        )
+        return 2
     if args.json:
         print(report.model_dump_json(indent=2))
     else:

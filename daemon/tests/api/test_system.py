@@ -278,10 +278,49 @@ def test_init_failed_500(sysd: Daemon, monkeypatch: pytest.MonkeyPatch) -> None:
         raise InitError("init_failed", "dosya yazılamadı")
 
     monkeypatch.setattr(routes_system, "init_project", boom)
-    r = _init(sysd, sysd.tmp_path)
+    repo = git_repo(sysd.tmp_path / "repo", project_yaml=False)
+    r = _init(sysd, repo)
     assert r.status_code == 500 and r.json()["code"] == "init_failed"
 
 
 def test_init_rejects_unknown_fields(sysd: Daemon) -> None:
     r = _init(sysd, sysd.tmp_path, extra_field=1)
     assert r.status_code == 422
+
+
+def test_init_rejected_path_writes_nothing(sysd: Daemon, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kayıt reddedilecek yola init dosya YAZMAZ (ön doğrulama init_project'ten önce)."""
+    calls: list[object] = []
+
+    def spy(*a: object, **k: object) -> None:
+        calls.append(a)
+        raise AssertionError("init_project çağrılmamalıydı")
+
+    monkeypatch.setattr(routes_system, "init_project", spy)
+    repo = git_repo(sysd.tmp_path / "repo", project_yaml=False)
+    sub = repo / "pkg"
+    sub.mkdir()
+    # git kökü olmayan alt dizin (init_git kapalı) → 400 not_git_repo
+    r = _init(sysd, sub)
+    assert r.status_code == 400 and r.json()["code"] == "not_git_repo"
+    # yasak yol, init_git açık olsa da → 403
+    r = _init(sysd, sysd.tmp_path / "home", init_git_if_missing=True)
+    assert r.status_code == 403 and r.json()["code"] == "forbidden_path"
+    assert calls == []
+    assert not (sub / ".aios").exists()
+
+
+def test_init_uses_single_resolved_path(sysd: Daemon, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = git_repo(sysd.tmp_path / "repo", project_yaml=False)
+    link = sysd.tmp_path / "link"
+    link.symlink_to(repo)
+    seen: list[str] = []
+    real = routes_system.init_project
+
+    def spy(req: ProjectInitRequest, **k: Any) -> ProjectInitResult:
+        seen.append(req.project_path)
+        return real(req, **k)
+
+    monkeypatch.setattr(routes_system, "init_project", spy)
+    assert _init(sysd, link).status_code == 200
+    assert seen == [str(repo.resolve())]

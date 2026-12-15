@@ -1,6 +1,9 @@
 """Kurulum modu ve süreç içi geçiş (ADR-009 D8). HOME=tmp_path; ağ/LLM yok."""
 
+import asyncio
+import contextlib
 import json
+import shutil
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,10 +13,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from aios_daemon.api.app import create_app
-from aios_daemon.api.runtime import AppRuntime
+from aios_daemon.api.app import acquire_instance_lock, create_app
+from aios_daemon.api.runtime import AppRuntime, SetupTransitionError
 from aios_daemon.contracts.config import DaemonSettings
-from aios_daemon.contracts.system import DoctorReport
+from aios_daemon.contracts.system import BootstrapResult, DoctorReport
 from tests.api.conftest import ALLOWED_ORIGIN, BASE_URL, empty_env, slow_mock_pool
 
 
@@ -253,3 +256,223 @@ def test_unsafe_home_409(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         r = client.post("/api/system/bootstrap", headers=auth)
         assert r.status_code == 409 and r.json()["code"] == "unsafe_home"
         assert not (real / "config.yaml").exists()
+
+
+# --- M1: CORS (ön uçuş) -----------------------------------------------------------------------
+
+
+def _preflight(setup: Setup, path: str, origin: str, headers: str = "authorization"):  # type: ignore[no-untyped-def]
+    return setup.client.options(
+        path,
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": headers,
+        },
+    )
+
+
+def test_cors_preflight_allowed_origin_passes_in_setup_mode(setup: Setup) -> None:
+    # Ön uçuş token taşımaz; hem sistem ucu hem catch-all 503 yolu için CORS'ta cevaplanır.
+    for path in ("/api/system/bootstrap", "/api/system/doctor", "/api/projects"):
+        r = _preflight(setup, path, ALLOWED_ORIGIN, "authorization, content-type")
+        assert r.status_code == 200, (path, r.text)
+        assert r.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+        assert "POST" in r.headers["access-control-allow-methods"]
+        assert "authorization" in r.headers["access-control-allow-headers"].lower()
+
+
+def test_cors_preflight_denied_origin_in_setup_mode(setup: Setup) -> None:
+    r = _preflight(setup, "/api/system/bootstrap", "http://evil.example")
+    assert r.status_code == 400
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_cors_headers_on_health_and_503_in_setup_mode(setup: Setup) -> None:
+    h = setup.client.get("/api/health", headers={"Origin": ALLOWED_ORIGIN})
+    assert h.status_code == 200
+    assert h.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+    r = setup.client.get("/api/projects", headers={**setup.auth, "Origin": ALLOWED_ORIGIN})
+    assert r.status_code == 503 and r.json()["code"] == "setup_required"
+    assert r.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+
+
+# --- m2: kurulum modu tek örnek ----------------------------------------------------------------
+
+
+def test_setup_mode_refuses_start_when_daemon_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    runtime = AppRuntime(
+        settings=DaemonSettings(),
+        config_path=tmp_path / ".aios" / "config.yaml",
+        full_app_factory=_factory(tmp_path),
+        doctor_factory=fake_doctor,
+    )
+    fd = acquire_instance_lock(tmp_path / ".aios")  # "çalışan daemon"
+    try:
+        token = tmp_path / ".aios" / "daemon.token"
+        token.write_text("diger-daemon-tokeni")
+        sent: list[dict[str, object]] = []
+
+        async def drive() -> None:
+            queue: list[dict[str, object]] = [{"type": "lifespan.startup"}]
+
+            async def receive() -> dict[str, object]:
+                return queue.pop(0)
+
+            async def send(message: dict[str, object]) -> None:
+                sent.append(message)
+
+            await runtime({"type": "lifespan"}, receive, send)  # type: ignore[arg-type]
+
+        asyncio.run(drive())
+        assert [m["type"] for m in sent] == ["lifespan.startup.failed"]
+        assert "zaten çalışıyor" in str(sent[0]["message"])
+        assert token.read_text() == "diger-daemon-tokeni"  # ezilmedi
+    finally:
+        import os
+
+        os.close(fd)
+
+
+def test_setup_mode_probe_does_not_hold_lock(setup: Setup) -> None:
+    # Sınama kilidi bırakır: tam uygulama geçişte kendi kilidini alabilir.
+    assert setup.client.post("/api/system/bootstrap", headers=setup.auth).json()["mode"] == "normal"
+
+
+def test_main_setup_mode_exits_3_when_daemon_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+
+    from aios_daemon.api import __main__ as entry
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fd = acquire_instance_lock(tmp_path / ".aios")
+    try:
+        code = entry.main(["--config", str(tmp_path / ".aios" / "config.yaml")])
+    finally:
+        os.close(fd)
+    assert code == entry.EXIT_ALREADY_RUNNING
+    assert "zaten çalışıyor" in capsys.readouterr().err
+
+
+# --- m4: geçiş korumaları ----------------------------------------------------------------------
+
+
+def _runtime(
+    tmp_path: Path,
+    calls: list[str],
+    *,
+    hold: float = 0.0,
+    lifespans: list[str] | None = None,
+) -> AppRuntime:
+    base = _factory(tmp_path, calls)
+
+    def make(settings: DaemonSettings, token: str) -> FastAPI:
+        app = base(settings, token)
+        orig = app.router.lifespan_context
+
+        @contextlib.asynccontextmanager
+        async def counted(a: FastAPI):  # type: ignore[no-untyped-def]
+            if lifespans is not None:
+                lifespans.append("enter")
+            async with orig(a):
+                if hold:
+                    await asyncio.sleep(hold)
+                yield
+            if lifespans is not None:
+                lifespans.append("exit")
+
+        app.router.lifespan_context = counted  # type: ignore[assignment]
+        return app
+
+    return AppRuntime(
+        settings=DaemonSettings(),
+        config_path=tmp_path / ".aios" / "config.yaml",
+        full_app_factory=make,
+        doctor_factory=fake_doctor,
+    )
+
+
+def _write_config(aios: Path, *, port: int | None = None) -> None:
+    aios.mkdir(mode=0o700, exist_ok=True)
+    templates = Path(__file__).parents[2] / "src/aios_daemon/system/templates"
+    text = (templates / "config.yaml").read_text()
+    if port is not None:
+        text = text.replace("port: 7337", f"port: {port}", 1)
+    (aios / "config.yaml").write_text(text)
+    shutil.copy(templates / "routing_policy.yaml", aios / "routing_policy.yaml")
+
+
+def test_activate_direct_respects_restart_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    _write_config(tmp_path / ".aios", port=9911)
+    with TestClient(runtime, base_url=BASE_URL) as client:
+        assert client.portal is not None
+
+        async def go() -> None:
+            await runtime.activate()
+
+        with pytest.raises(SetupTransitionError, match="yeniden başlatın"):
+            client.portal.call(go)
+        assert runtime.full is None and calls == []
+        assert runtime.mode == "setup" and runtime.failure is not None
+
+
+def test_concurrent_activate_creates_single_app_and_lifespan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "home").mkdir()
+    calls: list[str] = []
+    spans: list[str] = []
+    runtime = _runtime(tmp_path, calls, hold=0.05, lifespans=spans)
+    _write_config(tmp_path / ".aios")
+    with TestClient(runtime, base_url=BASE_URL) as client:
+        assert client.portal is not None
+
+        async def go() -> None:
+            await asyncio.gather(runtime.activate(), runtime.activate(), runtime.activate())
+
+        client.portal.call(go)
+        assert len(calls) == 1 and spans == ["enter"]
+        assert runtime.mode == "normal"
+    assert spans == ["enter", "exit"]
+
+
+def test_transition_survives_request_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """İstemci kopar/istek iptal olur → geçiş asyncio.shield ile yine de tamamlanır."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "home").mkdir()
+    calls: list[str] = []
+    spans: list[str] = []
+    runtime = _runtime(tmp_path, calls, hold=0.2, lifespans=spans)
+    _write_config(tmp_path / ".aios")
+    with TestClient(runtime, base_url=BASE_URL) as client:
+        assert client.portal is not None
+
+        async def go() -> bool:
+            task = asyncio.ensure_future(runtime._after_bootstrap(BootstrapResult()))  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.05)  # geçiş sürüyor (lifespan bekletiyor)
+            assert runtime.full is None
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            for _ in range(100):
+                if runtime.full is not None:
+                    return True
+                await asyncio.sleep(0.05)
+            return False
+
+        assert client.portal.call(go) is True
+        assert runtime.mode == "normal" and len(calls) == 1
+    assert spans == ["enter", "exit"]

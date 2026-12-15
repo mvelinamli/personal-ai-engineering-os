@@ -23,11 +23,16 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from aios_daemon.api import routes_system
-from aios_daemon.api.app import create_app
+from aios_daemon.api.app import (
+    acquire_instance_lock,
+    create_app,
+    release_instance_lock,
+)
 from aios_daemon.api.errors import ApiException, install_error_handlers, mask_paths
 from aios_daemon.api.logging_redact import install_log_redaction, register_secret
 from aios_daemon.api.security import (
@@ -123,6 +128,10 @@ class AppRuntime:
         warning = ensure_private_dir(self.token_path.parent)
         if warning is not None:
             log.warning("kurulum modu: %s", warning)
+        # Tek örnek: çalışan bir daemon varsa token'ını EZMEYİZ. Kilit yalnız sınanır ve hemen
+        # bırakılır (tam uygulama geçişte kendi lifespan'ında alır); DaemonAlreadyRunning →
+        # lifespan.startup.failed (uvicorn çıkışı; __main__ ayrıca erkenden 3 ile reddeder).
+        release_instance_lock(acquire_instance_lock(Path(self.settings.aios_home).expanduser()))
         write_token(self.token_path, self.token)
 
     async def _shutdown(self) -> None:
@@ -141,6 +150,16 @@ class AppRuntime:
             token=self.token,
             hosts=allowed_hosts(self.settings.host, self.settings.port),
             origins=self.settings.allowed_origins,
+        )
+        # Sıra tam uygulamayla (app.py) birebir aynı: Starlette'te SON eklenen EN DIŞTADIR.
+        # CORS dışta olmalı: ön uçuş (OPTIONS) Authorization taşımaz; LocalGuard'a girmeden
+        # CORS'ta cevaplanır, guard/503 hata yanıtlarına da CORS başlıkları eklenir.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(self.settings.allowed_origins),
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type"],
+            allow_credentials=False,
         )
 
         @app.get("/api/health")

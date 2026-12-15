@@ -64,11 +64,15 @@ def _run_uvicorn(app: Any, bind: str, port: int) -> None:
 
 
 def _setup_mode(config_path: Path) -> int:
-    """config.yaml yok: kısıtlı kurulum modu (süreç içi geçiş `AppRuntime`'da). Kilit alınmaz;
-    tam uygulama geçişte kendi lifespan'ında alır (başarısızlık → 503 setup_failed)."""
+    """config.yaml yok: kısıtlı kurulum modu (süreç içi geçiş `AppRuntime`'da). Kilit TUTULMAZ
+    (yalnız sınanır: çalışan daemon varsa çıkış 3); tam uygulama geçişte kendi lifespan'ında
+    alır (başarısızlık → 503 setup_failed)."""
     try:
         settings = DaemonSettings()
         bind = ensure_loopback(settings.host)
+        # Erken, okunur ret: çalışan daemon'un token'ı ezilmesin (runtime._startup de sınar).
+        if (running := _already_running(Path(settings.aios_home).expanduser())) is not None:
+            return _report_already_running(running)
         runtime = AppRuntime(settings=settings, config_path=config_path)
     except (InsecureBindError, ValueError) as exc:
         print(f"aios-daemon açılamadı: {exc}", file=sys.stderr)

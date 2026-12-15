@@ -139,13 +139,24 @@ async def system_bootstrap(request: Request) -> BootstrapResult:
 async def projects_init(body: ProjectInitRequest, request: Request) -> ProjectInitResult:
     ctx = get_system(request)
     state = get_state(request)  # normal mod dışında 503
+    # Kayıt reddedilecek yola dosya YAZILMASIN: doğrulama (tek resolve) init'ten ÖNCE.
+    # git deposu şartı yalnız init_git_if_missing=False iken önceden aranır (aksi hâlde init
+    # git'i kendisi kurar); yol/yasak denetimi her durumda.
+    try:
+        path = state.projects.validate_location(body.project_path)
+        if not body.init_git_if_missing:
+            await state.projects.require_git_root(path)
+    except ApiException as exc:  # init'in belgelenmiş durum kodlarıyla (400/403) tutarlı kal
+        raise ApiException(
+            INIT_STATUS.get(exc.code, exc.status), exc.code, mask_paths(exc.message)
+        ) from None
+    body = body.model_copy(update={"project_path": str(path)})
     try:
         result = await asyncio.to_thread(init_project, body, home=ctx.home, aios_home=ctx.aios_root)
     except InitError as exc:
         raise ApiException(
             INIT_STATUS.get(exc.code, 500), exc.code, mask_paths(exc.message)
         ) from None
-    path = Path(body.project_path).expanduser().resolve()
     try:
         await state.projects.add(ProjectCreate(path=str(path), name=result.project_name))
         result.registered = True

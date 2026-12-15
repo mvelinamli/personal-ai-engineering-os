@@ -237,3 +237,18 @@ def test_default_doctor_uses_real_ports_without_network(
     assert cli.main(["doctor"]) == 0
     assert set(seen) == {"home", "env", "runner", "http", "which"}
     assert seen["home"] == Path.home()
+
+
+def test_doctor_total_timeout_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import asyncio
+
+    async def hang() -> DoctorReport:
+        await asyncio.sleep(30)
+        return _report("ready")
+
+    monkeypatch.setattr(cli, "DOCTOR_TIMEOUT_SEC", 0.05)
+    assert cli.main(["doctor"], doctor=hang) == 2
+    out = capsys.readouterr()
+    assert "zaman aşımı" in out.err and out.out == ""
