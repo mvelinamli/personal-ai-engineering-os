@@ -127,6 +127,39 @@ describe("komut kaydı", () => {
     expect(filterCommands(all, "demo").map((c) => c.id)).toContain("project.switch.p1");
   });
 
+  it("yerleşik komutlar: Denetim ekranı komutu yok; müfettiş sekme komutları çekmeceyi açar", () => {
+    const reg = new CommandRegistry();
+    reg.register(builtinCommands);
+    const dispatch = vi.fn();
+    const ctx = { shell: { sidebarOpen: true, inspectorOpen: false } as never, dispatch, projects: [] };
+    const all = reg.list(ctx);
+    expect(all.map((c) => c.id)).not.toContain("view.audit");
+    const tabs = all.filter((c) => c.id.startsWith("inspector.open."));
+    expect(tabs.map((c) => c.id)).toEqual(["inspector.open.diff", "inspector.open.dag", "inspector.open.ledger", "inspector.open.ast"]);
+    tabs[1]!.run(ctx);
+    expect(dispatch).toHaveBeenCalledWith({ type: "openInspector", tab: "dag", target: null });
+    // aktif koşu/oturum varsa hedef oradan türetilir
+    const ctx2 = { ...ctx, shell: { activeRunId: "R9", view: "workspace", mode: "build", selectedSession: { ask: null, design: null } } as never };
+    reg.list(ctx2).find((c) => c.id === "inspector.open.diff")!.run(ctx2);
+    expect(dispatch).toHaveBeenCalledWith({ type: "openInspector", tab: "diff", target: { kind: "run", runId: "R9" } });
+    const ctx3 = { ...ctx, shell: { activeRunId: "R9", view: "session", mode: "design", selectedSession: { ask: null, design: "S4" } } as never };
+    reg.list(ctx3).find((c) => c.id === "inspector.open.ledger")!.run(ctx3);
+    expect(dispatch).toHaveBeenCalledWith({ type: "openInspector", tab: "ledger", target: { kind: "session", sessionId: "S4" } });
+  });
+
+  it("Projeyi sil: her proje için komut; çalıştırınca projeye geçer ve silme isteği açar", () => {
+    const reg = new CommandRegistry();
+    reg.register(builtinCommands);
+    const dispatch = vi.fn();
+    const projects = [{ id: "P", name: "demo", path: "/a/demo", added_at: "x" }, { id: "Q", name: "diger", path: "/a/diger", added_at: "x" }];
+    const ctx = { shell: { sidebarOpen: true, inspectorOpen: false } as never, dispatch, projects };
+    const del = reg.list(ctx).filter((c) => c.id.startsWith("project.delete."));
+    expect(del.map((c) => c.title)).toEqual(["Projeyi sil: demo", "Projeyi sil: diger"]);
+    del[1]!.run(ctx);
+    expect(dispatch).toHaveBeenCalledWith({ type: "setProject", projectId: "Q" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "requestDeleteProject", projectId: "Q" });
+  });
+
   it("register/list: sağlayıcılar birleşir, aynı id tekrarlanmaz, unregister kaldırır", () => {
     const reg = new CommandRegistry();
     const ctx = { shell: {} as never, dispatch: vi.fn(), projects: [] };

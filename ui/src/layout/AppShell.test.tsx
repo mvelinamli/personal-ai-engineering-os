@@ -244,7 +244,96 @@ describe("AppShell", () => {
   });
 });
 
+describe("AppShell · çekmece, Esc yığını ve yenileme", () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it("Cmd+I çekmeceyi açar/kapar (DOM'da yalnız açıkken var); palet çekmecenin üstünde Esc ile önce kapanır", async () => {
+    setup();
+    expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
+    fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
+    const drawer = screen.getByRole("complementary", { name: "Müfettiş çekmecesi" });
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
+    expect(await screen.findByRole("dialog", { name: "Komut paleti" })).toBeInTheDocument();
+    expect(drawer).toHaveAttribute("inert"); // palet açıkken çekmece de etkisiz
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Komut paleti" })).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Müfettiş çekmecesi" })).not.toHaveAttribute("inert");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Müfettiş çekmecesi" })).toBeNull();
+    expect(screen.getByTestId("probe")).toHaveTextContent("noinsp");
+  });
+
+  it("palet komutları: müfettiş sekmeleri çekmeceyi ilgili sekmede açar", async () => {
+    setup();
+    for (const [name, tab] of [
+      [/DAG'ı aç/, "DAG"],
+      [/Karar Defteri'ni aç/, "Karar Defteri"],
+      [/AST Dilimi'ni aç/, "AST Dilimi"],
+      [/Diff'i aç/, "Diff"],
+    ] as const) {
+      fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
+      fireEvent.click(await screen.findByRole("option", { name }));
+      expect(screen.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
+    }
+  });
+
+  it("refreshSidebar yenilemede eski liste görünür kalır (stale-while-revalidate, yanıp sönme yok)", async () => {
+    let release: (() => void) | null = null;
+    let calls = 0;
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.endsWith("/api/projects")) {
+        calls++;
+        if (calls === 2) await new Promise<void>((r) => (release = r));
+        return json([{ id: "p1", name: "demo", path: "/tmp/demo", added_at: "2026-12-13T10:00:00Z" }]);
+      }
+      if (u.includes("/api/sessions?")) return json([]);
+      return json({ server_time: "x", providers: [] });
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    function Refresher() {
+      const { dispatch } = useShell();
+      return <button onClick={() => dispatch({ type: "refreshSidebar" })}>yenile</button>;
+    }
+    render(
+      <ApiContext.Provider value={client}>
+        <ShellProvider>
+          <AppShell>
+            <Refresher />
+          </AppShell>
+        </ShellProvider>
+      </ApiContext.Provider>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Ana gezinme" });
+    expect(await within(nav).findByRole("button", { name: "demo" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "yenile" }));
+    await waitFor(() => expect(calls).toBe(2));
+    // ikinci istek hâlâ havada: liste silinmedi, "Proje yok." da görünmedi
+    expect(within(nav).getByRole("button", { name: "demo" })).toBeInTheDocument();
+    expect(within(nav).queryByText("Proje yok.")).toBeNull();
+    await act(async () => release?.());
+    expect(within(nav).getByRole("button", { name: "demo" })).toBeInTheDocument();
+  });
+});
+
 describe("shellReducer", () => {
+  it("openInspector açar, sekmeyi/hedefi ayarlar (hedef verilmezse korur); proje değişince hedef sıfırlanır", () => {
+    let s = initialShellState({ activeProjectId: "p1" });
+    expect(s.inspectorOpen).toBe(false);
+    expect(s.inspectorTab).toBe("diff");
+    s = shellReducer(s, { type: "openInspector", tab: "dag", target: { kind: "run", runId: "r1" } });
+    expect(s).toMatchObject({ inspectorOpen: true, inspectorTab: "dag", inspectorTarget: { kind: "run", runId: "r1" } });
+    s = shellReducer(s, { type: "openInspector", tab: "ledger" });
+    expect(s.inspectorTarget).toEqual({ kind: "run", runId: "r1" });
+    s = shellReducer(s, { type: "openInspector", tab: "ledger", target: { kind: "session", sessionId: "s1" } });
+    expect(s.inspectorTarget).toEqual({ kind: "session", sessionId: "s1" });
+    s = shellReducer(s, { type: "setInspectorTab", tab: "ast" });
+    expect(s.inspectorTab).toBe("ast");
+    s = shellReducer(s, { type: "setProject", projectId: "p2" });
+    expect(s.inspectorTarget).toBeNull();
+  });
+
   it("proje değişince aktif koşu sıfırlanır; aynı proje koşuyu korur; refreshSidebar sayacı artar", () => {
     let s = initialShellState({ activeProjectId: "p1", activeRunId: "r1" });
     s = shellReducer(s, { type: "setProject", projectId: "p1" });

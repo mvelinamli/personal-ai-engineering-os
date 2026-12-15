@@ -22,8 +22,10 @@ export function errText(e: unknown): string {
   return String(e);
 }
 
-/** Basit async yükleyici: {data, error, loading, reload}. deps değişince eski veri/hata silinir. */
-export function useLoader<T>(fn: () => Promise<T>, deps: unknown[]) {
+/** Basit async yükleyici: {data, error, loading, reload}. deps değişince eski veri/hata silinir.
+ *  Yenilemede (`reload()` ya da `revalidateKey` değişimi) stale-while-revalidate: eski veri
+ *  yeni yanıt gelene dek korunur (kenar çubuğu yanıp sönmez); hata olursa veri yine korunur. */
+export function useLoader<T>(fn: () => Promise<T>, deps: unknown[], revalidateKey: unknown = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -45,7 +47,7 @@ export function useLoader<T>(fn: () => Promise<T>, deps: unknown[]) {
     return () => {
       alive = false;
     };
-  }, [run, tick]);
+  }, [run, tick, revalidateKey]);
   // Kararlı kimlik: zamanlayıcı/efekt bağımlılığı olarak kullanılabilir.
   const reload = useCallback(() => setTick((t) => t + 1), []);
   return { data, error, loading, reload };

@@ -2,7 +2,7 @@
 // kendi sağlayıcılarını ekler (`useRegisterCommands`). Saf mantık: React yok (bağlam hariç).
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { ProjectInfo } from "../api/types";
-import type { ShellAction, ShellMode, ShellState } from "../layout/shellState";
+import type { InspectorTab, InspectorTarget, ShellAction, ShellMode, ShellState } from "../layout/shellState";
 
 export interface CommandContext {
   shell: ShellState;
@@ -89,7 +89,22 @@ const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?
 
 const MODE_LABEL: Record<ShellMode, string> = { ask: "Ask", design: "Design", build: "Build" };
 
-/** Yerleşik komutlar (B1). */
+const INSPECTOR_COMMANDS: { tab: InspectorTab; title: string; keywords: string[] }[] = [
+  { tab: "diff", title: "Diff'i aç", keywords: ["diff", "denetim", "audit", "değişiklik"] },
+  { tab: "dag", title: "DAG'ı aç", keywords: ["dag", "görev", "graf"] },
+  { tab: "ledger", title: "Karar Defteri'ni aç", keywords: ["karar", "defter", "ledger"] },
+  { tab: "ast", title: "AST Dilimi'ni aç", keywords: ["ast", "bağlam", "dilim", "slice"] },
+];
+
+function inspectorTargetFor(tab: InspectorTab, s: ShellState): InspectorTarget | null {
+  if (tab === "ledger") {
+    const id = s.view === "session" && s.mode !== "build" ? s.selectedSession[s.mode] : null;
+    return id ? { kind: "session", sessionId: id } : null;
+  }
+  return s.activeRunId ? { kind: "run", runId: s.activeRunId } : null;
+}
+
+/** Yerleşik komutlar (B1; C1'de müfettiş sekme komutları eklendi). */
 export const builtinCommands: CommandProvider = ({ shell, projects }) => [
   ...projects.map<Command>((p) => ({
     id: `project.switch.${p.id}`,
@@ -99,6 +114,18 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     run: ({ dispatch }) => {
       dispatch({ type: "setProject", projectId: p.id });
       dispatch({ type: "setView", view: "workspace" });
+    },
+  })),
+  ...projects.map<Command>((p) => ({
+    id: `project.delete.${p.id}`,
+    title: `Projeyi sil: ${p.name}`,
+    group: "Proje",
+    keywords: ["kaydı", "kaldır", "delete", "sil", folderName(p.path)],
+    run: ({ dispatch }) => {
+      dispatch({ type: "setProject", projectId: p.id });
+      dispatch({ type: "setView", view: "workspace" });
+      dispatch({ type: "setMode", mode: "build" });
+      dispatch({ type: "requestDeleteProject", projectId: p.id });
     },
   })),
   {
@@ -132,13 +159,14 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     keywords: ["ayarlar", "sağlık", "health", "doctor", "settings"],
     run: ({ dispatch }) => dispatch({ type: "setView", view: "settings" }),
   },
-  {
-    id: "view.audit",
-    title: "Denetim / Diff'e geç",
-    group: "Görünüm",
-    keywords: ["audit", "diff", "denetim"],
-    run: ({ dispatch }) => dispatch({ type: "setView", view: "audit" }),
-  },
+  ...INSPECTOR_COMMANDS.map<Command>((c) => ({
+    id: `inspector.open.${c.tab}`,
+    title: c.title,
+    group: "Müfettiş",
+    keywords: c.keywords,
+    // Hedef etkin bağlamdan türetilir: Diff/DAG/AST aktif koşuyu, Karar Defteri aktif oturumu gösterir.
+    run: ({ dispatch }) => dispatch({ type: "openInspector", tab: c.tab, target: inspectorTargetFor(c.tab, shell) }),
+  })),
   {
     id: "sidebar.toggle",
     title: shell.sidebarOpen ? "Kenar çubuğunu kapat" : "Kenar çubuğunu aç",

@@ -62,6 +62,40 @@ describe("useLoader", () => {
     await act(async () => d.resolve("B"));
     expect(result.current.data).toBe("B");
   });
+
+  it("reload() eski veriyi yeni yanıta dek korur (stale-while-revalidate)", async () => {
+    const d2 = deferred<string>();
+    const calls: Promise<string>[] = [Promise.resolve("v1"), d2.promise];
+    let i = 0;
+    const fn = () => calls[i++]!;
+    const { result } = renderHook(() => useLoader(fn, []));
+    await waitFor(() => expect(result.current.data).toBe("v1"));
+    act(() => result.current.reload());
+    expect(result.current.data).toBe("v1"); // yanıp sönme yok
+    await waitFor(() => expect(result.current.loading).toBe(true));
+    await act(async () => d2.resolve("v2"));
+    expect(result.current.data).toBe("v2");
+  });
+
+  it("revalidateKey değişimi yeniden yükler ama veriyi silmez; deps değişimi siler", async () => {
+    const d2 = deferred<string>();
+    const d3 = deferred<string>();
+    const pending = [d2, d3];
+    let i = 0;
+    const { result, rerender } = renderHook(
+      ({ k, rv }) => useLoader(() => (i++ === 0 ? Promise.resolve("v1") : pending.shift()!.promise), [k], rv),
+      { initialProps: { k: "a", rv: 0 } },
+    );
+    await waitFor(() => expect(result.current.data).toBe("v1"));
+    rerender({ k: "a", rv: 1 });
+    expect(result.current.data).toBe("v1");
+    await act(async () => d2.resolve("v2"));
+    expect(result.current.data).toBe("v2");
+    rerender({ k: "b", rv: 1 });
+    expect(result.current.data).toBeNull(); // deps değişti: eski veri atılır
+    await act(async () => d3.resolve("v3"));
+    expect(result.current.data).toBe("v3");
+  });
 });
 
 describe("appendCapped", () => {

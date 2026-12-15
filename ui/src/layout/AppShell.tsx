@@ -4,6 +4,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import type { ProviderHealthList } from "../api/types";
 import { CircuitPill } from "../components/CircuitPill";
 import { CommandPalette } from "../components/CommandPalette";
+import { InspectorContentProvider, InspectorDrawer } from "../components/InspectorDrawer";
 import {
   builtinCommands,
   CommandRegistry,
@@ -13,6 +14,7 @@ import {
   type CommandContext,
 } from "../commands/registry";
 import { useApi, useLoader, usePageVisible } from "../hooks";
+import { ProjectsContext, type ProjectsCtx } from "./projects";
 import { useShell, type ShellView } from "./shellState";
 
 export const SHELL_HEALTH_POLL_MS = 30_000;
@@ -35,7 +37,6 @@ const VIEW_TITLE: Record<ShellView, string> = {
   session: "Oturum",
   lab: "AI Lab",
   settings: "Ayarlar / Sistem Sağlığı",
-  audit: "Denetim / Diff",
 };
 
 export function AppShell({
@@ -55,10 +56,12 @@ export function AppShell({
   const { state, dispatch } = useShell();
   const registry = useMemo(() => injected ?? new CommandRegistry(), [injected]);
   const refreshSeq = state.refreshSeq;
-  const projects = useLoader(() => api.listProjects(), [api, refreshSeq]);
+  // refreshSeq yalnız yeniden doğrulatır (revalidateKey): liste yenilenirken eski veri görünür kalır.
+  const projects = useLoader(() => api.listProjects(), [api], refreshSeq);
   const drafts = useLoader(
     () => api.listSessions({ mode: "design", drafts_only: true, status: "active", limit: 20 }),
-    [api, refreshSeq],
+    [api],
+    refreshSeq,
   );
   const health = useLoader<ProviderHealthList>(() => api.providersHealth(), [api]);
   const visible = usePageVisible();
@@ -73,6 +76,11 @@ export function AppShell({
   const draftList = Array.isArray(drafts.data) ? drafts.data : [];
   const providers = Array.isArray(health.data?.providers) ? health.data.providers : [];
 
+  const projectsCtx: ProjectsCtx = useMemo(
+    () => ({ projects: projectList, loaded: projects.data !== null, error: projects.error }),
+    [projectList, projects.data, projects.error],
+  );
+
   const ctx: CommandContext = useMemo(
     () => ({ shell: state, dispatch, projects: projectList }),
     [state, dispatch, projectList],
@@ -86,6 +94,9 @@ export function AppShell({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
+      // NOT: `e.code` (fiziksel tuş) kullanılır, `e.key` değil: Latin olmayan düzenlerde (ör. Kiril/Arapça)
+      // `key` harf değiştirir. Sonuç: Dvorak/Colemak gibi yeniden eşlenmiş Latin düzenlerinde kısayol
+      // fiziksel QWERTY konumuna bağlı kalır (K/B/I tuşlarının konumu); bilinçli bir ödünleşimdir.
       // Cmd yalnız macOS'ta, Ctrl diğer platformlarda (Ctrl+B/I/K terminal/metin kısayollarıyla çakışmasın).
       const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!mod) return;
@@ -115,96 +126,101 @@ export function AppShell({
 
   return (
     <CommandRegistryContext.Provider value={registry}>
-      <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen}>
-        {state.sidebarOpen && (
-          <nav
-            aria-label="Ana gezinme"
-            className="flex w-[220px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-surface p-3"
-          >
-            <button
-              type="button"
-              onClick={() => dispatch({ type: "openSession", mode: "design", id: null })}
-              className="rounded border border-line bg-elevated px-2 py-1.5 text-left text-sm text-ink hover:bg-white/10"
-            >
-              + Yeni
-            </button>
-            <section aria-label="Projeler" className="min-h-0 space-y-1">
-              <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Projeler</h2>
-              {projectList.length === 0 && <p className="px-2 text-xs text-ink-3">Proje yok.</p>}
-              {projectList.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  title={p.path}
-                  aria-current={state.activeProjectId === p.id ? "true" : undefined}
-                  onClick={() => {
-                    dispatch({ type: "setProject", projectId: p.id });
-                    dispatch({ type: "setMode", mode: "build" });
-                    nav("workspace");
-                  }}
-                  className={navCls(state.activeProjectId === p.id)}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </section>
-            <section aria-label="Taslaklar" className="min-h-0 space-y-1">
-              <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Taslaklar</h2>
-              {draftList.length === 0 && <p className="px-2 text-xs text-ink-3">Taslak yok.</p>}
-              {draftList.map((s) => (
-                <button
-                  key={s.session_id}
-                  type="button"
-                  aria-current={state.selectedSession.design === s.session_id ? "true" : undefined}
-                  onClick={() => dispatch({ type: "openSession", mode: "design", id: s.session_id })}
-                  className={navCls(state.view === "session" && state.selectedSession.design === s.session_id)}
-                >
-                  {s.title}
-                </button>
-              ))}
-            </section>
-            <div className="mt-auto space-y-1 border-t border-line pt-3">
-              <button
-                type="button"
-                aria-current={state.view === "lab" ? "page" : undefined}
-                onClick={() => nav("lab")}
-                className={navCls(state.view === "lab")}
+      <ProjectsContext.Provider value={projectsCtx}>
+        <InspectorContentProvider>
+          <div className="flex h-full bg-canvas text-ink" inert={state.paletteOpen}>
+            {state.sidebarOpen && (
+              <nav
+                aria-label="Ana gezinme"
+                className="flex w-[220px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-surface p-3"
               >
-                AI Lab
-              </button>
-              <button
-                type="button"
-                aria-current={state.view === "settings" ? "page" : undefined}
-                onClick={() => nav("settings")}
-                className={navCls(state.view === "settings")}
-              >
-                Ayarlar / Sağlık
-              </button>
+                <button
+                  type="button"
+                  onClick={() => dispatch({ type: "openSession", mode: "design", id: null })}
+                  className="rounded border border-line bg-elevated px-2 py-1.5 text-left text-sm text-ink hover:bg-white/10"
+                >
+                  + Yeni
+                </button>
+                <section aria-label="Projeler" className="min-h-0 space-y-1">
+                  <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Projeler</h2>
+                  {projectList.length === 0 && <p className="px-2 text-xs text-ink-3">Proje yok.</p>}
+                  {projectList.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.path}
+                      aria-current={state.activeProjectId === p.id ? "true" : undefined}
+                      onClick={() => {
+                        dispatch({ type: "setProject", projectId: p.id });
+                        dispatch({ type: "setMode", mode: "build" });
+                        nav("workspace");
+                      }}
+                      className={navCls(state.activeProjectId === p.id)}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </section>
+                <section aria-label="Taslaklar" className="min-h-0 space-y-1">
+                  <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">Taslaklar</h2>
+                  {draftList.length === 0 && <p className="px-2 text-xs text-ink-3">Taslak yok.</p>}
+                  {draftList.map((s) => (
+                    <button
+                      key={s.session_id}
+                      type="button"
+                      aria-current={state.selectedSession.design === s.session_id ? "true" : undefined}
+                      onClick={() => dispatch({ type: "openSession", mode: "design", id: s.session_id })}
+                      className={navCls(state.view === "session" && state.selectedSession.design === s.session_id)}
+                    >
+                      {s.title}
+                    </button>
+                  ))}
+                </section>
+                <div className="mt-auto space-y-1 border-t border-line pt-3">
+                  <button
+                    type="button"
+                    aria-current={state.view === "lab" ? "page" : undefined}
+                    onClick={() => nav("lab")}
+                    className={navCls(state.view === "lab")}
+                  >
+                    AI Lab
+                  </button>
+                  <button
+                    type="button"
+                    aria-current={state.view === "settings" ? "page" : undefined}
+                    onClick={() => nav("settings")}
+                    className={navCls(state.view === "settings")}
+                  >
+                    Ayarlar / Sağlık
+                  </button>
+                </div>
+              </nav>
+            )}
+            <div className="flex min-w-0 flex-1 flex-col">
+              <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line px-4">
+                <h1 className="min-w-0 truncate text-sm text-ink-2">{VIEW_TITLE[state.view]}</h1>
+                <div className="ml-auto flex items-center gap-3">
+                  <CircuitPill providers={providers} onClick={() => nav("settings")} />
+                  <div data-testid="topbar-action">{topBarAction}</div>
+                </div>
+              </header>
+              <main className="min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto max-w-[780px] px-6 py-6">{children}</div>
+              </main>
             </div>
-          </nav>
-        )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line px-4">
-            <h1 className="min-w-0 truncate text-sm text-ink-2">{VIEW_TITLE[state.view]}</h1>
-            <div className="ml-auto flex items-center gap-3">
-              <CircuitPill providers={providers} onClick={() => nav("settings")} />
-              <div data-testid="topbar-action">{topBarAction}</div>
-            </div>
-          </header>
-          <main className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-[780px] px-6 py-6">{children}</div>
-          </main>
-        </div>
-      </div>
-      <CommandPalette
-        open={state.paletteOpen}
-        commands={commands}
-        onClose={() => dispatch({ type: "setPalette", open: false })}
-        onRun={(c) => {
-          dispatch({ type: "setPalette", open: false });
-          c.run(ctx);
-        }}
-      />
+          </div>
+          <InspectorDrawer inert={state.paletteOpen} />
+          <CommandPalette
+            open={state.paletteOpen}
+            commands={commands}
+            onClose={() => dispatch({ type: "setPalette", open: false })}
+            onRun={(c) => {
+              dispatch({ type: "setPalette", open: false });
+              c.run(ctx);
+            }}
+          />
+        </InspectorContentProvider>
+      </ProjectsContext.Provider>
     </CommandRegistryContext.Provider>
   );
 }

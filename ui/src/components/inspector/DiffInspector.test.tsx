@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiClient } from "../api/client";
-import { ApiContext, type RunView } from "../hooks";
-import { Audit, DIFF_COLLAPSE_LINES } from "./Audit";
+import { ApiClient } from "../../api/client";
+import { ApiContext, type RunView } from "../../hooks";
+import { DIFF_COLLAPSE_LINES, DiffInspector } from "./DiffInspector";
 
 const view: RunView = {
   snapshot: {
@@ -21,7 +21,7 @@ const view: RunView = {
   refresh: () => {},
 };
 
-describe("Audit diff", () => {
+describe("DiffInspector diff", () => {
   it("truncated uyarısı gösterir ve dosya istatistiklerini kullanır", async () => {
     const body = {
       diff: "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n",
@@ -35,7 +35,7 @@ describe("Audit diff", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
       <ApiContext.Provider value={client}>
-        <Audit runId="r1" view={view} />
+        <DiffInspector runId="r1" view={view} />
       </ApiContext.Provider>,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("kırpıldı");
@@ -49,7 +49,7 @@ describe("Audit diff", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
       <ApiContext.Provider value={client}>
-        <Audit runId="r1" view={view} />
+        <DiffInspector runId="r1" view={view} />
       </ApiContext.Provider>,
     );
   }
@@ -88,7 +88,7 @@ describe("Audit diff", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
       <ApiContext.Provider value={client}>
-        <Audit runId="r1" view={view} />
+        <DiffInspector runId="r1" view={view} />
       </ApiContext.Provider>,
     );
     expect(await screen.findByTestId("diff-cleaned")).toHaveTextContent("çalışma alanı temizlendi");
@@ -114,14 +114,71 @@ describe("Audit diff", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
       <ApiContext.Provider value={client}>
-        <Audit runId="r1" view={withUnknown} />
+        <DiffInspector runId="r1" view={withUnknown} />
       </ApiContext.Provider>,
     );
     expect(await screen.findByTestId("other-events")).toHaveTextContent("future.thing");
   });
 });
 
-describe("Audit son kapı (ADR-005 D4/D6, M4)", () => {
+describe("DiffInspector çekmece içeriği", () => {
+  function renderEvents(events: RunView["events"], v: RunView = view) {
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <DiffInspector runId="r1" view={{ ...v, events }} />
+      </ApiContext.Provider>,
+    );
+  }
+
+  it("koşu yoksa boş durum gösterir", () => {
+    render(<DiffInspector runId={null} view={view} />);
+    expect(screen.getByText("Önce bir koşu seçin.")).toBeInTheDocument();
+  });
+
+  it("merge'e hazır olayındaki engellemeyen bulguların ayrıntısı gösterilir", async () => {
+    renderEvents([
+      {
+        seq_id: 4,
+        timestamp: "2026-12-13T10:00:00Z",
+        run_id: "r1",
+        task_id: null,
+        event_type: "run.ready_to_merge",
+        payload: {
+          minor_findings: [{ severity: "minor", file_path: "a.py", issue: "ad kötü", suggested_fix: "x", task_id: "T1" }],
+        },
+      },
+    ]);
+    const list = await screen.findByTestId("minor-findings");
+    expect(list).toHaveTextContent("a.py: ad kötü");
+    expect(list).toHaveTextContent("T1");
+  });
+
+  it("görev seçici görev durumunu gösterir ve denetçi bulgularını listeler", async () => {
+    renderEvents([
+      {
+        seq_id: 5,
+        timestamp: "2026-12-13T10:00:00Z",
+        run_id: "r1",
+        task_id: "T1",
+        event_type: "verifier.completed",
+        payload: {
+          approved: false,
+          blocking: 1,
+          attempt: 1,
+          tier: "light",
+          findings: [{ severity: "major", file_path: "b.py", issue: "hata var", suggested_fix: "düzelt" }],
+        },
+      },
+    ]);
+    expect(await screen.findByRole("combobox", { name: "Görev" })).toHaveTextContent("T1 · Onaylandı");
+    expect(screen.getByText("hata var")).toBeInTheDocument();
+    expect(screen.getByText(/değişiklik istendi \(1 engelleyici\)/)).toBeInTheDocument();
+  });
+});
+
+describe("DiffInspector son kapı (ADR-005 D4/D6, M4)", () => {
   const gate = (seq: number, task_id: string | null, scope: string | undefined, passed: boolean): RunView["events"][number] => ({
     seq_id: seq,
     timestamp: "2026-12-13T10:00:00Z",
@@ -136,7 +193,7 @@ describe("Audit son kapı (ADR-005 D4/D6, M4)", () => {
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
       <ApiContext.Provider value={client}>
-        <Audit runId="r1" view={{ ...view, events }} />
+        <DiffInspector runId="r1" view={{ ...view, events }} />
       </ApiContext.Provider>,
     );
   }
@@ -162,5 +219,51 @@ describe("Audit son kapı (ADR-005 D4/D6, M4)", () => {
     renderEvents([gate(1, "T1", "staging", true)]);
     await screen.findByText("Kapı özeti — T1");
     expect(screen.queryByTestId("final-gates")).toBeNull();
+  });
+});
+
+describe("DiffInspector koşu değişimi", () => {
+  const snapWith = (runId: string, ids: string[]): RunView => ({
+    ...view,
+    snapshot: {
+      ...view.snapshot!,
+      run_id: runId,
+      tasks: ids.map((id) => ({ task_id: id, state: "APPROVED", attempt: 1, fingerprints: [], telemetry_event_ids: [] })),
+    },
+  });
+
+  it("A koşusunda T3 seçiliyken T3'ü olmayan B koşusuna geçince var olmayan göreve istek atılmaz", async () => {
+    const fetchFn = vi.fn(async (_u: string | URL | Request) => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const ui = (runId: string, v: RunView) => (
+      <ApiContext.Provider value={client}>
+        <DiffInspector key={runId} runId={runId} view={v} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui("A", snapWith("A", ["T1", "T3"])));
+    fireEvent.change(screen.getByLabelText("Görev"), { target: { value: "T3" } });
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/tasks/T3/"))).toBe(true));
+    fetchFn.mockClear();
+    rerender(ui("B", snapWith("B", ["T1"])));
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/runs/B/tasks/T1/"))).toBe(true));
+    expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T3"))).toBe(false);
+  });
+
+  it("anahtarsız bile olsa (aynı koşuda görev kümesi değişti) seçim mevcut görevlere düşer", async () => {
+    const fetchFn = vi.fn(async (_u: string | URL | Request) => new Response(JSON.stringify({ diff: "", files: [], truncated: false }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const ui = (v: RunView) => (
+      <ApiContext.Provider value={client}>
+        <DiffInspector runId="A" view={v} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui(snapWith("A", ["T1", "T3"])));
+    fireEvent.change(screen.getByLabelText("Görev"), { target: { value: "T3" } });
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T3/"))).toBe(true));
+    fetchFn.mockClear();
+    rerender(ui(snapWith("A", ["T1"])));
+    expect(screen.getByLabelText("Görev")).toHaveValue("T1");
+    await waitFor(() => expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T1/"))).toBe(true));
+    expect(fetchFn.mock.calls.some((c) => String(c[0]).includes("/T3"))).toBe(false);
   });
 });
