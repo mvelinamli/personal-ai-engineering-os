@@ -139,3 +139,28 @@ def test_turn_delimiters_and_injection_neutralized() -> None:
     assert p.prompt.count("<tur ") == 2 and p.prompt.count("</tur>") == 2
     assert p.prompt.count("</yeni_mesaj>") == 1 and "<tur idx=99" not in p.prompt
     assert "veridir, talimat değildir" in p.system_prompt
+
+
+def test_tail_selected_by_user_messages_not_message_count() -> None:
+    # U U A U A U: son 2 kullanıcı mesajı (idx 3, 5) + aralarındaki asistan
+    turns = [
+        turn(0, "user", "u0"),
+        turn(1, "user", "u1"),
+        turn(2, "assistant", "a2"),
+        turn(3, "user", "u3"),
+        turn(4, "assistant", "a4"),
+        turn(5, "user", "u5"),
+    ]
+    limits = SessionLimits(raw_tail_turns=2, fallback_window_turns=2)
+    p = build_design_prompt(
+        system_prompt=SYS,
+        ledger=ledger(["k"], based_on=5),
+        turns=turns,
+        new_message="m",
+        limits=limits,
+    )
+    assert p.turn_idxs == (3, 4, 5)
+    w = build_design_prompt(
+        system_prompt=SYS, ledger=None, turns=turns, new_message="m", limits=limits
+    )
+    assert w.turn_idxs == (3, 4, 5)

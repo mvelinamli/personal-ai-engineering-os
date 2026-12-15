@@ -23,6 +23,7 @@ from aios_daemon.session.ledger import (
     DATA_NOTE,
     check_ledger_update,
     empty_ledger,
+    neutralize,
     next_revision,
     tag_turn,
 )
@@ -106,7 +107,7 @@ def build_compress_prompt(prev: DecisionLedger | None, turns: Sequence[ChatTurn]
         if prev is not None
         else "{}"
     )
-    return f"## Mevcut defter\n{cur}\n\n## Yeni turlar\n" + "\n\n".join(lines)
+    return f"## Mevcut defter\n{neutralize(cur)}\n\n## Yeni turlar\n" + "\n\n".join(lines)
 
 
 async def compress_ledger(
