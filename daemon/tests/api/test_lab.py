@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from aios_daemon.contracts.telemetry import ExecutionTelemetry
 from tests.api.conftest import Daemon
 
@@ -119,3 +121,12 @@ def test_lane_filter_default_primary_and_shadow(daemon: Daemon) -> None:
     assert [i["event_id"] for i in items] == ["e0"]
     r = daemon.client.get("/api/lab/executions?lane=shadow", headers=daemon.auth).json()
     assert [i["event_id"] for i in r["items"]] == ["e1"] and r["total"] == 1
+
+
+@pytest.mark.parametrize("path", ["/api/lab/executions", "/api/lab/shadow"])
+def test_offset_upper_bound_is_422(daemon: Daemon, path: str) -> None:
+    for off in (2**70, 2**31):
+        r = daemon.client.get(path, headers=daemon.auth, params={"offset": off})
+        assert r.status_code == 422, off
+    r = daemon.client.get(path, headers=daemon.auth, params={"offset": 2**31 - 1})
+    assert r.status_code == 200

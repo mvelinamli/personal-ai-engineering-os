@@ -119,6 +119,10 @@ _MIGRATIONS: list[str] = [
         PRIMARY KEY (session_id, seq)
     );
     """,
+    # v2 (Faz 7.5 T1): Promote sonrası kullanılan/kaydedilen proje kimliği. Göç 1 DEĞİŞMEZ.
+    """
+    ALTER TABLE sessions ADD COLUMN promoted_project_id TEXT;
+    """,
 ]
 
 _SESSION_COLUMNS = (
@@ -131,6 +135,7 @@ _SESSION_COLUMNS = (
     "ask_tools",
     "ledger_rev",
     "promoted_run_id",
+    "promoted_project_id",
     "status",
     "created_at",
     "updated_at",
@@ -158,6 +163,7 @@ _UPDATABLE_SESSION = frozenset(
         "active_model",
         "ask_tools",
         "promoted_run_id",
+        "promoted_project_id",
     }
 )
 _UPDATABLE_TURN = frozenset(
@@ -233,6 +239,7 @@ class SessionStore:
             int(s.ask_tools),
             s.ledger_rev,
             s.promoted_run_id,
+            s.promoted_project_id,
             s.status,
             _iso(s.created_at),
             _iso(s.updated_at),

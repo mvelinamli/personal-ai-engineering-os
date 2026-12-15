@@ -30,6 +30,7 @@ from fastapi import APIRouter, Query, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from aios_daemon.api.deps import DaemonState
+from aios_daemon.contracts.limits import INT_MAX
 from aios_daemon.contracts.session import SessionEvent, SessionHello, SessionPing
 from aios_daemon.session.service import (
     SessionError,
@@ -44,7 +45,7 @@ log = logging.getLogger(__name__)
 PING_INTERVAL = 20.0
 
 CLOSE_GOING_AWAY = 1001
-MAX_SEQ = 2**31 - 1
+MAX_SEQ = INT_MAX
 CLOSE_INTERNAL = 1011
 CLOSE_TRY_AGAIN_LATER = 1013
 CLOSE_UNKNOWN_SESSION = 4404

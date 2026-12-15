@@ -7,6 +7,7 @@ Saf modül: yalnız ``contracts/`` ve izinli stdlib; I/O, saat, rastgelelik, asy
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import cache
 
 from aios_daemon.contracts.config import SessionLimits
 from aios_daemon.contracts.session import (
@@ -157,13 +158,17 @@ _PERS_PRES = r"(?:um|sun|uz|sunuz|lar)?"
 _PERS = r"(?:im|sin|iz|siniz|ler|lar)?"
 _PERS_PAST = r"(?:m|n|k|niz|ler|lar)?"
 _FUT = r"(?:acak|ecek)(?:sin|siniz|lar|ler)?|(?:acağ|eceğ)(?:im|iz)"
+# Hikâye/rivayet/şart ekleri (-dı/-mış/-sa + kişi): bileşik zamanın ikinci katmanı
+# (``gidiyordu``, ``gitmişti``, ``gidecekti``, ``gelirmiş``). Kişi eki bu katmanın sonundadır.
+_STORY = rf"(?:y?[dt][iuü]{_PERS_PAST}|y?m[iuü]ş{_PERS}|y?s[ae]{_PERS_PAST})"
 _POS_TENSE = (
     rf"(?:[iuü]?yor{_PERS_PRES}"  # -iyor/-uyor/-üyor (okuyor = oku+yor ya da ok+uyor)
     rf"|y?(?:{_FUT})"  # -acak/-ecek
     rf"|[dt][iuü]{_PERS_PAST}"  # -di/-ti
     rf"|m[iuü]ş{_PERS}"  # -miş (mış → miş)
     rf"|m[ae]li(?:yim|sin|yiz|siniz|ler|lar)?"  # -malı/-meli
-    rf"|(?:[iuü]|a|e)r{_PERS})"  # geniş zaman
+    rf"|(?:[iuü]|a|e)r{_PERS}"  # geniş zaman
+    rf"|(?:[iuü]?yor|y?(?:acak|ecek)|m[iuü]ş|m[ae]li|(?:[iuü]|a|e)r){_STORY})"  # bileşik zaman
 )
 _NEG_TENSE = (
     rf"(?:m[iuü]yor{_PERS_PRES}"
@@ -171,24 +176,30 @@ _NEG_TENSE = (
     rf"|m[ae][dt][iuü]{_PERS_PAST}"
     rf"|m[ae]m[iuü]ş{_PERS}"
     rf"|m[ae]m[ae]li(?:yim|sin|yiz|siniz|ler|lar)?"
-    rf"|m[ae](?:z(?:sin|siniz|lar|ler)?|m|yiz|yim))"
+    rf"|m[ae](?:z(?:sin|siniz|lar|ler)?|m|yiz|yim)"
+    rf"|(?:m[iuü]yor|m[ae]y(?:acak|ecek)|m[ae]m[iuü]ş|m[ae]m[ae]li|m[ae]z){_STORY})"
 )
 _POS_TENSE_RE = re.compile(_POS_TENSE)
 _NEG_TENSE_RE = re.compile(_NEG_TENSE)
 _SOFTEN = str.maketrans({"d": "t", "b": "p", "c": "ç", "ğ": "k", "g": "k"})
 _VOWELS = "aeiouöü"
 _STEM_MIN = 2
+_IMPERATIVE_NEG = frozenset(["ma", "me"])
 
 
 def _canon_stem(stem: str) -> str:
     """Kök kanonik biçimi: sondaki ünlüler (daralma: ``iste``/``isti``, ``oku``/``ok``) atılır, son
     ünsüz sertleştirilir (``gid``/``git``)."""
+    if len(stem) >= _STEM_MIN + 4 and stem.endswith(("abil", "ebil")):
+        stem = stem[:-4]  # yeterlilik: ``yapabil-`` ↔ ``yapama-`` (``yap``)
     s = stem.rstrip(_VOWELS)
     return s[:-1] + s[-1].translate(_SOFTEN) if s else s
 
 
-def _parse_verb(w: str) -> tuple[set[str], set[str]]:
-    """``(olumlu kökler, olumsuz kökler)`` (kanonik); hiçbiri yoksa kelime çekimli fiil değil."""
+@cache
+def _parse_verb(w: str) -> tuple[frozenset[str], frozenset[str]]:
+    """``(olumlu kökler, olumsuz kökler)`` (kanonik); hiçbiri yoksa kelime çekimli fiil değil.
+    Saf ve değişmez sonuç: ``functools.cache`` güvenli."""
     pos: set[str] = set()
     neg: set[str] = set()
     for i in range(_STEM_MIN, len(w)):
@@ -199,7 +210,7 @@ def _parse_verb(w: str) -> tuple[set[str], set[str]]:
             pos.add(_canon_stem(w[:i]))
     pos.discard("")
     neg.discard("")
-    return pos, neg
+    return frozenset(pos), frozenset(neg)
 
 
 def _verb_flip(u: str, v: str) -> bool:
@@ -229,6 +240,10 @@ def _inflected_flip(u: str, v: str) -> bool:
     if k < _ROOT_MIN_SHORT:
         return False
     ru, rv = u[k:], v[k:]
+    # emir kipi: ``al`` ↔ ``alma``, ``git`` ↔ ``gitme`` (çıplak kök + ``-ma/-me``). ``veri alma``
+    # (isim) da bu kalıba girer: gereksiz ret kabul edilir (güvenli yön).
+    if (not ru and rv in _IMPERATIVE_NEG) or (not rv and ru in _IMPERATIVE_NEG):
+        return True
     for neg, pos in ((ru, rv), (rv, ru)):
         if pos.startswith("m") and _NEG_MORPH_RE.match(pos):
             continue  # öteki taraf da olumsuz: kutup aynı

@@ -576,7 +576,8 @@ class SessionService:
         try:
             return self._drafts.remove(session_id)
         except (DraftPathError, OSError):
-            logger.warning("taslak dizini silinemedi (%s)", session_id, exc_info=True)
+            logger.warning("taslak dizini silinemedi (%s)", session_id)
+            logger.debug("taslak dizini silme ayrıntısı (%s)", session_id, exc_info=True)
             return []
 
     async def startup(self) -> int:
@@ -1058,11 +1059,25 @@ class SessionService:
                 # izlenen görev: shutdown/delete_session iptal edebilir (yarış penceresi yok:
                 # _check_alive ile _spawn arasında await yok)
                 task = self._spawn(self._compress(session_id, family_changed_=True), session_id)
-                await asyncio.wait({task})
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    # çağıran koptu: izlenen sıkıştırma yetim kalmasın, _busy erken açılmasın
+                    task.cancel()
+                    raise
                 self._check_alive(session_id)
                 if task.cancelled():
                     raise SessionError(503, "shutting_down", "sıkıştırma iptal edildi")
-                task.result()
+                try:
+                    task.result()
+                except SessionError:
+                    raise
+                except Exception as exc:
+                    logger.error(
+                        "sıkıştırma beklenmeyen hata (%s): %s", session_id, type(exc).__name__
+                    )
+                    logger.debug("sıkıştırma hata ayrıntısı (%s)", session_id, exc_info=True)
+                    raise SessionError(500, "internal_error", "sıkıştırma başarısız") from None
             self.store.update_session(
                 session_id, self._now(), active_provider=provider, active_model=model
             )
@@ -1107,7 +1122,8 @@ class SessionService:
             self._drafts.write_spec(session_id, ledger.active_spec_markdown)
             self._drafts.write_ledger(session_id, ledger.model_dump_json(indent=2))
         except (OSError, DraftPathError):
-            logger.warning("taslak dosyaları yazılamadı (%s)", session_id, exc_info=True)
+            logger.warning("taslak dosyaları yazılamadı (%s)", session_id)
+            logger.debug("taslak yazma ayrıntısı (%s)", session_id, exc_info=True)
 
     async def _compress(self, session_id: str, *, family_changed_: bool) -> CompressOutcome | None:
         """Tetik denetimi + tek sıkıştırma denemesi. ``None`` → denenmedi. Oturum başına tek
@@ -1402,15 +1418,21 @@ class SessionService:
             raise SessionError(exc.status, exc.code, exc.message) from exc
 
     async def promote_confirm(self, session_id: str, req: PromoteConfirmRequest) -> PromoteResponse:
-        """Başarılıysa ve koşu başladıysa ``sessions.promoted_run_id`` yazılır."""
+        """Başarılıysa ``sessions.promoted_project_id`` (proje kimliği) ve koşu başladıysa
+        ``promoted_run_id`` yazılır."""
         promoter = self._need_promoter()
         session = self._require(session_id)
         try:
             resp = await promoter.confirm(session, req)
         except PromoteError as exc:
             raise SessionError(exc.status, exc.code, exc.message) from exc
+        fields: dict[str, Any] = {}
         if resp.run_id:
-            self.store.update_session(session_id, self._now(), promoted_run_id=resp.run_id)
+            fields["promoted_run_id"] = resp.run_id
+        if resp.project_id:
+            fields["promoted_project_id"] = resp.project_id
+        if fields:
+            self.store.update_session(session_id, self._now(), **fields)
         return resp
 
     # --- kullanım ------------------------------------------------------------------------------

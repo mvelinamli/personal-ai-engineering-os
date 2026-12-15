@@ -1775,6 +1775,8 @@ export interface components {
             ledger_rev: number;
             /** Promoted Run Id */
             promoted_run_id?: string | null;
+            /** Promoted Project Id */
+            promoted_project_id?: string | null;
             /**
              * Created At
              * Format: date-time

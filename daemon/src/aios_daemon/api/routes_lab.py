@@ -37,6 +37,7 @@ from aios_daemon.contracts.lab import (
     ShadowToggleRequest,
     StatsParams,
 )
+from aios_daemon.contracts.limits import INT_MAX
 from aios_daemon.contracts.telemetry import ExecutionTelemetry, Lane
 from aios_daemon.core.shadow_runner import utc_day_bounds
 from aios_daemon.lab import advisor, stats
@@ -131,7 +132,7 @@ async def lab_executions(
     role: Role | None = None,
     lane: Lane | None = "primary",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=INT_MAX)] = 0,
 ) -> LabExecutionsResponse:
     items, total = await asyncio.to_thread(
         store.query_executions,
@@ -221,7 +222,7 @@ async def lab_shadow(
     days: Annotated[int | None, Query(ge=1, le=365)] = None,
     revision: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=INT_MAX)] = 0,
 ) -> ShadowExperimentPage:
     """Gölge deneyleri (en yeni önce) + aday başına liderlik tablosu (pencere/süzgeç aynı)."""
     policy = await asyncio.to_thread(_disk_policy, state.settings.routing_policy_path)

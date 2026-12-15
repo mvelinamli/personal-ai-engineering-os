@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from aios_daemon.api.deps import get_sessions
+from aios_daemon.contracts.limits import INT_MAX
 from aios_daemon.contracts.session import (
     ApplyFindingRequest,
     ChangeModelRequest,
@@ -36,8 +37,7 @@ from aios_daemon.contracts.session import (
 )
 from aios_daemon.session.service import SessionService
 
-# SQLite INTEGER sınırı altında güvenli üst sınır: 2**70 gibi değerler 500 yerine 422 döner.
-MAX_INT = 2**31 - 1
+MAX_INT = INT_MAX
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 

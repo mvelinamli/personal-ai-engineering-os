@@ -178,6 +178,7 @@ describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
       status: "active",
       ledger_rev: 0,
       promoted_run_id: null,
+      promoted_project_id: null,
       created_at: "2026-12-15T10:00:00Z",
       updated_at: "2026-12-15T10:00:00Z",
     };

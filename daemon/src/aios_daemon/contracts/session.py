@@ -14,6 +14,7 @@ from typing import Any, Literal, Self
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from aios_daemon.contracts.drivers import ModelFamily
+from aios_daemon.contracts.limits import INT_MAX
 
 _log = logging.getLogger(__name__)
 
@@ -143,6 +144,7 @@ class Session(BaseModel):
     status: SessionStatus = "active"
     ledger_rev: int = Field(default=0, ge=0)
     promoted_run_id: str | None = None
+    promoted_project_id: str | None = None  # Promote confirm'de kullanılan/kaydedilen proje
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
@@ -348,7 +350,7 @@ class UpdateSessionRequest(BaseModel):
 
 
 class ApplyFindingRequest(BaseModel):
-    finding_index: int = Field(ge=0, le=2**31 - 1)
+    finding_index: int = Field(ge=0, le=INT_MAX)
 
 
 class InFlightTurn(BaseModel):

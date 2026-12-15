@@ -352,6 +352,59 @@ def test_general_rule_no_false_different(a: str, b: str) -> None:
     assert similar(PFX + a, PFX + b) and similar(PFX + b, PFX + a)
 
 
+_COMPOUND_AND_IMPERATIVE_PAIRS = [
+    # bileşik zamanlar (hikâye eki) - 2-3 harfli köklerde de
+    ("almıştık", "almamıştık"),
+    ("almıştı", "almamıştı"),
+    ("gidecekti", "gitmeyecekti"),
+    ("gidiyordu", "gitmiyordu"),
+    ("gitmişti", "gitmemişti"),
+    ("olmuştu", "olmamıştı"),
+    ("etmişti", "etmemişti"),
+    ("edecekti", "etmeyecekti"),
+    ("vermişti", "vermemişti"),
+    ("gelirdi", "gelmezdi"),
+    ("kullanıyordu", "kullanmıyordu"),
+    # emir kipi
+    ("al", "alma"),
+    ("ol", "olma"),
+    ("yap", "yapma"),
+    ("git", "gitme"),
+    # yeterlilik zinciri
+    ("yapabilir", "yapamaz"),
+    ("gidebilir", "gidemez"),
+    ("yapabiliyoruz", "yapamıyoruz"),
+]
+
+
+@pytest.mark.parametrize(("pos", "neg"), _COMPOUND_AND_IMPERATIVE_PAIRS)
+def test_compound_tense_imperative_and_ability_flip(pos: str, neg: str) -> None:
+    for pre in ("", PFX):
+        assert not similar(pre + pos, pre + neg) and not similar(pre + neg, pre + pos)
+        assert similar(pre + pos, pre + pos) and similar(pre + neg, pre + neg)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("gidiyordu", "gidiyorduk"),
+        ("gitmişti", "gitmiş"),
+        ("gidecekti", "gidecek"),
+        ("almıştık", "almıştık"),
+        ("gitmiyordu", "gitmeyecekti"),  # aynı kutup (olumsuz)
+        ("gitmemişti", "gitmiyordu"),
+        ("yapamaz", "yapamıyoruz"),
+        ("yapabilir", "yapabiliyoruz"),
+        ("gelirdi", "gelirmiş"),
+        ("olmuştu", "olacaktı"),
+        ("kullanımı", "kullanımı"),
+        ("alım", "alımı"),
+    ],
+)
+def test_compound_tense_no_false_different(a: str, b: str) -> None:
+    assert similar(PFX + a, PFX + b) and similar(PFX + b, PFX + a)
+
+
 def test_zero_width_char_cannot_hide_negation() -> None:
     assert not similar(PFX + "kullan\u200bmıyoruz", PFX + "kullanıyoruz")
     assert not similar(PFX + "kullanıyoruz", PFX + "kullan\u202emıyoruz")
