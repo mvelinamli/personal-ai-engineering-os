@@ -180,6 +180,7 @@ def test_comments_order_and_quotes_preserved(env: Env) -> None:
         "routing_rules",
         "verification",
         "lab_experiments",
+        "sessions",
     ]
     # Değişmeyen satırlar birebir korunur (akış eşlemesi boşlukları dahil).
     changed = set(original.splitlines()) ^ set(text.splitlines())

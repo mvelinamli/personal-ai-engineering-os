@@ -1,0 +1,279 @@
+"""sessions.db deposu (ADR-008 D3): göç, CRUD, defter revizyonları, olay seq'i, kullanım."""
+
+import sqlite3
+import stat
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from aios_daemon.contracts.session import (
+    CallKind,
+    ChatTurn,
+    CritiqueCard,
+    CritiqueFinding,
+    DecisionLedger,
+    Session,
+    SessionCall,
+)
+from aios_daemon.session.store import SessionStore
+
+T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+
+
+def _session(sid: str = "aaaaaaaaaaaa", **kw: object) -> Session:
+    data: dict[str, object] = {
+        "session_id": sid,
+        "mode": "design",
+        "title": "t",
+        "active_provider": "claude_cli",
+        "active_model": "sonnet",
+        "created_at": T0,
+        "updated_at": T0,
+    }
+    return Session.model_validate({**data, **kw})
+
+
+def _turn(sid: str, idx: int, role: str = "user", **kw: object) -> ChatTurn:
+    data: dict[str, object] = {
+        "turn_id": f"{sid}-t{idx}",
+        "session_id": sid,
+        "idx": idx,
+        "role": role,
+        "content": f"mesaj {idx}",
+        "created_at": T0 + timedelta(seconds=idx),
+    }
+    return ChatTurn.model_validate({**data, **kw})
+
+
+def _ledger(rev: int, **kw: object) -> DecisionLedger:
+    return DecisionLedger.model_validate(
+        {"revision": rev, "updated_at": T0 + timedelta(minutes=rev), **kw}
+    )
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> Iterator[SessionStore]:
+    s = SessionStore(tmp_path / "sessions.db")
+    yield s
+    s.close()
+
+
+def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
+    path = tmp_path / "sub" / "sessions.db"
+    with SessionStore(path) as s:
+        assert s.schema_version == 1
+        assert s.journal_mode == "wal"
+        assert {
+            "sessions",
+            "session_turns",
+            "ledger_revisions",
+            "session_critiques",
+            "session_calls",
+            "session_events",
+        } <= set(s.table_names())
+        s.create_session(_session())
+    with SessionStore(path) as s2:  # v1 DB yeniden açılır: göç tekrarlanır, veri durur
+        assert s2.schema_version == 1
+        assert s2.get_session("aaaaaaaaaaaa") is not None
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_does_not_touch_other_databases(tmp_path: Path) -> None:
+    with SessionStore(tmp_path / "sessions.db"):
+        pass
+    assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".db") == ["sessions.db"]
+
+
+def test_session_crud_and_listing(store: SessionStore) -> None:
+    store.create_session(_session("aaaaaaaaaaaa"))
+    store.create_session(
+        _session(
+            "bbbbbbbbbbbb",
+            mode="ask",
+            project_id="p1",
+            ask_tools=False,
+            updated_at=T0 + timedelta(hours=1),
+        )
+    )
+    got = store.get_session("bbbbbbbbbbbb")
+    assert got is not None and got.ask_tools is False and got.project_id == "p1"
+    assert [s.session_id for s in store.list_sessions()] == ["bbbbbbbbbbbb", "aaaaaaaaaaaa"]
+    assert [s.session_id for s in store.list_sessions(mode="design")] == ["aaaaaaaaaaaa"]
+    assert [s.session_id for s in store.list_sessions(drafts_only=True)] == ["aaaaaaaaaaaa"]
+    assert [s.session_id for s in store.list_sessions(project_id="p1")] == ["bbbbbbbbbbbb"]
+
+    later = T0 + timedelta(days=1)
+    assert store.update_session(
+        "aaaaaaaaaaaa", later, title="yeni", status="archived", ask_tools=False
+    )
+    upd = store.get_session("aaaaaaaaaaaa")
+    assert upd is not None
+    assert (upd.title, upd.status, upd.ask_tools, upd.updated_at) == (
+        "yeni",
+        "archived",
+        False,
+        later,
+    )
+    assert [s.session_id for s in store.list_sessions(status="archived")] == ["aaaaaaaaaaaa"]
+    assert store.update_session("cccccccccccc", later, title="x") is False
+    with pytest.raises(ValueError, match="güncellenemeyen"):
+        store.update_session("aaaaaaaaaaaa", later, ledger_rev=9)
+    assert store.get_session("zzzzzzzzzzzz") is None
+
+
+def test_turns_order_paging_unique_and_interrupt(store: SessionStore) -> None:
+    sid = "aaaaaaaaaaaa"
+    store.create_session(_session(sid))
+    assert store.next_turn_idx(sid) == 0
+    for i in range(5):
+        store.add_turn(
+            _turn(
+                sid,
+                i,
+                "user" if i % 2 == 0 else "assistant",
+                referenced_files=["a.py"] if i == 1 else [],
+            )
+        )
+    assert store.next_turn_idx(sid) == 5
+    assert [t.idx for t in store.list_turns(sid, limit=3)] == [2, 3, 4]
+    assert [t.idx for t in store.list_turns(sid, before_idx=2, limit=10)] == [0, 1]
+    assert store.list_turns(sid)[1].referenced_files == ["a.py"]
+    assert store.count_turns(sid) == 5 and store.count_turns(sid, "user") == 3
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_turn(_turn(sid, 3).model_copy(update={"turn_id": "dup"}))
+
+    store.add_turn(_turn(sid, 5, "assistant", status="streaming"))
+    assert store.update_turn(f"{sid}-t5", content="yarım", tokens_out=7)
+    assert store.interrupt_streaming_turns() == 1
+    t5 = store.get_turn(f"{sid}-t5")
+    assert t5 is not None and (t5.status, t5.content, t5.tokens_out) == ("interrupted", "yarım", 7)
+    assert store.interrupt_streaming_turns() == 0
+    assert store.update_turn(f"{sid}-t5", referenced_files=["x.py"])
+    with pytest.raises(ValueError, match="güncellenemeyen"):
+        store.update_turn(f"{sid}-t5", idx=9)
+
+
+def test_ledger_revisions_roundtrip_and_monotonic(store: SessionStore) -> None:
+    sid = "aaaaaaaaaaaa"
+    store.create_session(_session(sid))
+    assert store.get_ledger(sid) is None
+    store.save_ledger(sid, _ledger(0, decided_items=["a"]), "manual")  # ilk defter
+    store.save_ledger(sid, _ledger(1, decided_items=["a", "b"], based_on_turn_idx=3), "llm")
+    store.save_ledger(sid, _ledger(2, decided_items=["a"], open_questions=["q"]), "finding")
+    cur = store.get_ledger(sid)
+    assert cur is not None and cur.revision == 2 and cur.open_questions == ["q"]
+    sess = store.get_session(sid)
+    assert sess is not None and sess.ledger_rev == 2
+    revs = store.list_ledger_revisions(sid)
+    assert [(r, why) for r, why, _ in revs] == [(2, "finding"), (1, "llm"), (0, "manual")]
+    old = store.get_ledger_revision(sid, 1)
+    assert old is not None and old.decided_items == ["a", "b"] and old.based_on_turn_idx == 3
+    assert store.get_ledger_revision(sid, 9) is None
+    with pytest.raises(ValueError, match="artmalı"):
+        store.save_ledger(sid, _ledger(2), "llm")
+    with pytest.raises(KeyError):
+        store.save_ledger("cccccccccccc", _ledger(0), "llm")
+    assert [r for r, _, _ in store.list_ledger_revisions(sid)] == [2, 1, 0]  # geri alma yok
+
+
+def test_critiques_roundtrip(store: SessionStore) -> None:
+    sid = "aaaaaaaaaaaa"
+    store.create_session(_session(sid))
+    for i in range(3):
+        store.add_critique(
+            CritiqueCard(
+                critique_id=f"c{i}",
+                session_id=sid,
+                based_on_ledger_rev=i,
+                critic_provider="google_cli",
+                critic_model_name="pro",
+                critic_model_family="google",
+                summary="özet",
+                findings=[CritiqueFinding(severity="tradeoff", title="t")],
+                created_at=T0 + timedelta(minutes=i),
+            )
+        )
+    assert [c.critique_id for c in store.list_critiques(sid)] == ["c0", "c1", "c2"]
+    assert [c.critique_id for c in store.list_critiques(sid, limit=2)] == ["c1", "c2"]
+    got = store.get_critique(sid, "c1")
+    assert got is not None and got.findings[0].severity == "tradeoff"
+    assert store.get_critique(sid, "yok") is None
+
+
+def test_events_seq_monotonic_per_session_and_replay(store: SessionStore) -> None:
+    store.create_session(_session("aaaaaaaaaaaa"))
+    store.create_session(_session("bbbbbbbbbbbb"))
+    seqs = [
+        store.append_event("aaaaaaaaaaaa", "session.turn_started", {"i": i}, T0) for i in range(3)
+    ]
+    assert seqs == [1, 2, 3]
+    assert store.append_event("bbbbbbbbbbbb", "session.turn_started", {}, T0) == 1
+    assert store.last_seq("aaaaaaaaaaaa") == 3 and store.last_seq("cccccccccccc") == 0
+    after = store.events_after("aaaaaaaaaaaa", after_seq=1)
+    assert [(s, p["i"]) for s, _, p, _ in after] == [(2, 1), (3, 2)]
+    assert store.events_after("aaaaaaaaaaaa", after_seq=3) == []
+    assert len(store.events_after("aaaaaaaaaaaa", after_seq=0, limit=2)) == 2
+
+
+def test_calls_usage_and_count(store: SessionStore) -> None:
+    sid = "aaaaaaaaaaaa"
+    store.create_session(_session(sid))
+    kinds: list[CallKind] = ["design", "design", "ledger_compress"]
+    for i, kind in enumerate(kinds):
+        store.record_call(
+            SessionCall(
+                call_id=f"k{i}",
+                session_id=sid,
+                kind=kind,
+                provider="claude_cli",
+                model_name="haiku",
+                tokens_in=100,
+                tokens_out=10,
+                duration_ms=5,
+                created_at=T0 + timedelta(days=i),
+            )
+        )
+    store.record_call(
+        SessionCall(
+            call_id="kx",
+            session_id=sid,
+            kind="ask",
+            provider="p",
+            model_name="m",
+            created_at=T0 + timedelta(days=5),
+        )  # tokens None
+    )
+    assert store.count_calls_since(T0 + timedelta(days=1)) == 3
+    u = store.usage(T0)
+    assert (u.calls, u.tokens_in, u.tokens_out) == (4, 300, 30)
+    assert u.by_kind == {"design": 2, "ledger_compress": 1, "ask": 1}
+    assert store.usage(T0 + timedelta(days=30)).calls == 0
+
+
+def test_delete_removes_all_related_rows(store: SessionStore) -> None:
+    sid, other = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+    for s in (sid, other):
+        store.create_session(_session(s))
+        store.add_turn(_turn(s, 0))
+        store.save_ledger(s, _ledger(0), "manual")
+        store.append_event(s, "session.turn_started", {}, T0)
+        store.record_call(
+            SessionCall(
+                call_id=f"c-{s}",
+                session_id=s,
+                kind="design",
+                provider="p",
+                model_name="m",
+                created_at=T0,
+            )
+        )
+    assert store.delete_session(sid) is True
+    assert store.get_session(sid) is None
+    assert store.list_turns(sid) == [] and store.events_after(sid) == []
+    assert store.list_ledger_revisions(sid) == []
+    assert store.get_session(other) is not None and len(store.list_turns(other)) == 1
+    assert store.usage(T0).calls == 1
+    assert store.delete_session(sid) is False

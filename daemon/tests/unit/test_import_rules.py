@@ -1,6 +1,7 @@
 """Mimari import yönü (ARCHITECTURE.md §10).
 
 contracts ◄ config/workspace/drivers/lab/context ◄ core ◄ api
+                                                 ◄ session ◄ api   (ADR-008: core ile kardeş)
 """
 
 import ast
@@ -18,12 +19,14 @@ LOWER_LAYERS = (
     "lab",
     "config",
     "context",
+    "session",
     "contracts",
     "osutil",
 )
 CONCRETE_DRIVERS = (
     "aios_daemon.drivers.claude_cli",
     "aios_daemon.drivers.codex_cli",
+    "aios_daemon.drivers.google_cli",
     "aios_daemon.drivers.local_http",
     "aios_daemon.drivers.mock",
     "aios_daemon.drivers.registry",
@@ -446,3 +449,170 @@ def test_shadow_policy_is_listed_pure() -> None:
     """ADR-007 D12: gölge örnekleme politikası saf modül listesindedir (I/O kardeşi değil)."""
     assert "lab/shadow_policy.py" in LAB_PURE_MODULES
     assert "lab/shadow_policy.py" not in LAB_IO_MODULES
+
+
+# --- ADR-008 D2: session/ katmanı (core/ ile kardeş), saf modüller, kapalı dünya ----------------
+# Tüm modül adları baştan listelenir (A1/S1–S5 adımları dosyaları ekledikçe otomatik denetlenir).
+SESSION_PURE_MODULES = (
+    "session/ports.py",
+    "session/ledger.py",
+    "session/context_builder.py",
+    "session/ask_hints.py",
+    "session/families.py",
+)
+SESSION_IO_MODULES = (
+    "session/__init__.py",
+    "session/store.py",
+    "session/service.py",
+    "session/ask_runner.py",
+    "session/ledger_compressor.py",
+    "session/critique.py",
+    "session/promoter.py",
+    "session/drafts.py",
+)
+# session/ yalnız bunları import eder; core/lab/config/api/somut sürücü/worktree yasak.
+SESSION_ALLOWED_INTERNAL = (
+    "aios_daemon.contracts",
+    "aios_daemon.osutil",
+    "aios_daemon.context",
+    "aios_daemon.drivers.base",
+    "aios_daemon.drivers.pool",
+    "aios_daemon.workspace.git",
+    "aios_daemon.session",
+)
+SESSION_PURE_IMPURE = (
+    *(i for i in IMPURE_IMPORTS if i not in ("aios_daemon.lab", "aios_daemon.drivers")),
+    "aios_daemon.lab",
+    "aios_daemon.core",
+    "aios_daemon.config",
+    "aios_daemon.context",
+    "aios_daemon.drivers",
+    "aios_daemon.osutil",
+    "aios_daemon.session.store",
+    "aios_daemon.session.service",
+    "aios_daemon.session.ask_runner",
+    "aios_daemon.session.ledger_compressor",
+    "aios_daemon.session.critique",
+    "aios_daemon.session.promoter",
+    "aios_daemon.session.drafts",
+)
+SESSION_PURE_STDLIB = (
+    "__future__",
+    "typing",
+    "collections",
+    "dataclasses",
+    "itertools",
+    "functools",
+    "re",
+    "enum",
+    "json",
+    "hashlib",
+    "math",
+)
+SESSION_PURE_PRESENT = [m for m in SESSION_PURE_MODULES if (PKG / m).is_file()]
+# Saf modül dosyaları olmasa bile bu çekirdek B0'da bulunmalıdır.
+SESSION_B0_FILES = ("session/__init__.py", "session/ports.py", "session/store.py")
+
+
+def test_session_layer_exists_with_b0_files() -> None:
+    for rel in SESSION_B0_FILES:
+        assert (PKG / rel).is_file(), rel
+    assert "session/ports.py" in SESSION_PURE_PRESENT
+
+
+def test_session_import_allowlist() -> None:
+    files = _files("session")
+    assert files
+    bad: dict[str, list[str]] = {}
+    for f in files:
+        internal = _hits(_imports(f), ("aios_daemon",))
+        outside = [i for i in internal if not _hits({i}, SESSION_ALLOWED_INTERNAL)]
+        if outside:
+            bad[str(f.relative_to(PKG))] = outside
+    assert bad == {}
+
+
+def test_session_never_imports_concrete_drivers_or_core() -> None:
+    forbidden = (
+        *CONCRETE_DRIVERS,
+        "aios_daemon.core",
+        "aios_daemon.lab",
+        "aios_daemon.config",
+        "aios_daemon.api",
+    )
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in _files("session")
+        if (h := _hits(_imports(f), forbidden))
+    }
+    assert bad == {}
+
+
+@pytest.mark.parametrize("layer", ["core", "lab", "drivers", "context", "config", "workspace"])
+def test_core_lab_drivers_context_never_import_session(layer: str) -> None:
+    files = _files(layer)
+    assert files
+    bad = {
+        str(f.relative_to(PKG)): h
+        for f in files
+        if (h := _hits(_imports(f), ("aios_daemon.session",)))
+    }
+    assert bad == {}
+
+
+@pytest.mark.parametrize("module", SESSION_PURE_PRESENT)
+def test_session_pure_modules_import_nothing_impure(module: str) -> None:
+    path = PKG / module
+    imports = _imports(path)
+    assert _hits(imports, SESSION_PURE_IMPURE) == []
+    internal = _hits(imports, ("aios_daemon",))
+    allowed = (
+        "aios_daemon.contracts",
+        *("aios_daemon." + m.removesuffix(".py").replace("/", ".") for m in SESSION_PURE_MODULES),
+    )
+    assert [i for i in internal if not _hits({i}, allowed)] == []
+    external = [i for i in imports if not i.startswith("aios_daemon")]
+    assert [i for i in external if not _hits({i}, SESSION_PURE_STDLIB)] == []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    calls = {
+        n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    assert calls & CLOCK_CALLS == set()
+
+
+def test_session_modules_closed_world() -> None:
+    known = set(SESSION_PURE_MODULES) | set(SESSION_IO_MODULES)
+    unknown = sorted(
+        str(f.relative_to(PKG)) for f in _files("session") if str(f.relative_to(PKG)) not in known
+    )
+    assert unknown == [], f"session/ altında sınıflandırılmamış modül: {unknown}"
+    assert set(SESSION_PURE_MODULES).isdisjoint(SESSION_IO_MODULES)
+
+
+def test_session_never_touches_worktrees() -> None:
+    """Oturumlar worktree açmaz (ADR-008 D1): worktree/integrator import'u ve `worktree`
+    git alt komutu çağrısı yok (AST ile)."""
+    forbidden = ("aios_daemon.workspace.worktree", "aios_daemon.workspace.integrator")
+    for f in _files("session"):
+        assert _hits(_imports(f), forbidden) == [], f
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        literals = {
+            a.value
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+            for a in n.args
+            if isinstance(a, ast.Constant) and isinstance(a.value, str)
+        }
+        assert "worktree" not in literals, f
+
+
+def test_session_rules_catch_violations() -> None:
+    assert _hits({"aios_daemon.core.orchestrator"}, SESSION_PURE_IMPURE) != []
+    assert _hits({"aios_daemon.drivers.claude_cli"}, CONCRETE_DRIVERS) != []
+    assert _hits({"aios_daemon.drivers.google_cli"}, CONCRETE_DRIVERS) != []
+    assert _hits({"aios_daemon.drivers.pool"}, SESSION_ALLOWED_INTERNAL) != []
+    assert _hits({"aios_daemon.drivers.mock"}, SESSION_ALLOWED_INTERNAL) == []
+    assert _hits({"aios_daemon.workspace.git"}, SESSION_ALLOWED_INTERNAL) != []
+    assert _hits({"aios_daemon.workspace.worktree"}, SESSION_ALLOWED_INTERNAL) == []

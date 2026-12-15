@@ -36,6 +36,21 @@ profiles:
     candidates:
       - { provider: "claude_cli", model: "sonnet" }
 
+  # ASK / DESIGN oturumları (ADR-008). Tanımlı değilse kod içi varsayılanlar kullanılır
+  # (ask_default/design_default → claude sonnet, ledger_compressor → triage zinciri, design_critic →
+  # verifier_full ∪ planner_default zinciri; oturum modeli kullanıcı seçer, eleştirmen daima farklı aile).
+  # Örnek (yorumdan çıkarın):
+  #   ask_default:
+  #     primary: { provider: "claude_cli", model: "sonnet" }
+  #   design_default:
+  #     primary: { provider: "claude_cli", model: "sonnet" }
+  #   design_critic:
+  #     candidates:
+  #       - { provider: "google_cli", model: "pro" }
+  #       - { provider: "claude_cli", model: "opus" }
+  #   ledger_compressor:
+  #     primary: { provider: "claude_cli", model: "haiku" }
+
 routing_rules:
   fast_path_max_files: 1
   architect_min_files: 8
@@ -73,3 +88,19 @@ lab_experiments:
   # Aday sürücüsü dosya düzenleyebilmeli (bugün yalnız claude_cli), ör.:
   #   - { provider: "claude_cli", model: "opus" }
   candidates: []
+
+# ASK / DESIGN oturum sınırları (ADR-008 D13). Hepsi isteğe bağlı; danışman bu bölümü değiştiremez.
+sessions:
+  max_user_turn_chars: 8000
+  ask_context_chars: 60000
+  design_prompt_chars: 40000
+  ledger_every_n_turns: 4          # K1: her 4 kullanıcı turunda bir defter sıkıştırması (haiku)
+  raw_tail_turns: 3                # bulut istemine giden son ham tur sayısı
+  fallback_window_turns: 6         # sıkıştırma kota/hata verirse kayan pencere
+  critique_max_findings: 8
+  max_turns_per_session: 300
+  max_session_est_tokens: 600000
+  max_calls_per_day: 200           # aşılırsa yalnız uyarı
+  max_concurrent_turns: 2
+  ledger_mode: "llm"               # "window": hiç LLM sıkıştırması yapma
+  ask_tools_default: true          # K2: ASK'te salt okunur dosya araçları (gizli desenler deny)

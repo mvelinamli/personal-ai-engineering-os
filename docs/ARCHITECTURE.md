@@ -276,6 +276,8 @@ class ExecutionTelemetry(BaseModel):
 
 ## 7. Olay Protokolü ve REST Komutları
 
+> **Faz 7.5 notu:** ASK/DESIGN oturumlarının akışı `OSEvent`'ten **ayrı** `SessionEvent` zarfı ve `/ws/sessions/{id}` ile taşınır; `OSEvent` ve `/ws/events` değişmez ([ADR-008](adr/008-ask-design-oturumlari.md) D10).
+
 Pencere kapanıp açıldığında durum kaybını önlemek için **Snapshot + Monotonik `seq_id` WebSocket Akışı** kullanılır (`GET /api/runs/{id}/snapshot` + `ws://127.0.0.1:7337/ws/runs/{id}?after_seq=N`).
 
 ```python
@@ -553,6 +555,7 @@ personal-ai-os/
 │       ├── drivers/                 # base, pool, claude_cli, codex_cli, local_http
 │       ├── lab/                     # store/run_store (SQLite WAL), stats, advisor, policy_patch, shadow_policy (saf), policy_manager (G/Ç)
 │       ├── context/                 # tree-sitter AST bağlam dilimleyici (v0.2, ADR-004; 0 token)
+│       ├── session/                 # ASK/DESIGN oturumları (Faz 7.5, ADR-008): ports/store (sessions.db), core/ ile kardeş
 │       └── api/                     # FastAPI server, routes, WebSocket event_bus
 ├── ui/                              # Vite + React + TypeScript + Tailwind (3 ekran)
 └── desktop/                         # Thin Tauri v2 kabuğu (pencere, tray, daemon_boot.rs)
@@ -562,6 +565,8 @@ personal-ai-os/
 `contracts/  ◄──  config/, workspace/, drivers/, lab/  ◄──  core/  ◄──  api/`
 
 `context/` (v0.2) yalnızca `contracts/`, `osutil/` ve tree-sitter kullanır; LLM çağrısı yapmaz: `contracts/  ◄──  config/, workspace/, drivers/, lab/, context/  ◄──  core/  ◄──  api/`. Ayrıntı: [ADR-004](adr/004-ast-baglam-dilimleyici.md), plan: [plan-v0.2.md](plan-v0.2.md).
+
+`session/` (Faz 7.5, ASK & DESIGN oturumları) `core/` ile **kardeştir**: `... ◄──  core/  ◄──  api/` ve `... ◄──  session/  ◄──  api/`; ikisi birbirini import etmez, BUILD'e bağ yalnız `api/`'de bağlanan portlarla kurulur. Ayrıntı ve kurallar: [ADR-008](adr/008-ask-design-oturumlari.md).
 
 ---
 

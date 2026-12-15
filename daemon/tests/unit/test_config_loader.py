@@ -32,6 +32,13 @@ def test_templates_load_and_cross_validate() -> None:
     assert set(app.providers["claude_cli"].models) == {"fable", "opus", "sonnet", "haiku"}
     assert validate_cross(app, routing) == []
     assert project.gates
+    # ADR-008: oturum ayarları şablonda; kod içi varsayılanlarla uyumlu.
+    assert app.daemon.sessions_db_path == "~/.aios/sessions.db"
+    assert routing.sessions.ledger_every_n_turns == 4
+    assert routing.sessions.ledger_mode == "llm" and routing.sessions.ask_tools_default is True
+    assert {"ask_default", "design_default", "design_critic", "ledger_compressor"}.isdisjoint(
+        routing.profiles
+    )  # profiller yalnız yorum örneği: gerçek politika dosyası değişmeden çalışır
 
 
 def test_missing_file(tmp_path: Path) -> None:
@@ -678,3 +685,13 @@ def test_shadow_candidates_must_edit_files_and_be_unique(tmp_path: Path) -> None
     assert "candidates[1]" in errors[0] and "düzenleyemez" in errors[0]
     assert "candidates[2]" in errors[1] and "yinelenen" in errors[1]
     assert "candidates[3]" in errors[2] and "'ghost'" in errors[2]
+
+
+def test_routing_policy_without_sessions_section_loads(tmp_path: Path) -> None:
+    text = (TEMPLATES / "routing.yaml").read_text()
+    head, _, _ = text.partition("\n# ASK / DESIGN oturum sınırları")
+    p = tmp_path / "routing.yaml"
+    p.write_text(head)
+    policy = load_routing_policy(p)
+    assert policy.sessions.fallback_window_turns == 6
+    assert validate_cross(load_app_config(TEMPLATES / "app.yaml"), policy) == []

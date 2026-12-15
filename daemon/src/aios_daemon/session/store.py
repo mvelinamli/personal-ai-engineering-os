@@ -1,0 +1,633 @@
+"""Oturum deposu: ``~/.aios/sessions.db`` (SQLite WAL, 0600; ADR-008 D3).
+
+``lab.db``/``runs.db`` ile aynı göç kalıbı (``PRAGMA user_version``; yalnız sona ekleme) ama
+onlardan bağımsız: ``lab/`` import edilmez. Yalnız kalıcı olaylar ``session_events``'e
+yazılır; delta'lar bellekte yaşar (ADR-008 D10).
+"""
+
+import json
+import logging
+import sqlite3
+import threading
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
+
+from pydantic import BaseModel, ValidationError
+
+from aios_daemon.contracts.session import (
+    ChatTurn,
+    CritiqueCard,
+    DecisionLedger,
+    LedgerReason,
+    Session,
+    SessionCall,
+    SessionMode,
+    SessionStatus,
+    SessionUsage,
+)
+from aios_daemon.osutil.fsperm import prepare_private_db, restrict_sqlite_files
+
+_log = logging.getLogger(__name__)
+
+# Her eleman bir şema sürümü; yalnızca sona ekleme yapılır, mevcut adımlar değiştirilmez.
+_MIGRATIONS: list[str] = [
+    """
+    CREATE TABLE sessions (
+        session_id      TEXT PRIMARY KEY,
+        mode            TEXT NOT NULL CHECK (mode IN ('ask','design')),
+        title           TEXT NOT NULL,
+        project_id      TEXT,
+        active_provider TEXT NOT NULL,
+        active_model    TEXT NOT NULL,
+        ask_tools       INTEGER NOT NULL DEFAULT 1,
+        ledger_json     TEXT,
+        ledger_rev      INTEGER NOT NULL DEFAULT 0,
+        promoted_run_id TEXT,
+        status          TEXT NOT NULL CHECK (status IN ('active','archived')),
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX ix_sessions_listing ON sessions(mode, project_id, status, updated_at);
+    CREATE TABLE session_turns (
+        turn_id               TEXT PRIMARY KEY,
+        session_id            TEXT NOT NULL,
+        idx                   INTEGER NOT NULL,
+        role                  TEXT NOT NULL CHECK (role IN ('user','assistant','critique')),
+        content               TEXT NOT NULL,
+        provider              TEXT,
+        model_name            TEXT,
+        referenced_files_json TEXT NOT NULL DEFAULT '[]',
+        tokens_in             INTEGER,
+        tokens_out            INTEGER,
+        status                TEXT NOT NULL CHECK (status IN
+                                  ('streaming','complete','failed','interrupted')),
+        error_kind            TEXT,
+        created_at            TEXT NOT NULL,
+        UNIQUE (session_id, idx)
+    );
+    CREATE TABLE ledger_revisions (
+        session_id  TEXT NOT NULL,
+        revision    INTEGER NOT NULL,
+        ledger_json TEXT NOT NULL,
+        reason      TEXT NOT NULL CHECK (reason IN ('llm','window_degrade','finding','manual')),
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (session_id, revision)
+    );
+    CREATE TABLE session_critiques (
+        critique_id         TEXT PRIMARY KEY,
+        session_id          TEXT NOT NULL,
+        based_on_ledger_rev INTEGER NOT NULL,
+        critic_provider     TEXT NOT NULL,
+        critic_model_family TEXT NOT NULL,
+        critic_model_name   TEXT NOT NULL,
+        payload_json        TEXT NOT NULL,
+        created_at          TEXT NOT NULL
+    );
+    CREATE INDEX ix_session_critiques_session ON session_critiques(session_id, created_at);
+    CREATE TABLE session_calls (
+        call_id       TEXT PRIMARY KEY,
+        session_id    TEXT NOT NULL,
+        turn_id       TEXT,
+        kind          TEXT NOT NULL CHECK (kind IN
+                          ('ask','design','ledger_compress','design_critique')),
+        provider      TEXT NOT NULL,
+        model_name    TEXT NOT NULL,
+        tokens_in     INTEGER,
+        tokens_out    INTEGER,
+        cached_tokens INTEGER,
+        duration_ms   INTEGER NOT NULL,
+        error_kind    TEXT NOT NULL,
+        created_at    TEXT NOT NULL
+    );
+    CREATE INDEX ix_session_calls_time ON session_calls(created_at);
+    CREATE TABLE session_events (
+        session_id   TEXT NOT NULL,
+        seq          INTEGER NOT NULL,
+        type         TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        ts           TEXT NOT NULL,
+        PRIMARY KEY (session_id, seq)
+    );
+    """,
+]
+
+_SESSION_COLUMNS = (
+    "session_id",
+    "mode",
+    "title",
+    "project_id",
+    "active_provider",
+    "active_model",
+    "ask_tools",
+    "ledger_rev",
+    "promoted_run_id",
+    "status",
+    "created_at",
+    "updated_at",
+)
+_TURN_COLUMNS = (
+    "turn_id",
+    "session_id",
+    "idx",
+    "role",
+    "content",
+    "provider",
+    "model_name",
+    "referenced_files_json",
+    "tokens_in",
+    "tokens_out",
+    "status",
+    "error_kind",
+    "created_at",
+)
+_UPDATABLE_SESSION = frozenset(
+    {
+        "title",
+        "status",
+        "active_provider",
+        "active_model",
+        "ask_tools",
+        "promoted_run_id",
+    }
+)
+_UPDATABLE_TURN = frozenset(
+    {
+        "content",
+        "status",
+        "error_kind",
+        "tokens_in",
+        "tokens_out",
+        "referenced_files",
+        "provider",
+        "model_name",
+    }
+)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(UTC).isoformat()
+
+
+def _json(model: BaseModel) -> str:
+    return model.model_dump_json()
+
+
+class SessionStore:
+    def __init__(self, path: Path) -> None:
+        path = path.expanduser()
+        prepare_private_db(path)
+        self._lock = threading.RLock()
+        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=5.0)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        restrict_sqlite_files(path)  # WAL/shm şimdi oluştu
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.execute("PRAGMA busy_timeout=5000")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        with self._lock:
+            version: int = self._db.execute("PRAGMA user_version").fetchone()[0]
+            for i, sql in enumerate(_MIGRATIONS[version:], start=version + 1):
+                self._db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+
+    @property
+    def schema_version(self) -> int:
+        return int(self._db.execute("PRAGMA user_version").fetchone()[0])
+
+    @property
+    def journal_mode(self) -> str:
+        return str(self._db.execute("PRAGMA journal_mode").fetchone()[0])
+
+    # --- oturumlar ----------------------------------------------------------------------------
+
+    @staticmethod
+    def _session_from(row: sqlite3.Row) -> Session:
+        data: dict[str, Any] = {k: row[k] for k in _SESSION_COLUMNS}
+        data["ask_tools"] = bool(data["ask_tools"])
+        return Session.model_validate(data)
+
+    def create_session(self, s: Session) -> None:
+        values = (
+            s.session_id,
+            s.mode,
+            s.title,
+            s.project_id,
+            s.active_provider,
+            s.active_model,
+            int(s.ask_tools),
+            s.ledger_rev,
+            s.promoted_run_id,
+            s.status,
+            _iso(s.created_at),
+            _iso(s.updated_at),
+        )
+        marks = ",".join("?" * len(_SESSION_COLUMNS))
+        with self._lock:
+            self._db.execute(
+                f"INSERT INTO sessions ({','.join(_SESSION_COLUMNS)}) VALUES ({marks})", values
+            )
+
+    def get_session(self, session_id: str) -> Session | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM sessions WHERE session_id=?", (session_id,)
+            ).fetchone()
+        return self._session_from(row) if row else None
+
+    def list_sessions(
+        self,
+        *,
+        mode: SessionMode | None = None,
+        project_id: str | None = None,
+        status: SessionStatus | None = None,
+        drafts_only: bool = False,
+        limit: int = 200,
+    ) -> list[Session]:
+        """En son güncellenen önce. ``drafts_only``: ``project_id IS NULL`` (taslaklar)."""
+        conds: list[str] = []
+        params: list[Any] = []
+        for col, val in (("mode", mode), ("project_id", project_id), ("status", status)):
+            if val is not None:
+                conds.append(f"{col}=?")
+                params.append(val)
+        if drafts_only:
+            conds.append("project_id IS NULL")
+        where = f"WHERE {' AND '.join(conds)}" if conds else ""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM sessions {where} ORDER BY updated_at DESC, session_id LIMIT ?",
+                (*params, limit),
+            ).fetchall()
+        out: list[Session] = []
+        for row in rows:
+            try:
+                out.append(self._session_from(row))
+            except ValidationError:
+                _log.warning("sessions: bozuk oturum satırı atlandı: %s", row["session_id"])
+        return out
+
+    def update_session(self, session_id: str, updated_at: datetime, **fields: Any) -> bool:
+        """İzinli alanları günceller (``ledger_rev`` yalnız ``save_ledger``). Satır yoksa False."""
+        unknown = set(fields) - _UPDATABLE_SESSION
+        if unknown:
+            raise ValueError(f"güncellenemeyen oturum alanı: {sorted(unknown)}")
+        sets = [f"{k}=?" for k in fields] + ["updated_at=?"]
+        params = [int(v) if isinstance(v, bool) else v for v in fields.values()]
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE sessions SET {','.join(sets)} WHERE session_id=?",
+                (*params, _iso(updated_at), session_id),
+            )
+        return cur.rowcount > 0
+
+    def delete_session(self, session_id: str) -> bool:
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                for table in (
+                    "session_turns",
+                    "ledger_revisions",
+                    "session_critiques",
+                    "session_calls",
+                    "session_events",
+                ):
+                    self._db.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
+                cur = self._db.execute("DELETE FROM sessions WHERE session_id=?", (session_id,))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+        return cur.rowcount > 0
+
+    # --- turlar -------------------------------------------------------------------------------
+
+    @staticmethod
+    def _turn_from(row: sqlite3.Row) -> ChatTurn:
+        data: dict[str, Any] = {k: row[k] for k in _TURN_COLUMNS}
+        data["referenced_files"] = json.loads(data.pop("referenced_files_json"))
+        return ChatTurn.model_validate(data)
+
+    def next_turn_idx(self, session_id: str) -> int:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT COALESCE(MAX(idx), -1) + 1 FROM session_turns WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+        return int(row[0])
+
+    def add_turn(self, t: ChatTurn) -> None:
+        """``(session_id, idx)`` çakışırsa ``sqlite3.IntegrityError`` (tur sırası bozulmaz)."""
+        values = (
+            t.turn_id,
+            t.session_id,
+            t.idx,
+            t.role,
+            t.content,
+            t.provider,
+            t.model_name,
+            json.dumps(t.referenced_files),
+            t.tokens_in,
+            t.tokens_out,
+            t.status,
+            t.error_kind,
+            _iso(t.created_at),
+        )
+        marks = ",".join("?" * len(_TURN_COLUMNS))
+        with self._lock:
+            self._db.execute(
+                f"INSERT INTO session_turns ({','.join(_TURN_COLUMNS)}) VALUES ({marks})", values
+            )
+
+    def update_turn(self, turn_id: str, **fields: Any) -> bool:
+        unknown = set(fields) - _UPDATABLE_TURN
+        if unknown:
+            raise ValueError(f"güncellenemeyen tur alanı: {sorted(unknown)}")
+        cols: list[str] = []
+        params: list[Any] = []
+        for k, v in fields.items():
+            if k == "referenced_files":
+                cols.append("referenced_files_json=?")
+                params.append(json.dumps(v))
+            else:
+                cols.append(f"{k}=?")
+                params.append(v)
+        if not cols:
+            return False
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE session_turns SET {','.join(cols)} WHERE turn_id=?", (*params, turn_id)
+            )
+        return cur.rowcount > 0
+
+    def get_turn(self, turn_id: str) -> ChatTurn | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM session_turns WHERE turn_id=?", (turn_id,)
+            ).fetchone()
+        return self._turn_from(row) if row else None
+
+    def list_turns(
+        self, session_id: str, *, before_idx: int | None = None, limit: int = 50
+    ) -> list[ChatTurn]:
+        """``idx`` artan sırada, en son ``limit`` tur (``before_idx`` verilirse ondan öncekiler)."""
+        cond = "session_id=?"
+        params: list[Any] = [session_id]
+        if before_idx is not None:
+            cond += " AND idx<?"
+            params.append(before_idx)
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM session_turns WHERE {cond} ORDER BY idx DESC LIMIT ?",
+                (*params, limit),
+            ).fetchall()
+        out: list[ChatTurn] = []
+        for row in reversed(rows):
+            try:
+                out.append(self._turn_from(row))
+            except (ValidationError, ValueError):
+                _log.warning("sessions: bozuk tur satırı atlandı: %s", row["turn_id"])
+        return out
+
+    def count_turns(self, session_id: str, role: str | None = None) -> int:
+        sql = "SELECT COUNT(*) FROM session_turns WHERE session_id=?"
+        params: list[Any] = [session_id]
+        if role is not None:
+            sql += " AND role=?"
+            params.append(role)
+        with self._lock:
+            return int(self._db.execute(sql, params).fetchone()[0])
+
+    def interrupt_streaming_turns(self) -> int:
+        """Açılış temizliği (ADR-008 D15): ``streaming`` kalmış turlar ``interrupted`` olur."""
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE session_turns SET status='interrupted' WHERE status='streaming'"
+            )
+        return cur.rowcount
+
+    # --- Karar Defteri ------------------------------------------------------------------------
+
+    def get_ledger(self, session_id: str) -> DecisionLedger | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT ledger_json FROM sessions WHERE session_id=?", (session_id,)
+            ).fetchone()
+        if row is None or row["ledger_json"] is None:
+            return None
+        return DecisionLedger.model_validate_json(row["ledger_json"])
+
+    def save_ledger(self, session_id: str, ledger: DecisionLedger, reason: LedgerReason) -> None:
+        """Defteri oturuma yazar ve ``ledger_revisions``'a ekler (tek işlem). ``ledger.revision``
+        mevcut ``ledger_rev``'den büyük olmalıdır; aksi ``ValueError`` (geri gidiş yok)."""
+        payload = _json(ledger)
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                row = self._db.execute(
+                    "SELECT ledger_rev, ledger_json FROM sessions WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(session_id)
+                if row["ledger_json"] is not None and ledger.revision <= row["ledger_rev"]:
+                    raise ValueError(
+                        f"defter revizyonu artmalı (mevcut {row['ledger_rev']}, gelen "
+                        f"{ledger.revision})"
+                    )
+                self._db.execute(
+                    "INSERT INTO ledger_revisions (session_id, revision, ledger_json, reason, "
+                    "created_at) VALUES (?,?,?,?,?)",
+                    (session_id, ledger.revision, payload, reason, _iso(ledger.updated_at)),
+                )
+                self._db.execute(
+                    "UPDATE sessions SET ledger_json=?, ledger_rev=?, updated_at=? "
+                    "WHERE session_id=?",
+                    (payload, ledger.revision, _iso(ledger.updated_at), session_id),
+                )
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+
+    def list_ledger_revisions(self, session_id: str) -> list[tuple[int, LedgerReason, datetime]]:
+        """(revizyon, neden, an) — en yeni önce."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT revision, reason, created_at FROM ledger_revisions WHERE session_id=? "
+                "ORDER BY revision DESC",
+                (session_id,),
+            ).fetchall()
+        return [(r["revision"], r["reason"], datetime.fromisoformat(r["created_at"])) for r in rows]
+
+    def get_ledger_revision(self, session_id: str, revision: int) -> DecisionLedger | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT ledger_json FROM ledger_revisions WHERE session_id=? AND revision=?",
+                (session_id, revision),
+            ).fetchone()
+        return DecisionLedger.model_validate_json(row["ledger_json"]) if row else None
+
+    # --- eleştiriler --------------------------------------------------------------------------
+
+    def add_critique(self, card: CritiqueCard) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO session_critiques (critique_id, session_id, based_on_ledger_rev, "
+                "critic_provider, critic_model_family, critic_model_name, payload_json, "
+                "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    card.critique_id,
+                    card.session_id,
+                    card.based_on_ledger_rev,
+                    card.critic_provider,
+                    card.critic_model_family,
+                    card.critic_model_name,
+                    _json(card),
+                    _iso(card.created_at),
+                ),
+            )
+
+    def get_critique(self, session_id: str, critique_id: str) -> CritiqueCard | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT payload_json FROM session_critiques WHERE session_id=? AND critique_id=?",
+                (session_id, critique_id),
+            ).fetchone()
+        return CritiqueCard.model_validate_json(row["payload_json"]) if row else None
+
+    def list_critiques(self, session_id: str, limit: int = 20) -> list[CritiqueCard]:
+        """Eskiden yeniye, en son ``limit`` kart."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT payload_json FROM session_critiques WHERE session_id=? "
+                "ORDER BY created_at DESC, critique_id DESC LIMIT ?",
+                (session_id, limit),
+            ).fetchall()
+        return [CritiqueCard.model_validate_json(r["payload_json"]) for r in reversed(rows)]
+
+    # --- kullanım (K5) ------------------------------------------------------------------------
+
+    def record_call(self, c: SessionCall) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO session_calls (call_id, session_id, turn_id, kind, provider, "
+                "model_name, tokens_in, tokens_out, cached_tokens, duration_ms, error_kind, "
+                "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    c.call_id,
+                    c.session_id,
+                    c.turn_id,
+                    c.kind,
+                    c.provider,
+                    c.model_name,
+                    c.tokens_in,
+                    c.tokens_out,
+                    c.cached_tokens,
+                    c.duration_ms,
+                    c.error_kind,
+                    _iso(c.created_at),
+                ),
+            )
+
+    def count_calls_since(self, since: datetime) -> int:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT COUNT(*) FROM session_calls WHERE created_at>=?", (_iso(since),)
+            ).fetchone()
+        return int(row[0])
+
+    def usage(self, since: datetime) -> SessionUsage:
+        with self._lock:
+            tot = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(tokens_in),0), COALESCE(SUM(tokens_out),0) "
+                "FROM session_calls WHERE created_at>=?",
+                (_iso(since),),
+            ).fetchone()
+            kinds = self._db.execute(
+                "SELECT kind, COUNT(*) FROM session_calls WHERE created_at>=? GROUP BY kind",
+                (_iso(since),),
+            ).fetchall()
+        return SessionUsage(
+            since=since,
+            calls=tot[0],
+            tokens_in=tot[1],
+            tokens_out=tot[2],
+            by_kind={k: n for k, n in kinds},
+        )
+
+    # --- kalıcı olaylar -----------------------------------------------------------------------
+
+    def append_event(
+        self, session_id: str, type_: str, payload: dict[str, Any], ts: datetime
+    ) -> int:
+        """Oturum başına monotonik ``seq`` (1'den) atayıp yazar; ``seq`` döner."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                seq = int(
+                    self._db.execute(
+                        "SELECT COALESCE(MAX(seq), 0) + 1 FROM session_events WHERE session_id=?",
+                        (session_id,),
+                    ).fetchone()[0]
+                )
+                self._db.execute(
+                    "INSERT INTO session_events (session_id, seq, type, payload_json, ts) "
+                    "VALUES (?,?,?,?,?)",
+                    (session_id, seq, type_, json.dumps(payload, ensure_ascii=False), _iso(ts)),
+                )
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+        return seq
+
+    def events_after(
+        self, session_id: str, after_seq: int = 0, limit: int = 1000
+    ) -> list[tuple[int, str, dict[str, Any], datetime]]:
+        """``seq > after_seq`` olaylar, artan sırada: (seq, type, payload, ts)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT seq, type, payload_json, ts FROM session_events "
+                "WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?",
+                (session_id, after_seq, limit),
+            ).fetchall()
+        return [
+            (r["seq"], r["type"], json.loads(r["payload_json"]), datetime.fromisoformat(r["ts"]))
+            for r in rows
+        ]
+
+    def last_seq(self, session_id: str) -> int:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+        return int(row[0])
+
+    # --- yaşam döngüsü ------------------------------------------------------------------------
+
+    def table_names(self) -> Sequence[str]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        return sorted(r["name"] for r in rows)
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()

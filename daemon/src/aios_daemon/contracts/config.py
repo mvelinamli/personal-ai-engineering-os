@@ -240,6 +240,8 @@ class DaemonSettings(BaseModel):
     worktree_root: str = "~/.aios/worktrees"
     lab_db_path: str = "~/.aios/lab.db"
     runs_db_path: str = "~/.aios/runs.db"  # koşu durumu + proje kaydı
+    sessions_db_path: str = "~/.aios/sessions.db"  # ASK/DESIGN oturumları (ADR-008 D3), 0600
+    drafts_dir: str = "~/.aios/drafts"  # oturum taslak/nötr çalışma dizinleri (0700)
     token_path: str = "~/.aios/daemon.token"  # her açılışta yeniden üretilir, 0600
     routing_policy_path: str = "~/.aios/routing_policy.yaml"
     allowed_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_ALLOWED_ORIGINS))
@@ -385,6 +387,35 @@ class LabExperiments(BaseModel):
         return self
 
 
+class SessionLimits(BaseModel):
+    """routing_policy.yaml → ``sessions`` (ADR-008 D13). Hepsi varsayılanlı: eski politika dosyaları
+    geçerli kalır. Danışman bu bölümü asla değiştiremez."""
+
+    max_user_turn_chars: int = Field(default=8_000, ge=1)
+    ask_context_chars: int = Field(default=60_000, ge=1_000)
+    design_prompt_chars: int = Field(default=40_000, ge=1_000)
+    ledger_every_n_turns: int = Field(default=4, ge=1)  # K1
+    raw_tail_turns: int = Field(default=3, ge=0)
+    fallback_window_turns: int = Field(default=6, ge=1)  # K1: sıkıştırma yoksa/başarısızsa
+    critique_max_findings: int = Field(default=8, ge=1, le=20)
+    max_turns_per_session: int = Field(default=300, ge=1)
+    max_session_est_tokens: int = Field(default=600_000, ge=1)
+    max_calls_per_day: int = Field(default=200, ge=1)  # aşılınca uyarı; sert engel değil
+    max_concurrent_turns: int = Field(default=2, ge=1)
+    delta_ring_chars: int = Field(default=200_000, ge=1_000)
+    ledger_mode: Literal["llm", "window"] = "llm"  # K1
+    ledger_max_dropped_decisions: int = Field(default=1, ge=0)
+    ask_tools_default: bool = True  # K2: yeni ASK oturumlarında salt okunur dosya araçları açık
+    ask_timeout_sec: int = Field(default=300, ge=1)
+    aux_timeout_sec: int = Field(default=120, ge=1)  # sıkıştırma / eleştiri
+
+    @model_validator(mode="after")
+    def _window_covers_tail(self) -> Self:
+        if self.fallback_window_turns < self.raw_tail_turns:
+            raise ValueError("fallback_window_turns, raw_tail_turns'ten küçük olamaz")
+        return self
+
+
 class RoutingPolicy(BaseModel):
     version: int = 1
     policy_revision: str
@@ -392,6 +423,7 @@ class RoutingPolicy(BaseModel):
     routing_rules: RoutingRules
     verification: VerificationPolicy = Field(default_factory=VerificationPolicy)
     lab_experiments: LabExperiments = Field(default_factory=LabExperiments)
+    sessions: SessionLimits = Field(default_factory=SessionLimits)
 
     @field_validator("policy_revision")
     @classmethod
