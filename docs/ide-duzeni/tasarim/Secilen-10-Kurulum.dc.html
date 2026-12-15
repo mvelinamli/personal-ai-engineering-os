@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Seçilen düzen — Kurulum</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+html, body { margin: 0; height: 100%; }
+body { background: #0c0c0e; }
+a { color: #ededef; } a:hover { color: #ffffff; }
+button { font: inherit; }
+.tbl { border-collapse: separate; border-spacing: 0; overflow: clip; }
+.tbl tbody tr:last-child td, .tbl tbody tr:last-child th { border-bottom: 0; }
+@media (max-width: 1200px) { .e-sidebar { display: none !important; } }
+@media (max-width: 900px) { .e-center { display: none !important; } .e-agent { flex: 1 !important; width: auto !important; } }
+</style>
+</helmet>
+<div style="position: relative; box-sizing: border-box; height: 100vh; min-height: 640px; display: flex; flex-direction: column; overflow: hidden; background: #0c0c0e; color: #ededef; font-family: -apple-system, Inter, 'Segoe UI', system-ui, sans-serif; font-size: 13px; line-height: 1.4">
+<header style="height: 36px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #131316; border-bottom: 1px solid rgba(255,255,255,0.07)">
+  <div aria-hidden="true" style="width: 18px; height: 18px; border-radius: 4px; background: #ededef; color: #0c0c0e; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center">AI</div>
+  <span style="color: #8a8a93; white-space: nowrap">pesonalAiEngineeringOs</span>
+  <button type="button" aria-label="Komut paletini aç" style="flex: 0 1 440px; margin: 0 auto; height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #18181c; border: 1px solid rgba(255,255,255,0.07); border-radius: 6px; color: #8a8a93; font-size: 12px; min-width: 0">
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+    <span style="flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Kurulum tamamlanınca kullanılabilir</span>
+    <span style="font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace; font-size: 11px; color: #80808a">⌘K</span>
+  </button>
+  
+</header>
+<main style="flex: 1; min-height: 0; overflow-y: auto; display: flex">
+  <div style="margin: auto; width: 100%; max-width: 560px; box-sizing: border-box; padding: 48px 24px; display: flex; flex-direction: column; gap: 22px">
+    <div aria-hidden="true" style="width: 40px; height: 40px; border-radius: 9px; background: #ededef; color: #0c0c0e; font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center">AI</div>
+    <div>
+      <h1 style="margin: 0 0 8px; font-size: 24px; font-weight: 600">Kuruluma hoş geldiniz</h1>
+      <p style="margin: 0; color: #8a8a93; font-size: 14px; line-height: 1.6">Daemon kurulum modunda çalışıyor. Başlattığınızda yapılandırma dosyaları <code style="font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace; color: #ededef">~/.aios</code> altına yazılır; mevcut dosyaların üzerine yazılmaz ve hiçbir şey commit edilmez.</p>
+    </div>
+    <ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; overflow: hidden">
+      <li style="display: flex; gap: 12px; padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.07); background: #131316"><span style="width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); font-size: 11px; display: flex; align-items: center; justify-content: center; color: #8a8a93">1</span><span style="display: flex; flex-direction: column; gap: 2px"><span>config.yaml, routing.yaml, project şablonu</span><span style="font-size: 12px; color: #80808a">varsayılan yönlendirme ve denetim politikası</span></span></li><li style="display: flex; gap: 12px; padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.07); background: #131316"><span style="width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); font-size: 11px; display: flex; align-items: center; justify-content: center; color: #8a8a93">2</span><span style="display: flex; flex-direction: column; gap: 2px"><span>worktrees/ ve kayıt dizinleri</span><span style="font-size: 12px; color: #80808a">çalışma ağaçları hedef reponun dışında açılır</span></span></li><li style="display: flex; gap: 12px; padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.07); background: #131316"><span style="width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); font-size: 11px; display: flex; align-items: center; justify-content: center; color: #8a8a93">3</span><span style="display: flex; flex-direction: column; gap: 2px"><span>Daemon tam moda geçer</span><span style="font-size: 12px; color: #80808a">yeniden başlatma gerekmez; birkaç saniye sürer</span></span></li>
+    </ol>
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+      <button type="button" style="height: 28px; padding: 0 12px; border-radius: 4px; font-size: 12px; white-space: nowrap; background: #ededef; border: 0; color: #0c0c0e; font-weight: 600; height: 34px; padding: 0 18px; font-size: 13px">Kurulumu başlat</button>
+      <button type="button" style="height: 28px; padding: 0 12px; border-radius: 4px; font-size: 12px; white-space: nowrap; background: none; border: 1px solid rgba(255,255,255,0.14); color: #ededef; height: 34px; padding: 0 14px; font-size: 13px">Sistem sağlığını kontrol et</button>
+    </div>
+    <p style="margin: 0; font-size: 12px; color: #80808a">İsterseniz önce nelerin eksik olduğunu görebilirsiniz. Teşhis model çağırmaz.</p>
+  </div>
+</main>
+<footer style="height: 24px; flex-shrink: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; background: #131316; border-top: 1px solid rgba(255,255,255,0.07); font-size: 12px; color: #8a8a93">
+  <span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #f5a524"></span>daemon kurulum modunda</span>
+  <span style="margin-left: auto">sürüm 0.2.0</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1024}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

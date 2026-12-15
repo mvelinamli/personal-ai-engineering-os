@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Seçilen düzen — Koşu ekranı</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+html, body { margin: 0; height: 100%; }
+body { background: #0c0c0e; }
+a { color: #ededef; } a:hover { color: #ffffff; }
+button { font: inherit; }
+@media (max-width: 1200px) { .e-sidebar { display: none !important; } }
+@media (max-width: 900px) { .e-center { display: none !important; } .e-agent { flex: 1 !important; width: auto !important; } }
+</style>
+</helmet>
+<div style="box-sizing: border-box; height: 100vh; min-height: 640px; display: flex; flex-direction: column; overflow: hidden; background: #0c0c0e; color: #ededef; font-family: -apple-system, Inter, 'Segoe UI', system-ui, sans-serif; font-size: 13px; line-height: 1.4">
+
+  <!-- Başlık çubuğu -->
+  <header style="height: 36px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #131316; border-bottom: 1px solid rgba(255,255,255,0.07)">
+    <div aria-hidden="true" style="width: 18px; height: 18px; border-radius: 4px; background: #ededef; color: #0c0c0e; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center">AI</div>
+    <span style="color: #8a8a93; white-space: nowrap">pesonalAiEngineeringOs</span>
+    <button type="button" aria-label="Komut paletini aç" style="flex: 0 1 440px; margin: 0 auto; height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #18181c; border: 1px solid rgba(255,255,255,0.07); border-radius: 6px; color: #8a8a93; font-size: 12px; min-width: 0">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <span style="flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Dosya, ekran veya komut ara</span>
+      <span style="font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #80808a">⌘K</span>
+    </button>
+    <div style="display: flex; gap: 2px">
+      <button type="button" aria-label="Sol paneli aç/kapat (⌘B)" title="Sol panel ⌘B" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.08); border: 0; border-radius: 4px; color: #ededef">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path></svg>
+      </button>
+      <button type="button" aria-label="Alt paneli aç/kapat (⌘J)" title="Alt panel ⌘J" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.08); border: 0; border-radius: 4px; color: #ededef">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 15h18"></path></svg>
+      </button>
+      <button type="button" aria-label="Ajan panelini aç/kapat (⌘L)" title="Ajan paneli ⌘L" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.08); border: 0; border-radius: 4px; color: #ededef">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M15 4v16"></path></svg>
+      </button>
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+
+    <!-- Etkinlik çubuğu: ekranlar arası geçiş -->
+    <nav aria-label="Ekranlar" style="width: 48px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; background: #131316; border-right: 1px solid rgba(255,255,255,0.07)">
+      <button type="button" aria-label="Gezgin" title="Gezgin ⇧⌘E" style="width: 48px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-left: 2px solid transparent; color: #80808a">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg>
+      </button>
+      <button type="button" aria-label="Ara" title="Ara ⇧⌘F" style="width: 48px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-left: 2px solid transparent; color: #80808a">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      </button>
+      <button type="button" aria-label="Değişiklikler, 4 dosya" title="Değişiklikler ⌃⇧G" style="position: relative; width: 48px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-left: 2px solid transparent; color: #80808a">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="7" r="2"></circle><path d="M6 7v10M18 9c0 5-12 3-12 8"></path></svg>
+        <span aria-hidden="true" style="position: absolute; top: 6px; right: 8px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: #ededef; color: #0c0c0e; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">4</span>
+      </button>
+      <button type="button" aria-label="Koşular" aria-current="page" title="Koşular" style="position: relative; width: 48px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-left: 2px solid #ededef; color: #ededef">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7 5l12 7-12 7z"></path></svg>
+        <span aria-hidden="true" style="position: absolute; top: 10px; right: 11px; width: 7px; height: 7px; border-radius: 50%; background: #f5a524"></span>
+      </button>
+      <button type="button" aria-label="AI Lab" title="AI Lab" style="width: 48px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-left: 2px solid transparent; color: #80808a">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"></path><path d="M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"></path></svg>
+      </button>
+      <div style="flex: 1"></div>
+      <button type="button" aria-label="Ayarlar / Sistem sağlığı" title="Ayarlar" style="width: 48px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-left: 2px solid transparent; color: #80808a">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>
+      </button>
+    </nav>
+
+    <!-- Sol panel: koşular -->
+    <aside class="e-sidebar" aria-label="Koşular" style="width: 260px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; background: #131316; border-right: 1px solid rgba(255,255,255,0.07)">
+      <div style="height: 34px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 14px">
+        <h2 style="margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8a8a93">Koşular</h2>
+        <span style="font-size: 12px; color: #80808a">bu proje</span>
+      </div>
+      <div style="padding: 0 10px 8px">
+        <label for="e2-filter" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Koşuları süz</label>
+        <input id="e2-filter" type="text" placeholder="Süz…" style="box-sizing: border-box; width: 100%; height: 26px; padding: 0 8px; background: #0c0c0e; border: 1px solid rgba(255,255,255,0.1); border-radius: 4px; color: #ededef; font: inherit; font-size: 12px; outline: none">
+      </div>
+      <div style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column">
+        <sc-for list="{{ runs }}" as="r" hint-placeholder-count="7">
+          <button type="button" aria-current="{{ r.current }}" style="flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; background: {{ r.bg }}; border: 0; color: #ededef; text-align: left">
+            <span style="display: flex; align-items: center; gap: 8px">
+              <span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{ r.dot }}"></span>
+              <span style="font-family: ui-monospace, Menlo, monospace; font-size: 12px">{{ r.id }}</span>
+              <span style="margin-left: auto; font-size: 11px; color: #80808a">{{ r.when }}</span>
+            </span>
+            <span style="padding-left: 15px; font-size: 12px; color: #8a8a93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.title }}</span>
+          </button>
+        </sc-for>
+      </div>
+    </aside>
+
+    <!-- Orta: koşu ekranı -->
+    <div class="e-center" style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+      <div role="tablist" aria-label="Açık sekmeler" style="height: 36px; flex-shrink: 0; display: flex; background: #131316; border-bottom: 1px solid rgba(255,255,255,0.07); overflow-x: auto">
+        <div role="tab" aria-selected="false" style="display: flex; align-items: center; gap: 8px; padding: 0 14px; border-right: 1px solid rgba(255,255,255,0.07); color: #8a8a93; white-space: nowrap">AppShell.tsx <span style="font-size: 11px; color: #f5a524">D</span></div>
+        <div role="tab" aria-selected="false" style="display: flex; align-items: center; gap: 8px; padding: 0 14px; border-right: 1px solid rgba(255,255,255,0.07); color: #8a8a93; white-space: nowrap">shellState.ts</div>
+        <div role="tab" aria-selected="true" style="display: flex; align-items: center; gap: 8px; padding: 0 10px 0 14px; background: #0c0c0e; border-top: 1px solid #ededef; border-right: 1px solid rgba(255,255,255,0.07); margin-bottom: -1px; color: #ededef; white-space: nowrap">
+          Koşu r-0142 <span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #f5a524"></span>
+          <span aria-hidden="true" style="color: #80808a">×</span>
+        </div>
+      </div>
+      <div style="height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid rgba(255,255,255,0.07); white-space: nowrap">
+        <h1 style="margin: 0; font-size: 14px; font-weight: 600">IDE düzenine geçiş</h1>
+        <span style="font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #80808a">r-0142</span>
+        <div role="tablist" aria-label="Koşu görünümü" style="margin-left: 12px; display: flex; gap: 2px">
+          <button type="button" role="tab" aria-selected="true" style="height: 26px; padding: 0 10px; background: rgba(255,255,255,0.1); border: 0; border-radius: 4px; color: #ededef; font-size: 12px">Görev grafiği</button>
+          <button type="button" role="tab" aria-selected="false" style="height: 26px; padding: 0 10px; background: none; border: 0; border-radius: 4px; color: #8a8a93; font-size: 12px">Değişiklikler</button>
+          <button type="button" role="tab" aria-selected="false" style="height: 26px; padding: 0 10px; background: none; border: 0; border-radius: 4px; color: #8a8a93; font-size: 12px">AST dilimi</button>
+          <button type="button" role="tab" aria-selected="false" style="height: 26px; padding: 0 10px; background: none; border: 0; border-radius: 4px; color: #8a8a93; font-size: 12px">Karar Defteri</button>
+        </div>
+        <button type="button" style="margin-left: auto; height: 26px; padding: 0 12px; background: none; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; color: #ef4444; font-size: 12px">Durdur</button>
+      </div>
+
+      <main aria-label="Koşu" style="flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 20px">
+        <!-- Görev grafiği: sütunlar = bağımlılık katmanları -->
+        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap">
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <div style="width: 132px; padding: 10px 12px; box-sizing: border-box; background: #131316; border: 1px solid rgba(52,194,122,0.45); border-radius: 6px">
+              <div style="display: flex; justify-content: space-between; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #80808a"><span>t1</span><span style="color: #34c27a">hazırlıkta</span></div>
+              <div style="margin-top: 2px">Izgara düzeni</div>
+              <div style="font-size: 12px; color: #8a8a93">claude · hafif denetim</div>
+            </div>
+          </div>
+          <span aria-hidden="true" style="color: #80808a">→</span>
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <div style="width: 132px; padding: 10px 12px; box-sizing: border-box; background: #131316; border: 1px solid rgba(52,194,122,0.45); border-radius: 6px">
+              <div style="display: flex; justify-content: space-between; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #80808a"><span>t2</span><span style="color: #34c27a">hazırlıkta</span></div>
+              <div style="margin-top: 2px">Etkinlik çubuğu</div>
+              <div style="font-size: 12px; color: #8a8a93">codex · denetimsiz</div>
+            </div>
+            <div style="width: 132px; padding: 10px 12px; box-sizing: border-box; background: #18181c; border: 1px solid #f5a524; border-radius: 6px">
+              <div style="display: flex; justify-content: space-between; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #80808a"><span>t3</span><span style="color: #f5a524">FixPacket 2/2</span></div>
+              <div style="margin-top: 2px">Müfettiş yerleşimi</div>
+              <div style="font-size: 12px; color: #8a8a93">claude · tam · delta</div>
+            </div>
+          </div>
+          <span aria-hidden="true" style="color: #80808a">→</span>
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <div style="width: 132px; padding: 10px 12px; box-sizing: border-box; background: #131316; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px">
+              <div style="display: flex; justify-content: space-between; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #80808a"><span>t4</span><span style="color: #ededef">çalışıyor</span></div>
+              <div style="margin-top: 2px">Durum çubuğu</div>
+              <div style="font-size: 12px; color: #8a8a93">codex · t2'den sonra</div>
+            </div>
+          </div>
+          <span aria-hidden="true" style="color: #80808a">→</span>
+          <div style="width: 132px; padding: 10px 12px; box-sizing: border-box; border: 1px dashed rgba(255,255,255,0.18); border-radius: 6px; color: #8a8a93">
+            <div style="font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #80808a">t5 · bekliyor</div>
+            <div style="margin-top: 2px">Panel kalıcılığı</div>
+            <div style="font-size: 12px; color: #80808a">t3 + t4 sonrası</div>
+          </div>
+        </div>
+
+        <!-- Seçili görev ayrıntısı -->
+        <section aria-label="t3 ayrıntısı" style="border: 1px solid rgba(255,255,255,0.07); border-radius: 6px; overflow: hidden">
+          <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #131316; border-bottom: 1px solid rgba(255,255,255,0.07)">
+            <h2 style="margin: 0; font-size: 13px; font-weight: 600">t3 · Müfettiş yerleşimi</h2>
+            <span style="font-size: 12px; color: #f5a524">1. deneme başarısız → taze alt ajan</span>
+            <button type="button" style="margin-left: auto; height: 24px; padding: 0 10px; background: none; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; color: #ededef; font-size: 12px">Değişiklikleri aç</button>
+          </div>
+          <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+            <div style="font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #8a8a93">Hata özeti</div>
+            <div style="padding: 8px 10px; background: #131316; border-radius: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 18px; color: #8a8a93; white-space: pre-wrap">AppShell.test.tsx › "Cmd+I çekmeceyi açar"
+  beklenen: role=dialog "Müfettiş"
+  bulunan: yok (müfettiş artık orta alanda sekme)</div>
+            <div style="font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #8a8a93">FixPacket</div>
+            <div style="color: #ededef">Testi yeni davranışa uyarla: ⌘I, etkin koşunun Diff sekmesini orta alanda açmalı.</div>
+          </div>
+        </section>
+      </main>
+
+      <section aria-label="Alt panel" style="height: 170px; flex-shrink: 0; display: flex; flex-direction: column; border-top: 1px solid rgba(255,255,255,0.07)">
+        <div role="tablist" aria-label="Panel sekmeleri" style="height: 32px; flex-shrink: 0; display: flex; align-items: center; gap: 18px; padding: 0 16px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase">
+          <span role="tab" aria-selected="true" style="height: 32px; display: flex; align-items: center; box-sizing: border-box; border-bottom: 1px solid #ededef; color: #ededef">Olaylar</span>
+          <span role="tab" aria-selected="false" style="display: flex; align-items: center; gap: 6px; color: #80808a">Sorunlar <span style="padding: 0 5px; border-radius: 8px; background: rgba(239,68,68,0.18); color: #ef4444; letter-spacing: 0">1</span></span>
+          <span role="tab" aria-selected="false" style="color: #80808a">Terminal</span>
+        </div>
+        <ol aria-label="Olaylar" style="flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 2px 16px 10px; list-style: none; font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace; font-size: 12px; line-height: 20px">
+          <sc-for list="{{ events }}" as="ev" hint-placeholder-count="6">
+            <li style="display: flex; gap: 14px; white-space: nowrap">
+              <span style="width: 64px; flex-shrink: 0; color: #80808a">{{ ev.time }}</span>
+              <span style="width: 52px; flex-shrink: 0; color: {{ ev.color }}">{{ ev.level }}</span>
+              <span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #8a8a93">{{ ev.text }}</span>
+            </li>
+          </sc-for>
+        </ol>
+      </section>
+    </div>
+
+    <!-- Sağ panel: ajanlarla sohbet -->
+    <aside class="e-agent" aria-label="Ajan sohbeti" style="width: 420px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; background: #131316; border-left: 1px solid rgba(255,255,255,0.07)">
+      <div style="height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; border-bottom: 1px solid rgba(255,255,255,0.07)">
+        <button type="button" aria-label="Oturum seç" style="min-width: 0; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: none; border: 0; border-radius: 5px; color: #ededef; font-weight: 600">
+          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">IDE düzenine geçiş</span>
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8a8a93" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+        </button>
+        <button type="button" aria-label="Yeni oturum" title="Yeni oturum ⌘N" style="margin-left: auto; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 5px; color: #8a8a93">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+        <button type="button" aria-label="Oturum geçmişi" title="Geçmiş" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 5px; color: #8a8a93">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+        </button>
+      </div>
+
+      <div style="flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #80808a"><span style="flex: 1; height: 1px; background: rgba(255,255,255,0.07)"></span>önceki mesajlar<span style="flex: 1; height: 1px; background: rgba(255,255,255,0.07)"></span></div>
+
+        <div style="padding: 10px 12px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; display: flex; align-items: center; gap: 10px">
+          <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #f5a524"></span>
+          <div style="flex: 1; min-width: 0">
+            <div>Koşu r-0142 başladı</div>
+            <div style="font-size: 12px; color: #8a8a93">5 görev · 3 bitti · t3 incelemede</div>
+          </div>
+          <span style="font-size: 12px; color: #80808a">ortada açık</span>
+        </div>
+
+        <div style="align-self: flex-end; max-width: 88%; padding: 8px 12px; background: #18181c; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px">t3 neden düştü?</div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div style="font-size: 12px; color: #80808a">Ana Ajan · Build</div>
+          <p style="margin: 0">Kod doğru; test eski davranışı bekliyor. ⌘I artık çekmece açmıyor, müfettiş orta alanda sekme oldu. Taze alt ajana testi güncelleyen bir FixPacket gönderdim; bu son deneme (2/2).</p>
+          <p style="margin: 0; color: #8a8a93">Yine düşerse koşu üst kademeye aktarılır (ESCALATED) ve karar sana kalır.</p>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <button type="button" style="height: 26px; padding: 0 10px; background: none; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; color: #ededef; font-size: 12px">FixPacket'i göster</button>
+            <button type="button" style="height: 26px; padding: 0 10px; background: none; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; color: #ededef; font-size: 12px">AppShell.test.tsx'i aç</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="flex-shrink: 0; padding: 10px 12px 12px; border-top: 1px solid rgba(255,255,255,0.07)">
+        <div style="background: #0c0c0e; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px">
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0">
+            <span style="padding: 2px 8px; border: 1px dashed rgba(255,255,255,0.2); border-radius: 4px; font-size: 12px; color: #8a8a93">+ Koşu r-0142 (açık)</span>
+            <span style="padding: 2px 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 4px; font-size: 12px; color: #ededef">@ AppShell.test.tsx</span>
+          </div>
+          <label for="e2-composer" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Mesaj</label>
+          <textarea id="e2-composer" rows="3" placeholder="Ajana yaz… (@ dosya, / komut)" style="box-sizing: border-box; display: block; width: 100%; resize: none; padding: 8px 12px; background: none; border: 0; color: #ededef; font: inherit; outline: none"></textarea>
+          <div style="display: flex; align-items: center; gap: 6px; padding: 2px 8px 8px">
+            <div role="group" aria-label="Çalışma modu" style="display: flex; padding: 2px; border: 1px solid rgba(255,255,255,0.07); border-radius: 5px">
+              <button type="button" style="height: 22px; padding: 0 8px; background: none; border: 0; border-radius: 3px; color: #8a8a93; font-size: 12px">Ask</button>
+              <button type="button" style="height: 22px; padding: 0 8px; background: none; border: 0; border-radius: 3px; color: #8a8a93; font-size: 12px">Design</button>
+              <button type="button" aria-pressed="true" style="height: 22px; padding: 0 8px; background: rgba(255,255,255,0.12); border: 0; border-radius: 3px; color: #ededef; font-size: 12px">Build</button>
+            </div>
+            <button type="button" aria-label="Gönder (⌘↵)" style="margin-left: auto; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: #ededef; border: 0; border-radius: 6px; color: #0c0c0e">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer style="height: 24px; flex-shrink: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; background: #131316; border-top: 1px solid rgba(255,255,255,0.07); font-size: 12px; color: #8a8a93; white-space: nowrap; overflow: hidden">
+    <span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #34c27a"></span>daemon bağlı</span>
+    <span>main</span>
+    <span style="color: #f5a524">r-0142 · 3/5</span>
+    <span style="margin-left: auto">çalışma ağacı: ~/.aios/worktrees/r-0142</span>
+    <span>claude ● codex ●</span>
+    <span style="color: #f5a524">google ◐</span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1024}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const run = (id, title, when, dot, cur) => ({ id, title, when, dot, current: cur ? 'true' : 'false', bg: cur ? 'rgba(255,255,255,0.08)' : 'transparent' });
+    const C = { info: '#8a8a93', ok: '#34c27a', warn: '#f5a524', err: '#ef4444' };
+    const L = { info: 'BİLGİ', ok: 'TAMAM', warn: 'UYARI', err: 'HATA' };
+    const ev = (time, level, text) => ({ time, level: L[level], color: C[level], text });
+    return {
+      runs: [
+        run('r-0142', 'IDE düzenine geçiş', 'şimdi', '#f5a524', true),
+        run('r-0141', 'Komut paleti kayıt arayüzü', 'dün', '#34c27a'),
+        run('r-0140', 'Teşhis: tree-sitter kontrolü', 'dün', '#34c27a'),
+        run('r-0139', 'Gölge A/B istatistik düzeltmesi', '2 gün', '#ef4444'),
+        run('r-0138', 'Google devre kesici eşikleri', '3 gün', '#34c27a'),
+        run('r-0137', 'AST dilimleyici önbelleği', '4 gün', '#34c27a'),
+      ],
+      events: [
+        ev('19:33:51', 'ok', 'görev bitti  t2 Etkinlik çubuğu  codex'),
+        ev('19:34:10', 'err', 'test başarısız  AppShell.test.tsx  "Cmd+I çekmeceyi açar"'),
+        ev('19:34:11', 'info', 'hata özeti  parmak izi 7c1e  yeni (tekrar değil)'),
+        ev('19:34:12', 'info', 'FixPacket oluşturuldu  t3 → taze alt ajan  deneme 2/2'),
+        ev('19:34:30', 'info', 'görev başladı  t4 Durum çubuğu  codex'),
+        ev('19:35:02', 'warn', 'devre kesici  google → yarı açık'),
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>
