@@ -34,3 +34,22 @@ export function runTab(
 export function mergeTab(projectId: string, runId: string, title: string): EditorTab {
   return { id: `merge:${runId}`, kind: "merge", title, ref: { projectId, runId } };
 }
+
+/** Dosya sekmesi (salt okunur görüntüleyici); kimlik proje + yol. `line` varsa o satıra kaydırılır. */
+export function fileTab(
+  projectId: string,
+  path: string,
+  opts: { preview?: boolean; line?: number } = {},
+): EditorTab {
+  return {
+    id: `file:${projectId}:${path}`,
+    kind: "file",
+    title: fileBaseName(path),
+    ref: { projectId, path, ...(opts.line ? { line: String(opts.line) } : {}) },
+    preview: opts.preview === true,
+  };
+}
+
+export function fileBaseName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
+}

@@ -30,6 +30,7 @@ import { SessionScreen } from "./screens/session/SessionScreen";
 import { AppShell } from "./layout/AppShell";
 import { ShellProvider, useShell, type ShellMode } from "./layout/shellState";
 import { runTab } from "./layout/tabs";
+import { RunViewContext } from "./layout/runViewContext";
 
 /** Çalışma Alanı modu (ADR-008 D14): ASK/DESIGN oturumları ya da mevcut BUILD ekranı. */
 export type WorkMode = ShellMode;
@@ -272,6 +273,7 @@ export function Shell({ gen }: { gen: number }) {
   const docTab = tab === "workspace" && activeTab?.kind === "spec" ? activeTab : null;
 
   return (
+    <RunViewContext.Provider value={view}>
     <AppShell agent={agentPane} centerFirst={mode === "build" && tab === "workspace" && needsAttention(view.snapshot?.state)}>
       <SessionCommands />
       <div key={gen}>
@@ -281,5 +283,6 @@ export function Shell({ gen }: { gen: number }) {
         {tab === "settings" && <SettingsScreen events={view.events} runId={runId} />}
       </div>
     </AppShell>
+    </RunViewContext.Provider>
   );
 }

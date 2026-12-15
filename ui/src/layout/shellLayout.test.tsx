@@ -122,7 +122,7 @@ describe("kabuk bölgeleri", () => {
     fireEvent.click(within(panel).getByRole("tab", { name: "Sorunlar" }));
     expect(st.panelTab).toBe("problems");
     expect(within(panel).getByRole("tab", { name: "Sorunlar" })).toHaveAttribute("aria-selected", "true");
-    expect(panel).toHaveTextContent("Sonraki aşamada gelecek.");
+    expect(panel).toHaveTextContent("Etkin koşu yok. Sorunlar bir koşu seçilince görünür.");
   });
 });
 

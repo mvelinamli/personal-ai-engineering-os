@@ -1,5 +1,5 @@
 // Proje sekmesi (Gezgin'den açılır): ad, yol, yeni Build isteği (ajan panelini açar), son koşular ve hızlı eylemler.
-import type { ProjectInfo } from "../../api/types";
+import type { GateSpec, ProjectInfo } from "../../api/types";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { useT } from "../../i18n";
 import { RUN_STATE_LABEL, fmtTime } from "../../lib/labels";
@@ -7,12 +7,11 @@ import { runTab } from "../../layout/tabs";
 import { useShell } from "../../layout/shellState";
 import { useRunList } from "./useRunList";
 
-/** Daemon `ProjectInfo`'ya isteğe bağlı `branch`/`clean`/`gates` ekleyince (üretilmiş tipler güncellenince)
- *  BuildView'deki `meta` bağı doldurulur; şimdilik yalnız bu arayüz hazırdır (alanlara başvurulmaz). */
+/** `ProjectInfo`'dan gelen dal / temiz durumu / algılanan kapılar (daemon bilemezse null). */
 export interface ProjectMeta {
-  branch?: string;
-  clean?: boolean;
-  gates?: { name: string; commands: string[] }[];
+  branch?: string | null;
+  clean?: boolean | null;
+  gates?: readonly GateSpec[] | null;
 }
 
 export function ProjectOverview({
@@ -38,15 +37,23 @@ export function ProjectOverview({
         <p className="text-xs text-ink-3">
           <span className="sr-only">{t("build.project.path")}: </span>
           <code>{project.path}</code>
-          {/* ProjectMeta: daemon alanları geldiğinde burada dal/temiz durumu görünür. */}
-          {meta?.branch && (
-            <span>
-              {" · "}
-              {meta.branch}
-              {meta.clean !== undefined && ` · ${meta.clean ? t("build.project.clean") : t("build.project.dirty")}`}
-            </span>
-          )}
         </p>
+        {meta?.branch && (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-ink-2" data-testid="project-meta">
+            <span>
+              {t("build.project.branch")}: <code className="text-ink">{meta.branch}</code>
+            </span>
+            {typeof meta.clean === "boolean" && (
+              <span
+                className={`rounded border px-1.5 ${
+                  meta.clean ? "border-signal-green/40 text-signal-green" : "border-signal-amber/40 text-signal-amber"
+                }`}
+              >
+                {meta.clean ? t("build.project.clean") : t("build.project.dirty")}
+              </span>
+            )}
+          </p>
+        )}
       </header>
       <ErrorNote text={error ?? runs.error} />
       <section aria-label={t("build.project.requestTitle")} className="space-y-1">
@@ -101,8 +108,8 @@ export function ProjectOverview({
           <h3 className="text-sm font-medium text-ink">{t("build.project.gates")}</h3>
           <ul className="space-y-0.5 text-xs text-ink-2">
             {meta.gates.map((g) => (
-              <li key={g.name}>
-                <span className="text-ink">{g.name}</span> <code className="text-ink-3">{g.commands.join(" · ")}</code>
+              <li key={`${g.name}:${g.command}`}>
+                <span className="text-ink">{g.name}</span> <code className="text-ink-3">{g.command}</code>
               </li>
             ))}
           </ul>

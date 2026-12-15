@@ -454,4 +454,7 @@ export const buildEn = {
   "build.project.clean": "clean",
   "build.project.dirty": "uncommitted changes",
   "build.project.gates": "Detected quality gates",
+  "build.errorCode.symlink_rejected": "Symbolic links are not followed; this path is rejected.",
+  "build.errorCode.not_a_directory": "The path is not a folder.",
+  "build.errorCode.not_a_file": "The path is not a file.",
 } as const;

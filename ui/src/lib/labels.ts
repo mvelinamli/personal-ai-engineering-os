@@ -42,7 +42,7 @@ export const ERROR_CODE_LABEL: Record<string, string> = labelTable("errorCode", 
   "critique_failed", "critique_schema_error", "forbidden_mode", "promote_unavailable", "empty_spec",
   "invalid_spec_filename", "invalid_path", "symlink_not_allowed", "forbidden_path", "project_not_registered",
   "plan_not_found", "not_git_repo", "dir_not_empty", "not_repo_root", "spec_exists", "backup_too_large",
-  "spec_tracked", "target_changed", "promote_write_failed", "register_failed", "build_start_failed", "network",
+  "symlink_rejected", "not_a_directory", "not_a_file", "spec_tracked", "target_changed", "promote_write_failed", "register_failed", "build_start_failed", "network",
 ]);
 
 /** Oturum turu `error_kind` → kullanıcı mesajı (turn_failed ve başarısız tur). */

@@ -5,6 +5,7 @@ import { useT, type MessageKey } from "../i18n";
 import { RUN_STATE_LABEL } from "../lib/labels";
 import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
+import { FileTree } from "./FileTree";
 import { projectTab, runTab } from "./tabs";
 import {
   LAB_SECTIONS,
@@ -95,6 +96,14 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
             {p.name}
           </button>
         ))}
+      </section>
+      <section aria-label={t("shell.tree.title")} className="min-h-0 space-y-1">
+        <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.tree.title")}</h2>
+        {state.activeProjectId ? (
+          <FileTree key={state.activeProjectId} projectId={state.activeProjectId} />
+        ) : (
+          <p className="px-2 text-xs text-ink-3">{t("shell.tree.pickProject")}</p>
+        )}
       </section>
       <section aria-label={t("shell.nav.drafts")} className="min-h-0 space-y-1">
         <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.drafts")}</h2>

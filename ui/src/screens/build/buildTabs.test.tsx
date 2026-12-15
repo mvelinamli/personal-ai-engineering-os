@@ -164,8 +164,10 @@ describe("ProjectOverview", () => {
   });
 
   it("meta verilirse dal ve kalite kapıları görünür; verilmezse görünmez", async () => {
-    const { unmount } = wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} meta={{ branch: "main", clean: true, gates: [{ name: "ui", commands: ["vitest"] }] }} />);
-    expect(screen.getByText(/main · temiz/)).toBeInTheDocument();
+    const { unmount } = wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} meta={{ branch: "main", clean: true, gates: [{ name: "test", command: "vitest", required: true, timeout_sec: 300 }] }} />);
+    const metaEl = screen.getByTestId("project-meta");
+    expect(metaEl).toHaveTextContent("Dal: main");
+    expect(metaEl).toHaveTextContent("temiz");
     expect(screen.getByText("vitest")).toBeInTheDocument();
     unmount();
     wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} />);

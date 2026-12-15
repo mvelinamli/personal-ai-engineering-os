@@ -291,7 +291,7 @@ export function initialShellState(
     activity: "explorer",
     tabs: (pref?.tabs ?? []).map((t) => ({
       ...t,
-      title: tabTitleFromId(t.id),
+      title: t.kind === "file" && t.ref.path ? (t.ref.path.split("/").pop() ?? t.ref.path) : tabTitleFromId(t.id),
     })),
     activeTabId: pref?.activeTabId ?? null,
     runSubTab: "graph",
@@ -344,13 +344,19 @@ function openTab(s: ShellState, tab: EditorTab): ShellState {
     // Aynı sekme: öne gelir; ön izleme sekmesi kalıcı açılırsa terfi eder, kalıcı sekme ön izleme olmaz.
     const cur = s.tabs[at]!;
     const promote = cur.preview && !tab.preview;
-    if (!promote && s.activeTabId === tab.id) return s;
+    // Dosya sekmesi başka bir satırla yeniden açılırsa `ref.line` güncellenir (Sorunlar → dosya:satır).
+    const lineChanged = tab.kind === "file" && tab.ref.line !== cur.ref.line;
+    if (!promote && !lineChanged && s.activeTabId === tab.id) return s;
+    const patch = (t: EditorTab): EditorTab => {
+      const next = promote ? { ...t, preview: false } : t;
+      if (!lineChanged) return next;
+      const rest = Object.fromEntries(Object.entries(next.ref).filter(([k]) => k !== "line"));
+      return { ...next, ref: tab.ref.line ? { ...rest, line: tab.ref.line } : rest };
+    };
     return {
       ...s,
       activeTabId: tab.id,
-      tabs: promote
-        ? s.tabs.map((t, i) => (i === at ? { ...t, preview: false } : t))
-        : s.tabs,
+      tabs: promote || lineChanged ? s.tabs.map((t, i) => (i === at ? patch(t) : t)) : s.tabs,
     };
   }
   const next: EditorTab = { ...tab, preview: tab.preview === true };
