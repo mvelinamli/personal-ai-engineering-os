@@ -1,0 +1,468 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiClient } from "../../api/client";
+import { INITIAL_SESSION_STATE, sessionReducer, type SessionViewState } from "../../api/sessionWs";
+import type {
+  CritiqueCard,
+  DecisionLedger,
+  PromotePlan,
+  Session,
+  SessionEvent,
+  SessionSnapshot,
+} from "../../api/types";
+import type { WsLike } from "../../api/ws";
+import { ApiContext } from "../../hooks";
+import { ChatPanel, type ChatPanelProps } from "./ChatPanel";
+import { CritiqueCardView } from "./CritiqueCard";
+import { LedgerPanel } from "./LedgerPanel";
+import { PromoteDialog } from "./PromoteDialog";
+import { SessionsScreen } from "./SessionsScreen";
+
+function json(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+const session = (over: Partial<Session> = {}): Session => ({
+  session_id: "s1",
+  mode: "design",
+  title: "Tasarım A",
+  project_id: null,
+  active_provider: "claude",
+  active_model: "opus",
+  active_family: "anthropic",
+  ask_tools: true,
+  status: "active",
+  ledger_rev: 1,
+  promoted_run_id: null,
+  created_at: "2026-12-15T10:00:00Z",
+  updated_at: "2026-12-15T10:00:00Z",
+  ...over,
+});
+
+const ledger = (over: Partial<DecisionLedger> = {}): DecisionLedger => ({
+  revision: 2,
+  updated_at: "2026-12-15T10:00:00Z",
+  based_on_turn_idx: 3,
+  decided_items: ["SQLite kullan"],
+  rejected_ideas: ["Mongo"],
+  open_questions: ["Kimlik doğrulama?"],
+  revised_decisions: [],
+  active_spec_markdown: "# Spec\nİçerik",
+  ...over,
+});
+
+function chatProps(over: Partial<ChatPanelProps> = {}): ChatPanelProps {
+  return {
+    session: session(),
+    state: { ...INITIAL_SESSION_STATE, session: session() },
+    status: "open",
+    busy: false,
+    actionError: null,
+    providers: [],
+    onSend: vi.fn(async () => true),
+    onCancel: vi.fn(),
+    onChangeModel: vi.fn(async () => true),
+    onToggleAskTools: vi.fn(),
+    onDismissWarning: vi.fn(),
+    ...over,
+  };
+}
+
+const evt = (type: SessionEvent["type"], payload: Record<string, unknown>, seq: number | null = 1): SessionEvent => ({
+  session_id: "s1",
+  type,
+  seq: type === "session.message_delta" ? null : seq,
+  payload,
+  ts: "2026-12-15T10:00:00Z",
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("ChatPanel", () => {
+  it("canlı akış metnini gösterir ve yanıt sürerken iptal sunar", () => {
+    let st = sessionReducer(INITIAL_SESSION_STATE, {
+      kind: "snapshot",
+      snapshot: { session: session(), turns: [], ledger: null, last_seq: 0, in_flight: { turn_id: "a1", text_so_far: "Merhaba", offset: 7 }, critiques: [] },
+    });
+    st = sessionReducer(st, { kind: "event", event: evt("session.message_delta", { turn_id: "a1", text: " dünya", offset: 7 }) });
+    const onCancel = vi.fn();
+    render(<ChatPanel {...chatProps({ state: st, onCancel })} />);
+    expect(screen.getByTestId("in-flight")).toHaveTextContent("Merhaba dünya");
+    expect(screen.getByRole("button", { name: "Gönder" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("mesaj gönderir ve başarıda kutuyu temizler", async () => {
+    const onSend = vi.fn(async () => true);
+    render(<ChatPanel {...chatProps({ onSend })} />);
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: " selam " } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("selam"));
+    await waitFor(() => expect(screen.getByLabelText("Mesaj")).toHaveValue(""));
+  });
+
+  it("başarısız gönderimde metni korur", async () => {
+    render(<ChatPanel {...chatProps({ onSend: vi.fn(async () => false), actionError: "Bu oturumda bir yanıt hâlâ üretiliyor" })} />);
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Mesaj")).toHaveValue("x");
+  });
+
+  it("turn_failed sonrası hata ve 'modeli değiştir' ipucunu gösterir; ipucu model formunu açar", () => {
+    const st = sessionReducer(
+      { ...INITIAL_SESSION_STATE, session: session() },
+      {
+        kind: "event",
+        event: evt("session.turn_failed", { turn_id: "a1", idx: 1, error_kind: "unavailable", partial_text: "", interrupted: false, hints: ["change_model"] }),
+      },
+    );
+    render(<ChatPanel {...chatProps({ state: st })} />);
+    const box = screen.getByTestId("turn-failure");
+    expect(box).toHaveTextContent("kullanılamıyor");
+    expect(screen.getByTestId("hint-change_model")).toHaveTextContent("modelini değiştirmeyi");
+    fireEvent.click(within(box).getByRole("button", { name: "Modeli değiştir" }));
+    expect(screen.getByTestId("model-form")).toBeInTheDocument();
+  });
+
+  it("limit uyarı bantlarını gösterir ve kapatır", () => {
+    let st: SessionViewState = { ...INITIAL_SESSION_STATE, session: session() };
+    st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "prompt_over_budget", message: "m" }) });
+    const onDismissWarning = vi.fn();
+    render(<ChatPanel {...chatProps({ state: st, onDismissWarning })} />);
+    expect(screen.getByTestId("warning-prompt_over_budget")).toHaveTextContent("bütçeyi aşıyor");
+    fireEvent.click(screen.getByRole("button", { name: "Uyarıyı kapat" }));
+    expect(onDismissWarning).toHaveBeenCalledWith("prompt_over_budget");
+  });
+
+  it("session_est_tokens uyarısında gönderim onay ister", async () => {
+    let st: SessionViewState = { ...INITIAL_SESSION_STATE, session: session() };
+    st = sessionReducer(st, { kind: "event", event: evt("session.limit_warning", { code: "session_est_tokens", message: "m" }) });
+    const onSend = vi.fn(async () => true);
+    const confirmFn = vi.fn(() => false);
+    render(<ChatPanel {...chatProps({ state: st, onSend, confirmFn })} />);
+    fireEvent.change(screen.getByLabelText("Mesaj"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(confirmFn).toHaveBeenCalled());
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("model değiştirme formu sağlayıcı ve model gönderir", async () => {
+    const onChangeModel = vi.fn(async () => true);
+    render(<ChatPanel {...chatProps({ onChangeModel })} />);
+    fireEvent.click(screen.getByTitle("Modeli değiştir"));
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "sonnet" } });
+    fireEvent.click(screen.getByRole("button", { name: "Değiştir" }));
+    await waitFor(() => expect(onChangeModel).toHaveBeenCalledWith("claude", "sonnet"));
+  });
+});
+
+describe("LedgerPanel", () => {
+  it("kararları, açık soruları ve spec önizlemesini gösterir", () => {
+    render(<LedgerPanel ledger={ledger()} revisions={[]} lastChange={null} busy={false} onRevert={() => {}} />);
+    expect(screen.getByText("SQLite kullan")).toBeInTheDocument();
+    expect(screen.getByText("Kimlik doğrulama?")).toBeInTheDocument();
+    expect(screen.getByText("Mongo")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Spec önizleme" }));
+    expect(screen.getByTestId("spec-preview")).toHaveTextContent("# Spec");
+  });
+
+  it("defter yokken açıklama gösterir", () => {
+    render(<LedgerPanel ledger={null} revisions={[]} lastChange={null} busy={false} onRevert={() => {}} />);
+    expect(screen.getByText(/Henüz Karar Defteri yok/)).toBeInTheDocument();
+  });
+
+  it("revizyon geri alma onaydan sonra çağrılır; geçerli revizyonda düğme yok", () => {
+    vi.stubGlobal("confirm", () => true);
+    const onRevert = vi.fn();
+    const revs = [
+      { revision: 1, reason: "llm" as const, created_at: "2026-12-15T10:00:00Z" },
+      { revision: 2, reason: "finding" as const, created_at: "2026-12-15T10:05:00Z" },
+    ];
+    render(<LedgerPanel ledger={ledger()} revisions={revs} lastChange={null} busy={false} onRevert={onRevert} />);
+    fireEvent.click(screen.getByRole("button", { name: /Revizyonlar/ }));
+    expect(screen.getByText("geçerli")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /revizyonuna dön/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "r1 revizyonuna dön" }));
+    expect(onRevert).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("CritiqueCardView", () => {
+  const card: CritiqueCard = {
+    critique_id: "c1",
+    session_id: "s1",
+    based_on_ledger_rev: 2,
+    critic_provider: "gemini",
+    critic_model_name: "pro",
+    critic_model_family: "google",
+    summary: "Genel özet",
+    findings: [
+      { severity: "critical", title: "Yarış durumu", detail: "ayrıntı" },
+      { severity: "simplification", title: "Gereksiz katman", detail: "" },
+    ],
+    created_at: "2026-12-15T10:00:00Z",
+  };
+
+  it("bulguları gösterir; 'zaten var' sonucunu ayrı mesajla yazar", async () => {
+    const onApply = vi.fn(async (_c: string, i: number) =>
+      i === 0 ? { added: true, message: "Bulgu deftere işlendi" } : { added: false, message: "Bu bulgu zaten defterde" },
+    );
+    render(<CritiqueCardView card={card} busy={false} onApply={onApply} />);
+    expect(screen.getByText("Yarış durumu")).toBeInTheDocument();
+    expect(screen.getByText("Kritik")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Karar Defterine İşle" });
+    fireEvent.click(buttons[0]!);
+    expect(await screen.findByTestId("finding-result-0")).toHaveTextContent("Bulgu deftere işlendi");
+    fireEvent.click(buttons[1]!);
+    expect(await screen.findByTestId("finding-result-1")).toHaveTextContent("zaten defterde");
+    expect(onApply).toHaveBeenCalledWith("c1", 1);
+  });
+});
+
+describe("PromoteDialog", () => {
+  const plan: PromotePlan = {
+    plan_id: "p1",
+    target_path: "/tmp/yeni",
+    spec_path: "/tmp/yeni/.aios/specs/design-spec.md",
+    will_init_git: true,
+    will_register_project: true,
+    will_write_project_yaml: true,
+    spec_chars: 100,
+    request_chars: 150,
+    spec_truncated: true,
+    warnings: ["dizin boş"],
+    summary_markdown: "- git init",
+  };
+
+  function setup(handler: (url: string, init?: RequestInit) => Response | Promise<Response>, s = session()) {
+    const calls: { url: string; body: unknown }[] = [];
+    const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return handler(String(url), init);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const onOpenRun = vi.fn();
+    render(
+      <ApiContext.Provider value={client}>
+        <PromoteDialog session={s} onOpenRun={onOpenRun} />
+      </ApiContext.Provider>,
+    );
+    return { calls, onOpenRun };
+  }
+
+  const fill = () => {
+    fireEvent.change(screen.getByPlaceholderText("/Users/siz/projeler/yeni-proje"), { target: { value: "/tmp/yeni" } });
+    fireEvent.click(screen.getByLabelText(/git init \+ ilk commit/));
+  };
+
+  it("prepare onay ekranını gösterir; confirm sonrası koşu bağlantısı verir", async () => {
+    const { calls, onOpenRun } = setup((url) =>
+      url.endsWith("/promote/prepare")
+        ? json(200, plan)
+        : json(200, { project_id: "pr1", spec_path: plan.spec_path, run_id: "run9", created_repo: true, spec_truncated: true }),
+    );
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(calls.map((c) => c.url)).toEqual(["http://x/api/sessions/s1/promote/prepare"]);
+    expect(calls[0]!.body).toMatchObject({ target_project_path: "/tmp/yeni", spec_filename: "design-spec.md", init_git_if_missing: true });
+    expect(within(dlg).getByText("/tmp/yeni")).toBeInTheDocument();
+    expect(within(dlg).getByTestId("spec-truncated")).toBeInTheDocument();
+    expect(within(dlg).getByTestId("no-gates")).toHaveTextContent("Kapı yok");
+    expect(within(dlg).getByText("dizin boş")).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    const link = await screen.findByRole("button", { name: /Koşuyu aç/ });
+    expect(calls[1]!.body).toEqual({ plan_id: "p1", start_build: true, force: false });
+    fireEvent.click(link);
+    expect(onOpenRun).toHaveBeenCalledWith("run9", "pr1");
+  });
+
+  it("prepare hatasını Türkçe gösterir ve onay ekranı açılmaz", async () => {
+    setup(() => json(409, { code: "not_git_repo", message: "x" }));
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("git deposu değil");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("already_promoted: plan kapanır, yeniden hazırlayınca 'yeniden aktar' kutusu çıkar", async () => {
+    let n = 0;
+    setup((url) => {
+      if (url.endsWith("/prepare")) return json(200, plan);
+      n += 1;
+      return json(409, { code: "already_promoted", message: "x" });
+    });
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Onayla ve uygula" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(n).toBe(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("zaten Build'e aktarılmış");
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).getByLabelText(/Yeniden aktar/)).toBeInTheDocument();
+  });
+
+  it("geçersiz spec adında hazırlama kapalı; run_id yoksa koşu düğmesi çıkmaz", async () => {
+    setup((url) =>
+      url.endsWith("/prepare")
+        ? json(200, { ...plan, spec_truncated: false })
+        : json(200, { project_id: "pr1", spec_path: "/x", run_id: null, created_repo: false, spec_truncated: false }),
+    );
+    fill();
+    fireEvent.change(screen.getByDisplayValue("design-spec.md"), { target: { value: "../x" } });
+    expect(screen.getByRole("button", { name: "Planı hazırla" })).toBeDisabled();
+    fireEvent.change(screen.getByDisplayValue("../x"), { target: { value: "iyi.md" } });
+    fireEvent.click(screen.getByRole("button", { name: "Planı hazırla" }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByLabelText(/hemen başlat/));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Onayla ve uygula" }));
+    await screen.findByTestId("promote-result");
+    expect(screen.queryByRole("button", { name: /Koşuyu aç/ })).toBeNull();
+  });
+
+  it("daha önce aktarılmış oturumda mevcut koşuya bağlantı verir", () => {
+    const { onOpenRun } = setup(() => json(200, {}), session({ promoted_run_id: "run1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Koşuyu aç" }));
+    expect(onOpenRun).toHaveBeenCalledWith("run1", null);
+  });
+});
+
+// --- uçtan uca: snapshot → WS → ekran ----------------------------------------------------------
+
+class FakeSocket implements WsLike {
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  constructor(readonly url: string) {}
+  close() {}
+  push(o: unknown) {
+    this.onmessage?.({ data: JSON.stringify(o) } as MessageEvent);
+  }
+}
+
+describe("SessionsScreen (snapshot + WS)", () => {
+  it("önce snapshot, sonra since_seq ile WS; akış, tamamlanma ve defter güncellemesi ekrana yansır", async () => {
+    const snapshot: SessionSnapshot = {
+      session: session(),
+      turns: [
+        { turn_id: "u1", session_id: "s1", idx: 0, role: "user", content: "Merhaba tasarım", status: "complete", created_at: "2026-12-15T10:00:00Z" } as never,
+      ],
+      ledger: ledger({ revision: 1 }),
+      last_seq: 7,
+      in_flight: { turn_id: "a1", text_so_far: "Cevap", offset: 5 },
+      critiques: [],
+    };
+    const order: string[] = [];
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      order.push(u);
+      if (u.includes("/snapshot")) return json(200, snapshot);
+      if (u.includes("/api/sessions?")) return json(200, [session()]);
+      if (u.endsWith("/ledger")) return json(200, ledger({ revision: 2, decided_items: ["Yeni karar"] }));
+      if (u.endsWith("/ledger/revisions")) return json(200, []);
+      if (u.endsWith("/api/projects")) return json(200, []);
+      if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [] });
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const sockets: FakeSocket[] = [];
+    render(
+      <ApiContext.Provider value={client}>
+        <SessionsScreen
+          mode="design"
+          selected="s1"
+          onSelect={() => {}}
+          onOpenRun={() => {}}
+          createSocket={(url) => {
+            order.push(`WS ${url}`);
+            const s = new FakeSocket(url);
+            sockets.push(s);
+            return s;
+          }}
+        />
+      </ApiContext.Provider>,
+    );
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    const snapIdx = order.findIndex((u) => u.includes("/snapshot"));
+    const wsIdx = order.findIndex((u) => u.startsWith("WS "));
+    expect(snapIdx).toBeGreaterThanOrEqual(0);
+    expect(snapIdx).toBeLessThan(wsIdx);
+    expect(new URL(sockets[0]!.url).searchParams.get("since_seq")).toBe("7");
+    expect(await screen.findByTestId("in-flight")).toHaveTextContent("Cevap");
+
+    act(() => {
+      sockets[0]!.onopen?.(new Event("open"));
+      // Halka tekrarı: ilk 5 code point zaten var.
+      sockets[0]!.push({ session_id: "s1", type: "session.message_delta", seq: null, payload: { turn_id: "a1", text: "Cevap", offset: 0 }, ts: "x" });
+      sockets[0]!.push({ session_id: "s1", type: "session.message_delta", seq: null, payload: { turn_id: "a1", text: " devam", offset: 5 }, ts: "x" });
+    });
+    expect(screen.getByTestId("in-flight")).toHaveTextContent("Cevap devam");
+
+    act(() => {
+      sockets[0]!.push({
+        session_id: "s1", type: "session.turn_completed", seq: 8, ts: "2026-12-15T10:00:05Z",
+        payload: { turn_id: "a1", idx: 1, content: "Cevap devam tam", model: "opus" },
+      });
+      sockets[0]!.push({
+        session_id: "s1", type: "session.ledger_updated", seq: 9, ts: "2026-12-15T10:00:06Z",
+        payload: { revision: 2, reason: "llm", added: ["Yeni karar"], removed: [], dropped: [] },
+      });
+    });
+    await waitFor(() => expect(screen.queryByTestId("in-flight")).toBeNull());
+    expect(screen.getByTestId("turn-1")).toHaveTextContent("Cevap devam tam");
+    expect(await screen.findByText("Yeni karar")).toBeInTheDocument();
+  });
+
+  it("snapshot 404 ise hata gösterir ve WS açmaz", async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/snapshot")) return json(404, { code: "session_not_found", message: "yok" });
+      if (u.endsWith("/api/projects")) return json(200, []);
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    const create = vi.fn();
+    render(
+      <ApiContext.Provider value={client}>
+        <SessionsScreen mode="ask" selected="zz" onSelect={() => {}} onOpenRun={() => {}} createSocket={create as never} />
+      </ApiContext.Provider>,
+    );
+    expect(await screen.findByText(/Oturum bulunamadı/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("yeni oturum formu: ASK için proje zorunlu; oluşturunca seçer", async () => {
+    const onSelect = vi.fn();
+    const created = session({ session_id: "new1", mode: "ask", project_id: "p1" });
+    const bodies: unknown[] = [];
+    const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith("/api/sessions") && init?.method === "POST") {
+        bodies.push(JSON.parse(String(init.body)));
+        return json(201, created);
+      }
+      if (u.endsWith("/api/projects")) return json(200, [{ id: "p1", name: "demo", path: "/d", added_at: "x" }]);
+      if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [{ provider: "claude", state: "closed" }] });
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <SessionsScreen mode="ask" selected={null} onSelect={onSelect} onOpenRun={() => {}} />
+      </ApiContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Yeni oturum" }));
+    const create = screen.getByRole("button", { name: "Oluştur" });
+    expect(create).toBeDisabled();
+    await screen.findByRole("option", { name: "demo", selected: false }).catch(() => undefined);
+    fireEvent.change(screen.getByRole("combobox", { name: "Proje" }), { target: { value: "p1" } });
+    expect(create).toBeEnabled();
+    fireEvent.click(create);
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("new1"));
+    expect(bodies[0]).toMatchObject({ mode: "ask", project_id: "p1", ask_tools: true });
+  });
+});

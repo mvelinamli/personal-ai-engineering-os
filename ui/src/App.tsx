@@ -22,8 +22,17 @@ import { Audit } from "./screens/Audit";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { Workspace } from "./screens/Workspace";
+import { SessionsScreen } from "./screens/session/SessionsScreen";
 
 type Tab = "workspace" | "audit" | "lab";
+/** Çalışma Alanı modu (ADR-008 D14): ASK/DESIGN oturumları ya da mevcut BUILD ekranı. */
+export type WorkMode = "ask" | "design" | "build";
+
+const MODES: { id: WorkMode; label: string }[] = [
+  { id: "ask", label: "Ask" },
+  { id: "design", label: "Design" },
+  { id: "build", label: "Build" },
+];
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "workspace", label: "Çalışma Alanı" },
@@ -205,6 +214,12 @@ function Shell({ gen }: { gen: number }) {
   const [tab, setTab] = useState<Tab>("workspace");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  const [mode, setMode] = useState<WorkMode>("build");
+  // Mod başına seçili oturum (mod değişince kaybolmaz).
+  const [sessionSel, setSessionSel] = useState<{ ask: string | null; design: string | null }>({
+    ask: null,
+    design: null,
+  });
   const view = useRunView(runId);
   // Daemon yeniden hazır olunca (gen artar) ekranlar yeniden kurulur ve seçili koşu yenilenir.
   const refreshRun = useRef(view.refresh);
@@ -241,16 +256,50 @@ function Shell({ gen }: { gen: number }) {
       </header>
       <div key={gen} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === "workspace" && (
-          <Workspace
-            projectId={projectId}
-            onProject={(id) => {
-              setProjectId(id);
-              setRunId(null);
-            }}
-            runId={runId}
-            onRun={setRunId}
-            view={view}
-          />
+          <div className="space-y-4">
+            <div role="group" aria-label="Çalışma modu" className="flex gap-1">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={mode === m.id}
+                  onClick={() => setMode(m.id)}
+                  className={`rounded border px-3 py-1 text-sm ${
+                    mode === m.id
+                      ? "border-sky-700 bg-sky-900/50 text-sky-100"
+                      : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {mode === "build" ? (
+              <Workspace
+                projectId={projectId}
+                onProject={(id) => {
+                  setProjectId(id);
+                  setRunId(null);
+                }}
+                runId={runId}
+                onRun={setRunId}
+                view={view}
+              />
+            ) : (
+              <SessionsScreen
+                key={mode}
+                mode={mode}
+                selected={sessionSel[mode]}
+                onSelect={(id) => setSessionSel((s) => ({ ...s, [mode]: id }))}
+                onOpenRun={(rid, pid) => {
+                  // Promote sonrası: mevcut BUILD ekranında koşuyu aç.
+                  if (pid) setProjectId(pid);
+                  setRunId(rid);
+                  setMode("build");
+                }}
+              />
+            )}
+          </div>
         )}
         {tab === "audit" && <Audit key={runId ?? "none"} runId={runId} view={view} />}
         {tab === "lab" && <Lab />}
