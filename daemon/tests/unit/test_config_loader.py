@@ -554,7 +554,7 @@ def test_binary_bare_name_or_absolute_accepted(driver: DriverName, binary: str) 
         ("./node_modules/.bin/gemini", "göreli yol"),
         ("../gemini", "göreli yol"),
         ("~/bin/gemini", "genişletilmez; mutlak yol"),
-        ("~veli/bin/gemini", "genişletilmez; mutlak yol"),
+        ("~user/bin/gemini", "genişletilmez; mutlak yol"),
         ("", "boş"),
         ("   ", "boş"),
         ("gemini\n", "kontrol karakteri"),
