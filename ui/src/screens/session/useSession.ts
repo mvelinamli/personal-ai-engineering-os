@@ -10,8 +10,8 @@ import {
 } from "../../api/sessionWs";
 import type { LedgerRevisionInfo, SessionSnapshot } from "../../api/types";
 import type { ProbeResult, StreamStatus, WsLike } from "../../api/ws";
-import { errText, useApi } from "../../hooks";
-import { t } from "../../i18n";
+import { errRefText, errText, useApi, type ErrRef } from "../../hooks";
+import { useT } from "../../i18n";
 
 export interface SessionApi {
   state: SessionViewState;
@@ -42,7 +42,9 @@ export function useSession(
   const api = useApi();
   const [state, dispatch] = useReducer(sessionReducer, INITIAL_SESSION_STATE);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  useT(); // dil değişince saklanan hata yeniden çevrilsin
+  const [errorRef, setError] = useState<ErrRef | null>(null);
+  const error = errorRef ? errRefText(errorRef) : null;
   const [actionError, setActionError] = useState<string | null>(null);
   const [status, setStatus] = useState<StreamStatus>("stopped");
   const [statusDetail, setStatusDetail] = useState<string | undefined>();
@@ -97,7 +99,7 @@ export function useSession(
             setStatusDetail(d);
             if (s === "open" && reconnect) void fetchSnapshot().catch(() => undefined);
             if (s === "stopped" && d === "unauthorized") api.notifyUnauthorized();
-            if (s === "stopped" && d === "unknown_run") setError(t("session.notFound"));
+            if (s === "stopped" && d === "unknown_run") setError({ key: "session.notFound" });
           },
         });
         stream.start();
@@ -105,7 +107,7 @@ export function useSession(
       .catch((e: unknown) => {
         if (cancelled) return;
         setLoading(false);
-        setError(errText(e));
+        setError({ err: e });
       });
     return () => {
       cancelled = true;

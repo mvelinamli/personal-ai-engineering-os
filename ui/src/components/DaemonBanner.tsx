@@ -6,13 +6,14 @@
 // gösterilir ve `onStatusError` çağrılır; böylece App "bağlanılıyor"da takılı kalmaz.
 import { useEffect, useRef, useState } from "react";
 import { daemonStatus, isTauri, onDaemonStatus, restartDaemon, type DaemonStatus } from "../desktop/bridge";
-import { t, useT } from "../i18n";
+import { useT, type MsgRef } from "../i18n";
+import type { ErrRef } from "../hooks";
 import { Button } from "./ui";
 
 export interface DaemonBannerProps {
   onStatus?: (s: DaemonStatus) => void;
   /** Açılış durumu okunamadı (App bağlantı ekranında hata gösterir). */
-  onStatusError?: (message: string) => void;
+  onStatusError?: (message: ErrRef) => void;
 }
 
 function errMsg(e: unknown): string {
@@ -20,9 +21,10 @@ function errMsg(e: unknown): string {
 }
 
 export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
-  useT();
+  const t = useT();
   const [status, setStatus] = useState<DaemonStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorRef, setErrorRef] = useState<MsgRef | null>(null);
+  const error = errorRef ? t(errorRef.key, errorRef.params) : null;
   const [busy, setBusy] = useState(false);
   // Açılış okuması başarısız oldu: "Tekrar dene" effect'i yeniden koşturur (attempt artar).
   const [initFailed, setInitFailed] = useState(false);
@@ -47,7 +49,7 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
     // (daha yeni) anlık yanıt yok sayılır.
     void onDaemonStatus((s) => {
       gotEvent = true;
-      setError(null);
+      setErrorRef(null);
       apply(s);
     })
       .then((f) => {
@@ -60,8 +62,8 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
       })
       .catch((e: unknown) => {
         if (dead || gotEvent) return;
-        const msg = t("shell.daemon.statusUnreadable", { error: errMsg(e) });
-        setError(msg);
+        const msg: MsgRef = { key: "shell.daemon.statusUnreadable", params: { error: errMsg(e) } };
+        setErrorRef(msg);
         setInitFailed(true);
         errCb.current?.(msg);
       });
@@ -75,14 +77,14 @@ export function DaemonBanner({ onStatus, onStatusError }: DaemonBannerProps) {
 
   const restart = () => {
     setBusy(true);
-    setError(null);
+    setErrorRef(null);
     restartDaemon()
-      .catch((e: unknown) => setError(t("shell.daemon.restartFailed", { error: errMsg(e) })))
+      .catch((e: unknown) => setErrorRef({ key: "shell.daemon.restartFailed", params: { error: errMsg(e) } }))
       .finally(() => setBusy(false));
   };
 
   const retryInit = () => {
-    setError(null);
+    setErrorRef(null);
     setInitFailed(false);
     setAttempt((a) => a + 1);
   };

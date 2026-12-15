@@ -18,7 +18,7 @@ import { FoldedLine } from "../../components/InlineCards";
 import { useInspectorContent } from "../../components/InspectorDrawer";
 import { Button, Empty, ErrorNote } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
-import { useT } from "../../i18n";
+import { useT, useTn } from "../../i18n";
 import { useProjects } from "../../layout/projects";
 import { useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
@@ -229,6 +229,7 @@ export function SessionView({
 }) {
   const api = useApi();
   const t = useT();
+  const tn = useTn();
   const { dispatch } = useShell();
   const s = useSession(sessionId, createSocket ? { createSocket } : {});
   const health = useLoader(() => api.providersHealth(), [api]);
@@ -385,8 +386,8 @@ export function SessionView({
                 <span>
                   {t("session.view.ledgerLine", {
                     rev: ledger.revision,
-                    decided: (ledger.decided_items ?? []).length,
-                    open: (ledger.open_questions ?? []).length,
+                    decided: tn("session.view.ledgerDecided", (ledger.decided_items ?? []).length),
+                    open: tn("session.view.ledgerOpen", (ledger.open_questions ?? []).length),
                   })}
                 </span>
                 <button

@@ -13,6 +13,11 @@ const DICTS: Record<Locale, Record<string, string>> = { en, tr };
 const BCP47: Record<Locale, string> = { en: "en-US", tr: "tr-TR" };
 
 export type Params = Readonly<Record<string, string | number>>;
+/** Saklanan çeviri başvurusu: durumda anahtar + parametre tutulur, metin çizimde (dile göre) üretilir. */
+export interface MsgRef {
+  readonly key: MessageKey;
+  readonly params?: Params;
+}
 /** `.one` / `.other` çoğul çiftlerinin taban anahtarları (`tn` için). */
 export type PluralKey = MessageKey extends infer K ? (K extends `${infer B}.other` ? B : never) : never;
 
@@ -69,6 +74,10 @@ export function translate(key: MessageKey, params?: Params): string {
 export function translatePlural(base: PluralKey, n: number, params?: Params): string {
   const form = new Intl.PluralRules(BCP47[getLocale()]).select(n) === "one" ? "one" : "other";
   return translate(`${base}.${form}` as MessageKey, { n, ...params });
+}
+
+export function msgText(r: MsgRef): string {
+  return translate(r.key, r.params);
 }
 
 export type TFn = typeof translate;

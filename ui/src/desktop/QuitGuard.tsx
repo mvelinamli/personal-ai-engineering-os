@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
 import type { RunState } from "../api/types";
-import { t as translate, useT, useTn } from "../i18n";
+import { t as translate, useT, useTn, type MsgRef } from "../i18n";
 import { ackQuitRequest, confirmQuit, daemonStatus, isTauri, onQuitRequested } from "./bridge";
 
 export interface QuitGuardProps {
@@ -47,7 +47,8 @@ export function QuitGuard({ api }: QuitGuardProps) {
   const tn = useTn();
   const [active, setActive] = useState<number | null>(null);
   const [quitting, setQuitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorRef, setErrorRef] = useState<MsgRef | null>(null);
+  const error = errorRef ? t(errorRef.key, errorRef.params) : null;
   const [external, setExternal] = useState(false);
   const busy = useRef(false);
   const apiRef = useRef(api);
@@ -57,12 +58,12 @@ export function QuitGuard({ api }: QuitGuardProps) {
     if (busy.current) return;
     busy.current = true;
     setQuitting(true);
-    setError(null);
+    setErrorRef(null);
     confirmQuit().catch((e: unknown) => {
       busy.current = false;
       setQuitting(false);
       setActive(null);
-      setError(t("system.quit.failed", { message: e instanceof Error ? e.message : String(e) }));
+      setErrorRef({ key: "system.quit.failed", params: { message: e instanceof Error ? e.message : String(e) } });
     });
   };
 
@@ -126,7 +127,7 @@ export function QuitGuard({ api }: QuitGuardProps) {
             disabled={quitting}
             onClick={() => {
               setActive(null);
-              setError(null);
+              setErrorRef(null);
             }}
           >
             {error ? t("system.quit.close") : t("system.quit.cancel")}

@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { DecisionLedger, LedgerRevisionInfo } from "../../api/types";
 import type { LedgerChange } from "../../api/sessionWs";
 import { Button, Empty } from "../../components/ui";
-import { useT } from "../../i18n";
+import { useT, useTn } from "../../i18n";
 import { fmtTime, LEDGER_REASON_LABEL } from "../../lib/labels";
 
 interface Props {
@@ -32,6 +32,7 @@ function Section({ title, items, tone }: { title: string; items: string[]; tone?
 
 export function LedgerPanel({ ledger, revisions, lastChange, busy, onRevert }: Props) {
   const t = useT();
+  const tn = useTn();
   const [tab, setTab] = useState<"ledger" | "spec" | "revs">("ledger");
   const tabs: [typeof tab, string][] = [
     ["ledger", t("session.ledger.tabLedger")],
@@ -65,7 +66,7 @@ export function LedgerPanel({ ledger, revisions, lastChange, busy, onRevert }: P
             removed: lastChange.removed.length,
           })}
           {lastChange.dropped.length > 0
-            ? ` · ${t("session.ledger.dropped", { n: lastChange.dropped.length })}`
+            ? ` · ${tn("session.ledger.dropped", lastChange.dropped.length)}`
             : ""}
         </p>
       )}

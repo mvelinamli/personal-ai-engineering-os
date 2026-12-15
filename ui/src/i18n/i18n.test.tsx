@@ -99,16 +99,16 @@ describe("dil seçimi (App)", () => {
   it("Ayarlar'dan dil değişir, metin güncellenir ve kalıcı olur", async () => {
     setFallbackLocale("en");
     render(<App client={mkClient()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Settings / Health" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     const radio = await screen.findByRole("radio", { name: "Türkçe" });
     expect(screen.getByRole("radio", { name: "English" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(radio);
-    expect(await screen.findByRole("button", { name: "Ayarlar / Sağlık" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Ayarlar" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("tr");
     expect(document.documentElement.lang).toBe("tr");
     fireEvent.click(screen.getByRole("radio", { name: "English" }));
-    expect(await screen.findByRole("button", { name: "Settings / Health" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Settings" })).toBeInTheDocument();
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
   });
 
@@ -148,7 +148,7 @@ describe("İngilizce ekran duman testleri", () => {
     await waitFor(() => expect(main).toBeInTheDocument());
     await screen.findByText(/telemetry/i);
     check("lab");
-    fireEvent.click(screen.getByRole("button", { name: "Settings / Health" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("region", { name: "Settings" });
     // Dil seçici kendi adlarını (Türkçe) gösterir; bu denetimden çıkarılır.
     const text = (document.body.textContent ?? "").replace("Türkçe", "");

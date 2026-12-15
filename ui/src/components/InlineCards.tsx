@@ -223,6 +223,7 @@ export function MergeCard({
 }) {
   const api = useApi();
   const tx = useT();
+  const tnx = useTn();
   const ready = useMemo(() => readyToMerge(events), [events]);
   const taskIds = useMemo(
     () => (ready.applied.length > 0 ? ready.applied : snap.tasks.filter((t) => t.state === "APPROVED").map((t) => t.task_id)),
@@ -284,7 +285,7 @@ export function MergeCard({
         )}
         {minors.length > 0 && (
           <li className="text-ink-2" data-testid="merge-minors">
-            {tx("build.card.merge.minors", { n: minors.length })}
+            {tnx("build.card.merge.minors", minors.length)}
           </li>
         )}
         {ready.head && (

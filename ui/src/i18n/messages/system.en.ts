@@ -66,7 +66,7 @@ export const systemEn = {
   "system.newProject.skipped": "Skipped (already existed)",
   "system.newProject.title": "Add project",
   "system.newProject.writesNote": "Only project files such as .aios/project.yaml are written. Nothing is committed.",
-  "system.notify.aborted": "Run aborted",
+  "system.notify.aborted": "Run cancelled",
   "system.notify.batchBody.one": "{n} run updated",
   "system.notify.batchBody.other": "{n} runs updated",
   "system.notify.batchTitle": "Runs updated",

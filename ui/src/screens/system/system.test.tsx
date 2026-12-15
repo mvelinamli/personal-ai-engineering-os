@@ -4,6 +4,7 @@ import { ApiClient } from "../../api/client";
 import { App } from "../../App";
 import { builtinCommands } from "../../commands/registry";
 import { initialShellState, shellReducer } from "../../layout/shellState";
+import { expectEnglishUi, useEnglish } from "../../test/en";
 
 type Handler = (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
 
@@ -200,7 +201,7 @@ describe("Ayarlar / Sistem Sağlığı", () => {
   async function openSettings(handler: Handler) {
     const app = makeApp(handler);
     render(<App client={app.client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Ayarlar / Sağlık" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ayarlar" }));
     return app;
   }
 
@@ -402,5 +403,36 @@ describe("komut kaydı ve durum", () => {
     const s = shellReducer(initialShellState(), { type: "requestDoctor" });
     expect(s.view).toBe("settings");
     expect(s.doctorSeq).toBe(1);
+  });
+});
+
+describe("İngilizce: kurulum, Ayarlar/Doctor ve Yeni Proje", () => {
+  useEnglish();
+
+  it("kurulum ekranı İngilizce çizilir", async () => {
+    const { client } = makeApp((u) => (u.endsWith("/api/health") ? res(200, { status: "ok", mode: "setup" }) : undefined));
+    render(<App client={client} />);
+    expect(await screen.findByRole("button", { name: "Start setup" })).toBeInTheDocument();
+    expectEnglishUi();
+  });
+
+  it("Ayarlar ve Doctor İngilizce çizilir", async () => {
+    const { client } = makeApp((u) => (u.endsWith("/api/system/doctor") ? res(200, NORMAL_DOCTOR) : undefined));
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByTestId("doctor-overall")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Settings / System health" })).toBeInTheDocument();
+    // Dil seçici kendi adını (Türkçe) gösterir; sistem kontrol ayrıntıları daemon verisidir.
+    expectEnglishUi(document.body, ["Türkçe", "bulunamadı", "yok"]);
+  });
+
+  it("Yeni Proje iletişim kutusu İngilizce çizilir", async () => {
+    const { client } = makeApp(() => undefined);
+    render(<App client={client} />);
+    await screen.findByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+    const dlg = await screen.findByRole("dialog", { name: "Add project" });
+    expect(within(dlg).getByText("Project folder (absolute path)")).toBeInTheDocument();
+    expectEnglishUi(dlg);
   });
 });

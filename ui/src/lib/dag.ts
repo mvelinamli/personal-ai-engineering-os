@@ -110,5 +110,5 @@ const SAFE_RUN_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
  *  runId güvenli biçimde değilse (kaçışsız kabuğa konamaz) `null` döner; komut gösterilmez. */
 export function stagingRecoveryCommand(runId: string): string | null {
   if (!SAFE_RUN_ID.test(runId)) return null;
-  return `git branch ${t("build.recovery.branch")}/${runId} aios/${runId}/_staging`;
+  return `git branch kurtarma/${runId} aios/${runId}/_staging`;
 }

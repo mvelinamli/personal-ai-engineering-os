@@ -16,8 +16,8 @@ import { DaemonBanner } from "./components/DaemonBanner";
 import { TokenGate } from "./components/TokenGate";
 import { daemonToken, isTauri, type DaemonState, type DaemonStatus } from "./desktop/bridge";
 import { QuitGuard } from "./desktop/QuitGuard";
-import { I18nProvider, t, useT } from "./i18n";
-import { ApiContext, errText, useRunView } from "./hooks";
+import { I18nProvider, useT, type MsgRef } from "./i18n";
+import { ApiContext, errRefText, useRunView, type ErrRef } from "./hooks";
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { BuildView } from "./screens/build/BuildView";
@@ -37,7 +37,7 @@ type DesktopAuth =
   | { kind: "waiting" }
   | { kind: "unverified" }
   | { kind: "down" }
-  | { kind: "error"; source: "status" | "token"; message: string };
+  | { kind: "error"; source: "status" | "token"; message: ErrRef };
 
 const USABLE: readonly DaemonState[] = ["ready", "external"];
 
@@ -56,7 +56,7 @@ function AppInner({ client }: { client?: ApiClient }) {
   const [token, setTok] = useState<string | null>(() =>
     client ? client.currentToken() : desktop ? null : getToken(),
   );
-  const [authMsg, setAuthMsg] = useState<string | undefined>();
+  const [authMsg, setAuthMsg] = useState<MsgRef | undefined>();
   const [deskAuth, setDeskAuth] = useState<DesktopAuth>({ kind: "waiting" });
   const [gen, setGen] = useState(0);
   const [statusTry, setStatusTry] = useState(0);
@@ -90,7 +90,7 @@ function AppInner({ client }: { client?: ApiClient }) {
               // Girilen token silinir ve (geliştirme) env token'ı oturum boyunca yok sayılır;
               // aksi halde kapıya girilen yeni token yerine eski env token kullanılıp döngü oluşur.
               clearToken();
-              setAuthMsg(t("shell.gate.tokenInvalid"));
+              setAuthMsg({ key: "shell.gate.tokenInvalid" });
               setTok(null);
             },
       }),
@@ -112,7 +112,7 @@ function AppInner({ client }: { client?: ApiClient }) {
         })
         .catch((e: unknown) => {
           if (e instanceof ApiRequestError && e.code === "unverified") setDeskAuth({ kind: "unverified" });
-          else setDeskAuth({ kind: "error", source: "token", message: errText(e) });
+          else setDeskAuth({ kind: "error", source: "token", message: { err: e } });
         });
     },
     [provider],
@@ -135,7 +135,7 @@ function AppInner({ client }: { client?: ApiClient }) {
     [provider, acquire],
   );
 
-  const onStatusError = useCallback((message: string) => {
+  const onStatusError = useCallback((message: ErrRef) => {
     setDeskAuth({ kind: "error", source: "status", message });
   }, []);
 
@@ -201,7 +201,7 @@ function DesktopGate({ auth, onRetry }: { auth: DesktopAuth; onRetry: () => void
       {auth.kind === "error" && (
         <>
           <p role="alert" className="text-sm text-signal-amber">
-            {auth.message}
+            {errRefText(auth.message)}
           </p>
           <button
             type="button"

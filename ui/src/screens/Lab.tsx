@@ -8,7 +8,7 @@ import { Button, Empty, ErrorNote, Panel } from "../components/ui";
 import { useApi, useLoader } from "../hooks";
 import { formatNumber, t as tg, useT } from "../i18n";
 import { useOptionalShell } from "../layout/shellState";
-import { fmtMs, fmtTime } from "../lib/labels";
+import { fmtMs, fmtPct, fmtTime } from "../lib/labels";
 import { AdvisorTab } from "./lab/AdvisorTab";
 import { ShadowTab } from "./lab/ShadowTab";
 import { StatsTab } from "./lab/StatsTab";
@@ -175,7 +175,7 @@ function LabGeneral({ refresh }: { refresh: number }) {
                     <td className={td}>{m.provider}</td>
                     <td className={td}>{m.model_name}</td>
                     <td className={`${td} text-right`}>{m.calls}</td>
-                    <td className={`${td} text-right`}>{(m.success_rate * 100).toFixed(0)}%</td>
+                    <td className={`${td} text-right`}>{fmtPct(m.success_rate)}</td>
                     <td className={`${td} text-right`}>{fmtMs(m.avg_duration_ms)}</td>
                     <td className={`${td} text-right`}>{fmtMs(m.median_duration_ms)}</td>
                     <td className={`${td} text-right`}>

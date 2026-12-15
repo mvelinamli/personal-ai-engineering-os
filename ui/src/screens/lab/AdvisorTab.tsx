@@ -7,7 +7,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button, Empty, ErrorNote, Panel } from "../../components/ui";
 import { errText, useApi, useLoader } from "../../hooks";
 import { fmtTime, POLICY_SOURCE_LABEL } from "../../lib/labels";
-import { useT, useTn } from "../../i18n";
+import { useT, useTn, type MsgRef } from "../../i18n";
 import { DiffLine, revisionDiffs, writeErrText } from "./shared";
 
 type Pending =
@@ -42,13 +42,14 @@ export function AdvisorTab({
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialogErr, setDialogErr] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<MsgRef | null>(null);
+  const notice = noticeMsg ? t(noticeMsg.key, noticeMsg.params) : null;
   const [prepErr, setPrepErr] = useState<string | null>(null);
 
   async function analyze() {
     setAnalyzing(true);
     setAnalyzeErr(null);
-    setNotice(null);
+    setNoticeMsg(null);
     try {
       setReport(await api.labAdvisorAnalyze({ project: filter.project, days: filter.days ?? 30, revision: filter.revision }));
       setApplied(new Set());
@@ -93,7 +94,7 @@ export function AdvisorTab({
     preparing.current = true;
     setPrepErr(null);
     setDialogErr(null);
-    setNotice(null);
+    setNoticeMsg(null);
     try {
       setPending(make(await api.labPolicy()));
     } catch (e) {
@@ -117,13 +118,13 @@ export function AdvisorTab({
           base_sha256: pending.base.sha256,
         });
         setApplied((prev) => new Set([...prev, ...pending.mutations.map((m) => m.mutation_id)]));
-        setNotice(t("lab.advisor.noticeApplied", { rev: res.revision.revision }));
+        setNoticeMsg({ key: "lab.advisor.noticeApplied", params: { rev: res.revision.revision } });
       } else if (pending.kind === "rollback") {
         const res = await api.labPolicyRollback(pending.revision.revision, {
           base_revision: pending.base.revision,
           base_sha256: pending.base.sha256,
         });
-        setNotice(t("lab.advisor.noticeRolledBack", { old: pending.revision.revision, rev: res.revision.revision }));
+        setNoticeMsg({ key: "lab.advisor.noticeRolledBack", params: { old: pending.revision.revision, rev: res.revision.revision } });
       }
       setPending(null);
       revisions.reload();

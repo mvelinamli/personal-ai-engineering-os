@@ -4,7 +4,7 @@ import type { GateCompletedPayload, OSEvent, ReviewFinding, VerifierCompletedPay
 import { ApiRequestError } from "../../api/client";
 import { Empty, ErrorNote, Panel } from "../ui";
 import { useApi, useLoader, type RunView } from "../../hooks";
-import { useT } from "../../i18n";
+import { useT, useTn } from "../../i18n";
 import { isFinalGate, isTaskStagingGate } from "../../lib/dag";
 import { readyToMerge, type MinorFinding } from "../../lib/runInfo";
 import { DIFF_LINE_CLASS, parseUnifiedDiff, type DiffFile } from "../../lib/diff";
@@ -199,6 +199,7 @@ function GenericEvent({ ev }: { ev: OSEvent }) {
 function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
   const api = useApi();
   const tx = useT();
+  const tnx = useTn();
   // Tamamlanmış koşuda worktree silinir (404 worktree_not_found): hata değil, nötr bilgi.
   const diff = useLoader(async () => {
     try {
@@ -239,7 +240,7 @@ function DiffView({ runId, taskId }: { runId: string; taskId: string }) {
       )}
       {stats.length > 0 && (
         <p className="mb-2 text-xs text-ink-2" data-testid="diff-summary">
-          {tx("build.diffView.summary", { n: stats.length })}
+          {tnx("build.diffView.summary", stats.length)}
           <span className="text-signal-green">+{stats.reduce((n, f) => n + f.added, 0)}</span>{" "}
           <span className="text-signal-red">-{stats.reduce((n, f) => n + f.deleted, 0)}</span>
         </p>
@@ -272,6 +273,7 @@ export const DIFF_COLLAPSE_LINES = 400;
 
 function FileDiff({ file, added, deleted }: { file: DiffFile; added: number; deleted: number }) {
   const tx = useT();
+  const tnx = useTn();
   const body = useMemo(() => file.lines.filter((l) => l.kind !== "file"), [file]);
   const big = body.length > DIFF_COLLAPSE_LINES;
   const [open, setOpen] = useState(!big);
@@ -287,7 +289,7 @@ function FileDiff({ file, added, deleted }: { file: DiffFile; added: number; del
               aria-expanded={open}
               onClick={() => setOpen((o) => !o)}
             >
-              {open ? tx("build.diffView.collapse") : tx("build.diffView.expand", { n: body.length })}
+              {open ? tx("build.diffView.collapse") : tnx("build.diffView.expand", body.length)}
             </button>
           )}
           <span>
