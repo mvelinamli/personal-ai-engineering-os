@@ -413,7 +413,17 @@ export function EscalationCard({
         </Button>
         {act.waiting && <span className="text-xs text-ink-3">{tx("build.card.deciding")}</span>}
       </div>
+      {act.err && <ActionError text={act.err} />}
     </Card>
+  );
+}
+
+/** Karar eyleminin hatası kartın içinde, butonların yanında (üstteki not ek olarak kalır). */
+function ActionError({ text }: { text: string }) {
+  return (
+    <p role="alert" className="text-xs text-signal-red" data-testid="escalation-action-error">
+      {text}
+    </p>
   );
 }
 

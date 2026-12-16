@@ -34,7 +34,7 @@ export const ESCALATION_LABEL: Record<EscalationReason, string> = labelTable("es
 
 /** Daemon ApiError.code → anlamlı mesaj (yoksa daemon'un mesajı gösterilir). */
 export const ERROR_CODE_LABEL: Record<string, string> = labelTable("errorCode", [
-  "run_not_resumable", "turn_in_progress", "critique_in_progress", "session_deleting", "no_cross_family",
+  "run_not_resumable", "worktree_missing", "project_unavailable", "turn_in_progress", "critique_in_progress", "session_deleting", "no_cross_family",
   "already_promoted", "message_too_large", "too_many_turns", "shutting_down", "empty_message",
   "session_not_found", "session_archived", "project_required", "project_not_found", "project_dir_missing",
   "model_required", "unknown_provider", "unknown_model", "no_turn_in_progress", "not_design_session",

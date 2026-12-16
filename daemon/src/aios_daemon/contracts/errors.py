@@ -32,5 +32,13 @@ class RunNotResumable(DecisionRejected):
     """Koşu bu süreçte yürümüyor (yeniden başlatma sonrası); yalnız iptal edilebilir (→ 409)."""
 
 
+class RunWorktreeMissing(RunNotResumable):
+    """Sürdürülecek koşunun worktree'si diskte yok (→ 409 worktree_missing)."""
+
+
+class RunProjectUnavailable(RunNotResumable):
+    """Koşunun projesi kayıtlı değil ya da repo yolu yok (→ 409 project_unavailable)."""
+
+
 class BaseBranchNotFound(ValueError):
     """project.yaml'daki `base_branch` repoda yerel dal olarak yok (→ 422 base_branch_not_found)."""

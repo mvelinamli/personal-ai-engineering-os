@@ -8,6 +8,8 @@
 | ConfigError                                 | 422  | config_invalid     |
 | BaseBranchNotFound                          | 422  | base_branch_not_found |
 | RunNotResumable                             | 409  | run_not_resumable  |
+| RunWorktreeMissing                          | 409  | worktree_missing   |
+| RunProjectUnavailable                       | 409  | project_unavailable|
 | DecisionRejected, InvalidTransition         | 409  | conflict           |
 | PolicyManagerError (lab politikası)         | 409/422/404 | conflict/config_invalid/not_found |
 | SessionError (oturum servisi, ADR-008)      | ...  | (verilen; +error_kind?) |
@@ -36,6 +38,8 @@ from aios_daemon.contracts.errors import (
     DecisionRejected,
     NotFoundError,
     RunNotResumable,
+    RunProjectUnavailable,
+    RunWorktreeMissing,
 )
 from aios_daemon.core.dag import PlanError
 from aios_daemon.core.state_machine import InvalidTransition
@@ -185,6 +189,8 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(BaseBranchNotFound, simple(422, "base_branch_not_found"))
     # Starlette MRO ile en özel işleyiciyi seçer: RunNotResumable, DecisionRejected'dan önce.
     app.add_exception_handler(RunNotResumable, simple(409, "run_not_resumable"))
+    app.add_exception_handler(RunWorktreeMissing, simple(409, "worktree_missing"))
+    app.add_exception_handler(RunProjectUnavailable, simple(409, "project_unavailable"))
     app.add_exception_handler(DecisionRejected, simple(409, "conflict"))
     app.add_exception_handler(InvalidTransition, simple(409, "conflict"))
     app.add_exception_handler(Exception, internal)

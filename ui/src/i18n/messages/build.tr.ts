@@ -40,6 +40,8 @@ export const buildTr: Record<keyof typeof buildEn, string> = {
   "build.escalation.integration_gate_failed": "Entegrasyon kapısı kırmızı",
   "build.escalation.plan_invalid": "Plan geçersiz",
   "build.escalation.no_approved_tasks": "Onaylı görev yok",
+  "build.errorCode.worktree_missing": "Koşunun çalışma ağacı diskte yok; sürdürülemez, yalnızca iptal edilebilir.",
+  "build.errorCode.project_unavailable": "Koşunun projesi artık kayıtlı değil ya da klasörü yok; koşu yalnızca iptal edilebilir.",
   "build.errorCode.run_not_resumable": "Bu koşu artık sürdürülemiyor; yalnızca iptal edilebilir.",
   "build.errorCode.turn_in_progress": "Bu oturumda bir yanıt hâlâ üretiliyor; bitmesini bekleyin ya da iptal edin.",
   "build.errorCode.critique_in_progress": "Bu oturumda zaten bir eleştiri sürüyor.",

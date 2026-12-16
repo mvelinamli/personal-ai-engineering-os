@@ -136,11 +136,25 @@ describe("koşu ayrıntısı (eski Workspace davranışları)", () => {
     fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
     expect(dialog("Koşuyu iptal et")).toHaveTextContent("Koşu iptal edilsin mi?");
     fireEvent.click(within(dialog("Koşuyu iptal et")).getByRole("button", { name: "Koşuyu iptal et" }));
-    expect(await screen.findByText(/sürdürülemiyor; yalnızca iptal/)).toBeInTheDocument();
+    // hata hem üstteki notta hem kartın içinde görünür
+    expect((await screen.findAllByText(/sürdürülemiyor; yalnızca iptal/)).length).toBe(2);
+    expect(within(screen.getByTestId("escalation-card")).getByTestId("escalation-action-error")).toHaveTextContent(
+      "sürdürülemiyor",
+    );
     // başka koşuya geç (kabuk durumu): koşu akışı yeniden kurulur, hata kaybolur
     act(() => ctxRef.dispatch({ type: "setRun", runId: "B" }));
     rerender(ui(mkView(baseSnap({ run_id: "B", state: "ESCALATED" }))));
     expect(screen.queryByText(/sürdürülemiyor; yalnızca iptal/)).toBeNull();
+  });
+
+  it("Yeniden dene hatası (409 worktree_missing) kartın içinde butonların yanında gösterilir", async () => {
+    const { ui } = setup((u) =>
+      u.endsWith("/resolve") ? json(409, { code: "worktree_missing", message: "x" }) : json(404, { code: "x", message: "x" }),
+    );
+    render(ui(mkView(baseSnap({ state: "ESCALATED", tasks: [rec("T1", "ESCALATED")] }))));
+    fireEvent.click(screen.getByRole("button", { name: "Yeniden dene" }));
+    const note = await within(screen.getByTestId("escalation-card")).findByTestId("escalation-action-error");
+    expect(note).toHaveTextContent("çalışma ağacı diskte yok");
   });
 
   it("202 sonrası karar butonları snapshot değişene kadar kilitli kalır", async () => {
