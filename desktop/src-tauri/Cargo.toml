@@ -1,6 +1,6 @@
 [package]
 name = "aios-desktop"
-version = "1.2.1"
+version = "1.2.2"
 description = "aios — saf Tauri kabuğu (iş mantığı yok)"
 edition = "2021"
 publish = false
