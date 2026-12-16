@@ -1,209 +1,440 @@
-import {
-  AmbientLight, BufferGeometry, Color, Float32BufferAttribute, Group, IcosahedronGeometry,
-  Line, LineBasicMaterial, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera,
-  PointLight, Scene, SphereGeometry, TorusGeometry, Vector3, WebGLRenderer, BoxGeometry,
-  EdgesGeometry, LineSegments,
-} from "three";
+import * as THREE from "three";
 
-/** Main agent -> isolated worktree lanes -> gates -> merge. Purely decorative. */
-export interface HeroScene { destroy(): void }
+/**
+ * Scroll-driven story scene: one Points cloud (single geometry, single draw call) that morphs
+ * between 10 hand-built "formations" (one per chapter) on the GPU, plus a tiny second Points
+ * object for the gate pulses. Positions are never rebuilt per frame; only two uniforms change.
+ */
+export const CHAPTERS = 10;
+const N = 1800;
+type V3 = [number, number, number];
 
-const LANES = 3;
-const GATES = 4;
-const X0 = -4.2;
-const X1 = 4.6;
+const col = (h: string): V3 => {
+  const n = parseInt(h.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+const C = {
+  violet: col("#a78bfa"), cyan: col("#38bdf8"), green: col("#4ade80"), amber: col("#fbbf24"),
+  red: col("#f87171"), orange: col("#fb923c"), pink: col("#f472b6"), gray: col("#64748b"),
+};
+const dim = (c: V3, k: number): V3 => [c[0] * k, c[1] * k, c[2] * k];
 
-export function createHeroScene(canvas: HTMLCanvasElement, reducedMotion: boolean): HeroScene | null {
-  let renderer: WebGLRenderer;
-  try {
-    renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power" });
-  } catch {
-    return null; // WebGL unavailable: the text equivalent remains.
-  }
-  renderer.setClearColor(0x000000, 0);
-
-  const scene = new Scene();
-  const camera = new PerspectiveCamera(42, 1, 0.1, 100);
-  camera.position.set(-0.3, 0.6, 11);
-  scene.add(new AmbientLight(0xffffff, 0.8));
-  const light = new PointLight(0x7dd3fc, 40, 30);
-  light.position.set(-3, 4, 6);
-  scene.add(light);
-
-  const disposables: { dispose(): void }[] = [];
-  const track = <T extends { dispose(): void }>(o: T): T => (disposables.push(o), o);
-  const root = new Group();
-  scene.add(root);
-
-  const cyan = new Color("#38bdf8");
-  const violet = new Color("#a78bfa");
-  const green = new Color("#4ade80");
-  const dim = new Color("#334155");
-
-  // Main agent
-  const coreGeo = track(new IcosahedronGeometry(0.85, 1));
-  const coreMat = track(new MeshStandardMaterial({ color: violet, emissive: violet, emissiveIntensity: 0.5, wireframe: true }));
-  const core = new Mesh(coreGeo, coreMat);
-  core.position.set(X0 - 1.2, 0, 0);
-  root.add(core);
-  const innerGeo = track(new IcosahedronGeometry(0.42, 0));
-  const innerMat = track(new MeshBasicMaterial({ color: violet }));
-  core.add(new Mesh(innerGeo, innerMat));
-
-  // Lanes (worktrees)
-  const laneY = [1.9, 0, -1.9];
-  const laneZ = [-0.6, 0.3, -0.2];
-  const lineMat = track(new LineBasicMaterial({ color: dim }));
-  const gateGeo = track(new EdgesGeometry(new BoxGeometry(0.34, 0.34, 0.34)));
-  const gateMat = track(new LineBasicMaterial({ color: cyan }));
-  const mergeGeo = track(new TorusGeometry(0.34, 0.07, 10, 28));
-  const merges: { mat: MeshStandardMaterial; flash: number }[] = [];
-  const gateMeshes: LineSegments[] = [];
-
-  for (let l = 0; l < LANES; l++) {
-    const y = laneY[l]!;
-    const z = laneZ[l]!;
-    const geo = track(new BufferGeometry());
-    geo.setAttribute("position", new Float32BufferAttribute([X0, y, z, X1, y, z], 3));
-    root.add(new Line(geo, lineMat));
-    // branch from core
-    const bg = track(new BufferGeometry());
-    bg.setAttribute("position", new Float32BufferAttribute([core.position.x, 0, 0, X0, y, z], 3));
-    root.add(new Line(bg, lineMat));
-    for (let g = 0; g < GATES; g++) {
-      const gm = new LineSegments(gateGeo, gateMat);
-      gm.position.set(X0 + ((g + 1) / (GATES + 1)) * (X1 - X0), y, z);
-      root.add(gm);
-      gateMeshes.push(gm);
-    }
-    const mm = track(new MeshStandardMaterial({ color: dim, emissive: green, emissiveIntensity: 0 }));
-    const merge = new Mesh(mergeGeo, mm);
-    merge.position.set(X1 + 0.5, y, z);
-    root.add(merge);
-    merges.push({ mat: mm, flash: 0 });
-  }
-
-  // Pulses
-  const pulseGeo = track(new SphereGeometry(0.11, 12, 12));
-  const pulseMat = track(new MeshBasicMaterial({ color: cyan }));
-  const PER_LANE = 3;
-  const pulses: { mesh: Mesh; lane: number; offset: number }[] = [];
-  for (let l = 0; l < LANES; l++) {
-    for (let p = 0; p < PER_LANE; p++) {
-      const mesh = new Mesh(pulseGeo, pulseMat);
-      root.add(mesh);
-      pulses.push({ mesh, lane: l, offset: p / PER_LANE + l * 0.17 });
-    }
-  }
-
-  const SPEED = 0.07; // lane traversals per second
-  const tmp = new Vector3();
-  function place(t: number): void {
-    for (const p of pulses) {
-      const k = (((t * SPEED + p.offset) % 1) + 1) % 1;
-      const y = laneY[p.lane]!;
-      const z = laneZ[p.lane]!;
-      const startX = core.position.x;
-      if (k < 0.12) {
-        const f = k / 0.12;
-        tmp.set(startX + (X0 - startX) * f, y * f, z * f);
-      } else {
-        const f = (k - 0.12) / 0.88;
-        tmp.set(X0 + (X1 + 0.5 - X0) * f, y, z);
-        if (f > 0.97) merges[p.lane]!.flash = 1;
-      }
-      p.mesh.position.copy(tmp);
-    }
-  }
-
-  let width = 0;
-  let height = 0;
-  function resize(): void {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    if (w === width && h === height) return;
-    width = w;
-    height = h;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(h, 1);
-    // fit the full diagram width (about 12.5 units) for any aspect
-    camera.position.z = Math.max(11, 17.5 / camera.aspect);
-    camera.updateProjectionMatrix();
-  }
-
-  let px = 0;
-  let py = 0;
-  const onPointer = (e: PointerEvent): void => {
-    px = (e.clientX / window.innerWidth - 0.5) * 2;
-    py = (e.clientY / window.innerHeight - 0.5) * 2;
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
 
-  let raf = 0;
-  let last = performance.now();
-  let t = reducedMotion ? 6 : 0;
-  let running = false;
-  let inView = true;
-
-  function frame(now: number): void {
-    const dt = Math.min((now - last) / 1000, 0.1);
-    last = now;
-    if (!reducedMotion) {
-      t += dt;
-      core.rotation.y += dt * 0.5;
-      core.rotation.x += dt * 0.2;
-      root.rotation.y += (px * 0.18 - root.rotation.y) * 0.05;
-      root.rotation.x += (py * 0.1 - root.rotation.x) * 0.05;
-      gateMeshes.forEach((g, i) => { g.rotation.y = t * 0.6 + i; g.rotation.x = t * 0.3; });
+class Form {
+  pos = new Float32Array(N * 3);
+  col = new Float32Array(N * 3);
+  size = new Float32Array(N);
+  i = 0;
+  noise = 0.05;
+  sway = 1;
+  r: () => number;
+  constructor(seed: number, noise = 0.05, sway = 1) {
+    this.r = rng(seed * 7919 + 13);
+    this.noise = noise;
+    this.sway = sway;
+  }
+  add(p: V3, c: V3, s: number): void {
+    if (this.i >= N) return;
+    const k = this.i++;
+    this.pos.set(p, k * 3);
+    this.col.set(c, k * 3);
+    this.size[k] = s;
+  }
+  sphere(c: V3, rad: number, n: number, color: V3, s: number, shell = true): void {
+    for (let k = 0; k < n; k++) {
+      const th = this.r() * Math.PI * 2, ph = Math.acos(2 * this.r() - 1);
+      const rr = shell ? rad * (0.93 + 0.07 * this.r()) : rad * Math.cbrt(this.r());
+      this.add([c[0] + rr * Math.sin(ph) * Math.cos(th), c[1] + rr * Math.cos(ph), c[2] + rr * Math.sin(ph) * Math.sin(th)], color, s);
     }
-    place(t);
-    for (const m of merges) {
-      m.flash = Math.max(0, m.flash - dt * 1.4);
-      m.mat.emissiveIntensity = m.flash * 1.6;
-      m.mat.color.copy(dim).lerp(green, m.flash);
+  }
+  line(a: V3, b: V3, n: number, color: V3, s: number, jit = 0.03): void {
+    for (let k = 0; k < n; k++) {
+      const u = this.r();
+      this.add([a[0] + (b[0] - a[0]) * u + (this.r() - 0.5) * jit, a[1] + (b[1] - a[1]) * u + (this.r() - 0.5) * jit, a[2] + (b[2] - a[2]) * u + (this.r() - 0.5) * jit], color, s);
     }
-    resize();
-    renderer.render(scene, camera);
-    if (running && !reducedMotion) raf = requestAnimationFrame(frame);
   }
-
-  function start(): void {
-    if (running || reducedMotion) return;
-    running = true;
-    last = performance.now();
-    raf = requestAnimationFrame(frame);
+  ring(c: V3, rad: number, n: number, color: V3, s: number, axis: "x" | "y" | "z" = "z"): void {
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + (this.r() - 0.5) * 0.05;
+      const u = Math.cos(a) * rad, v = Math.sin(a) * rad;
+      this.add(axis === "z" ? [c[0] + u, c[1] + v, c[2]] : axis === "x" ? [c[0], c[1] + u, c[2] + v] : [c[0] + u, c[1], c[2] + v], color, s);
+    }
   }
-  function stop(): void {
-    running = false;
-    cancelAnimationFrame(raf);
+  box(c: V3, d: V3, n: number, color: V3, s: number): void {
+    const [hx, hy, hz] = [d[0] / 2, d[1] / 2, d[2] / 2];
+    const corner = (i: number): V3 => [c[0] + (i & 1 ? hx : -hx), c[1] + (i & 2 ? hy : -hy), c[2] + (i & 4 ? hz : -hz)];
+    const edges: [number, number][] = [];
+    for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push([i, i | bit]);
+    const per = Math.ceil(n / edges.length);
+    for (const [a, b] of edges) this.line(corner(a), corner(b), per, color, s, 0.015);
   }
-  const onVis = (): void => (document.hidden || !inView ? stop() : start());
+  path(fn: (u: number) => V3, n: number, color: V3, s: number): void {
+    for (let k = 0; k < n; k++) this.add(fn(this.r()), color, s);
+  }
+  node(c: V3, color: V3, size: number, halo = 26): void {
+    this.add(c, color, size);
+    this.sphere(c, 0.4, halo, color, 1.2);
+  }
+  finish(cloud: V3 = [0.1, 0.14, 0.26], size = 0.75, ext: V3 = [4.8, 3.1, 2.4]): this {
+    while (this.i < N) {
+      const th = this.r() * Math.PI * 2, ph = Math.acos(2 * this.r() - 1), rr = Math.cbrt(this.r());
+      this.add([ext[0] * rr * Math.sin(ph) * Math.cos(th), ext[1] * rr * Math.cos(ph), ext[2] * rr * Math.sin(ph) * Math.sin(th)], cloud, size);
+    }
+    return this;
+  }
+}
 
-  const ro = new ResizeObserver(() => { resize(); if (reducedMotion || !running) frame(performance.now()); });
-  ro.observe(canvas);
-  document.addEventListener("visibilitychange", onVis);
-  if (!reducedMotion) window.addEventListener("pointermove", onPointer, { passive: true });
+function buildForms(): Form[] {
+  const F: Form[] = [];
 
-  // Pause when scrolled out of view
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) { inView = e.isIntersecting; if (inView && !document.hidden) start(); else stop(); }
+  // 0 Hook: tangled scribbles and warm noise
+  {
+    const f = new Form(0, 0.34, 1.6);
+    const cols = [C.red, C.amber, C.red, C.gray, C.orange, C.amber, C.red, C.violet];
+    for (let k = 0; k < 8; k++) {
+      const a = 2 + (k % 4), b = 3 + ((k * 2) % 5), p = k * 1.7, q = k * 0.9;
+      f.path((u) => [Math.sin(a * u * 6.283 + p) * 3.7, Math.cos(b * u * 6.283 + q) * 2.5, Math.sin((a + b) * u * 6.283) * 1.6], 120, dim(cols[k]!, 0.8), 1.15);
+    }
+    while (f.i < N) {
+      const c = [C.red, C.amber, C.gray, dim(C.violet, 0.6)][Math.floor(f.r() * 4)]!;
+      f.add([(f.r() - 0.5) * 8.6, (f.r() - 0.5) * 5.6, (f.r() - 0.5) * 4], dim(c, 0.7), 0.7 + f.r());
+    }
+    F.push(f);
+  }
+  // 1 One main agent: you -> core
+  {
+    const f = new Form(1, 0.05, 1);
+    f.node([0, 0, 0], C.violet, 9, 50);
+    f.sphere([0, 0, 0], 1.35, 520, C.violet, 1.05);
+    f.ring([0, 0, 0], 2.3, 150, dim(C.cyan, 0.7), 0.9, "z");
+    f.ring([0, 0, 0], 2.0, 120, dim(C.violet, 0.8), 0.8, "x");
+    f.node([-3.4, 0, 0], C.cyan, 5, 24);
+    f.line([-3.4, 0, 0], [-1.45, 0, 0], 70, dim(C.cyan, 0.8), 0.9);
+    F.push(f.finish());
+  }
+  // 2 Split: DAG
+  {
+    const f = new Form(2, 0.05, 1);
+    const you: V3 = [-3.7, 0, 0], core: V3 = [-2.1, 0, 0];
+    const A: V3 = [-0.1, 1.9, 0], B: V3 = [-0.1, -1.9, 0], Cn: V3 = [0.9, 0, 0.4], D: V3 = [3.1, 0.1, 0];
+    f.node(you, C.cyan, 4, 18);
+    f.node(core, C.violet, 8, 40);
+    f.sphere(core, 0.75, 140, C.violet, 1.0);
+    for (const s of [A, B, Cn]) { f.node(s, C.cyan, 5, 24); f.sphere(s, 0.5, 60, C.cyan, 0.95); }
+    f.node(D, dim(C.violet, 0.9), 5, 22);
+    f.line(you, core, 40, dim(C.cyan, 0.8), 0.9);
+    for (const s of [A, B, Cn]) f.line(core, s, 80, dim(C.violet, 0.85), 0.95);
+    for (const s of [A, B, Cn]) f.line(s, D, 80, dim(C.cyan, 0.75), 0.9);
+    F.push(f.finish());
+  }
+  // 3 Isolation: lanes (worktrees) + your repo box outside
+  {
+    const f = new Form(3, 0.035, 0.8);
+    const core: V3 = [-3.7, 0, 0];
+    f.node(core, C.violet, 7, 34);
+    for (const y of [1.9, 0, -1.9]) {
+      f.box([0.5, y, 0], [5.0, 1.3, 1.3], 300, dim(C.green, 0.9), 1.0);
+      f.node([-1.2, y, 0], C.cyan, 4.5, 20);
+      f.line([-1.2, y, 0], [2.4, y, 0], 40, dim(C.cyan, 0.5), 0.8);
+      f.sphere([1.3, y, 0], 0.35, 30, C.gray, 0.8, false);
+      f.line(core, [-2.0, y, 0], 40, dim(C.violet, 0.7), 0.9);
+    }
+    f.box([3.9, 0, 0], [0.8, 5.8, 1.4], 260, dim(C.amber, 0.85), 1.0);
+    F.push(f.finish());
+  }
+  // 4 Gates
+  {
+    const f = new Form(4, 0.03, 0.6);
+    const gx = [-2.4, -1.1, 0.2, 1.5];
+    const gc = [C.cyan, C.green, C.amber, C.violet];
+    f.node([-3.7, 0, 0], C.cyan, 4.5, 20);
+    f.line([-3.7, 0, 0], [3.5, 0, 0], 150, dim(C.cyan, 0.55), 0.85, 0.02);
+    gx.forEach((x, i) => f.ring([x, 0, 0], 1.25, 100, gc[i]!, 1.1, "x"));
+    f.node([3.5, 0, 0], C.violet, 9, 50);
+    f.sphere([3.5, 0, 0], 0.95, 130, dim(C.violet, 0.9), 1.0);
+    F.push(f.finish());
+  }
+  // 5 Fresh verifier from another family
+  {
+    const f = new Form(5, 0.04, 0.9);
+    f.node([-3.7, 0, 0], C.violet, 4.5, 20);
+    f.line([-3.7, 0, 0], [-2.3, 0, 0], 40, dim(C.violet, 0.8), 0.9);
+    f.box([-1.5, 0, 0], [1.6, 1.6, 1.6], 170, C.violet, 1.0);
+    f.sphere([-1.5, 0, 0], 0.55, 60, dim(C.violet, 0.8), 0.9, false);
+    const V: V3 = [2.5, 0, 0];
+    f.node(V, C.orange, 9, 50);
+    f.sphere(V, 0.95, 130, C.orange, 1.05);
+    f.ring(V, 1.6, 120, dim(C.orange, 0.8), 0.9, "z");
+    f.ring(V, 2.0, 100, dim(C.orange, 0.6), 0.8, "x");
+    for (const [y, z] of [[0.8, 0.8], [-0.8, 0.8], [0.8, -0.8], [-0.8, -0.8]] as [number, number][]) f.line(V, [-0.7, y, z], 45, dim(C.orange, 0.55), 0.8);
+    F.push(f.finish());
+  }
+  // 6 Merge
+  {
+    const f = new Form(6, 0.035, 0.8);
+    const M: V3 = [2.8, 0, 0];
+    for (const y of [1.9, 0, -1.9]) {
+      f.node([-3.6, y, 0], C.cyan, 4.5, 20);
+      f.line([-3.6, y, 0], M, 130, dim(C.cyan, 0.7), 0.95, 0.04);
+    }
+    f.node(M, C.green, 9, 50);
+    f.sphere(M, 1.0, 150, C.green, 1.05);
+    f.ring(M, 1.7, 130, dim(C.green, 0.8), 0.9, "z");
+    f.ring(M, 2.1, 100, dim(C.green, 0.5), 0.8, "z");
+    F.push(f.finish());
+  }
+  // 7 Learns: shadow A/B chart + advisor
+  {
+    const f = new Form(7, 0.035, 0.7);
+    f.line([-3.4, -2.2, 0], [-3.4, 2.2, 0], 70, dim(C.gray, 1), 0.85);
+    f.line([-3.4, -2.2, 0], [3.4, -2.2, 0], 90, dim(C.gray, 1), 0.85);
+    const w = (u: number) => Math.sin(u * 19) * 0.08;
+    f.path((u) => [-3.4 + u * 6.8, -1.5 + 0.9 * u + w(u), 0], 200, dim(C.cyan, 0.8), 1.0);
+    f.path((u) => [-3.4 + u * 6.8, -1.5 + 0.9 * u + 1.7 * Math.pow(u, 1.4) + w(u * 1.3), 0.1], 200, C.green, 1.1);
+    f.path((u) => [-3.4 + u * 6.8, -1.5 + 0.9 * u + 1.7 * Math.pow(u, 1.4) + (f.r() - 0.5) * 0.9 * u, (f.r() - 0.5) * 0.3], 180, dim(C.green, 0.45), 0.8);
+    f.path((u) => [-3.4 + u * 6.8, -1.5 + 0.9 * u + (f.r() - 0.5) * 0.6 * u, (f.r() - 0.5) * 0.3], 120, dim(C.cyan, 0.4), 0.8);
+    f.node([3.1, 2.0, 0], C.amber, 7, 34);
+    f.line([3.1, 2.0, 0], [3.4, 0.6, 0], 40, dim(C.amber, 0.6), 0.85);
+    F.push(f.finish());
+  }
+  // 8 Machine: hub + providers + loopback ring
+  {
+    const f = new Form(8, 0.045, 1);
+    f.node([0, 0, 0], C.violet, 9, 44);
+    f.sphere([0, 0, 0], 0.9, 140, C.violet, 1.0);
+    const pc = [C.amber, C.green, C.cyan, C.pink];
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + (k * Math.PI) / 2;
+      const p: V3 = [Math.cos(a) * 2.6, Math.sin(a) * 2.0, 0];
+      f.node(p, pc[k]!, 6.5, 28);
+      f.sphere(p, 0.5, 60, pc[k]!, 0.95);
+      f.line([0, 0, 0], p, 80, dim(pc[k]!, 0.7), 0.9);
+    }
+    f.ring([0, 0, 0], 3.55, 260, dim(C.cyan, 0.45), 0.9, "z");
+    f.ring([0, 0, 0], 3.55, 120, dim(C.violet, 0.35), 0.8, "y");
+    F.push(f.finish());
+  }
+  // 9 Finale: the logo
+  {
+    const f = new Form(9, 0.06, 1.2);
+    const P: V3 = [-1.4, 0, 0], Cy: V3 = [1.4, 1.6, 0], G: V3 = [1.4, -1.6, 0];
+    f.node(P, C.violet, 13, 70); f.sphere(P, 0.85, 220, C.violet, 1.1);
+    f.node(Cy, C.cyan, 9, 50); f.sphere(Cy, 0.55, 110, C.cyan, 1.0);
+    f.node(G, C.green, 9, 50); f.sphere(G, 0.55, 110, C.green, 1.0);
+    f.line([-0.7, 0.3, 0], [0.85, 1.35, 0], 90, dim(C.gray, 1.4), 0.95);
+    f.line([-0.7, -0.3, 0], [0.85, -1.35, 0], 90, dim(C.gray, 1.4), 0.95);
+    f.ring([0, 0, 0], 3.3, 200, dim(C.violet, 0.5), 0.9, "z");
+    F.push(f.finish(dim(C.cyan, 0.32), 0.9, [4.8, 3.1, 2.6]));
+  }
+  return F;
+}
+
+const VERT = /* glsl */ `
+attribute vec3 aPosB; attribute vec3 aColA; attribute vec3 aColB;
+attribute float aSizeA; attribute float aSizeB; attribute float aPhase;
+uniform float uMix, uTime, uNoise, uPR, uScale;
+varying vec3 vCol;
+void main(){
+  vec3 p = mix(position, aPosB, uMix);
+  float burst = sin(3.14159 * uMix) * 0.7;
+  p += burst * vec3(cos(aPhase*40.0), sin(aPhase*57.0), cos(aPhase*23.0));
+  p += uNoise * vec3(sin(uTime*0.9 + aPhase*6.283), cos(uTime*0.7 + aPhase*12.566), sin(uTime*1.1 + aPhase*18.85));
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_PointSize = mix(aSizeA, aSizeB, uMix) * uPR * uScale / -mv.z;
+  vCol = mix(aColA, aColB, uMix);
+  gl_Position = projectionMatrix * mv;
+}`;
+const FRAG = /* glsl */ `
+precision mediump float;
+varying vec3 vCol; uniform float uAlpha;
+void main(){
+  vec2 d = gl_PointCoord - 0.5; float r = dot(d,d);
+  if (r > 0.25) discard;
+  float a = smoothstep(0.25, 0.0, r);
+  gl_FragColor = vec4(vCol * (0.55 + 0.9*a), a * uAlpha);
+}`;
+const PVERT = /* glsl */ `
+attribute vec3 aCol; attribute float aSize; uniform float uPR, uScale; varying vec3 vCol;
+void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = aSize * uPR * uScale / -mv.z; vCol = aCol; gl_Position = projectionMatrix * mv; }`;
+
+export interface StoryScene {
+  /** Continuous chapter position 0..CHAPTERS-1. */
+  setProgress(t: number): void;
+  setPointer(x: number, y: number): void;
+  resize(w: number, h: number): void;
+  /** Draw one frame at `time` seconds. */
+  render(time: number): void;
+  destroy(): void;
+}
+
+const smooth = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+export function createStoryScene(canvas: HTMLCanvasElement): StoryScene {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: "high-performance" });
+  const pr = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pr);
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 60);
+  camera.position.set(0, 0, 11);
+  const group = new THREE.Group();
+  scene.add(group);
+
+  const forms = buildForms();
+  const mk = (f: Form) => ({
+    pos: new THREE.BufferAttribute(f.pos, 3),
+    col: new THREE.BufferAttribute(f.col, 3),
+    size: new THREE.BufferAttribute(f.size, 1),
   });
-  io.observe(canvas);
+  const attrs = forms.map(mk);
+  const phase = new Float32Array(N);
+  const pr0 = rng(99);
+  for (let i = 0; i < N; i++) phase[i] = pr0();
 
-  resize();
-  frame(performance.now()); // first frame; static when reduced motion
-  if (!reducedMotion && !document.hidden) start();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", attrs[0]!.pos);
+  geo.setAttribute("aColA", attrs[0]!.col);
+  geo.setAttribute("aSizeA", attrs[0]!.size);
+  geo.setAttribute("aPosB", attrs[0]!.pos);
+  geo.setAttribute("aColB", attrs[0]!.col);
+  geo.setAttribute("aSizeB", attrs[0]!.size);
+  geo.setAttribute("aPhase", new THREE.BufferAttribute(phase, 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 20);
+  const uni = {
+    uMix: { value: 0 }, uTime: { value: 0 }, uNoise: { value: 0.3 }, uPR: { value: pr }, uScale: { value: 60 }, uAlpha: { value: 0.9 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: VERT, fragmentShader: FRAG, uniforms: uni, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  group.add(points);
+
+  // gate pulses
+  const M = 16;
+  const pgeo = new THREE.BufferGeometry();
+  const ppos = new Float32Array(M * 3), pcol = new Float32Array(M * 3), psize = new Float32Array(M);
+  pgeo.setAttribute("position", new THREE.BufferAttribute(ppos, 3));
+  pgeo.setAttribute("aCol", new THREE.BufferAttribute(pcol, 3));
+  pgeo.setAttribute("aSize", new THREE.BufferAttribute(psize, 1));
+  pgeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 20);
+  const puni = { uPR: { value: pr }, uScale: { value: 60 } };
+  const pmat = new THREE.ShaderMaterial({
+    vertexShader: PVERT, fragmentShader: FRAG.replace("uniform float uAlpha;", "const float uAlpha = 1.0;"), uniforms: puni,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+  });
+  const pulses = new THREE.Points(pgeo, pmat);
+  pulses.frustumCulled = false;
+  pulses.visible = false;
+  group.add(pulses);
+
+  let seg = -1, mixE = 0, noise = 0.3, sway = 1, w4 = 0;
+  let px = 0, py = 0, cx = 0, cy = 0, W = 1, H = 1;
+  let last = 0, sized = false;
+
+  function setSeg(s: number): void {
+    seg = s;
+    const a = attrs[s]!, b = attrs[Math.min(s + 1, CHAPTERS - 1)]!;
+    geo.setAttribute("position", a.pos); geo.setAttribute("aColA", a.col); geo.setAttribute("aSizeA", a.size);
+    geo.setAttribute("aPosB", b.pos); geo.setAttribute("aColB", b.col); geo.setAttribute("aSizeB", b.size);
+  }
+
+  function layout(): void {
+    const aspect = W / H;
+    const visH = 2 * 11 * Math.tan((45 * Math.PI) / 360);
+    const visW = visH * aspect;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    if (W >= 760 && aspect > 1.15) {
+      group.position.x = visW * 0.19;
+      group.scale.setScalar(Math.min(1.25, (visW * 0.56) / 9.2, (visH * 0.82) / 6.2));
+    } else {
+      group.position.x = 0;
+      group.scale.setScalar(Math.min(1.3, (visW * 0.96) / 9.4, (visH * 0.92) / 6.4));
+    }
+    uni.uScale.value = puni.uScale.value = (H * pr) / 14;
+  }
+
+  function updatePulses(time: number): void {
+    const gx = [-2.4, -1.1, 0.2, 1.5], x0 = -3.7, x1 = 3.5, failX = gx[2]!;
+    for (let i = 0; i < M; i++) {
+      const u = (time * 0.1 + i / M) % 1;
+      const fails = i % 3 === 1;
+      let x: number, c: V3 = C.cyan, s = 2.6;
+      if (!fails) {
+        x = x0 + u * (x1 - x0);
+        if (x > 1.6) c = C.violet;
+      } else if (u < 0.55) {
+        x = x0 + (u / 0.55) * (failX - 0.15 - x0);
+        c = u > 0.45 ? C.amber : C.cyan;
+      } else {
+        const k = (u - 0.55) / 0.45;
+        x = failX - 0.15 - k * 1.9;
+        c = C.red;
+        s = 2.6 * (1 - k * 0.8);
+      }
+      ppos[i * 3] = x; ppos[i * 3 + 1] = Math.sin(i * 3.1) * 0.14; ppos[i * 3 + 2] = Math.cos(i * 2.3) * 0.14;
+      pcol.set(c, i * 3);
+      psize[i] = s * Math.min(1, w4 * 1.4);
+    }
+    (pgeo.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+    (pgeo.getAttribute("aCol") as THREE.BufferAttribute).needsUpdate = true;
+    (pgeo.getAttribute("aSize") as THREE.BufferAttribute).needsUpdate = true;
+  }
 
   return {
-    destroy(): void {
-      stop();
-      ro.disconnect();
-      io.disconnect();
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pointermove", onPointer);
-      disposables.forEach((d) => d.dispose());
-      (scene.children as unknown[]).length = 0;
+    setProgress(t) {
+      const tc = Math.min(CHAPTERS - 1, Math.max(0, t));
+      const s = Math.min(CHAPTERS - 2, Math.floor(tc));
+      if (s !== seg) setSeg(s);
+      const m = smooth(0.18, 0.82, tc - s);
+      mixE = m;
+      uni.uMix.value = m;
+      const fa = forms[s]!, fb = forms[s + 1]!;
+      noise = fa.noise + (fb.noise - fa.noise) * m;
+      sway = fa.sway + (fb.sway - fa.sway) * m;
+      uni.uNoise.value = noise;
+      w4 = s === 3 ? m : s === 4 ? 1 - m : 0;
+      pulses.visible = w4 > 0.01;
+    },
+    setPointer(x, y) { px = x; py = y; },
+    resize(w, h) {
+      const nw = Math.max(1, w), nh = Math.max(1, h);
+      if (nw === W && nh === H && sized) return; // mobile URL-bar resizes: avoid clearing the canvas
+      sized = true;
+      W = nw; H = nh;
+      renderer.setSize(W, H, false);
+      layout();
+    },
+    render(time) {
+      const dt = Math.min(0.1, Math.max(0, time - last));
+      last = time;
+      cx += (px - cx) * Math.min(1, dt * 4);
+      cy += (py - cy) * Math.min(1, dt * 4);
+      uni.uTime.value = time;
+      group.rotation.y = Math.sin(time * 0.22) * 0.28 * sway + cx * 0.22;
+      group.rotation.x = Math.sin(time * 0.17) * 0.06 * sway - cy * 0.12;
+      if (pulses.visible) updatePulses(time);
+      void mixE;
+      renderer.render(scene, camera);
+    },
+    destroy() {
+      geo.dispose(); pgeo.dispose(); mat.dispose(); pmat.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
     },
   };
 }
