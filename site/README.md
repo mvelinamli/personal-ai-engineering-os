@@ -32,6 +32,21 @@ npm run preview    # serves site/dist
 - Story copy: `src/story-i18n.ts` (EN/TR). Chapters are `section.chapter` in `index.html`.
 - The Three.js scene (formations per chapter) is `src/scene.ts`; scroll logic is `src/main.ts`.
 
+## Variants
+
+Three alternative story-driven sites live in `variants/` (editorial, workshop, blueprint). Each is
+self-contained (own `vite.config.ts`, `tsconfig.json`, `src/`, `public/`) and shares only the
+`three` dependency.
+
+```bash
+npm run dev:editorial   # or dev:workshop / dev:blueprint
+npm run build:variants  # -> dist/variants/{editorial,workshop,blueprint} + dist/variants/index.html (chooser)
+npm run build:all       # main site first (it empties dist/), then the variants
+npm run typecheck       # main + all three variants
+```
+
+Build order matters: the main build empties `dist/`, the variant builds only empty their own folder.
+
 ## Deploying to GitHub Pages (manual, not automated here)
 
 No workflow is included. One way: build, then publish the contents of `site/dist` to a `gh-pages`
