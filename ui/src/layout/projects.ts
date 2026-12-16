@@ -1,6 +1,7 @@
 // Kabuğun yüklediği proje listesi (kenar çubuğu ile ekranlar aynı veriyi paylaşır; çift istek yok).
 import { createContext, useContext } from "react";
 import type { ProjectInfo } from "../api/types";
+import type { ShellAction } from "./shellState";
 
 export interface ProjectsCtx {
   projects: readonly ProjectInfo[];
@@ -13,4 +14,12 @@ export const ProjectsContext = createContext<ProjectsCtx>({ projects: [], loaded
 
 export function useProjects(): ProjectsCtx {
   return useContext(ProjectsContext);
+}
+
+/** Silme onayını açar (mevcut `requestDeleteProject` akışı): proje etkin yapılır, Build görünümü onay kutusunu gösterir. */
+export function requestRemoveProject(dispatch: (a: ShellAction) => void, projectId: string): void {
+  dispatch({ type: "setProject", projectId });
+  dispatch({ type: "setView", view: "workspace" });
+  dispatch({ type: "setMode", mode: "build" });
+  dispatch({ type: "requestDeleteProject", projectId });
 }

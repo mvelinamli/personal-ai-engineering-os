@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { PromotePlan, PromoteResponse, Session } from "../../api/types";
 import { Card } from "../../components/InlineCards";
+import { FolderPicker } from "../../components/FolderPicker";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errText, useApi } from "../../hooks";
@@ -28,6 +29,7 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
   const api = useApi();
   const t = useT();
   const [path, setPath] = useState("");
+  const [browsing, setBrowsing] = useState(false);
   const [spec, setSpec] = useState("design-spec.md");
   const [initGit, setInitGit] = useState(false);
   const [register, setRegister] = useState(false);
@@ -140,12 +142,17 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
         <div className="space-y-2">
           <label className="block text-xs text-ink-3">
             {t("session.promote.targetDir")}
-            <input
-              className={`${inputCls} mt-1`}
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              placeholder={t("session.promote.pathPlaceholder")}
-            />
+            <span className="mt-1 flex gap-2">
+              <input
+                className={inputCls}
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                placeholder={t("session.promote.pathPlaceholder")}
+              />
+              <Button onClick={() => setBrowsing(true)} disabled={busy}>
+                {t("folderPicker.browse")}
+              </Button>
+            </span>
             {path.trim() !== "" && !canPrepare && (
               <span className="mt-1 block text-signal-red" data-testid="path-hint">
                 {tildePath ? t("session.promote.tildeUnsupported") : ""}
@@ -179,6 +186,16 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
           </div>
           <p className="text-xs text-ink-3">{t("session.promote.prepareNote")}</p>
         </div>
+      )}
+      {browsing && (
+        <FolderPicker
+          initialPath={path.trim()}
+          onCancel={() => setBrowsing(false)}
+          onSelect={(f) => {
+            setPath(f.path);
+            setBrowsing(false);
+          }}
+        />
       )}
       {plan && (
         <ConfirmDialog

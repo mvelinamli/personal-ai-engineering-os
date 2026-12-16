@@ -170,7 +170,15 @@ uv run aios init /depo/yolu --git      # depo değilse ayrıca `git init` yapar
 ```
 
 `aios init` asla commit atmaz; `--overwrite` verilmedikçe var olan dosyaların üzerine yazmaz. Makine
-tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebilirsiniz.
+tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebilirsiniz: "+ Proje"ye tıklayıp
+**Gözat…** ile klasörü dosya gezgini penceresinden seçin (yol yazmanız gerekmez; tasarım taslağını Build'e
+aktarırken de aynı pencere kullanılır). Seçici yalnızca ev dizininizdeki klasörleri listeler, git depolarını
+ve zaten eklenmiş projeleri işaretler; "Bunun yerine yol yaz" yedeği de durur.
+
+Bir projeyi çalışma ortamından kaldırmak için sol menüde satırın üzerine gelip **×** düğmesine tıklayın
+(ya da sağ tıklayıp "Çalışma ortamından kaldır"ı seçin). Bu yalnızca kaydı listeden siler: dosyalarınıza,
+git geçmişinize ve koşu geçmişinize dokunulmaz; klasörü sonra yeniden ekleyebilirsiniz. Etkin koşusu olan
+proje, koşular bitirilene ya da iptal edilene kadar kaldırılamaz.
 
 ## Yapılandırma
 
@@ -258,6 +266,7 @@ yazarken yok sayılır.
 | Kısayol | İşlev |
 |---------|-------|
 | `Cmd/Ctrl+K` | Komut paleti |
+| `Cmd/Ctrl+P` | Dosyaya git (etkin projenin dosyalarında bulanık arama) |
 | `Cmd/Ctrl+B` | Sol paneli aç/kapat |
 | `Cmd/Ctrl+J` | Alt paneli aç/kapat |
 | `Cmd/Ctrl+L` | Ajan panelini aç/kapat |

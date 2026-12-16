@@ -203,7 +203,7 @@ describe("dar pencere kırılımları", () => {
 
     it("kaplamadan gezinmek (proje, bölüm) kaplamayı kapatır", async () => {
       key("KeyB");
-      fireEvent.click(await screen.findByRole("button", { name: /demo/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /^demo$/ }));
       expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
       expect(st.activeProjectId).toBe("p1");
       act(() => send({ type: "setView", view: "settings" }));

@@ -13,6 +13,7 @@ izlenmez). Gizli yollar (`HIDDEN_NAMES`, `.aios/worktrees`, `.gitignore` ile yok
 
 import asyncio
 import errno
+import logging
 import os
 import stat
 from pathlib import Path, PurePosixPath
@@ -23,11 +24,15 @@ from fastapi import APIRouter, Depends, Query
 from aios_daemon.api.deps import get_projects
 from aios_daemon.api.errors import ApiException
 from aios_daemon.api.projects import ProjectRegistry
-from aios_daemon.contracts.api import ProjectFile, ProjectTree, TreeEntry
+from aios_daemon.contracts.api import ProjectFile, ProjectFileList, ProjectTree, TreeEntry
 from aios_daemon.workspace.git import git
+
+log = logging.getLogger(__name__)
 
 MAX_TREE_ENTRIES = 2000
 MAX_FILE_BYTES = 1024 * 1024
+MAX_QUICK_OPEN = 200
+MAX_WALK_FILES = 50_000  # git yokken yürüyüş tavanı
 BINARY_SNIFF_BYTES = 8192
 # Her zaman gizlenen dizin adları (liste dışı bırakılır; `.git` ayrıca her yolda yasaktır).
 HIDDEN_NAMES = frozenset({".git", "node_modules", ".venv", "__pycache__"})
@@ -212,6 +217,115 @@ async def project_tree(
     )
 
 
+def _walk_files(root: Path) -> list[str]:
+    """git yokken: gizli kurallara uyan, symlink izlemeyen yürüyüş (tavanlı)."""
+    out: list[str] = []
+    stack: list[tuple[Path, tuple[str, ...]]] = [(root, ())]
+    while stack and len(out) < MAX_WALK_FILES:
+        base, parts = stack.pop()
+        try:
+            with os.scandir(base) as it:
+                for e in it:
+                    rel = (*parts, e.name)
+                    if is_hidden(rel):
+                        continue
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append((Path(e.path), rel))
+                        elif e.is_file(follow_symlinks=False):
+                            out.append("/".join(rel))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return out
+
+
+async def _candidate_files(root: Path) -> list[str]:
+    """İzlenen + izlenmeyen ama yok sayılmayan dosyalar (`git ls-files`); git yoksa yürüyüş."""
+    try:
+        res = await git(
+            root,
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            check=False,
+            timeout=10.0,
+        )
+    except Exception as exc:
+        log.warning("git ls-files başarısız (%s); dizin yürüyüşüne düşülüyor", type(exc).__name__)
+        res = None
+    if res is not None and res.ok:
+        names = [p for p in res.stdout.split("\0") if p]
+    else:
+        if res is not None:
+            log.warning("git ls-files çıkış kodu %s; dizin yürüyüşüne düşülüyor", res.exit_code)
+        names = await asyncio.to_thread(_walk_files, root)
+    return sorted({n for n in names if not is_hidden(tuple(n.split("/")))})
+
+
+def _subseq_score(query: str, path: str) -> int | None:
+    """Küçük = iyi; alt dizi (ad içinde en iyi) → harf sırası eşleşmesi; yoksa None."""
+    q = query.casefold().replace(" ", "")
+    if not q:
+        return 0
+    p = path.casefold()
+    base_at = p.rfind("/") + 1
+    sub = p.find(q, base_at)
+    if sub >= 0:
+        return sub - base_at
+    sub = p.find(q)
+    if sub >= 0:
+        return 100 + sub
+    at = -1
+    gaps = 0
+    for ch in q:
+        nxt = p.find(ch, at + 1)
+        if nxt < 0:
+            return None
+        gaps += nxt - at - 1 if at >= 0 else 0
+        at = nxt
+    return 1000 + gaps
+
+
+def _regular_files(root: Path, paths: list[str]) -> list[str]:
+    """Symlink/özel dosyaları ayıklar (tree/file ile aynı kural: izlenmez)."""
+    keep: list[str] = []
+    for rel in paths:
+        try:
+            st = os.lstat(root / rel)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            keep.append(rel)
+    return keep
+
+
+@router.get("/{project_id}/files")
+async def project_files(
+    project_id: str,
+    projects: Registry,
+    query: Annotated[str, Query(max_length=200)] = "",
+    limit: Annotated[int, Query(ge=1, le=MAX_QUICK_OPEN)] = 50,
+) -> ProjectFileList:
+    """Hızlı açma için dosya yolları: tree ile aynı gizleme/.gitignore kuralları, tavanlı."""
+    root = Path(projects.get(project_id).path)
+    if "\x00" in query:
+        raise _bad("invalid_path", "query contains forbidden characters")
+    names = await _candidate_files(root)
+    scored: list[tuple[int, str]] = []
+    for n in names:
+        sc = _subseq_score(query, n)
+        if sc is not None:
+            scored.append((sc, n))
+    scored.sort(key=lambda x: (x[0], len(x[1]), x[1]))
+    # Fazladan aday al: symlink'ler ayıklanınca limit dolsun.
+    picked = await asyncio.to_thread(_regular_files, root, [n for _, n in scored[: limit * 2 + 20]])
+    return ProjectFileList(paths=picked[:limit], truncated=len(scored) > limit)
+
+
 def _read(root: Path, parts: tuple[str, ...]) -> ProjectFile:
     fd = open_path(root, parts, "file")
     with os.fdopen(fd, "rb") as fh:
@@ -240,4 +354,4 @@ async def project_file(
     return await asyncio.to_thread(_read, root, parts)
 
 
-__all__ = ["MAX_FILE_BYTES", "MAX_TREE_ENTRIES", "router"]
+__all__ = ["MAX_FILE_BYTES", "MAX_QUICK_OPEN", "MAX_TREE_ENTRIES", "router"]

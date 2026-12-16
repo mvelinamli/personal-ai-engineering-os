@@ -169,7 +169,15 @@ uv run aios init /path/to/your/repo --git      # also `git init` if it is not a 
 ```
 
 `aios init` never commits and never overwrites existing files unless you pass `--overwrite`. Add
-`--json` for machine-readable output. You can also add a project from the UI.
+`--json` for machine-readable output. You can also add a project from the UI: click "+ Project" and
+use **Browse…** to pick the folder in a file-browser dialog (no need to type a path; the same dialog is
+used when promoting a design draft). The picker only lists folders inside your home directory, marks git
+repositories and projects that are already added, and keeps a "Type a path instead" fallback.
+
+To remove a project from the workspace, hover its row in the left menu and click **x** (or right-click it
+and choose "Remove from workspace"). This only deletes the entry from the list: your files, git history and
+run history are untouched, and you can add the folder again later. A project with active runs cannot be
+removed until those runs are finished or aborted.
 
 ## Configuration
 
@@ -256,6 +264,7 @@ typing in a text field.
 | Shortcut | Action |
 |----------|--------|
 | `Cmd/Ctrl+K` | Command palette |
+| `Cmd/Ctrl+P` | Go to file (fuzzy search over the active project's files) |
 | `Cmd/Ctrl+B` | Toggle side panel |
 | `Cmd/Ctrl+J` | Toggle bottom panel |
 | `Cmd/Ctrl+L` | Toggle agent panel |

@@ -126,6 +126,8 @@ export interface ShellState {
   advisorPending: { count: number; reportId: string } | null;
   /** "Yeni proje ekle" iletişim kutusu açık mı (Faz 8 C4). */
   newProjectOpen: boolean;
+  /** "Dosyaya git" (hızlı açma) iletişim kutusu açık mı (⌘/Ctrl+P). */
+  quickOpenOpen: boolean;
   /** Artan sayaç: Ayarlar görünümü her artışta sistem teşhisini yeniden çalıştırır (Cmd+K komutu). */
   doctorSeq: number;
   /** Lab'da seçili bölüm (yalnız bellek içi). */
@@ -165,6 +167,9 @@ export type ShellAction =
   | { type: "setPalette"; open: boolean }
   /** Lab'daki son analizin bekleyen öneri durumu (uygulanan öneriler sayılmaz). */
   | { type: "setNewProject"; open: boolean }
+  | { type: "setQuickOpen"; open: boolean }
+  /** Proje çalışma ortamından kaldırıldı: sekmeleri (proje/dosya/koşu) kapanır, etkin proje/koşu temizlenir. */
+  | { type: "projectRemoved"; projectId: string }
   /** Ayarlar / Sistem Sağlığı'nı açar ve teşhisi çalıştırır. */
   | { type: "requestDoctor" }
   | { type: "setLabSection"; section: LabSection }
@@ -301,6 +306,7 @@ export function initialShellState(
     refreshSeq: 0,
     advisorPending: null,
     newProjectOpen: false,
+    quickOpenOpen: false,
     doctorSeq: 0,
     labSection: "general",
     settingsSection: "health",
@@ -470,6 +476,23 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, paletteOpen: a.open };
     case "setNewProject":
       return { ...s, newProjectOpen: a.open };
+    case "setQuickOpen":
+      return s.quickOpenOpen === a.open ? s : { ...s, quickOpenOpen: a.open };
+    case "projectRemoved": {
+      const tabs = s.tabs.filter((t) => t.ref.projectId !== a.projectId);
+      const activeTabId = tabs.some((t) => t.id === s.activeTabId)
+        ? s.activeTabId
+        : (tabs[tabs.length - 1]?.id ?? null);
+      const hit = s.activeProjectId === a.projectId;
+      return {
+        ...s,
+        tabs,
+        activeTabId,
+        activeProjectId: hit ? null : s.activeProjectId,
+        activeRunId: hit ? null : s.activeRunId,
+        deleteProjectRequest: null,
+      };
+    }
     case "requestDoctor":
       return leaveBuildGuard(
         withView({ ...s, doctorSeq: s.doctorSeq + 1, settingsSection: "health" }, "settings"),

@@ -3,7 +3,8 @@ import { beforeEach, expect } from "vitest";
 import { applyLocale, setFallbackLocale } from "../i18n";
 
 /** Ham çeviri anahtarı sızıntısı (ör. `session.promote.initGit`). */
-export const RAW_KEY = /\b(shell|build|session|lab|system|connections)\.[a-zA-Z]+\./;
+export const RAW_KEY =
+  /(shell|build|session|lab|system|connections|folderPicker|quickOpen|projects)\.[a-zA-Z]+\./;
 const TR_CHARS = /[ğüşöçıİĞÜŞÖÇ]/;
 
 /** Çağrıldığı describe bloğundaki her test için etkin dili `en` yapar (setup.ts'in `tr`'sinden sonra). */
