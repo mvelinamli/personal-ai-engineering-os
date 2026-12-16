@@ -31,6 +31,7 @@ from typing import Any
 
 from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig
 from aios_daemon.contracts.drivers import (
+    PROMPT_TOO_LARGE_PREFIX,
     ErrorKind,
     InvokeRequest,
     InvokeResult,
@@ -51,6 +52,12 @@ log = logging.getLogger(__name__)
 
 UNAVAILABLE_COOLDOWN_SEC = circuit.UNAVAILABLE_COOLDOWN.total_seconds()
 _FALLBACK_KINDS: frozenset[ErrorKind] = frozenset({"quota_limit", "auth_error", "unavailable"})
+
+
+def _is_prompt_too_large(result: InvokeResult) -> bool:
+    return result.error_kind == "crash" and result.error_detail.startswith(PROMPT_TOO_LARGE_PREFIX)
+
+
 HALF_OPEN_BUSY = "circuit half-open (probe in progress)"
 SHADOW_NO_SLOT = "no shadow slot (max_concurrency=1)"
 SHADOW_CIRCUIT_PRESSURE = "shadow: circuit pressure"
@@ -523,6 +530,22 @@ class ProviderPool:
                     if probe:
                         # İptalde de bırakılır; durum half_open kalır (sonraki çağrı dener).
                         self._probing.discard(ref.provider)
+            if _is_prompt_too_large(result):
+                # Çağrı yapılmadı: sağlık bilgisi değildir (devre değişmez, half_open denemesi
+                # devreyi kapatmaz); yalnız sonraki adaya geçilir.
+                self._emit(
+                    {
+                        "type": fallback_type,
+                        "provider": ref.provider,
+                        "model": ref.model,
+                        "reason": "prompt_too_large",
+                        "detail": result.error_detail,
+                    },
+                    on_event,
+                    lane,
+                )
+                last = result
+                continue
             self._record(ref.provider, result, on_event, probe=probe, lane=lane)
             await self.flush(on_event)
             if result.error_kind not in _FALLBACK_KINDS:

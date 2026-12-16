@@ -119,6 +119,37 @@ Hepsi `command_template`/`parser_mode`/`binary` ile geçersiz kılınabilir; sü
    anlık görüntü yalnız çalışma dizinindeki değişikliği yakalar.
 8. agy'nin cwd'den yüklediği proje dizin adları (`.antigravity`, `.agy`) — tahmin.
 
+## Değişiklik 2026-12-16 — varsayılan doğrulayıcılar, agy istem teslimi ve gerçek model kimlikleri
+Neden: gerçek bir BUILD, tek adaylı Gemini doğrulayıcısının kimlik hatasıyla kalıcı devre kesiciyi açması ve başka aday
+kalmaması yüzünden `infra` ile yükseltildi. Karar:
+- **Gemini artık varsayılan değildir** (şablonlar, örnekler, kod içi `design_critic` varsayılanı). Sürücü kodu korunur.
+- **Zincirler** (`system/routing_defaults.py`, saf; şablondaki `aios:default-verifiers` bölgesi): `verifier_full` = codex,
+  antigravity `pro`, claude `opus`; `verifier_light` = codex, antigravity `flash`, claude `haiku`; `architect_wide_context` =
+  claude `opus` birincil + antigravity `pro` yedek (bağlıysa; mimar istemleri büyük, agy istemi argv'den alır). Codex önde: agy sürücüsü henüz uçtan uca
+  sınanmadı. `design_critic` kod içi varsayılan: antigravity `pro`, codex `default` (yeni örtük aday), claude `sonnet`, en sonda `google_cli` (mevcut kullanıcılar sessizce değişmesin; kayıtlı olmayanlar süzülür).
+- **Doğrulama değişmedi:** `validate_cross` bilinmeyen sağlayıcıyı hâlâ reddeder (yazım hatalarını yakalar). Bu yüzden zincir,
+  aday listesi gevşetilerek değil **üretimde** (bootstrap) yalnız bağlanan sağlayıcılardan kurulur: `bootstrap(providers=...)`
+  yalnız TAZE kurulumda (config.yaml + routing_policy.yaml birlikte yazılıyorsa) tespit edilen `codex_cli`/`antigravity_cli`'yi
+  `providers.local.yaml`'a yazar ve bölgeyi buna göre üretir. Tespit (`detect_default_providers`, 0 token): codex ikilisi varsa;
+  agy ikilisi varsa ve `login --status` "kapalı" değilse. Hiçbiri yoksa şablon yalnız Claude'dur. Sonradan bağlanan sağlayıcılar
+  `routing_snippet` ile (verifier_full/light + mimar yedeği) elle eklenir.
+- **Çapraz aile:** şablon varsayılanı `require_cross_family: false` (claude son çare). `true` iken ve işçi claude ise
+  `core/agents.py` `verifier_exclusions` claude girdilerini süzer; etkin zincir codex sonra antigravity olur. Kural gevşetilmedi.
+- **agy istem teslimi (agy 1.5.32 sınaması):** `agy -p` stdin'i YOK SAYAR. İstemin tamamı `-p` değeri olarak argv'ye girer
+  (`command_template` `-p {prompt}`; grammar `prompt_arg` ile bu yer tutucuyu zorunlu kılar, sabit metin reddedilir; izin atlama
+  bayrakları yine yasak). **Gizlilik:** istem yerel süreç listesinde (`ps`) başka yerel kullanıcılara görünür (agy stdin'i yok sayar);
+  agy'ye sır göndermeyin. Sınır 100 000 bayt (Linux tek argüman sınırı 128 KiB altında); aşılırsa çağrı HİÇ yapılmaz, sessiz kesme yok:
+  sürücü `crash` + `prompt too large for agy argv` döner (`contracts.drivers.PROMPT_TOO_LARGE_PREFIX`); havuz bunu sağlık bilgisi
+  saymaz (devre açılmaz/kapanmaz, `unavailable`'ın 1 dk devresi tetiklenmez) ve zincirde sıradaki adaya geçer (`pool.fallback`,
+  neden `prompt_too_large`). Aynı yol `design_critic` zincirinde de geçerlidir. `-` ile başlayan istemin başına `\n` eklenir.
+- **Gerçek model kimlikleri:** `gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}` (+ orkestratör varyantları ve agy
+  üzerinden `claude-opus-5-5-*`/`claude-sonnet-5-5-*`). `gemini-3-pro/flash` yoktur; şablon takma adları: `pro` =
+  `gemini-4-neon-high`, `flash` = `gemini-4-neon-low`.
+- **Doğrulanan varsayımlar (yukarıdaki liste için):** 1 (`agy`), 2 (`--version`), 3 (`login --status`, `models`), 5 (JSON zarfı:
+  `conversation_id`, `status=SUCCESS`, `response`, `duration_seconds`, `num_turns`, `usage{input_tokens,output_tokens}`).
+  4 **yanlıştı** (stdin okunmaz; yukarıdaki düzeltme). agy'nin cwd bayrağı yoktur (`--add-dir`, `--mode plan`, `--sandbox` var);
+  sürücünün boş-cwd/anlık görüntü korumaları bu yüzden korunur. 6-8 hâlâ doğrulanmadı.
+
 ## Sonuçlar
 - (+) `config.yaml` korunur; geri alma = `providers.local.yaml`'ı silmek. (+) Kurulum tek ekranda; tespit LLM harcamaz.
 - (−) Yeni bağlantı için yeniden başlatma gerekir (canlı yükleme bilinçli olarak yok). (−) agy sürücüsü doğrulanmamış varsayımlara

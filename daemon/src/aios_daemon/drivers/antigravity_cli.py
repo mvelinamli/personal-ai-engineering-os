@@ -26,8 +26,11 @@ sürücü:
 * ``google_cli``'nin çalışma alanı tehlike denetimini (``workspace_hazards``) ve ortam
   temizliğini (``GEMINI_STRIPPED_ENV``) yeniden kullanır; ``GEMINI_API_KEY`` korunur.
 
-DOĞRULANMADI (resmi belge araştırması; canlı sınanmadı, hepsi ``command_template``/``parser_mode``
-ile geçersiz kılınabilir): ``agy -p``'nin stdin'den bağlam okuması; ``--version`` bayrağı;
+İSTEM TESLİMİ (agy 1.5.32 gerçek sınaması, ADR-011 değişikliği 2026-12-16): ``agy -p`` stdin'i YOK
+SAYAR; istemin tamamı ``-p`` değeri olarak argv'ye girer (``{prompt}``), stdin kullanılmaz.
+``MAX_PROMPT_ARG_BYTES`` aşılırsa çağrı açık iletiyle ``crash`` olur (sessiz kesme yok).
+
+DOĞRULANMADI (hepsi ``command_template``/``parser_mode`` ile geçersiz kılınabilir):
 JSON zarfı alanları (``conversation_id``, ``status``, ``response``, ``error``,
 ``duration_seconds``, ``num_turns``, ``usage``); stream-json olayları (``init``, ``step_update``,
 ``result``); hata metinleri ve çıkış kodları; yetkisiz modelde çıkış 1. Ayrıştırıcılar bilinmeyen
@@ -55,6 +58,7 @@ from aios_daemon.contracts.config import (
     command_template_errors,
 )
 from aios_daemon.contracts.drivers import (
+    PROMPT_TOO_LARGE_PREFIX,
     AdapterCapabilities,
     ErrorKind,
     InvokeRequest,
@@ -111,14 +115,25 @@ _UNKNOWN_MODEL_RE = re.compile(
 )
 
 
+# agy istemi argv'den alır (stdin'i yok sayar; agy 1.5.32 sınaması). Linux tek argüman sınırı
+# (MAX_ARG_STRLEN) 128 KiB'dir; bunun altında kalmak için bayt üst sınırı. Aşan istem SESSİZCE
+# kesilmez: `crash` + açık ileti (yönlendirme yedeğe geçer).
+MAX_PROMPT_ARG_BYTES = 100_000
+
+
 def build_command(
-    binary: str, model: str, parser_mode: ParserMode, template: Sequence[str] | None = None
+    binary: str,
+    model: str,
+    parser_mode: ParserMode,
+    template: Sequence[str] | None = None,
+    prompt: str = "",
 ) -> list[str]:
     """Şablonu biçimler (saf). Sürücü ek güvenlik bayrağı eklemez: onay kipi agy varsayılanıdır
     ve şablon dilbilgisi başka bayrağa izin vermez."""
     tpl = list(template) if template is not None else list(ANTIGRAVITY_DEFAULT_COMMAND_TEMPLATE)
+    # `{prompt}` ayrı biçimlenir: istem metnindeki süslü parantezler biçimleyiciyi bozmasın.
     values = {"binary": binary, "model": model, "output_format": OUTPUT_FORMATS[parser_mode]}
-    return [part.format(**values) for part in tpl]
+    return [prompt if part == "{prompt}" else part.format(**values) for part in tpl]
 
 
 def classify_agy_error(
@@ -305,7 +320,7 @@ class AntigravityCliAdapter(ProviderAdapter):
         home: Path | None = None,
     ) -> None:
         if command_template is not None:
-            errors = command_template_errors(list(command_template), parser_mode)
+            errors = command_template_errors(list(command_template), parser_mode, prompt_arg=True)
             if errors:
                 raise ValueError(f"provider '{name}': " + "; ".join(errors))
         self.name = name
@@ -464,15 +479,27 @@ class AntigravityCliAdapter(ProviderAdapter):
     async def _run(
         self, req: InvokeRequest, model: str, cwd: Path, on_event: EventCallback | None
     ) -> InvokeResult:
-        cmd = build_command(self.binary, model, self.parser_mode, self.command_template)
         prompt = f"{req.system_prompt}\n\n{req.prompt}" if req.system_prompt else req.prompt
+        size = len(prompt.encode("utf-8"))
+        if size > MAX_PROMPT_ARG_BYTES:
+            return self._result(
+                model,
+                "crash",
+                f"{PROMPT_TOO_LARGE_PREFIX}: {size} bytes > {MAX_PROMPT_ARG_BYTES} "
+                "(agy takes the prompt as a command-line argument and ignores stdin; "
+                "reduce the context or let routing fall back to another provider)",
+            )
+        if "\x00" in prompt:
+            prompt = prompt.replace("\x00", "")  # argv NUL taşıyamaz
+        if prompt.startswith("-"):
+            prompt = f"\n{prompt}"  # ayrı argv öğesi bayrak sanılmasın
+        cmd = build_command(self.binary, model, self.parser_mode, self.command_template, prompt)
         try:
             res = await proc.run(
                 cmd,
                 cwd,
                 timeout=float(req.timeout_sec),
                 env=self._environ(),
-                stdin=prompt.encode("utf-8"),
             )
         except (FileNotFoundError, PermissionError) as exc:
             return self._result(model, "unavailable", f"could not start agy: {exc}")

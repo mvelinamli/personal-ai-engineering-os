@@ -12,14 +12,6 @@ profiles:
   planner_default:
     primary: { provider: "claude_cli", model: "fable" }
     fallback: [{ provider: "claude_cli", model: "opus" }]
-  # For complex tasks (triage "complex" or estimated files > architect_min_files), called with wide
-  # context in place of the planner (ADR-006 D10). Recommended chain when google_cli is enabled:
-  #   primary: { provider: "google_cli", model: "pro" }
-  #   fallback: [{ provider: "claude_cli", model: "opus" }]
-  architect_wide_context:
-    primary: { provider: "claude_cli", model: "opus" }
-    fallback: []
-    context_budget_chars: 400000
   coder_light:  # docs/chore: no local model, Sonnet
     primary: { provider: "claude_cli", model: "sonnet" }
     fallback: []
@@ -29,16 +21,28 @@ profiles:
   coder_reasoning:
     primary: { provider: "claude_cli", model: "opus" }
     fallback: [{ provider: "claude_cli", model: "sonnet" }]
+  # >>> aios:default-verifiers
+  # `aios bootstrap` regenerates this region from the CLIs it finds: Codex first, then Antigravity (`agy`),
+  # then Claude as the last resort, so one provider failing never leaves zero verifier candidates.
+  # Nothing is detected (or you edit by hand): Claude only. Providers named here MUST exist in config.yaml
+  # / providers.local.yaml (see `aios doctor`).
+  # architect_wide_context: for complex tasks (triage "complex" or estimated files > architect_min_files),
+  # called with wide context in place of the planner (ADR-006 D10); read-only role.
+  architect_wide_context:
+    primary: { provider: "claude_cli", model: "opus" }
+    fallback: []
+    context_budget_chars: 400000
   verifier_light:
     candidates:
       - { provider: "claude_cli", model: "haiku" }
   verifier_full:
     candidates:
-      - { provider: "claude_cli", model: "sonnet" }
+      - { provider: "claude_cli", model: "opus" }
+  # <<< aios:default-verifiers
 
   # ASK / DESIGN sessions (ADR-008). If not defined, in-code defaults are used
   # (ask_default/design_default → claude sonnet, ledger_compressor → triage chain, design_critic →
-  # google_cli/pro → claude_cli/sonnet, filtered by the active family; the user picks the session model,
+  # antigravity_cli/pro → claude_cli/sonnet, filtered by the active family; the user picks the session model,
   # the critic is always a different family).
   # Example (uncomment):
   #   ask_default:
@@ -46,7 +50,7 @@ profiles:
   #   design_default:
   #     primary: { provider: "claude_cli", model: "sonnet" }
   #   design_critic:
-  #     candidates: [{ provider: "google_cli", model: "pro" }, { provider: "claude_cli", model: "sonnet" }]
+  #     candidates: [{ provider: "antigravity_cli", model: "pro" }, { provider: "claude_cli", model: "sonnet" }]
   #   ledger_compressor:
   #     primary: { provider: "claude_cli", model: "haiku" }
 

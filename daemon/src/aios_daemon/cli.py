@@ -28,6 +28,7 @@ from aios_daemon.system.bootstrap import bootstrap as run_bootstrap
 from aios_daemon.system.doctor import run_doctor
 from aios_daemon.system.initializer import InitError, init_project
 from aios_daemon.system.ports import HttpxProbe, ShutilWhich, SubprocessRunner
+from aios_daemon.system.providers import detect_default_providers, make_probe
 from aios_daemon.system.report import exit_code
 
 EXIT_OK = 0
@@ -142,8 +143,28 @@ def _cmd_init(args: argparse.Namespace, init: InitFn | None) -> int:
     return EXIT_OK
 
 
+def _bootstrap_detected() -> BootstrapResult:
+    """Makinedeki codex/agy'yi (0 token) bulup varsayılan zinciri onlarla üretir."""
+
+    async def detect() -> list[str]:
+        probe = await make_probe(
+            home=Path.home(),
+            env=dict(os.environ),
+            runner=SubprocessRunner(),
+            http=HttpxProbe(),
+            which=ShutilWhich(),
+        )
+        return await asyncio.wait_for(detect_default_providers(probe), 60.0)
+
+    try:
+        found = asyncio.run(detect())
+    except Exception:  # tespit kurulumu engellemez
+        found = []
+    return run_bootstrap(providers=found)
+
+
 def _cmd_bootstrap(args: argparse.Namespace, boot: BootstrapFn | None) -> int:
-    result = (boot or run_bootstrap)()
+    result = (boot or _bootstrap_detected)()
     if args.json:
         print(result.model_dump_json(indent=2))
     else:

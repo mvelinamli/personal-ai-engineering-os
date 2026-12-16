@@ -15,6 +15,10 @@ ErrorKind = Literal[
 # quota_limit'in türü (ADR-006 D3): rate = kısa vadeli hız sınırı (RPM/TPM) → üstel geri çekilme;
 # window = abonelik/günlük/5 saatlik pencere → cooldown_until. None = tür anlaşılamadı (K5).
 QuotaScope = Literal["rate", "window"]
+# Sürücü, istemi komut satırı sınırına sığmadığı için ÇAĞRIYI HİÇ YAPMADIYSA `crash` sonucunun
+# `error_detail` önekidir. Havuz bunu sağlık bilgisi saymaz (devre değişmez, `unavailable`
+# gibi 1 dk devre açmaz) ama zincirdeki sonraki adaya geçer.
+PROMPT_TOO_LARGE_PREFIX = "prompt too large for agy argv"
 
 
 class AdapterCapabilities(BaseModel):

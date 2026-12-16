@@ -95,16 +95,16 @@ def gemini_name_errors(field: str, names: Sequence[str], *, case_insensitive: bo
     return errors
 
 
-# google_antigravity_cli için varsayılan şablon (ADR-011 D2). DOĞRULANMADI: `agy -p` bayrağının
-# stdin'den ek bağlam okuyup okumadığı belgelenmemiştir; sürücü istemi stdin'e yazar. Aksi
-# çıkarsa `command_template` ile değiştirilebilir. Onay/yetki bayrağı İÇERMEZ ve şablon dilbilgisi
-# (yalnız -m/-o/-p yuvaları) `--dangerously-skip-permissions` gibi bayrakları reddeder.
+# google_antigravity_cli için varsayılan şablon (ADR-011 D2, değişiklik 2026-12-16). Gerçek agy
+# 1.5.32 sınaması: `agy -p` stdin'i YOK SAYAR; istemin tamamı `-p` değeri olarak argv'ye girer
+# (`{prompt}` yer tutucusu). Onay/yetki bayrağı İÇERMEZ ve şablon dilbilgisi (yalnız -m/-o/-p
+# yuvaları) `--dangerously-skip-permissions` gibi bayrakları reddeder.
 ANTIGRAVITY_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
     "{binary}",
     "--model={model}",
     "--output-format={output_format}",
     "-p",
-    "Follow the instructions above.",
+    "{prompt}",
 )
 # command_template None iken sürücünün kullandığı şablon (google_enforced_args ayrıca eklenir).
 GOOGLE_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
@@ -143,8 +143,15 @@ ARCHITECT_PROFILE = "architect_wide_context"  # ADR-006 D10
 DEFAULT_CONTEXT_BUDGET_CHARS = 400_000  # ≈100 k token (ADR-006 D10, K7)
 
 
-def _slot_value_error(slot: str, value: str, separate: bool) -> str | None:
-    """Yuva değerinin kuralını denetler (saf); None → geçerli."""
+def _slot_value_error(
+    slot: str, value: str, separate: bool, *, prompt_arg: bool = False
+) -> str | None:
+    """Yuva değerinin kuralını denetler (saf); None → geçerli. ``prompt_arg``: istem argv'dedir
+    (agy): prompt değeri TAM OLARAK ``{prompt}`` olmalıdır."""
+    if slot == "prompt" and prompt_arg:
+        if value != "{prompt}":
+            return "prompt value must be exactly the '{prompt}' placeholder (agy ignores stdin)"
+        return None
     if slot in _PLACEHOLDER_SLOTS:
         if value != f"{{{slot}}}":
             return f"{slot} value may only be the '{{{slot}}}' placeholder, not '{value}'"
@@ -167,8 +174,12 @@ def _slot_value_error(slot: str, value: str, separate: bool) -> str | None:
     return None
 
 
-def command_template_errors(template: list[str], parser_mode: ParserMode) -> list[str]:
-    """Şablonu sabit dilbilgisine göre tek geçişte denetler (saf); boş → geçerli. ADR-006 D1."""
+def command_template_errors(
+    template: list[str], parser_mode: ParserMode, *, prompt_arg: bool = False
+) -> list[str]:
+    """Şablonu sabit dilbilgisine göre tek geçişte denetler (saf); boş → geçerli. ADR-006 D1.
+
+    ``prompt_arg`` (yalnız google_antigravity_cli): istem ``-p {prompt}`` ile argv'den gider."""
     if not template:
         return ["command_template must not be empty"]
     errors = [
@@ -216,12 +227,14 @@ def command_template_errors(template: list[str], parser_mode: ParserMode) -> lis
         if slot in seen:
             errors.append(f"{at}: '{name}' is a duplicate slot ({slot}); each slot at most once")
         seen.add(slot)
-        reason = _slot_value_error(slot, value, separate)
+        reason = _slot_value_error(slot, value, separate, prompt_arg=prompt_arg)
         if reason is not None:
             errors.append(f"{at}: {reason}")
+    required = set(_REQUIRED_SLOTS)
+    if prompt_arg:
+        required.add("prompt")
     errors += [
-        f"command_template requires the '{{{slot}}}' slot"
-        for slot in sorted(_REQUIRED_SLOTS - seen)
+        f"command_template requires the '{{{slot}}}' slot" for slot in sorted(required - seen)
     ]
     if parser_mode != "text" and "output_format" not in seen:
         errors.append(

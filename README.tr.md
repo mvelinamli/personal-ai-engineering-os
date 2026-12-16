@@ -217,7 +217,18 @@ agy login            # ya da: agy login --no-browser
 ASK/DESIGN) sınırlıdır; çünkü `agy`nin belgelenmiş katı bir salt okunur kipi yoktur: yalnız metin
 çağrıları boş geçici dizinde, salt okunur çağrılar worktree'de çalışır ve worktree değişirse politika
 ihlali olarak reddedilir; "her zaman onayla" bayrağı hiçbir zaman geçirilmez. Bayrakları ve çıktı
-biçimleri gerçek bir `agy` ile doğrulanmadı; bkz. [ADR-011](docs/adr/011-saglayici-baglama-antigravity.md).
+biçimleri agy 1.5.32 ile sınandı; `agy` stdin'i yok sayar, bu yüzden istem `-p` argümanı olarak geçirilir
+(yerel süreç listesinde (`ps`) diğer kullanıcılara görünür; `agy` ile sır göndermeyin). Sınır 100 000 bayttır:
+büyük istem gönderilmez ve yönlendirme sıradaki adaya geçer (devre açılmaz). Bkz.
+[ADR-011](docs/adr/011-saglayici-baglama-antigravity.md).
+
+**Varsayılan doğrulayıcılar.** `aios bootstrap` (ve ilk kurulum) `codex` ve `agy`yi tespit eder, doğrulayıcı /
+mimar zincirlerini üretir: `verifier_full` = codex, antigravity (`pro`), claude (opus); `verifier_light` =
+codex, antigravity (`flash`), claude (haiku); `architect_wide_context` = birincil claude (opus), yedek antigravity (`pro`) (mimar istemleri büyüktür).
+Tek bir sağlayıcının düşmesi (kimlik, kota, açık devre) doğrulayıcısız bırakmaz. Gemini CLI (`google_cli`)
+artık hiçbir yerde varsayılan değildir. `require_cross_family: true` ve claude işçilerle claude girdileri
+süzülür (`core/agents.py` `verifier_exclusions`); etkin zincir codex sonra antigravity olur. Varsayılan
+`false`'tur (claude son çare).
 
 ## Kullanım
 

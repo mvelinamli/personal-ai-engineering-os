@@ -51,6 +51,7 @@ from aios_daemon.system.providers import (
     ProviderConfigError,
     build_provider_config,
     check_provider,
+    detect_default_providers,
     detect_providers,
     detected_binary_paths,
     expand_models,
@@ -90,6 +91,9 @@ class SystemContext:
     mode: Callable[[], DaemonMode]
     home: Path | None = None  # init için ev dizini (yalnız test; None → ``~``)
     after_bootstrap: AfterBootstrap | None = None
+    # True → bootstrap makinedeki codex/agy'yi bulup katmana yazar ve varsayılan doğrulayıcı
+    # zincirini onlarla üretir (yalnız üretimde AppRuntime açar; testler gerçek makineye bakmaz).
+    autoconnect: bool = False
     # Sağlayıcı bağlama (ADR-011): ``config.yaml`` yolu (katman yanında), probe fabrikası ve
     # "çalışan daemon katmanı yükledi mi" bilgisi. Kurulum modunda yeniden başlatma gerekmez.
     config_path: Path | None = None
@@ -168,7 +172,17 @@ async def system_doctor(request: Request) -> DoctorReport:
 @router.post("/api/system/bootstrap")
 async def system_bootstrap(request: Request) -> BootstrapResult:
     ctx = get_system(request)
-    result = await asyncio.to_thread(run_bootstrap, ctx.aios_root, running=ctx.settings)
+    found: list[str] = []
+    if ctx.autoconnect:
+        try:
+            found = await asyncio.wait_for(
+                detect_default_providers(await _probe(ctx)), PROVIDER_DETECT_TIMEOUT_SEC
+            )
+        except Exception:  # tespit kurulumu engellemez: yalnız Claude şablonu
+            found = []
+    result = await asyncio.to_thread(
+        lambda: run_bootstrap(ctx.aios_root, running=ctx.settings, providers=found)
+    )
     if result.blocked:
         hint = result.hints[0] if result.hints else "~/.aios is not safe"
         raise ApiException(409, "unsafe_home", mask_paths(hint))

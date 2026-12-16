@@ -1,7 +1,8 @@
 # aios - routing policy (copy to ~/.aios/routing_policy.yaml).
 # Maps task roles to provider/model chains. Every `provider` must exist in config.yaml and every
 # `model` must be one of that provider's aliases. This template uses only `claude_cli`; widen the
-# fallback chains as you add Codex / Gemini / local providers.
+# fallback chains as you add Codex / Antigravity / local providers. `aios bootstrap` generates
+# the verifier / architect chains from the CLIs it finds (see the aios:default-verifiers region).
 # In the app, policy edits are written only through the REST API after human approval.
 version: 1
 policy_revision: "default-v1"      # bump when you edit; shown in run history and the AI Lab
@@ -17,15 +18,6 @@ profiles:
   planner_default:
     primary: { provider: "claude_cli", model: "fable" }
     fallback: [{ provider: "claude_cli", model: "opus" }]
-  # Used instead of the planner for complex tasks (triage says "complex" or the estimated file
-  # count exceeds routing_rules.architect_min_files); ADR-006 D10. With google_cli enabled the
-  # recommended chain is:
-  #   primary: { provider: "google_cli", model: "pro" }
-  #   fallback: [{ provider: "claude_cli", model: "opus" }]
-  architect_wide_context:
-    primary: { provider: "claude_cli", model: "opus" }
-    fallback: []
-    context_budget_chars: 400000
   coder_light:                      # docs/chore: no local model yet, so Sonnet
     primary: { provider: "claude_cli", model: "sonnet" }
     fallback: []
@@ -35,16 +27,28 @@ profiles:
   coder_reasoning:
     primary: { provider: "claude_cli", model: "opus" }
     fallback: [{ provider: "claude_cli", model: "sonnet" }]
+  # >>> aios:default-verifiers
+  # `aios bootstrap` regenerates this region from the CLIs it finds: Codex first, then Antigravity (`agy`),
+  # then Claude as the last resort, so one provider failing never leaves zero verifier candidates.
+  # Nothing is detected (or you edit by hand): Claude only. Providers named here MUST exist in config.yaml
+  # / providers.local.yaml (see `aios doctor`).
+  # architect_wide_context: for complex tasks (triage "complex" or estimated files > architect_min_files),
+  # called with wide context in place of the planner (ADR-006 D10); read-only role.
+  architect_wide_context:
+    primary: { provider: "claude_cli", model: "opus" }
+    fallback: []
+    context_budget_chars: 400000
   verifier_light:
     candidates:
       - { provider: "claude_cli", model: "haiku" }
   verifier_full:
     candidates:
-      - { provider: "claude_cli", model: "sonnet" }
+      - { provider: "claude_cli", model: "opus" }
+  # <<< aios:default-verifiers
 
   # ASK / DESIGN sessions (ADR-008). When undefined, built-in defaults apply (ask_default and
   # design_default -> claude sonnet, ledger_compressor -> the triage chain, design_critic ->
-  # google_cli/pro then claude_cli/sonnet, filtered by the active families; the critic always
+  # antigravity_cli/pro, codex_cli, then claude_cli/sonnet, filtered by the active families; the critic always
   # comes from a different model family than the session model).
   # Example (uncomment to override):
   #   ask_default:
@@ -52,7 +56,7 @@ profiles:
   #   design_default:
   #     primary: { provider: "claude_cli", model: "sonnet" }
   #   design_critic:
-  #     candidates: [{ provider: "google_cli", model: "pro" }, { provider: "claude_cli", model: "sonnet" }]
+  #     candidates: [{ provider: "antigravity_cli", model: "pro" }, { provider: "claude_cli", model: "sonnet" }]
   #   ledger_compressor:
   #     primary: { provider: "claude_cli", model: "haiku" }
 
@@ -68,8 +72,9 @@ routing_rules:
     chore: "coder_light"
 
 verification:
-  # Cross-family verification is impossible with a single provider family; set to true once you
-  # add Codex or a local model.
+  # false: a verifier of the worker's own family (claude) is allowed as the LAST candidate, so a failing
+  # Codex/Antigravity never leaves zero verifiers. true: strict cross-family; the claude entries are
+  # then filtered out for claude workers (effective chain: codex, then antigravity; needs one of them).
   require_cross_family: false
   block_on_severities: ["blocker", "major"]   # only these findings restart the control loop
   max_attempts: 2                   # including the first attempt

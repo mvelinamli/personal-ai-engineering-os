@@ -521,7 +521,7 @@ def test_antigravity_provider_is_checked_with_install_hint(home: Path) -> None:
   antigravity_cli:
     driver: "google_antigravity_cli"
     binary: "agy"
-    models: { pro: "gemini-3-pro" }
+    models: { pro: "gemini-4-neon-high" }
 """
     make_config(home, agy)
     rep = by_id(doctor(home))

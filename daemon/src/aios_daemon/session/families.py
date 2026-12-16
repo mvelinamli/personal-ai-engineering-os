@@ -13,6 +13,7 @@ from aios_daemon.contracts.drivers import ModelFamily
 _DRIVER_FAMILY: dict[str, ModelFamily] = {
     "claude_cli": "anthropic",
     "google_cli": "google",
+    "antigravity_cli": "google",
     "codex_cli": "openai",
     "local_http": "local",
 }

@@ -115,7 +115,7 @@ CLI_SPECS: tuple[CliSpec, ...] = (
         "agy login",
         "antigravity_cli",
         # DOĞRULANMADI: örnek kimlikler; `agy models` listesi varsa o kullanılır (UI seçtirir).
-        {"pro": "gemini-3-pro", "flash": "gemini-3-flash"},
+        {"pro": "gemini-4-neon-high", "flash": "gemini-4-neon-low"},
         note="Read-only roles only (planner/verifier/architect/triage); cannot edit files.",
         status_argv=("login", "--status"),
         models_argv=("models",),
@@ -230,8 +230,10 @@ def routing_snippet(name: str, cfg: ProviderConfig) -> str | None:
     ref = f'{{ provider: "{name}", model: "{alias}" }}'
     if cfg.driver == "google_antigravity_cli" or cfg.driver == "google_gemini_cli":
         return (
-            "# Optional (read-only roles). Under profiles: add as a fallback of the architect\n"
-            "# and as a design critic:\n"
+            "# Optional (read-only roles). Under profiles: add as a verifier candidate (keep a\n"
+            "# different-provider fallback after it), an architect fallback and a design critic:\n"
+            f"#   verifier_full:\n#     candidates: [{ref}, ...]\n"
+            f"#   verifier_light:\n#     candidates: [{ref}, ...]  # use a fast/low model alias\n"
             f"#   architect_wide_context:\n#     fallback: [{ref}]\n"
             f"#   design_critic:\n#     candidates: [{ref}]"
         )
@@ -244,7 +246,8 @@ def routing_snippet(name: str, cfg: ProviderConfig) -> str | None:
     if cfg.driver == "openai_codex_cli":
         return (
             "# Optional. Under profiles: add as a (cross-family) verifier candidate:\n"
-            f"#   verifier_full:\n#     candidates: [{ref}]"
+            f"#   verifier_full:\n#     candidates: [{ref}, ...]\n"
+            f"#   verifier_light:\n#     candidates: [{ref}, ...]"
         )
     return None
 
@@ -351,6 +354,25 @@ async def _detect_cli(
         available_models=models,
         configured_as=_configured_with(providers, spec.driver),
     )
+
+
+async def detect_default_providers(probe: Probe) -> list[str]:
+    """Varsayılan doğrulayıcı zincirine girecek, makinede bulunan abonelik CLI'ları (0 token).
+
+    Codex: ikili varsa; Antigravity: ikili varsa ve oturum AÇIK ya da bilinmiyor (``agy login
+    --status`` çıkış 1 = kapalı → dışarıda: kimlik hatası kalıcı devre kesiciyi açardı).
+    Claude her zaman vardır (şablonun kendisi)."""
+    out: list[str] = []
+    for spec in CLI_SPECS:
+        if spec.default_name not in ("codex_cli", "antigravity_cli"):
+            continue
+        found = await probe.find(spec.binary)
+        if found is None:
+            continue
+        if await _auth_state(probe, found, spec) == "signed_out":
+            continue
+        out.append(spec.default_name)
+    return out
 
 
 async def probe_local(probe: Probe, base_url: str) -> tuple[bool, list[str], str]:

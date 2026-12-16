@@ -502,8 +502,8 @@ def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Pa
         '    fallback: [{ provider: "claude_cli", model: "opus" }]\n',
     )
     text = text.replace(
-        '      - { provider: "claude_cli", model: "sonnet" }\n',
-        '      - { provider: "google_cli", model: "pro" }\n',
+        '  verifier_full:\n    candidates:\n      - { provider: "claude_cli", model: "opus" }\n',
+        '  verifier_full:\n    candidates:\n      - { provider: "google_cli", model: "pro" }\n',
     )
     assert text.count('provider: "google_cli"') == in_comments + 2
     r = tmp_path / "r.yaml"

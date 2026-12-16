@@ -36,6 +36,18 @@ providers:
   #   max_concurrency: 2
   #   cooldown_on_quota_sec: 900
   #   models: { default: "gpt-5.3-codex" }
+
+  # Optional: Antigravity CLI (`agy`), Google's replacement for Gemini CLI on personal accounts
+  # (ADR-011). Install: curl -fsSL https://antigravity.google/cli/install.sh | bash ; sign in: agy login.
+  # Read-only roles only (planner/verifier/architect/triage). agy ignores stdin: the prompt is the
+  # `-p` argument. Model ids: `agy models` (gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}, ...).
+  # antigravity_cli:
+  #   driver: "google_antigravity_cli"
+  #   binary: "agy"
+  #   parser_mode: "json"               # json | stream_json | text
+  #   max_concurrency: 1
+  #   cooldown_on_quota_sec: 900
+  #   models: { pro: "gemini-4-neon-high", flash: "gemini-4-neon-low" }
   # Optional: enable if the Gemini CLI is installed (ADR-006). It runs only in read-only modes
   # (planner / verifier / architect / triage) and can never be a worker. Your personal ~/.gemini
   # settings are loaded; extensions and MCP servers are OFF unless listed by name below (they can
