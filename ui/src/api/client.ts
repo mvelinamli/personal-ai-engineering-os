@@ -41,6 +41,8 @@ import type {
   ProjectInfo,
   ProjectFile,
   ProjectSearch,
+  ProjectFileList,
+  FsListing,
   ProjectTree,
   ProjectInitRequest,
   ProjectInitResult,
@@ -418,6 +420,13 @@ export class ApiClient {
       "GET",
       `/api/projects/${enc(id)}/search${qs({ q: q.q, path: q.path, regex: q.regex ? true : undefined, case: q.case ? true : undefined, limit: q.limit })}`,
     );
+  // --- klasör seçici / hızlı açma (files bloğu) ---
+  /** `GET /api/fs/dirs`: yalnız ev dizini içinde salt okunur klasör listesi (klasör seçici). */
+  listDirs = (q: { path?: string; show_hidden?: boolean } = {}) =>
+    this.request<FsListing>("GET", `/api/fs/dirs${qs({ path: q.path, show_hidden: q.show_hidden ? true : undefined })}`);
+  /** `GET /api/projects/{id}/files?query=`: hızlı açma için dosya yolları. */
+  projectFileList = (id: string, q: { query?: string; limit?: number } = {}) =>
+    this.request<ProjectFileList>("GET", `/api/projects/${enc(id)}/files${qs({ query: q.query || undefined, limit: q.limit })}`);
   deleteProject = (id: string) => this.request<void>("DELETE", `/api/projects/${enc(id)}`);
 
   // --- koşular ---

@@ -147,6 +147,13 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     },
   })),
   {
+    id: "file.quickOpen",
+    title: t("quickOpen.cmd"),
+    group: t("shell.cmd.group.project"),
+    keywords: ["file", "dosya", "open", "aç", "go to", "cmd+p", "quick"],
+    run: ({ dispatch }) => dispatch({ type: "setQuickOpen", open: true }),
+  },
+  {
     id: "draft.new",
     title: t("shell.cmd.newDraft"),
     group: t("shell.cmd.group.session"),

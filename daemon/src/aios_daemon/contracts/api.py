@@ -73,6 +73,40 @@ class ProjectFile(BaseModel):
     truncated: bool = Field(description="True if content was cut at the size cap.")
 
 
+class ProjectFileList(BaseModel):
+    """`GET /api/projects/{id}/files`: file paths for quick-open (read-only)."""
+
+    paths: list[str] = Field(description="Project-relative POSIX paths, best match first.")
+    truncated: bool = Field(description="True if more files matched than were returned.")
+
+
+class FsEntry(BaseModel):
+    """One child directory in a `GET /api/fs/dirs` listing."""
+
+    name: str = Field(description="Directory name.")
+    path: str = Field(description="Absolute real path of the directory.")
+    is_git_repo: bool = Field(description="True if the directory contains a `.git` entry.")
+    is_registered: bool = Field(description="True if the path is already a registered project.")
+
+
+class FsBreadcrumb(BaseModel):
+    name: str = Field(description="Segment label ('~' for the home directory).")
+    path: str = Field(description="Absolute path up to and including this segment.")
+
+
+class FsListing(BaseModel):
+    """`GET /api/fs/dirs`: read-only directory listing inside the user's home (folder picker)."""
+
+    path: str = Field(description="Resolved absolute path of the listed directory.")
+    parent: str | None = Field(description="Parent directory; null at the top boundary (home).")
+    home: str = Field(description="The user's home directory (the browsing boundary).")
+    breadcrumbs: list[FsBreadcrumb] = Field(description="Segments from home to `path`.")
+    entries: list[FsEntry] = Field(description="Child directories only, sorted by name.")
+    truncated: bool = Field(description="True if the entry list was cut at the entry cap.")
+    is_git_repo: bool = Field(description="True if `path` itself contains a `.git` entry.")
+    is_registered: bool = Field(description="True if `path` is already a registered project.")
+
+
 class SearchMatch(BaseModel):
     """One matching line of a project search."""
 

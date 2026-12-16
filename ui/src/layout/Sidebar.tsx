@@ -1,11 +1,14 @@
 // Sol panel (260px, ⌘B): etkinliğe göre içerik. Gezgin: projeler + taslaklar; Koşular: etkin projenin koşuları;
 // Ara/Değişiklikler: sonraki aşamada (yer tutucu). Lab/Ayarlar açıkken bölüm listesi görünür (P5).
+import { useEffect, useRef, useState } from "react";
 import type { ProjectInfo } from "../api/types";
 import { useT, type MessageKey } from "../i18n";
 import { RUN_STATE_LABEL } from "../lib/labels";
 import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
+import { ESC_PRIORITY, useEscapeLayer } from "../lib/escapeStack";
 import { FileTree } from "./FileTree";
+import { requestRemoveProject } from "./projects";
 import { SearchPanel } from "./SearchPanel";
 import { projectTab, runTab } from "./tabs";
 import {
@@ -76,22 +79,7 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
         </div>
         {projects.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.nav.noProjects")}</p>}
         {projects.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            data-closes-overlay=""
-            title={p.path}
-            aria-current={state.activeProjectId === p.id ? "true" : undefined}
-            onClick={() => {
-              dispatch({ type: "setProject", projectId: p.id });
-              dispatch({ type: "setMode", mode: "build" });
-              dispatch({ type: "setView", view: "workspace" });
-              dispatch({ type: "openTab", tab: projectTab(p) });
-            }}
-            className={navCls(state.activeProjectId === p.id)}
-          >
-            {p.name}
-          </button>
+          <ProjectRow key={p.id} project={p} />
         ))}
       </section>
       <section aria-label={t("shell.tree.title")} className="min-h-0 space-y-1">
@@ -119,6 +107,85 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
         ))}
       </section>
     </>
+  );
+}
+
+/** Proje satırı: tıklayınca açar; üzerine gelince/odakta "×" ve sağ tık menüsüyle çalışma ortamından kaldırır. */
+function ProjectRow({ project: p }: { project: ProjectInfo }) {
+  const t = useT();
+  const { state, dispatch } = useShell();
+  const [menu, setMenu] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const closeMenu = () => setMenu(false);
+  useEscapeLayer(menu, closeMenu, ESC_PRIORITY.drawer);
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: Event) => {
+      if (e.target instanceof Node && rowRef.current?.contains(e.target)) return;
+      setMenu(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [menu]);
+  const remove = () => {
+    setMenu(false);
+    requestRemoveProject(dispatch, p.id);
+  };
+  const active = state.activeProjectId === p.id;
+  return (
+    <div
+      ref={rowRef}
+      data-testid={`project-row-${p.id}`}
+      className="group relative flex items-center"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
+    >
+      <button
+        type="button"
+        data-closes-overlay=""
+        title={p.path}
+        aria-current={active ? "true" : undefined}
+        onClick={() => {
+          dispatch({ type: "setProject", projectId: p.id });
+          dispatch({ type: "setMode", mode: "build" });
+          dispatch({ type: "setView", view: "workspace" });
+          dispatch({ type: "openTab", tab: projectTab(p) });
+        }}
+        className={`${navCls(active)} pr-7`}
+      >
+        {p.name}
+      </button>
+      <button
+        type="button"
+        data-closes-overlay=""
+        aria-label={t("projects.removeAria", { name: p.name })}
+        title={t("projects.remove")}
+        onClick={remove}
+        className="absolute right-1 rounded px-1.5 text-sm text-ink-3 opacity-0 hover:bg-white/10 hover:text-ink focus:opacity-100 group-hover:opacity-100"
+      >
+        ×
+      </button>
+      {menu && (
+        <div
+          role="menu"
+          aria-label={t("projects.menu")}
+          className="absolute right-1 top-full z-20 mt-0.5 rounded border border-line bg-elevated p-1 shadow-xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            autoFocus
+            data-closes-overlay=""
+            onClick={remove}
+            className="block w-full whitespace-nowrap rounded px-2 py-1 text-left text-sm text-signal-red hover:bg-white/10"
+          >
+            {t("projects.remove")}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

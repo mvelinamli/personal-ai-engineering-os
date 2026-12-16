@@ -299,6 +299,43 @@ describe("Yeni proje ekle", () => {
     await waitFor(() => expect(pv).toHaveTextContent("zaten proje olarak kayıtlı"));
   });
 
+  it("Gözat: klasör seçici açılır; seçilen git deposu yola yazılır ve durumu gösterilir", async () => {
+    const dir = (name: string, over: Record<string, unknown> = {}) => ({ name, path: `/home/u/${name}`, is_git_repo: false, is_registered: false, ...over });
+    const { client } = makeApp((u) => {
+      if (u.includes("/api/fs/dirs")) {
+        const p = new URL(u).searchParams.get("path") ?? "/home/u";
+        const isRepo = p === "/home/u/repo";
+        return res(200, {
+          path: p,
+          parent: p === "/home/u" ? null : "/home/u",
+          home: "/home/u",
+          breadcrumbs: [{ name: "~", path: "/home/u" }, ...(p === "/home/u" ? [] : [{ name: "repo", path: p }])],
+          entries: p === "/home/u" ? [dir("repo", { is_git_repo: true, is_registered: true })] : [],
+          truncated: false,
+          is_git_repo: isRepo,
+          is_registered: isRepo,
+        });
+      }
+      return undefined;
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Yeni proje ekle" }));
+    const dlg = await screen.findByRole("dialog", { name: "Yeni proje ekle" });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Gözat…" }));
+    const picker = await screen.findByTestId("folder-picker");
+    fireEvent.doubleClick(await within(picker).findByRole("option", { name: /repo/ }));
+    await waitFor(() => expect(within(picker).getByRole("button", { name: "Bu klasörü seç" })).toBeEnabled());
+    await within(picker).findByText("Burada alt klasör yok.");
+    fireEvent.click(within(picker).getByRole("button", { name: "Bu klasörü seç" }));
+    expect(screen.queryByTestId("folder-picker")).toBeNull();
+    expect(within(dlg).getByRole("textbox")).toHaveValue("/home/u/repo");
+    expect(within(dlg).getByTestId("picked-info")).toHaveTextContent("Git deposu. Çalışma ortamına zaten eklenmiş.");
+    expect(within(dlg).getByTestId("init-preview")).toHaveTextContent("Proje adı: repo");
+    // Elle düzenlemek seçim notunu kaldırır.
+    fireEvent.change(within(dlg).getByRole("textbox"), { target: { value: "/home/u/repo2" } });
+    expect(within(dlg).queryByTestId("picked-info")).toBeNull();
+  });
+
   async function openDialog(handler: Handler) {
     const app = makeApp(handler);
     render(<App client={app.client} />);
