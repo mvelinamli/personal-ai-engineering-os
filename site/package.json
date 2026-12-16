@@ -8,13 +8,14 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p variants/editorial && tsc --noEmit -p variants/showcase && tsc --noEmit -p variants/folio && tsc --noEmit -p variants/console",
-    "build:variants": "for v in editorial showcase folio console; do (cd variants/$v && tsc -p . && vite build -c vite.config.ts) || exit 1; done && vite build -c variants/vite.chooser.config.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p variants/showcase && tsc --noEmit -p variants/console && tsc --noEmit -p variants/live && tsc --noEmit -p variants/device && tsc --noEmit -p variants/matrix",
+    "build:variants": "for v in showcase console live device matrix; do (cd variants/$v && tsc -p . && vite build -c vite.config.ts) || exit 1; done && vite build -c variants/vite.chooser.config.ts",
     "build:all": "npm run build && npm run build:variants",
-    "dev:editorial": "vite -c variants/editorial/vite.config.ts",
     "dev:showcase": "vite -c variants/showcase/vite.config.ts",
-    "dev:folio": "vite -c variants/folio/vite.config.ts",
-    "dev:console": "vite -c variants/console/vite.config.ts"
+    "dev:console": "vite -c variants/console/vite.config.ts",
+    "dev:live": "vite -c variants/live/vite.config.ts",
+    "dev:device": "vite -c variants/device/vite.config.ts",
+    "dev:matrix": "vite -c variants/matrix/vite.config.ts"
   },
   "dependencies": {
     "three": "^0.170.0"

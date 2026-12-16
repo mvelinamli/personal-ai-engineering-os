@@ -240,6 +240,12 @@ details p { padding: 0 40px 22px 0; color: #333; max-width: 64ch; }
   .code pre { padding-right: 14px; padding-top: 44px; }
   .copy { top: 8px; }
 }
+.stack .track { height: auto; padding: 56px 0; }
+.stack .stage { position: static; height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+.stack .st-r, .stack .ticks { display: none; }
+.stack .chs { display: grid; gap: 64px; max-width: 640px; }
+.stack .ch, .stack .ch.on { grid-area: auto; opacity: 1; visibility: visible; transform: none; }
+.stack .form-img { display: block; width: 100%; max-width: 420px; height: auto; margin-top: 20px; border: 1px solid var(--hair); }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .ch, .ch.on { transition: none; transform: none; }

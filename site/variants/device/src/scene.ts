@@ -318,8 +318,9 @@ export async function createScene(
       let m = labelMeshes[i];
       const t = labelTexture(txt);
       if (!m) {
-        const mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, toneMapped: false, depthWrite: false });
+        const mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, toneMapped: false, depthWrite: false, depthTest: false });
         m = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.157), mat);
+        m.renderOrder = 10; // always on top of the layer stack so no label is hidden by a front layer
         m.rotation.x = Math.PI / 2;
         m.visible = false;
         lid.add(m);
@@ -411,7 +412,12 @@ export async function createScene(
 
   return {
     firstFrame,
-    setTarget(p, snap) { tgtP = p; if (snap) curP = p; dirty = true; kick(); },
+    setTarget(p, snap) {
+      tgtP = p;
+      if (snap) curP = p;
+      else if (Math.abs(p - curP) > 1.2) curP = p - Math.sign(p - curP) * 1.2; // fast scroll: skip the stale state, ease only the last stretch
+      dirty = true; kick();
+    },
     setActive(on) { active = on; if (on) { dirty = true; kick(); } },
     resize(w, h) { setSize(w, h, maxPR()); dirty = true; kick(); },
     setLang(l) {

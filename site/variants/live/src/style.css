@@ -323,7 +323,7 @@ h2 { font-size: clamp(30px, 3.6vw, 46px); line-height: 1.08; letter-spacing: -0.
 .final { padding: 112px 0; border-top: 1px solid var(--line); text-align: center; }
 .final .sub { margin-left: auto; margin-right: auto; }
 .install { position: relative; max-width: 760px; margin: 32px auto 0; background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; text-align: left; }
-.install code { display: block; padding: 16px 92px 16px 16px; font: 13px/1.6 var(--mono); overflow-x: auto; white-space: nowrap; }
+.install code { display: block; padding: 16px 92px 16px 16px; font: 13px/1.6 var(--mono); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .final .cta-row { justify-content: center; }
 .foot { border-top: 1px solid var(--line); padding: 56px 0 64px; background: var(--canvas); }
 .foot-in { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 40px; }
