@@ -6,6 +6,7 @@ import { ProviderHealthBar } from "../../components/ProviderHealthBar";
 import { Button, ErrorNote } from "../../components/ui";
 import { LOCALES, LOCALE_NAME, useLocale, useT } from "../../i18n";
 import { useShellState } from "../../layout/shellState";
+import { ConnectionsPanel } from "./ConnectionsPanel";
 import { DoctorPanel } from "./DoctorPanel";
 import { restartText } from "./systemText";
 import { BootstrapSummary, useBootstrap } from "./useBootstrap";
@@ -79,6 +80,8 @@ export function SettingsScreen({ events, runId }: { events: OSEvent[]; runId: st
       <section aria-label={t("system.settings.providersAria")} className="space-y-3">
         <h3 className="text-sm font-medium text-ink">{t("system.settings.providers")}</h3>
         <ProviderHealthBar events={events} runId={runId} />
+        <h3 className="pt-2 text-sm font-medium text-ink">{t("connections.title")}</h3>
+        <ConnectionsPanel />
       </section>
       )}
     </section>

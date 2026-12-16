@@ -55,6 +55,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/providers/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Providers Detect */
+        get: operations["providers_detect_api_system_providers_detect_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Providers List */
+        get: operations["providers_list_api_system_providers_get"];
+        put?: never;
+        /** Providers Upsert */
+        post: operations["providers_upsert_api_system_providers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/providers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Providers Delete */
+        delete: operations["providers_delete_api_system_providers__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/providers/{name}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Providers Check */
+        post: operations["providers_check_api_system_providers__name__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/init": {
         parameters: {
             query?: never;
@@ -1025,6 +1094,33 @@ export interface components {
             /** Open Since */
             open_since?: string | null;
         };
+        /** ConfiguredProvider */
+        ConfiguredProvider: {
+            /** Name */
+            name: string;
+            /** Driver */
+            driver: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cli" | "local";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "config" | "overlay";
+            /** Binary */
+            binary?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Models */
+            models?: {
+                [key: string]: string;
+            };
+            /** Removable */
+            removable: boolean;
+        };
         /**
          * ContextSuggestion
          * @description Deterministik öneri; Markdown üretilmez, dosyaya yazılmaz (D9).
@@ -1168,6 +1264,67 @@ export interface components {
             to_task: string;
             /** Patterns */
             patterns?: string[];
+        };
+        /**
+         * DetectedCli
+         * @description Makinede aranan abonelik CLI'ı. Hiçbir alan sır/kimlik taşımaz.
+         */
+        DetectedCli: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "claude" | "codex" | "agy" | "gemini";
+            /** Label */
+            label: string;
+            /** Driver */
+            driver: string;
+            /** Binary */
+            binary: string;
+            /** Installed */
+            installed: boolean;
+            /** Version */
+            version?: string | null;
+            /**
+             * Auth
+             * @default unknown
+             * @enum {string}
+             */
+            auth: "signed_in" | "signed_out" | "unknown";
+            /** Install Hint */
+            install_hint: string;
+            /** Login Hint */
+            login_hint: string;
+            /** Note */
+            note?: string | null;
+            /** Suggested Models */
+            suggested_models?: {
+                [key: string]: string;
+            };
+            /** Available Models */
+            available_models?: string[];
+            /** Configured As */
+            configured_as?: string[];
+        };
+        /** DetectedLocalServer */
+        DetectedLocalServer: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Base Url */
+            base_url: string;
+            /** Reachable */
+            reachable: boolean;
+            /** Models */
+            models?: string[];
+            /** Configured As */
+            configured_as?: string[];
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
         };
         /** DoctorCheckItem */
         DoctorCheckItem: {
@@ -1863,6 +2020,34 @@ export interface components {
             };
         };
         /**
+         * ProviderCheck
+         * @description ``POST /api/system/providers/{name}/check``: LLM çağrısı yok (0 token).
+         */
+        ProviderCheck: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warn" | "fail";
+            /** Detail */
+            detail: string;
+            /** Hint */
+            hint?: string | null;
+            /** Models Found */
+            models_found?: string[];
+            /** Models Missing */
+            models_missing?: string[];
+        };
+        /** ProviderDetection */
+        ProviderDetection: {
+            /** Clis */
+            clis?: components["schemas"]["DetectedCli"][];
+            /** Local Servers */
+            local_servers?: components["schemas"]["DetectedLocalServer"][];
+        };
+        /**
          * ProviderHealthList
          * @description ``GET /api/providers/health`` yanıtı. Geri sayım istemci saatine değil server_time'a göre
          *     çizilir (istemci saat kayması).
@@ -1887,7 +2072,7 @@ export interface components {
              * Driver
              * @enum {string}
              */
-            driver: "claude_code_cli" | "openai_codex_cli" | "openai_compatible_http" | "google_gemini_cli" | "mock";
+            driver: "claude_code_cli" | "openai_codex_cli" | "openai_compatible_http" | "google_gemini_cli" | "google_antigravity_cli" | "mock";
             /**
              * Model Family
              * @enum {string}
@@ -1919,6 +2104,53 @@ export interface components {
             last_error: string;
             /** Updated At */
             updated_at: string | null;
+        };
+        /** ProviderList */
+        ProviderList: {
+            /** Providers */
+            providers?: components["schemas"]["ConfiguredProvider"][];
+            /** Overlay Errors */
+            overlay_errors?: string[];
+            /**
+             * Restart Pending
+             * @default false
+             */
+            restart_pending: boolean;
+        };
+        /** ProviderMutation */
+        ProviderMutation: {
+            provider?: components["schemas"]["ConfiguredProvider"] | null;
+            /** Restart Required */
+            restart_required: boolean;
+            /** Routing Snippet */
+            routing_snippet?: string | null;
+            /** Hints */
+            hints?: string[];
+        };
+        /**
+         * ProviderUpsert
+         * @description ``POST /api/system/providers`` gövdesi. ``config.yaml`` girdisinin adı kullanılamaz.
+         */
+        ProviderUpsert: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cli" | "local";
+            /** Driver */
+            driver?: string | null;
+            /** Binary */
+            binary?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Models */
+            models?: {
+                [key: string]: string;
+            } | null;
+            /** Model Ids */
+            model_ids?: string[] | null;
         };
         /**
          * Rate
@@ -2781,6 +3013,152 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BootstrapResult"];
+                };
+            };
+        };
+    };
+    providers_detect_api_system_providers_detect_get: {
+        parameters: {
+            query?: {
+                scan_url?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderDetection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    providers_list_api_system_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+        };
+    };
+    providers_upsert_api_system_providers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderUpsert"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderMutation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    providers_delete_api_system_providers__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderMutation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    providers_check_api_system_providers__name__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
