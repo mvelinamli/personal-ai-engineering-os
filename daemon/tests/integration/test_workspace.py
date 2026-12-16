@@ -590,3 +590,66 @@ def test_ro_env_strips_pathspec_variables(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
     env = ro_env()
     assert not any(k.endswith("PATHSPECS") for k in env) and "PATH" in env
+
+
+def _real_add_then_gate(
+    monkeypatch: pytest.MonkeyPatch, started: asyncio.Event, gate: asyncio.Event
+) -> None:
+    """`git worktree add`'i gerçekçi biçimde taklit eder: ağaç `locked initializing` olarak
+    açılır, `gate` açılana dek (git'in yarım kalmış açılışı) beklenir, sonra kilit kalkar. Beklerken
+    iptal gelirse süreç SIGKILL'lenmiş gibi kilitli yarım ağaç bırakılır."""
+    from aios_daemon.workspace import worktree as wmod
+
+    real_git = wmod.git
+
+    async def fake_git(cwd: Path, *args: str, **kw: object):  # type: ignore[no-untyped-def]
+        if "worktree" in args and "add" in args:
+            i = args.index("add")
+            locked = (*args[: i + 1], "--lock", "--reason", "initializing", *args[i + 1 :])
+            res = await real_git(cwd, *locked, **kw)  # type: ignore[arg-type]
+            started.set()
+            await gate.wait()  # iptal burada gelirse kilitli yarım ağaç kalır (SIGKILL)
+            path = args[-2]
+            await real_git(cwd, "worktree", "unlock", path)
+            return res
+        return await real_git(cwd, *args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(wmod, "git", fake_git)
+
+
+def test_create_cancelled_mid_add_leaves_no_worktree_or_branch(
+    repo: Path, mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regresyon (test_abort kırılganlığı): `git worktree add` sürerken iptal gelirse yarım,
+    kilitli `_staging` ağacı ve dalı sızmamalı; iptal yine de yayılmalı."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        started, gate = asyncio.Event(), asyncio.Event()
+        _real_add_then_gate(monkeypatch, started, gate)
+        task = asyncio.ensure_future(mgr.create("aabbccddeeff", "_staging", base))
+        await started.wait()
+        task.cancel()
+        gate.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert sh_git(repo, "branch", "--list", "aios/*") == ""
+    assert "_staging" not in sh_git(repo, "worktree", "list", "--porcelain")
+
+
+def test_remove_daemon_owned_removes_locked_initializing_worktree(
+    repo: Path, mgr: WorktreeManager
+) -> None:
+    """Kilitli yarım ağaç (öldürülmüş açılış artığı) `remove_daemon_owned` ile kaldırılır."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        info = await mgr.create("aabbccddeeff", "_staging", base)
+        sh_git(repo, "worktree", "lock", "--reason", "initializing", info.path)
+        await mgr.remove_daemon_owned(info)
+
+    asyncio.run(scenario())
+    assert sh_git(repo, "branch", "--list", "aios/*") == ""
+    assert "_staging" not in sh_git(repo, "worktree", "list", "--porcelain")
