@@ -9,7 +9,7 @@ ihtiyaçta (`orchestrator()`) kurulur: `<repo>/.aios/project.yaml` o anda okunur
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 
 from aios_daemon.config.loader import ConfigError, load_project_config
@@ -76,7 +76,7 @@ class OrchestratorHub:
         self._listeners: list[EventListener] = []
         self._project_locks: dict[str, asyncio.Lock] = {}
         self._detached_aborts: set[str] = set()
-        self._adopt_locks: dict[str, asyncio.Lock] = {}
+        self._adopt_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
     # --- olaylar ------------------------------------------------------------------------------
 
@@ -198,6 +198,10 @@ class OrchestratorHub:
         project_id = self.run_store.project_of_run(run_id)
         if project_id is None:
             raise RunNotFound(run_id)
+        if run_id in self._adopt_locks:
+            # Devralma/ayrık iptal sürüyor: bitmesini bekle (yarım kurulu koşuya karar sızmasın).
+            async with self._run_lock(run_id):
+                pass
         orch = self._orchestrators.get(project_id)
         if orch is not None and orch.has_run(run_id):
             await orch.resolve(run_id, req)
@@ -214,35 +218,62 @@ class OrchestratorHub:
             raise RunNotResumable(
                 f"run is not executing in this process ({snap.state.value}); can only be cancelled"
             )
-        orch = await self._adopt(run_id, project_id)
-        await orch.resolve(run_id, req)
+        await self._adopt_and_resolve(run_id, project_id, req)
 
-    async def _adopt(self, run_id: str, project_id: str) -> Orchestrator:
-        """ESCALATED koşuyu devralır; koşu başına kilit altında (çift tıklama güvenli: ikinci çağrı
-        kilidi alınca koşu bellekte bulunur, yeniden kurulmaz)."""
-        if run_id in self._detached_aborts:
-            raise DecisionRejected("cancellation in progress")
+    @contextlib.asynccontextmanager
+    async def _run_lock(self, run_id: str) -> AsyncGenerator[None]:
+        """Koşu başına kilit (devralma ve ayrık iptal aynı kilidi kullanır); son kullanıcı
+        çıkınca kayıt silinir (sızıntı yok)."""
+        lock, users = self._adopt_locks.get(run_id) or (asyncio.Lock(), 0)
+        self._adopt_locks[run_id] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._adopt_locks[run_id]
+            if users <= 1:
+                del self._adopt_locks[run_id]
+            else:
+                self._adopt_locks[run_id] = (lock, users - 1)
+
+    async def _adopt_and_resolve(self, run_id: str, project_id: str, req: ResolveRequest) -> None:
+        """ESCALATED koşuyu devralıp kararı uygular; koşu başına kilit altında (iptal ile aynı
+        kilit: çift tıklama ve retry/cancel yarışı güvenli). Karar devralmadan önce doğrulanır;
+        devralındıktan sonra reddedilirse koşu bellekten çıkarılır."""
         project = self.run_store.get_project(project_id)
         if project is None or not Path(project.path).is_dir():
             raise RunProjectUnavailable("the run's project is not registered or its repo is gone")
-        async with self._adopt_locks.setdefault(run_id, asyncio.Lock()):
+        async with self._run_lock(run_id):
+            if run_id in self._detached_aborts:
+                raise DecisionRejected("cancellation in progress")
             orch = self.orchestrator(project_id)
-            if not orch.has_run(run_id):
-                await orch.adopt_run(run_id)
-            return orch
+            adopted_here = not orch.has_run(run_id)
+            if adopted_here:
+                await orch.adopt_run(run_id, req)
+            try:
+                await orch.resolve(run_id, req)
+            except BaseException:
+                if adopted_here:
+                    await orch.release_adopted(run_id)
+                raise
 
     async def _abort_detached(self, run_id: str, project_id: str) -> None:
-        if run_id in self._detached_aborts:
-            raise DecisionRejected("cancellation in progress")
-        self._detached_aborts.add(run_id)
-        try:
-            wt: WorktreeManager | None = None
-            project = self.run_store.get_project(project_id)
-            if project is not None and Path(project.path).is_dir():
-                wt = self.worktrees(project_id)
-            await abort_detached(self.run_store, wt, run_id, on_event=self._dispatch)
-        finally:
-            self._detached_aborts.discard(run_id)
+        async with self._run_lock(run_id):
+            if run_id in self._detached_aborts:
+                raise DecisionRejected("cancellation in progress")
+            orch = self._orchestrators.get(project_id)
+            if orch is not None and orch.has_run(run_id):
+                await orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
+                return  # arada devralınmış: canlı koşu yolu
+            self._detached_aborts.add(run_id)
+            try:
+                wt: WorktreeManager | None = None
+                project = self.run_store.get_project(project_id)
+                if project is not None and Path(project.path).is_dir():
+                    wt = self.worktrees(project_id)
+                await abort_detached(self.run_store, wt, run_id, on_event=self._dispatch)
+            finally:
+                self._detached_aborts.discard(run_id)
 
     # --- yaşam döngüsü ------------------------------------------------------------------------
 

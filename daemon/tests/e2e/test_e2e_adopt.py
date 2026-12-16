@@ -11,11 +11,13 @@ import pytest
 from aios_daemon.api.hub import OrchestratorHub
 from aios_daemon.contracts.api import ProjectInfo
 from aios_daemon.contracts.errors import (
+    DecisionRejected,
     RunNotResumable,
     RunProjectUnavailable,
     RunWorktreeMissing,
 )
-from aios_daemon.contracts.run import RunState, TaskState
+from aios_daemon.contracts.run import ResolveAction, ResolveRequest, RunState, TaskState
+from aios_daemon.core import gate_runner
 from aios_daemon.core.orchestrator import Orchestrator
 from aios_daemon.core.reconciler import reconcile_on_startup
 
@@ -93,6 +95,7 @@ def test_retry_after_restart_completes_run(tmp_path: Path) -> None:
             assert states == {"W1": TaskState.APPROVED, "W2": TaskState.APPROVED}
             assert "return 42" in (h.repo / "src/a.py").read_text()
             assert_clean(h)
+            assert not (h.wt.root / run_id).exists()
         finally:
             h.close()
 
@@ -234,6 +237,220 @@ def test_hub_project_removed_gives_specific_error(tmp_path: Path) -> None:
             hub._orchestrators.clear()  # pyright: ignore[reportPrivateUsage]
             with pytest.raises(RunProjectUnavailable):
                 await hub.resolve(run_id, retry("W1"))
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def _skip_harness(tmp_path: Path) -> Harness:
+    tasks = [contract("W1", "src/a.py"), contract("W5", "src/b.py")]
+    return make_harness(
+        tmp_path,
+        triage=triage_result(fast=False),
+        planner=[{"summary": "dag", "tasks": tasks}],
+        worker=worker_step({"W1": ["bilgi eksik"], "W5": [{"src/b.py": B2}]}),
+    )
+
+
+def test_adopted_approved_task_worktree_cleaned_on_complete(tmp_path: Path) -> None:
+    h = _skip_harness(tmp_path)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            assert (h.wt.root / run_id / "W5").is_dir()  # APPROVED görevin worktree'si durur
+            await fresh.adopt_run(run_id)
+            await fresh.resolve(run_id, skip("W1"))
+            await fresh.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
+            await fresh.resolve(run_id, APPROVE_MERGE)
+            await fresh.wait_for_state(run_id, RunState.COMPLETED)
+            await fresh.join(run_id)
+            assert_clean(h)
+            assert not (h.wt.root / run_id).exists()
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def test_adopted_approved_task_worktree_cleaned_on_live_abort(tmp_path: Path) -> None:
+    h = _skip_harness(tmp_path)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            await fresh.adopt_run(run_id)
+            await fresh.resolve(run_id, ABORT)
+            await fresh.wait_for_state(run_id, RunState.ABORTED)
+            await fresh.join(run_id)
+            assert_clean(h)
+            assert not (h.wt.root / run_id).exists()
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def _tamper(h: Harness, run_id: str, **fields: str) -> None:
+    task = next(t for t in h.run_store.load_tasks(run_id) if t.task_id == "W1")
+    h.run_store.upsert_task(run_id, task.model_copy(update=fields))
+
+
+def test_adopt_rejects_paths_and_branches_outside_the_run(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            elsewhere = tmp_path / "elsewhere"
+            elsewhere.mkdir()
+            good = next(t for t in h.run_store.load_tasks(run_id) if t.task_id == "W1")
+            assert good.worktree_path is not None
+            for fields in (
+                {"worktree_path": str(elsewhere)},
+                {"worktree_path": f"{good.worktree_path}/../../../elsewhere"},
+                {"worktree_path": str(h.wt.root / run_id / "W2")},
+                {"branch": "main"},
+                {"branch": f"aios/{run_id}/W2"},
+            ):
+                _tamper(h, run_id, **fields)
+                with pytest.raises(RunWorktreeMissing):
+                    await fresh.adopt_run(run_id)
+                assert not fresh.has_run(run_id)
+                h.run_store.upsert_task(run_id, good)
+            await fresh.adopt_run(run_id)  # sağlam kayıt hâlâ devralınır
+            assert fresh.has_run(run_id)
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def test_adopt_rejects_invalid_decision_before_registering(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            bad = [
+                retry("W2"),  # ESCALATED değil (BLOCKED_UPSTREAM)
+                retry("nope"),
+                ResolveRequest(
+                    action=ResolveAction.SWITCH_PROFILE_RETRY,
+                    task_id="W1",
+                    profile_override="undefined-profile",
+                ),
+                APPROVE_MERGE,
+            ]
+            for req in bad:
+                with pytest.raises(DecisionRejected):
+                    await fresh.adopt_run(run_id, req)
+                assert not fresh.has_run(run_id)
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def test_hub_rejected_decision_leaves_nothing_registered(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            h.run_store.set_run_project(run_id, "demo")
+            hub = _hub(h, tmp_path, fresh)
+            with pytest.raises(DecisionRejected):
+                await hub.resolve(run_id, retry("W2"))
+            assert not fresh.has_run(run_id)
+            # Devralındıktan sonra reddedilirse koşu bellekten çıkarılır, durum ESCALATED kalır.
+            real = fresh.resolve
+
+            async def refuse(rid: str, req: ResolveRequest) -> None:
+                raise DecisionRejected("previous decision not yet processed")
+
+            fresh.resolve = refuse  # type: ignore[method-assign]
+            with pytest.raises(DecisionRejected):
+                await hub.resolve(run_id, retry("W1"))
+            fresh.resolve = real  # type: ignore[method-assign]
+            assert not fresh.has_run(run_id)
+            snap = h.run_store.load_run(run_id)
+            assert snap is not None and snap.state is RunState.ESCALATED
+            assert hub._adopt_locks == {}  # pyright: ignore[reportPrivateUsage]
+            await hub.resolve(run_id, retry("W1"))  # sonraki karar yeniden devralır
+            await fresh.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
+            await hub.resolve(run_id, ABORT)
+            await fresh.wait_for_state(run_id, RunState.ABORTED)
+            assert hub._adopt_locks == {}  # pyright: ignore[reportPrivateUsage]
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+@pytest.mark.parametrize("abort_first", [True, False])
+def test_hub_retry_and_abort_race_never_leaves_stale_context(
+    tmp_path: Path, abort_first: bool
+) -> None:
+    h = _harness(tmp_path)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            h.run_store.set_run_project(run_id, "demo")
+            hub = _hub(h, tmp_path, fresh)
+            calls = [hub.resolve(run_id, retry("W1")), hub.resolve(run_id, ABORT)]
+            if abort_first:
+                calls.reverse()
+            await asyncio.gather(*calls, return_exceptions=True)
+            snap = h.run_store.load_run(run_id)
+            assert snap is not None
+            if fresh.has_run(run_id):  # retry kazandı: canlı koşu; iptal ona uygulandı
+                await fresh.wait_for_state(run_id, RunState.ABORTED)
+                await fresh.join(run_id)
+            snap = h.run_store.load_run(run_id)
+            assert snap is not None and snap.state is RunState.ABORTED
+            if not fresh.has_run(run_id):
+                assert not (h.wt.root / run_id).exists()
+            assert_clean(h)
+            assert hub._adopt_locks == {}  # pyright: ignore[reportPrivateUsage]
+        finally:
+            h.close()
+
+    run_async(scenario)
+
+
+def test_adopted_dirty_worktree_baseline_uses_clean_base_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = _harness(tmp_path)
+    seen: list[Path] = []
+    real = gate_runner.compute_baseline
+
+    async def spy(workdir: Path, gates: object, **kw: object) -> object:
+        seen.append(workdir)
+        return await real(workdir, gates, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gate_runner, "compute_baseline", spy)
+
+    async def scenario() -> None:
+        try:
+            run_id, fresh = await _escalated_then_restart(h)
+            task = next(t for t in h.run_store.load_tasks(run_id) if t.task_id == "W1")
+            assert task.worktree_path is not None
+            wtp = Path(task.worktree_path)
+            (wtp / "src/a.py").write_text(
+                "def a():\n    return 'DIRTY'\n"
+            )  # izlenen kirli düzenleme
+            seen.clear()
+            await fresh.adopt_run(run_id)
+            await fresh.resolve(run_id, retry("W1"))
+            await fresh.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
+            assert seen and wtp not in seen  # kirli ağaçta baseline hesaplanmadı
+            assert all(p.name != "W1" for p in seen)
+            await fresh.resolve(run_id, ABORT)
+            await fresh.wait_for_state(run_id, RunState.ABORTED)
         finally:
             h.close()
 

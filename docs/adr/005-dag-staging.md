@@ -498,6 +498,10 @@ sonraki UI fazına bırakılır.
   (eskalasyon olayı yeniden yayınlanmaz), karar canlı koşudaki gibi uygulanır, akış entegrasyon ve
   birleştirmeye aynı yoldan sürer. Karar sonrası dönülen aşama plandan türetilir (Fast Path planı →
   `FAST_PATH`, değilse `EXECUTING_TASKS`). `APPROVED`/`SKIPPED` görevler olduğu gibi kalır.
+  Devralınan koşu GÜNCEL yönlendirme politikasını kullanır (politika kalıcı değildir) — bu, D10.7'nin
+  anlık görüntü niyetinden sapmadır. Worktree yolu/dalı runs.db'ye güvenilmeden kanonik
+  `<root>/<run>/<task>` + `aios/<run>/<task>` ile doğrulanır; karar devralmadan önce doğrulanır;
+  devralma ve ayrık iptal koşu başına aynı kilitle serileşir.
 - Görev `integration_conflict` / `integration_gate_failed` ile düşmüşse D9 yeniden açılışı için
   worktree HEAD'i eski iş commit'i sayılır. Diğer bellek içi ince durum (son hata özeti,
   checkpoint, deneme izi) kalıcı değildir: yeniden denenen görev FixPacket'siz, taze işçiyle

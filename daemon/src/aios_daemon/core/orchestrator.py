@@ -358,12 +358,17 @@ class Orchestrator:
         await ctx.decisions.put(req)
         self._shadow_preempt()  # karar üretim işini sürdürür: gölge çekilir (D3.3)
 
-    async def adopt_run(self, run_id: str) -> None:
+    async def adopt_run(self, run_id: str, decision: ResolveRequest | None = None) -> None:
         """Yeniden başlatma sonrası kalıcı kayıttan ESCALATED koşuyu bu süreçte yeniden kurar ve
         arka plan akışını başlatır (karar beklemeye hazır). Yalnız en az bir görevi ESCALATED olan
         koşular devralınır; koşu düzeyi eskalasyonlar (base_moved, son kapı vb.) yalnız iptal
         edilebilir → `RunNotResumable`. Worktree diskte yoksa `RunWorktreeMissing`. Bellekte zaten
         varsa no-op (idempotent). Doğrulama başarısızsa hiçbir şey kaydedilmez.
+
+        `decision` verilirse devralmadan ÖNCE doğrulanır (görev var ve ESCALATED, profil tanımlı,
+        eylem izinli) → `DecisionRejected`; reddedilen karar koşuyu kaydettirmez. Worktree yolu ve
+        dalı runs.db'ye güvenilmeden kanonik `<root>/<run>/<task>` + `aios/<run>/<task>` ile
+        doğrulanır; uyuşmazlık → `RunWorktreeMissing`, hiçbir şey kaydedilmez.
 
         Bellekteki ince durum (son hata özeti, checkpoint, deneme izi) kalıcı değildir: yeniden
         denenen görev taze işçiyle mevcut worktree içeriğinden başlar (FixPacket yok)."""
@@ -389,6 +394,8 @@ class Orchestrator:
             )
         if any(records[c.task_id].state not in _ADOPTABLE_TASK_STATES for c in contracts):
             raise RunNotResumable("run has tasks in an unexpected state; can only be cancelled")
+        if decision is not None:
+            self._validate_adopt_decision(decision, records, contracts)
         staging = WorktreeInfo(
             run_id=run_id,
             task_id=STAGING_TASK_ID,
@@ -404,19 +411,12 @@ class Orchestrator:
         for c in contracts:
             rec = records[c.task_id]
             runner = TaskRunner(run_id, c, deps)
-            info: WorktreeInfo | None = None
+            info = self._adopt_info(run_id, c.task_id, rec, snap.base_commit)
             work_commit: str | None = None
             if rec.state is TaskState.ESCALATED:
-                if not rec.worktree_path:
+                if info is None:
                     raise RunWorktreeMissing(f"task {c.task_id}: worktree path not recorded")
-                self._require_dir(rec.worktree_path, f"task {c.task_id}")
-                info = WorktreeInfo(
-                    run_id=run_id,
-                    task_id=c.task_id,
-                    path=rec.worktree_path,
-                    branch=rec.branch or f"aios/{run_id}/{c.task_id}",
-                    base_commit=rec.base_commit or snap.base_commit,
-                )
+                self._require_dir(info.path, f"task {c.task_id}")
                 if rec.escalation_reason in _STAGING_REASONS:
                     try:  # D9 yeniden açılışı eski commit'i taşıyabilsin
                         work_commit = await git_out(Path(info.path), "rev-parse", "HEAD")
@@ -428,10 +428,74 @@ class Orchestrator:
             ctx.runners[c.task_id] = runner
             if rec.state not in (TaskState.PENDING, TaskState.BLOCKED_UPSTREAM):
                 ctx.started.add(c.task_id)
+        # Yukarıdaki git beklemeleri sırasında koşu iptal edilmiş/devralınmış olabilir: kayıttan
+        # hemen önce (arada await yok) yeniden doğrula.
+        if run_id in self._runs:
+            return
+        fresh = self.run_store.load_run(run_id)
+        if fresh is None or fresh.state is not RunState.ESCALATED:
+            state = "missing" if fresh is None else fresh.state.value
+            raise RunNotResumable(f"run changed while adopting ({state}); can only be cancelled")
         self._runs[run_id] = ctx
         ctx.task = asyncio.create_task(
             self._drive(ctx, adopted=True), name=f"aios-run-{run_id}-adopted"
         )
+        # Akış ilk adımına ulaşsın: henüz başlamamış görev iptal edilirse `_drive` hiç çalışmaz
+        # ve `_finish_abort` (temizlik) atlanırdı.
+        await asyncio.sleep(0)
+
+    def _adopt_info(
+        self, run_id: str, task_id: str, rec: TaskRecord, base_commit: str
+    ) -> WorktreeInfo | None:
+        """Kayıtlı worktree varsa kanonik `WorktreeInfo` (runs.db yoluna güvenilmez). Yol
+        `<wt.root>/<run>/<task>` ve dal `aios/<run>/<task>` olmak zorunda; değilse
+        `RunWorktreeMissing`. Kayıtlı yol yoksa (hiç worktree açılmamış görev) None."""
+        if not rec.worktree_path:
+            return None
+        canonical = (self.wt.root.resolve() / run_id / task_id).resolve()
+        if Path(rec.worktree_path).resolve() != canonical:
+            raise RunWorktreeMissing(f"task {task_id}: recorded worktree path is outside the run")
+        branch = f"aios/{run_id}/{task_id}"
+        if rec.branch is not None and rec.branch != branch:
+            raise RunWorktreeMissing(f"task {task_id}: unexpected recorded branch: {rec.branch}")
+        return WorktreeInfo(
+            run_id=run_id,
+            task_id=task_id,
+            path=str(canonical),
+            branch=branch,
+            base_commit=rec.base_commit or base_commit,
+        )
+
+    def _validate_adopt_decision(
+        self,
+        req: ResolveRequest,
+        records: dict[str, TaskRecord],
+        contracts: list[TaskContract],
+    ) -> None:
+        if req.action not in _ACCEPTS[RunState.ESCALATED]:
+            raise DecisionRejected(f"'{req.action.value}' is not expected in state escalated")
+        if req.profile_override is not None and req.profile_override not in self.policy.profiles:
+            raise DecisionRejected(f"profile not defined: {req.profile_override}")
+        rec = records.get(req.task_id or "")
+        if (
+            rec is None
+            or req.task_id not in {c.task_id for c in contracts}
+            or rec.state is not TaskState.ESCALATED
+        ):
+            raise DecisionRejected(f"ESCALATED task not found: {req.task_id}")
+
+    async def release_adopted(self, run_id: str) -> None:
+        """Devralınmış ama karar uygulanamamış koşuyu bellekten çıkarır (durum korunur: runs.db'de
+        ESCALATED kalır, sonraki karar yeniden devralır)."""
+        ctx = self._runs.get(run_id)
+        if ctx is None or ctx.aborting:
+            return
+        task = ctx.task
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._runs.pop(run_id, None)
 
     @staticmethod
     def _require_dir(path: str, what: str) -> None:
