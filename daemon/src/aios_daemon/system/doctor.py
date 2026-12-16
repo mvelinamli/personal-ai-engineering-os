@@ -28,6 +28,7 @@ from aios_daemon.contracts.system import (
     DoctorStatus,
 )
 from aios_daemon.system.ports import CommandRunner, HttpProbe, ProbeError, Which
+from aios_daemon.system.providers import INSTALL_HINTS, model_ids, model_present
 from aios_daemon.system.report import aggregate
 
 MIN_GIT = (2, 30)
@@ -42,11 +43,7 @@ PROVIDER_BINARIES: dict[str, str] = {
     "claude_code_cli": "claude",
     "openai_codex_cli": "codex",
     "google_gemini_cli": "gemini",
-}
-_INSTALL_HINTS: dict[str, str] = {
-    "claude": "npm i -g @anthropic-ai/claude-code && claude login",
-    "codex": "npm i -g @openai/codex && codex login",
-    "gemini": "npm i -g @google/gemini-cli && gemini",
+    "google_antigravity_cli": "agy",  # ADR-011
 }
 _SECRET_KEY_RE = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)", re.IGNORECASE)
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
@@ -320,36 +317,13 @@ async def _check_provider(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCh
             "provider", name, "warn", "ikili belirlenemedi", "config.yaml'a binary ekleyin"
         )
     base = Path(binary).name
-    hint = _INSTALL_HINTS.get(base, f"{base} komutunu kurup PATH'e ekleyin")
+    hint = INSTALL_HINTS.get(base, f"{base} komutunu kurup PATH'e ekleyin")
     found, text = await ctx.version_of(binary)
     if found is None:
         return _item("provider", name, "warn", f"{base} not found", hint)
     if _parse_version(text) is None:
         return _item("provider", name, "warn", f"{base}: {text}", f"{base} --version")
     return _item("provider", name, "pass", f"{base} {text}")
-
-
-def _model_ids(payload: Any) -> set[str]:
-    """OpenAI (``data[].id``) ve Ollama yerel (``models[].name|model``) biçimleri."""
-    ids: set[str] = set()
-    if not isinstance(payload, dict):
-        return ids
-    top = cast("dict[str, Any]", payload)
-    for key, fields in (("data", ("id",)), ("models", ("name", "model"))):
-        raw: Any = top.get(key)
-        if not isinstance(raw, list):
-            continue
-        for m in cast("list[Any]", raw):
-            if isinstance(m, dict):
-                entry = cast("dict[str, Any]", m)
-                for f in fields:
-                    if entry.get(f):
-                        ids.add(str(entry[f]))
-    return ids
-
-
-def _model_present(model: str, ids: set[str]) -> bool:
-    return model in ids or f"{model}:latest" in ids
 
 
 async def _check_local(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCheckItem:
@@ -373,12 +347,12 @@ async def _check_local(ctx: _Ctx, name: str, cfg: ProviderConfig) -> DoctorCheck
         return _item("local_llm", name, "warn", f"{url} returned HTTP {resp.status}", hint)
     try:
         payload: Any = json.loads(resp.body)
-        ids = _model_ids(payload)
+        ids = model_ids(payload)
     except (ValueError, AttributeError):
         return _item("local_llm", name, "warn", f"{url} did not return valid JSON", None)
     ids.discard("")
     wanted = sorted(set(cfg.models.values()))
-    missing = [m for m in wanted if not _model_present(m, ids)]
+    missing = [m for m in wanted if not model_present(m, ids)]
     if not ids:
         first = wanted[0] if wanted else "<model>"
         return _item("local_llm", name, "warn", "server lists no models", f"ollama pull {first}")

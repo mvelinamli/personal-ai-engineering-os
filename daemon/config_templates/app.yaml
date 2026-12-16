@@ -29,7 +29,22 @@ providers:
   #   max_concurrency: 2
   #   cooldown_on_quota_sec: 900
   #   models: { default: "gpt-5.3-codex" }
-  # Optional: enable if Gemini CLI is installed (ADR-006). Runs in read-only modes only
+  # Optional: Antigravity CLI (`agy`), Google's replacement for Gemini CLI on personal accounts
+  # (ADR-011). Install: curl -fsSL https://antigravity.google/cli/install.sh | bash ; sign in: agy login.
+  # Easiest: Settings > Connections writes this for you (no need to edit this file). Read-only roles
+  # only (planner/verifier/architect/triage); it cannot edit files. UNVERIFIED defaults: the model
+  # IDs below (see `agy models`) and the command_template (same grammar as google_cli; prompt via stdin).
+  # antigravity_cli:
+  #   driver: "google_antigravity_cli"
+  #   binary: "agy"
+  #   parser_mode: "json"               # json | stream_json | text
+  #   max_concurrency: 1
+  #   cooldown_on_quota_sec: 900
+  #   models: { pro: "gemini-3-pro", flash: "gemini-3-flash" }
+  # Optional: enable if Gemini CLI is installed (ADR-006). NOTE: since 2026-06-18 Gemini CLI no
+  # longer serves personal Google accounts; it works only with a paid API key (GEMINI_API_KEY) or
+  # Code Assist Standard/Enterprise. Personal accounts: use the antigravity_cli block above.
+  # Runs in read-only modes only
   # (planner/verifier/architect/triage); cannot be a worker. Personal ~/.gemini settings/notes are loaded;
   # extensions and MCP servers are off by default, only the names listed below are enabled (these
   # can run their own processes/hooks even in plan mode — ADR-006 K9). An extension's MCP
@@ -60,3 +75,9 @@ providers:
   #   base_url: "http://127.0.0.1:11434/v1"
   #   max_concurrency: 1
   #   models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }
+  # Optional: LM Studio (default port 1234) or llama.cpp server (default port 8080).
+  # local_lmstudio:
+  #   driver: "openai_compatible_http"
+  #   base_url: "http://127.0.0.1:1234/v1"
+  #   max_concurrency: 1
+  #   models: { default: "your-model-id" }   # the id shown by LM Studio / GET /v1/models

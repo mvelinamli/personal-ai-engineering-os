@@ -75,7 +75,7 @@ describe("kurulum ekranı (mode=setup)", () => {
     expect(screen.getByText("daemon kurulum modunda")).toBeInTheDocument();
   });
 
-  it("bilgi yoksa sağlık yeniden kontrol edilir ve doğrudan kabuğa geçilir", async () => {
+  it("bilgi yoksa sağlık yeniden kontrol edilir; bağlantı adımı atlanabilir ve kabuğa geçilir", async () => {
     let mode = "setup";
     const { client } = makeApp((u) => {
       if (u.endsWith("/api/health")) return res(200, { status: "ok", mode });
@@ -87,6 +87,10 @@ describe("kurulum ekranı (mode=setup)", () => {
     });
     render(<App client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Kurulumu başlat" }));
+    // ADR-011: bootstrap sonrası isteğe bağlı "modellerinizi bağlayın" adımı; atlanınca kabuk açılır.
+    expect(await screen.findByRole("heading", { name: "Modellerinizi bağlayın" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Ana gezinme" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Devam et" }));
     expect(await screen.findByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
   });
 
@@ -153,6 +157,7 @@ describe("kurulum ekranı (mode=setup)", () => {
     expect(screen.queryByRole("navigation", { name: "Ana gezinme" })).toBeNull();
     healthOk = true;
     fireEvent.click(screen.getByRole("button", { name: "Yeniden kontrol et" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Devam et" }));
     expect(await screen.findByRole("navigation", { name: "Ana gezinme" })).toBeInTheDocument();
   });
 

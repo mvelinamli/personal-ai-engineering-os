@@ -514,3 +514,19 @@ def test_login_resolver_empty_falls_back_to_injected_env(home: Path) -> None:
     assert by_id(rep)["core.login_path"].status == "warn"
     assert runner.envs and all(e is not None and e["FOO"] == "bar" for e in runner.envs)
     assert all(e is not None and e["PATH"] == "/gui/bin" for e in runner.envs)
+
+
+def test_antigravity_provider_is_checked_with_install_hint(home: Path) -> None:
+    agy = """
+  antigravity_cli:
+    driver: "google_antigravity_cli"
+    binary: "agy"
+    models: { pro: "gemini-3-pro" }
+"""
+    make_config(home, agy)
+    rep = by_id(doctor(home))
+    assert rep["provider.antigravity_cli"].status == "pass"
+    make_config_missing = by_id(doctor(home, which=which_all(frozenset({"agy"}))))
+    item = make_config_missing["provider.antigravity_cli"]
+    assert item.status == "warn"
+    assert item.fix_hint is not None and "antigravity.google/cli/install.sh" in item.fix_hint

@@ -31,6 +31,15 @@ export type SearchMatch = S["SearchMatch"];
 export type DoctorReport = S["DoctorReport"];
 export type DoctorCheckItem = S["DoctorCheckItem"];
 export type BootstrapResult = S["BootstrapResult"];
+// Sağlayıcı bağlama (ADR-011).
+export type ProviderDetection = S["ProviderDetection"];
+export type DetectedCli = S["DetectedCli"];
+export type DetectedLocalServer = S["DetectedLocalServer"];
+export type ConfiguredProvider = S["ConfiguredProvider"];
+export type ProviderList = S["ProviderList"];
+export type ProviderUpsert = S["ProviderUpsert"];
+export type ProviderMutation = S["ProviderMutation"];
+export type ProviderCheck = S["ProviderCheck"];
 /** Varsayılanlı alanlar (git init / overwrite) isteğe bağlıdır; yalnız `project_path` zorunlu. */
 export type ProjectInitRequest = Pick<S["ProjectInitRequest"], "project_path"> & Partial<S["ProjectInitRequest"]>;
 export type ProjectInitResult = S["ProjectInitResult"];

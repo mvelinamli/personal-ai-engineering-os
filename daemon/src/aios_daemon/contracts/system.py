@@ -98,3 +98,113 @@ class SystemHealth(BaseModel):
 
     status: Literal["ok"] = "ok"
     mode: DaemonMode = "normal"
+
+
+# --- Sağlayıcı bağlama (ADR-011): tespit, yapılandırma, katman ---------------
+
+CliId = Literal["claude", "codex", "agy", "gemini"]
+AuthState = Literal["signed_in", "signed_out", "unknown"]
+ProviderSource = Literal["config", "overlay"]
+ProviderKind = Literal["cli", "local"]
+CheckStatus = Literal["ok", "warn", "fail"]
+PROVIDER_NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+
+
+class DetectedCli(BaseModel):
+    """Makinede aranan abonelik CLI'ı. Hiçbir alan sır/kimlik taşımaz."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: CliId
+    label: str
+    driver: str  # contracts.config.DriverName değerlerinden biri
+    binary: str  # aranan ad
+    installed: bool
+    version: str | None = None
+    auth: AuthState = "unknown"
+    install_hint: str
+    login_hint: str
+    note: str | None = None  # ör. "Gemini CLI artık kişisel hesaplara hizmet vermiyor"
+    suggested_models: dict[str, str] = Field(default_factory=dict[str, str])  # takma ad → model id
+    available_models: list[str] = Field(default_factory=list[str])  # CLI'nin listelediği (varsa)
+    configured_as: list[str] = Field(default_factory=list[str])  # bu sürücüyle yapılandırılanlar
+
+
+class DetectedLocalServer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    base_url: str
+    reachable: bool
+    models: list[str] = Field(default_factory=list[str])
+    configured_as: list[str] = Field(default_factory=list[str])
+    detail: str = ""
+
+
+class ProviderDetection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    clis: list[DetectedCli] = Field(default_factory=list[DetectedCli])
+    local_servers: list[DetectedLocalServer] = Field(default_factory=list[DetectedLocalServer])
+
+
+class ConfiguredProvider(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    driver: str
+    kind: ProviderKind
+    source: ProviderSource
+    binary: str | None = None
+    base_url: str | None = None
+    models: dict[str, str] = Field(default_factory=dict[str, str])
+    removable: bool  # yalnız katman (overlay) girdileri silinebilir
+
+
+class ProviderList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    providers: list[ConfiguredProvider] = Field(default_factory=list[ConfiguredProvider])
+    overlay_errors: list[str] = Field(
+        default_factory=list[str]
+    )  # atlanan geçersiz katman girdileri
+    restart_pending: bool = False  # katman, çalışan daemon'un yüklediğinden farklı
+
+
+class ProviderUpsert(BaseModel):
+    """``POST /api/system/providers`` gövdesi. ``config.yaml`` girdisinin adı kullanılamaz."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=PROVIDER_NAME_PATTERN)
+    kind: ProviderKind
+    driver: str | None = None  # cli: claude_code_cli | openai_codex_cli | google_antigravity_cli |
+    # google_gemini_cli; local: openai_compatible_http (varsayılan)
+    binary: str | None = None
+    base_url: str | None = None
+    models: dict[str, str] | None = None  # takma ad → model id; None → sürücü varsayılanı (cli)
+    # Yalnız kimlikler: sunucu okunur takma adları üretir (arayüzdeki onay kutuları için).
+    model_ids: list[str] | None = None
+
+
+class ProviderMutation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ConfiguredProvider | None = None
+    restart_required: bool  # True → yeni yapılandırma daemon yeniden başlayınca etkinleşir
+    routing_snippet: str | None = None  # isteğe bağlı: routing_policy.yaml'a eklenebilecek örnek
+    hints: list[str] = Field(default_factory=list[str])
+
+
+class ProviderCheck(BaseModel):
+    """``POST /api/system/providers/{name}/check``: LLM çağrısı yok (0 token)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    status: CheckStatus
+    detail: str
+    hint: str | None = None
+    models_found: list[str] = Field(default_factory=list[str])
+    models_missing: list[str] = Field(default_factory=list[str])

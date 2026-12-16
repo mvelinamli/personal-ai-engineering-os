@@ -624,6 +624,15 @@ hatasında yalnız soy `BLOCKED_UPSTREAM`): `daemon/tests/e2e/test_e2e_dag.py`.
 [ADR-006](adr/006-google-surucu-kalici-devre-kesici.md) (ayrıntılar §8, §8b, §9). DoD 1–5 kapalı;
 E (UI, c08599b/4f0e6a8) ve G (2190b12) sonrası daemon, ui + `gen:types:check` ve desktop kapıları
 yeşil.
+* **Sağlayıcı bağlama ve Antigravity CLI** (ADR-011, [adr/011](adr/011-saglayici-baglama-antigravity.md)):
+  kullanıcının `config.yaml`'ı yeniden yazılmaz; arayüzden eklenen sağlayıcılar
+  `~/.aios/providers.local.yaml` katmanına (atomik, 0600) yazılır ve `load_app_config` tarafından
+  birleştirilir (ad çakışmasında `config.yaml` kazanır). `GET /api/system/providers/detect`,
+  `GET|POST /api/system/providers`, `DELETE /api/system/providers/{ad}`,
+  `POST /api/system/providers/{ad}/check` (0 token; kurulum modunda da açık). Gemini CLI kişisel
+  Google hesaplarına hizmet vermediği için yeni sürücü `google_antigravity_cli` (`drivers/antigravity_cli.py`,
+  ikili `agy`): yalnız okuma rolleri; `text_only` boş geçici cwd, `read_only` sonradan çalışma ağacı
+  doğrulaması (değişirse politika ihlali). `google_gemini_cli` (ücretli API anahtarı) aynen çalışır.
 * **Google (Gemini CLI) sürücüsü** (`drivers/google_cli.py`): yalnız okuma kipleri, zorunlu
   güvenlik argümanları, sabit şablon dilbilgisi, istem stdin'de, çalışma alanı yalıtımı;
   sahte ikiliyle smoke + uçtan uca (`daemon/tests/e2e/test_e2e_google.py`). Bayrak/çıktı

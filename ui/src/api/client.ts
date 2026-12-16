@@ -1,6 +1,11 @@
 // REST istemcisi: Bearer token, ApiError ayrıştırma. Orkestrasyon mantığı YOK; yalnız uç çağrıları.
 import { t, type MsgRef } from "../i18n";
 import type {
+  ProviderCheck,
+  ProviderDetection,
+  ProviderList,
+  ProviderMutation,
+  ProviderUpsert,
   ApiError,
   ApplyFindingResponse,
   ChangeModelRequest,
@@ -408,6 +413,21 @@ export class ApiClient {
   systemDoctor = () => this.request<DoctorReport>("GET", "/api/system/doctor");
   /** `POST /api/system/bootstrap`: eksik ~/.aios yapısını üretir; kurulum modunda süreç içi normal moda geçirir. */
   systemBootstrap = () => this.request<BootstrapResult>("POST", "/api/system/bootstrap");
+  // --- sağlayıcı bağlama (ADR-011; kurulum modunda da açık) ---
+  /** CLI + yerel sunucu tespiti (0 token). `scanUrls`: elle girilen yerel adresler. */
+  systemProvidersDetect = (scanUrls: readonly string[] = []) => {
+    const p = new URLSearchParams();
+    for (const u of scanUrls) p.append("scan_url", u);
+    const q = p.toString();
+    return this.request<ProviderDetection>("GET", `/api/system/providers/detect${q ? `?${q}` : ""}`);
+  };
+  systemProviders = () => this.request<ProviderList>("GET", "/api/system/providers");
+  systemProviderUpsert = (body: ProviderUpsert) =>
+    this.request<ProviderMutation>("POST", "/api/system/providers", body);
+  systemProviderRemove = (name: string) =>
+    this.request<ProviderMutation>("DELETE", `/api/system/providers/${enc(name)}`);
+  systemProviderCheck = (name: string) =>
+    this.request<ProviderCheck>("POST", `/api/system/providers/${enc(name)}/check`);
   /** `GET /api/projects/{id}/tree?path=`: tek dizin seviyesi (salt okunur; ADR-010 D7). */
   projectTree = (id: string, path = "") =>
     this.request<ProjectTree>("GET", `/api/projects/${enc(id)}/tree${qs({ path })}`);

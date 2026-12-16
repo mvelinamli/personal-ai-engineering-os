@@ -106,3 +106,27 @@ def write_private_new(path: Path, data: bytes, mode: int = 0o600) -> bool:
         if tmp_made:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
+
+
+def write_private_atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Dosyayı atomik olarak (yeniden) yazar: aynı dizinde ``O_EXCL`` geçici dosya → ``fsync`` →
+    ``os.replace``. Hedef hiçbir zaman yarım içerikle görünmez; var olan dosyanın yerine geçer.
+
+    Hedef sembolik bağsa reddedilir (``OSError``): ``os.replace`` bağı değil hedef adı değiştirir
+    ama kullanıcının bilmediği bir yönlendirmeyi sessizce bozmamak için hiç yazılmaz.
+    """
+    if path.is_symlink():
+        raise OSError(f"{path} is a symlink; not written")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise

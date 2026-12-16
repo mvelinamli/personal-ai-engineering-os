@@ -11,7 +11,12 @@ from aios_daemon.contracts.blackboard import TaskCategory
 from aios_daemon.contracts.control import VerificationPolicy
 
 DriverName = Literal[
-    "claude_code_cli", "openai_codex_cli", "openai_compatible_http", "google_gemini_cli", "mock"
+    "claude_code_cli",
+    "openai_codex_cli",
+    "openai_compatible_http",
+    "google_gemini_cli",
+    "google_antigravity_cli",  # ADR-011: Antigravity CLI (`agy`), Gemini CLI halefi
+    "mock",
 ]
 
 # Google sürücüsünün stdout biçimi (ADR-006 D2); {output_format} sırasıyla
@@ -22,13 +27,15 @@ ParserMode = Literal["stream_json", "json", "text"]
 # güvenlik bayraklarını sürücü kendisi ekler (google_enforced_args).
 COMMAND_TEMPLATE_PLACEHOLDERS: frozenset[str] = frozenset({"binary", "model", "output_format"})
 # Yalnız bu sürücüler command_template / parser_mode / gemini_* alanlarını okur.
-TEMPLATED_DRIVERS: frozenset[str] = frozenset({"google_gemini_cli"})
+TEMPLATED_DRIVERS: frozenset[str] = frozenset({"google_gemini_cli", "google_antigravity_cli"})
 _TEMPLATED_FIELDS: tuple[str, ...] = (
     "command_template",
     "parser_mode",
     "gemini_extensions",
     "gemini_mcp_servers",
 )
+# Yalnız google_gemini_cli (gemini'ye özgü eklenti/MCP bayrakları; agy için anlamsız, ADR-011 D2).
+_GEMINI_ONLY_FIELDS: tuple[str, ...] = ("gemini_extensions", "gemini_mcp_servers")
 
 # Sürücünün şablondan bağımsız olarak HER çağrıda argv[1:]'e (ikiliden hemen sonra, şablonun geri
 # kalanından önce) eklediği sabit güvenlik argümanları (ADR-006 D1, K1 yalnız okuma). Eklenti ve
@@ -88,6 +95,17 @@ def gemini_name_errors(field: str, names: Sequence[str], *, case_insensitive: bo
     return errors
 
 
+# google_antigravity_cli için varsayılan şablon (ADR-011 D2). DOĞRULANMADI: `agy -p` bayrağının
+# stdin'den ek bağlam okuyup okumadığı belgelenmemiştir; sürücü istemi stdin'e yazar. Aksi
+# çıkarsa `command_template` ile değiştirilebilir. Onay/yetki bayrağı İÇERMEZ ve şablon dilbilgisi
+# (yalnız -m/-o/-p yuvaları) `--dangerously-skip-permissions` gibi bayrakları reddeder.
+ANTIGRAVITY_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
+    "{binary}",
+    "--model={model}",
+    "--output-format={output_format}",
+    "-p",
+    "Follow the instructions above.",
+)
 # command_template None iken sürücünün kullandığı şablon (google_enforced_args ayrıca eklenir).
 GOOGLE_DEFAULT_COMMAND_TEMPLATE: tuple[str, ...] = (
     "{binary}",
@@ -268,7 +286,8 @@ class ProviderConfig(BaseModel):
     # (ADR-006 D6, K4: 60 → 120, tavan 120 s).
     rate_backoff_base_sec: int = Field(default=60, ge=1)
     rate_backoff_max_sec: int = Field(default=120, ge=1)
-    # Yalnız google_gemini_cli: argüman listesi (kabuk yok); None → GOOGLE_DEFAULT_COMMAND_TEMPLATE.
+    # Yalnız google_gemini_cli / google_antigravity_cli: argüman listesi (kabuk yok); None →
+    # sürücünün varsayılan şablonu (GOOGLE_/ANTIGRAVITY_DEFAULT_COMMAND_TEMPLATE).
     # Şablon sabit dilbilgisine uyar (TEMPLATE_SLOT_FLAGS); sürücü google_enforced_args'ı ekler.
     command_template: list[str] | None = None
     parser_mode: ParserMode = "stream_json"
@@ -287,13 +306,19 @@ class ProviderConfig(BaseModel):
             errors += binary_errors(self.binary)
         if self.driver not in TEMPLATED_DRIVERS:
             errors += [
-                f"{name} is only used with the {', '.join(sorted(TEMPLATED_DRIVERS))} driver"
+                f"{name} is only used with the google_gemini_cli or google_antigravity_cli driver"
                 for name in _TEMPLATED_FIELDS
                 if name in self.model_fields_set
             ]
         else:
             if self.command_template is not None:
                 errors += command_template_errors(self.command_template, self.parser_mode)
+            if self.driver != "google_gemini_cli":
+                errors += [
+                    f"{name} is only used with the google_gemini_cli driver"
+                    for name in _GEMINI_ONLY_FIELDS
+                    if name in self.model_fields_set
+                ]
             errors += gemini_name_errors(
                 "gemini_extensions", self.gemini_extensions, case_insensitive=True
             )

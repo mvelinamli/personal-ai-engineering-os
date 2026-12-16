@@ -5,6 +5,7 @@ import { Button, ErrorNote } from "../../components/ui";
 import { useApi } from "../../hooks";
 import { useT } from "../../i18n";
 import { BootstrapSummary, useBootstrap } from "./useBootstrap";
+import { ConnectionsPanel } from "./ConnectionsPanel";
 import { DoctorPanel } from "./DoctorPanel";
 import { restartText } from "./systemText";
 
@@ -14,20 +15,21 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
   const { busy, result, error, run } = useBootstrap();
   const [showDoctor, setShowDoctor] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [pendingContinue, setPendingContinue] = useState(false);
   const [checking, setChecking] = useState(false);
 
   const [needsRecheck, setNeedsRecheck] = useState(false);
+  // Adım 2 (ADR-011): bootstrap sonrası isteğe bağlı "modellerinizi bağlayın"; kabuk yalnız buradan açılır.
+  const [connectStep, setConnectStep] = useState(false);
 
-  /** Sağlığı yeniden okur; yalnız mode==="normal" doğrulanırsa true döner (kabuk yalnız o zaman açılır). */
-  async function recheck(autoContinue: boolean): Promise<boolean> {
+  /** Sağlığı yeniden okur; yalnız mode==="normal" doğrulanırsa true döner (sonraki adım yalnız o zaman açılır). */
+  async function recheck(): Promise<boolean> {
     setChecking(true);
     setNote(null);
     try {
       const h = await api.health();
       if (h.mode === "normal") {
         setNeedsRecheck(false);
-        if (autoContinue) onReady();
+        setConnectStep(true);
         return true;
       }
       setNote(t("system.setup.stillSetup"));
@@ -41,7 +43,6 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
   }
 
   async function start() {
-    setPendingContinue(false);
     const r = await run();
     if (!r || r.restart_required) return;
     if (r.mode !== "normal") {
@@ -49,9 +50,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
       setNote(t("system.setup.stuck"));
       return;
     }
-    const hasInfo = (r.hints?.length ?? 0) > 0 || (r.created_files?.length ?? 0) > 0;
-    const ok = await recheck(!hasInfo);
-    if (ok && hasInfo) setPendingContinue(true);
+    await recheck();
   }
 
   const restart = result?.restart_required === true;
@@ -79,7 +78,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
       </ol>
 
       <div className="space-y-3">
-        <Button tone="primary" onClick={() => void start()} disabled={busy || checking || pendingContinue}>
+        <Button tone="primary" onClick={() => void start()} disabled={busy || checking || connectStep}>
           {busy ? t("system.setup.installing") : t("system.setup.start")}
         </Button>
         <ErrorNote text={error} />
@@ -95,16 +94,22 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
         )}
         {result && <BootstrapSummary result={result} />}
         {(restart || needsRecheck) && (
-          <Button onClick={() => void recheck(true)} disabled={checking}>
+          <Button onClick={() => void recheck()} disabled={checking}>
             {t("system.setup.recheck")}
           </Button>
         )}
-        {pendingContinue && (
+      </div>
+
+      {connectStep && (
+        <section aria-label={t("connections.setup.title")} className="space-y-3 border-t border-line pt-4">
+          <h2 className="text-base font-semibold text-ink">{t("connections.setup.title")}</h2>
+          <p className="text-xs text-ink-3">{t("connections.setup.skipHelp")}</p>
+          <ConnectionsPanel />
           <Button tone="primary" onClick={onReady}>
             {t("system.setup.continue")}
           </Button>
-        )}
-      </div>
+        </section>
+      )}
 
       <section className="space-y-3 border-t border-line pt-4" aria-label={t("system.setup.healthAria")}>
         <p className="text-sm text-ink-2">{t("system.setup.previewHelp")}</p>
