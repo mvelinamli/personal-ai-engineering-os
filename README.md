@@ -14,15 +14,20 @@ the result with a different model family, and hands you a merge card. Determinis
 owns the queue, worktrees, budgets and circuit breakers; LLMs only read their own context slice and
 produce decisions or code.
 
-<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
-![System Health](docs/images/settings.png)
-*System Health: environment diagnosis and driver status.*
+![Main IDE view](docs/images/ide.png)
+*Main IDE view: activity bar, file tree, an open file tab, agent panel and status bar.*
+
+![Run tab](docs/images/run.png)
+*Run tab: live event log and the decision card shown when a run escalates (mock driver).*
 
 ![Command palette](docs/images/palette.png)
 *Command palette (`Cmd+K` / `Ctrl+K`).*
 
 ![AI Lab](docs/images/lab.png)
-*AI Lab: shadow A/B experiments and statistics.*
+*AI Lab: per-model statistics and run history; shadow A/B and advisor tabs.*
+
+![System Health](docs/images/settings.png)
+*Settings / System health: environment diagnosis and driver status.*
 
 > The UI is in English by default; Turkish is selectable under Settings or with Cmd/Ctrl+K ("Dil: Türkçe").
 
@@ -213,7 +218,8 @@ line. There is no file editing in the UI. The daemon exposes three read-only end
 registered project roots, honoring `.gitignore`, rejecting symlinks and hidden paths:
 `GET /api/projects/{id}/tree`, `/file` and `/search` (see ADR-010 D7).
 
-<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
+![Project search](docs/images/search.png)
+*Search panel: project-wide results, each opening at its line.*
 
 ### Keyboard shortcuts
 
