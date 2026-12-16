@@ -482,3 +482,31 @@ sonraki UI fazına bırakılır.
       kapı = `scope: "staging"` ve `task_id` yok; eski koşu olayları için `"integration"`.
   12. ✔ **M6 (D, E):** `gate_modified_tracked` uyarı yükü `{gate_modified_tracked: [yol…]}`
       (`kept_worktrees` gibi); UI `describeEvent` bunu gösterir.
+
+## Değişiklik 2026-12-16: yeniden başlatma sonrası ESCALATED koşunun devralınması
+
+Önceki davranış: daemon yeniden başlayınca ESCALATED koşu olduğu gibi kalırdı (`reconciler`
+`_KEEP_RUN`), UI Retry/Skip gösterirdi ama `Hub.resolve` yalnız ABORT kabul eder, gerisi 409
+`run_not_resumable` verirdi. Yeni davranış:
+
+- En az bir görevi `ESCALATED` olan koşuda `retry_escalated` / `switch_profile_retry` /
+  `skip_task` geldiğinde `Hub.resolve`, koşu başına kilit altında `Orchestrator.adopt_run` çağırır:
+  koşu `runs.db`'den (anlık görüntü + `tasks` tablosu + plan sözleşmeleri) yeniden kurulur —
+  `_Run` (güncel politikanın derin kopyası), `_staging` bağlaması (`<root>/<run>/_staging`),
+  görev başına `TaskRunner.adopt(kayıt, WorktreeInfo)`; `started` = başlamış görevler. Triage/plan/
+  staging açılışı atlanır; `_resume_flow` → `_run_tasks(adopted=True)` doğrudan karar bekler
+  (eskalasyon olayı yeniden yayınlanmaz), karar canlı koşudaki gibi uygulanır, akış entegrasyon ve
+  birleştirmeye aynı yoldan sürer. Karar sonrası dönülen aşama plandan türetilir (Fast Path planı →
+  `FAST_PATH`, değilse `EXECUTING_TASKS`). `APPROVED`/`SKIPPED` görevler olduğu gibi kalır.
+- Görev `integration_conflict` / `integration_gate_failed` ile düşmüşse D9 yeniden açılışı için
+  worktree HEAD'i eski iş commit'i sayılır. Diğer bellek içi ince durum (son hata özeti,
+  checkpoint, deneme izi) kalıcı değildir: yeniden denenen görev FixPacket'siz, taze işçiyle
+  mevcut worktree içeriğinden başlar.
+- Devralınamayan durumlar (yalnız ABORT): görev eskalasyonu olmayan koşu düzeyi eskalasyon
+  (`base_moved`, son kapı kırmızı, `no_approved_tasks`, birleştirme `infra`) → 409
+  `run_not_resumable`; staging ya da ESCALATED görev worktree'si diskte yok → 409
+  `worktree_missing` (hiçbir şey kaydedilmez); proje kaydı yok/repo yolu yok → 409
+  `project_unavailable`. Çift tıklama: ikinci istek kilidi alınca koşu bellekte bulunur
+  (yeniden kurulmaz), kararı canlı koşu kuralları reddeder (409 `conflict`).
+- INTERRUPTED koşular hâlâ yalnız ABORT kabul eder.
+- UI: karar eyleminin hatası ESCALATED kartında butonların yanında da gösterilir.

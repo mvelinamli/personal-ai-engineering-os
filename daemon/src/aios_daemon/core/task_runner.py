@@ -369,6 +369,21 @@ class TaskRunner:
             return None
         return name, self.deps.policy.profiles[name]
 
+    def adopt(
+        self, record: TaskRecord, info: WorktreeInfo | None, *, work_commit: str | None = None
+    ) -> None:
+        """Yeniden başlatma sonrası kalıcı kayıttan devralma: kayıt ve (ESCALATED görevde) worktree
+        bağlanır. `work_commit` verilirse görev staging'de düşmüştür (D9 yeniden açılışı). Bellek
+        içi ince durum (son hata, checkpoint) kalıcı olmadığından `resume` FixPacket'siz sürer."""
+        self.record = record.model_copy(deep=True)
+        self.info = info
+        if work_commit is not None:
+            self._staging_failed = True
+            self._work_commit = work_commit
+            self._ever_staging_failed = (
+                record.escalation_reason is EscalationReason.INTEGRATION_GATE_FAILED
+            )
+
     def mark(self, target: TaskState) -> bool:
         """Dışarıdan (abort / skip) durum değişimi; tabloda yoksa False."""
         if not can_transition_task(self.record.state, target):

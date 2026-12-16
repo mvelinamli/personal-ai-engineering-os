@@ -19,6 +19,7 @@ from aios_daemon.contracts.errors import (
     ProjectNotFound,
     RunNotFound,
     RunNotResumable,
+    RunProjectUnavailable,
 )
 from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.run import ResolveAction, ResolveRequest, RunSnapshot, RunState
@@ -38,6 +39,10 @@ from aios_daemon.workspace.git import GitError
 from aios_daemon.workspace.worktree import WorktreeManager
 
 PROJECT_CONFIG_REL = Path(".aios") / "project.yaml"
+
+_TASK_DECISIONS = frozenset(
+    {ResolveAction.RETRY_ESCALATED, ResolveAction.SWITCH_PROFILE_RETRY, ResolveAction.SKIP_TASK}
+)
 
 EventListener = Callable[[OSEvent], None]
 
@@ -71,6 +76,7 @@ class OrchestratorHub:
         self._listeners: list[EventListener] = []
         self._project_locks: dict[str, asyncio.Lock] = {}
         self._detached_aborts: set[str] = set()
+        self._adopt_locks: dict[str, asyncio.Lock] = {}
 
     # --- olaylar ------------------------------------------------------------------------------
 
@@ -183,7 +189,11 @@ class OrchestratorHub:
         """Kullanıcı kararı. Bilinmeyen koşu → RunNotFound; uygunsuz → DecisionRejected.
 
         Bu süreçte yürümeyen koşu (yeniden başlatma sonrası ESCALATED/INTERRUPTED): ABORT runs.db
-        üzerinden iptal edip temizler; diğer kararlar → RunNotResumable (409).
+        üzerinden iptal edip temizler. Görev eskalasyonlu ESCALATED koşuda görev kararları
+        (retry/switch_profile_retry/skip) için koşu kalıcı kayıttan yeniden devralınır
+        (`Orchestrator.adopt_run`) ve karar canlı koşudaki gibi uygulanır; devralınamayan
+        durumlar → RunNotResumable (worktree yok → RunWorktreeMissing, proje yok →
+        RunProjectUnavailable; hepsi 409).
         """
         project_id = self.run_store.project_of_run(run_id)
         if project_id is None:
@@ -197,11 +207,29 @@ class OrchestratorHub:
             raise RunNotFound(run_id)
         if is_terminal_run(snap.state):
             raise DecisionRejected(f"run finished ({snap.state.value})")
-        if req.action is not ResolveAction.ABORT:
+        if req.action is ResolveAction.ABORT:
+            await self._abort_detached(run_id, project_id)
+            return
+        if snap.state is not RunState.ESCALATED or req.action not in _TASK_DECISIONS:
             raise RunNotResumable(
                 f"run is not executing in this process ({snap.state.value}); can only be cancelled"
             )
-        await self._abort_detached(run_id, project_id)
+        orch = await self._adopt(run_id, project_id)
+        await orch.resolve(run_id, req)
+
+    async def _adopt(self, run_id: str, project_id: str) -> Orchestrator:
+        """ESCALATED koşuyu devralır; koşu başına kilit altında (çift tıklama güvenli: ikinci çağrı
+        kilidi alınca koşu bellekte bulunur, yeniden kurulmaz)."""
+        if run_id in self._detached_aborts:
+            raise DecisionRejected("cancellation in progress")
+        project = self.run_store.get_project(project_id)
+        if project is None or not Path(project.path).is_dir():
+            raise RunProjectUnavailable("the run's project is not registered or its repo is gone")
+        async with self._adopt_locks.setdefault(run_id, asyncio.Lock()):
+            orch = self.orchestrator(project_id)
+            if not orch.has_run(run_id):
+                await orch.adopt_run(run_id)
+            return orch
 
     async def _abort_detached(self, run_id: str, project_id: str) -> None:
         if run_id in self._detached_aborts:

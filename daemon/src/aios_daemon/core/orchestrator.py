@@ -32,6 +32,7 @@ from aios_daemon.contracts.errors import (
     DecisionRejected,
     RunNotFound,
     RunNotResumable,
+    RunWorktreeMissing,
 )
 from aios_daemon.contracts.events import OSEvent
 from aios_daemon.contracts.health import CircuitState, ProviderHealth
@@ -152,6 +153,31 @@ _BUSY_RUN_STATES = frozenset(
         RunState.INTEGRATING,
     }
 )
+
+
+# Devralınabilir ESCALATED koşuda görevlerin olabileceği durumlar (çalışan görev yoktur).
+_ADOPTABLE_TASK_STATES = frozenset(
+    {
+        TaskState.PENDING,
+        TaskState.BLOCKED_UPSTREAM,
+        TaskState.ESCALATED,
+        TaskState.APPROVED,
+        TaskState.SKIPPED,
+    }
+)
+# Görevin staging'de düştüğünü kesin gösteren nedenler (D9 yeniden açılışı için).
+_STAGING_REASONS = frozenset(
+    {EscalationReason.INTEGRATION_CONFLICT, EscalationReason.INTEGRATION_GATE_FAILED}
+)
+FAST_PATH_PLAN_SUMMARY = "Fast Path: single task"
+
+
+def _phase_of(snap: RunSnapshot) -> RunState:
+    """ESCALATED'dan karar sonrası dönülecek yürütme aşaması (koşunun yolu plandan bellidir)."""
+    plan = snap.plan
+    if plan is not None and plan.summary == FAST_PATH_PLAN_SUMMARY and len(plan.tasks) == 1:
+        return RunState.FAST_PATH
+    return RunState.EXECUTING_TASKS
 
 
 @dataclass
@@ -332,6 +358,86 @@ class Orchestrator:
         await ctx.decisions.put(req)
         self._shadow_preempt()  # karar üretim işini sürdürür: gölge çekilir (D3.3)
 
+    async def adopt_run(self, run_id: str) -> None:
+        """Yeniden başlatma sonrası kalıcı kayıttan ESCALATED koşuyu bu süreçte yeniden kurar ve
+        arka plan akışını başlatır (karar beklemeye hazır). Yalnız en az bir görevi ESCALATED olan
+        koşular devralınır; koşu düzeyi eskalasyonlar (base_moved, son kapı vb.) yalnız iptal
+        edilebilir → `RunNotResumable`. Worktree diskte yoksa `RunWorktreeMissing`. Bellekte zaten
+        varsa no-op (idempotent). Doğrulama başarısızsa hiçbir şey kaydedilmez.
+
+        Bellekteki ince durum (son hata özeti, checkpoint, deneme izi) kalıcı değildir: yeniden
+        denenen görev taze işçiyle mevcut worktree içeriğinden başlar (FixPacket yok)."""
+        if run_id in self._runs:
+            return
+        snap = self.run_store.load_run(run_id)
+        if snap is None:
+            raise RunNotFound(run_id)
+        if snap.state is not RunState.ESCALATED:
+            raise RunNotResumable(
+                f"run is not executing in this process ({snap.state.value}); can only be cancelled"
+            )
+        if snap.plan is None or snap.staging_branch is None or snap.staging_head is None:
+            raise RunNotResumable("run has no persisted plan/staging state; can only be cancelled")
+        records = {t.task_id: t for t in snap.tasks}
+        records.update({t.task_id: t for t in self.run_store.load_tasks(run_id)})
+        contracts = snap.plan.tasks
+        if any(c.task_id not in records for c in contracts):
+            raise RunNotResumable("task records are incomplete; run can only be cancelled")
+        if not any(records[c.task_id].state is TaskState.ESCALATED for c in contracts):
+            raise RunNotResumable(
+                "run-level escalation without an escalated task; run can only be cancelled"
+            )
+        if any(records[c.task_id].state not in _ADOPTABLE_TASK_STATES for c in contracts):
+            raise RunNotResumable("run has tasks in an unexpected state; can only be cancelled")
+        staging = WorktreeInfo(
+            run_id=run_id,
+            task_id=STAGING_TASK_ID,
+            path=str(self.wt.root / run_id / STAGING_TASK_ID),
+            branch=snap.staging_branch,
+            base_commit=snap.base_commit,
+        )
+        self._require_dir(staging.path, "staging")
+        policy = self.policy.model_copy(deep=True)
+        ctx = _Run(snap=snap, repo=self.wt.repo, policy=policy, agents=self._agents(run_id, policy))
+        ctx.staging = staging
+        deps = self._deps(ctx)
+        for c in contracts:
+            rec = records[c.task_id]
+            runner = TaskRunner(run_id, c, deps)
+            info: WorktreeInfo | None = None
+            work_commit: str | None = None
+            if rec.state is TaskState.ESCALATED:
+                if not rec.worktree_path:
+                    raise RunWorktreeMissing(f"task {c.task_id}: worktree path not recorded")
+                self._require_dir(rec.worktree_path, f"task {c.task_id}")
+                info = WorktreeInfo(
+                    run_id=run_id,
+                    task_id=c.task_id,
+                    path=rec.worktree_path,
+                    branch=rec.branch or f"aios/{run_id}/{c.task_id}",
+                    base_commit=rec.base_commit or snap.base_commit,
+                )
+                if rec.escalation_reason in _STAGING_REASONS:
+                    try:  # D9 yeniden açılışı eski commit'i taşıyabilsin
+                        work_commit = await git_out(Path(info.path), "rev-parse", "HEAD")
+                    except (GitError, OSError) as exc:
+                        raise RunWorktreeMissing(
+                            f"task {c.task_id}: worktree is not readable: {exc}"
+                        ) from exc
+            runner.adopt(rec, info, work_commit=work_commit)
+            ctx.runners[c.task_id] = runner
+            if rec.state not in (TaskState.PENDING, TaskState.BLOCKED_UPSTREAM):
+                ctx.started.add(c.task_id)
+        self._runs[run_id] = ctx
+        ctx.task = asyncio.create_task(
+            self._drive(ctx, adopted=True), name=f"aios-run-{run_id}-adopted"
+        )
+
+    @staticmethod
+    def _require_dir(path: str, what: str) -> None:
+        if not Path(path).is_dir():
+            raise RunWorktreeMissing(f"{what} worktree is missing on disk: {path}")
+
     async def wait_until(
         self, run_id: str, predicate: Callable[[RunSnapshot], bool], timeout: float = 30.0
     ) -> RunSnapshot:
@@ -426,9 +532,9 @@ class Orchestrator:
 
     # --- ana akış -----------------------------------------------------------------------------
 
-    async def _drive(self, ctx: _Run) -> None:
+    async def _drive(self, ctx: _Run, *, adopted: bool = False) -> None:
         try:
-            await self._flow(ctx)
+            await (self._resume_flow(ctx) if adopted else self._flow(ctx))
         except asyncio.CancelledError:
             if not ctx.aborting:
                 raise  # daemon kapanışı: durum korunur, açılışta INTERRUPTED olur
@@ -453,7 +559,7 @@ class Orchestrator:
         triage = await self._triage(ctx)
         if should_fast_path(triage, ctx.policy):
             contract = self._fast_path_contract(ctx, triage)
-            ctx.snap.plan = PlanProposal(summary="Fast Path: single task", tasks=[contract])
+            ctx.snap.plan = PlanProposal(summary=FAST_PATH_PLAN_SUMMARY, tasks=[contract])
             await self._set_state(ctx, RunState.FAST_PATH)
             tasks = [contract]
         else:
@@ -464,12 +570,24 @@ class Orchestrator:
 
         if not await self._open_staging(ctx):
             return
-        outcomes = await self._execute(ctx, tasks)
+        await self._finish_flow(ctx, tasks, await self._execute(ctx, tasks))
+
+    async def _finish_flow(
+        self, ctx: _Run, tasks: list[TaskContract], outcomes: dict[str, TaskOutcome] | None
+    ) -> None:
         if outcomes is None:
             return
         if not await self._integrate(ctx, tasks, outcomes):
             return
         await self._merge_loop(ctx)
+
+    async def _resume_flow(self, ctx: _Run) -> None:
+        """Yeniden başlatma sonrası devralınan ESCALATED koşu (`adopt_run`): triage/plan/staging
+        açılışı atlanır (kalıcı kayıttan kuruldu); doğrudan insan kararı beklenir, sonra akış
+        canlı koşuyla aynı yoldan sürer."""
+        assert ctx.snap.plan is not None
+        tasks = ctx.snap.plan.tasks
+        await self._finish_flow(ctx, tasks, await self._run_tasks(ctx, tasks, adopted=True))
 
     # --- triage / plan ------------------------------------------------------------------------
 
@@ -868,13 +986,26 @@ class Orchestrator:
         """`dag.schedule` adımlarıyla paralel yürütme. Koşu yalnız çalışan görev kalmadığında ve
         en az bir görev `ESCALATED` iken `ESCALATED` olur → kullanıcı kararı."""
         deps = self._deps(ctx)
-        graph = TaskGraph.from_tasks(tasks)
         for t in tasks:
             runner = TaskRunner(ctx.snap.run_id, t, deps)
             ctx.runners[t.task_id] = runner
             self._sync_task(ctx, runner.record)
             self.run_store.upsert_task(ctx.snap.run_id, runner.record)
-        phase = ctx.snap.state  # FAST_PATH ya da EXECUTING_TASKS
+        return await self._run_tasks(ctx, tasks)
+
+    async def _run_tasks(
+        self, ctx: _Run, tasks: list[TaskContract], *, adopted: bool = False
+    ) -> dict[str, TaskOutcome] | None:
+        """`ctx.runners` hazırken zamanlama döngüsü. `adopted`: koşu zaten ESCALATED (yeniden
+        başlatma sonrası devralındı); ilk eskalasyon bildirimi yeniden yayınlanmaz, doğrudan
+        karar beklenir ve karar sonrası dönülecek aşama plandan türetilir."""
+        graph = TaskGraph.from_tasks(tasks)
+        phase = (
+            _phase_of(ctx.snap)
+            if ctx.snap.state is RunState.ESCALATED
+            else ctx.snap.state  # FAST_PATH ya da EXECUTING_TASKS
+        )
+        awaiting = adopted
         running: dict[asyncio.Task[TaskOutcome], str] = {}
         try:
             while True:
@@ -903,12 +1034,15 @@ class Orchestrator:
                     break
                 # Çalışan görev kalmadı (bağımsız dallar bitti): insan kararı.
                 first = ctx.runners[escalated[0]].record
-                await self._escalate(
-                    ctx,
-                    first.escalation_reason or EscalationReason.INFRA,
-                    f"task {first.task_id} ESCALATED",
-                    tasks=escalated,
-                )
+                if awaiting:
+                    awaiting = False  # zaten ESCALATED ve olay daha önce yayınlandı
+                else:
+                    await self._escalate(
+                        ctx,
+                        first.escalation_reason or EscalationReason.INFRA,
+                        f"task {first.task_id} ESCALATED",
+                        tasks=escalated,
+                    )
                 decision = await ctx.decisions.get()
                 tid = decision.task_id or ""
                 while (

@@ -38,6 +38,8 @@ export const buildEn = {
   "build.escalation.integration_gate_failed": "Integration gate failed",
   "build.escalation.plan_invalid": "Plan is invalid",
   "build.escalation.no_approved_tasks": "No approved tasks",
+  "build.errorCode.worktree_missing": "The run's worktree is missing on disk, so it cannot be resumed; it can only be cancelled.",
+  "build.errorCode.project_unavailable": "The run's project is no longer registered or its folder is gone; the run can only be cancelled.",
   "build.errorCode.run_not_resumable": "This run can no longer be resumed; it can only be cancelled.",
   "build.errorCode.turn_in_progress": "A reply is still being generated in this session; wait for it to finish or cancel it.",
   "build.errorCode.critique_in_progress": "A critique is already running in this session.",
