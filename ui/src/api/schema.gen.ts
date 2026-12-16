@@ -108,6 +108,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fs/dirs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Dirs */
+        get: operations["list_dirs_api_fs_dirs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/tree": {
         parameters: {
             query?: never;
@@ -117,6 +134,26 @@ export interface paths {
         };
         /** Project Tree */
         get: operations["project_tree_api_projects__project_id__tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Files
+         * @description Hızlı açma için dosya yolları: tree ile aynı gizleme/.gitignore kuralları, tavanlı.
+         */
+        get: operations["project_files_api_projects__project_id__files_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1292,6 +1329,91 @@ export interface components {
             /** Subject Family */
             subject_family?: string | null;
         };
+        /** FsBreadcrumb */
+        FsBreadcrumb: {
+            /**
+             * Name
+             * @description Segment label ('~' for the home directory).
+             */
+            name: string;
+            /**
+             * Path
+             * @description Absolute path up to and including this segment.
+             */
+            path: string;
+        };
+        /**
+         * FsEntry
+         * @description One child directory in a `GET /api/fs/dirs` listing.
+         */
+        FsEntry: {
+            /**
+             * Name
+             * @description Directory name.
+             */
+            name: string;
+            /**
+             * Path
+             * @description Absolute real path of the directory.
+             */
+            path: string;
+            /**
+             * Is Git Repo
+             * @description True if the directory contains a `.git` entry.
+             */
+            is_git_repo: boolean;
+            /**
+             * Is Registered
+             * @description True if the path is already a registered project.
+             */
+            is_registered: boolean;
+        };
+        /**
+         * FsListing
+         * @description `GET /api/fs/dirs`: read-only directory listing inside the user's home (folder picker).
+         */
+        FsListing: {
+            /**
+             * Path
+             * @description Resolved absolute path of the listed directory.
+             */
+            path: string;
+            /**
+             * Parent
+             * @description Parent directory; null at the top boundary (home).
+             */
+            parent: string | null;
+            /**
+             * Home
+             * @description The user's home directory (the browsing boundary).
+             */
+            home: string;
+            /**
+             * Breadcrumbs
+             * @description Segments from home to `path`.
+             */
+            breadcrumbs: components["schemas"]["FsBreadcrumb"][];
+            /**
+             * Entries
+             * @description Child directories only, sorted by name.
+             */
+            entries: components["schemas"]["FsEntry"][];
+            /**
+             * Truncated
+             * @description True if the entry list was cut at the entry cap.
+             */
+            truncated: boolean;
+            /**
+             * Is Git Repo
+             * @description True if `path` itself contains a `.git` entry.
+             */
+            is_git_repo: boolean;
+            /**
+             * Is Registered
+             * @description True if `path` is already a registered project.
+             */
+            is_registered: boolean;
+        };
         /**
          * FullVerifyStreak
          * @description Kategori başına ``full`` denetimler (birincil kanal, ``blocking_findings`` bilinen).
@@ -1639,6 +1761,22 @@ export interface components {
             /**
              * Truncated
              * @description True if content was cut at the size cap.
+             */
+            truncated: boolean;
+        };
+        /**
+         * ProjectFileList
+         * @description `GET /api/projects/{id}/files`: file paths for quick-open (read-only).
+         */
+        ProjectFileList: {
+            /**
+             * Paths
+             * @description Project-relative POSIX paths, best match first.
+             */
+            paths: string[];
+            /**
+             * Truncated
+             * @description True if more files matched than were returned.
              */
             truncated: boolean;
         };
@@ -2931,6 +3069,38 @@ export interface operations {
             };
         };
     };
+    list_dirs_api_fs_dirs_get: {
+        parameters: {
+            query?: {
+                path?: string | null;
+                show_hidden?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FsListing"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     project_tree_api_projects__project_id__tree_get: {
         parameters: {
             query?: {
@@ -2951,6 +3121,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectTree"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_files_api_projects__project_id__files_get: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFileList"];
                 };
             };
             /** @description Validation Error */

@@ -14,6 +14,7 @@ import {
 import { ESC_PRIORITY, useEscapeLayer } from "../lib/escapeStack";
 import type { ProviderHealthList } from "../api/types";
 import { CircuitPill } from "../components/CircuitPill";
+import { QuickOpen } from "../components/QuickOpen";
 import { CommandPalette } from "../components/CommandPalette";
 import {
   builtinCommands,
@@ -260,8 +261,16 @@ export function AppShell({
         if (activity === "search") setTimeout(() => window.dispatchEvent(new Event(FOCUS_SEARCH_EVENT)), 0);
         return;
       }
+      // ⌘/Ctrl+P: "Dosyaya git" (hızlı açma); yazı alanındayken de çalışır, palet açıksa yok sayılır.
+      if (e.code === "KeyP") {
+        if (paletteOpen) return;
+        e.preventDefault();
+        dispatch({ type: "setQuickOpen", open: !stateRef.current.quickOpenOpen });
+        return;
+      }
       if (e.code === "KeyK") {
         e.preventDefault();
+        if (stateRef.current.quickOpenOpen) dispatch({ type: "setQuickOpen", open: false });
         dispatch({ type: "setPalette", open: !paletteOpen });
         return;
       }
@@ -306,7 +315,7 @@ export function AppShell({
     () => (paletteOpen ? registry.list(ctx) : []),
     [paletteOpen, registry, ctx],
   );
-  const inert = state.paletteOpen || state.newProjectOpen;
+  const inert = state.paletteOpen || state.newProjectOpen || state.quickOpenOpen;
 
   return (
     <CommandRegistryContext.Provider value={registry}>
@@ -428,6 +437,7 @@ export function AppShell({
             <CircuitPill providers={providers} onClick={() => dispatch({ type: "setView", view: "settings" })} />
           </StatusBar>
         </div>
+        {state.quickOpenOpen && <QuickOpen onClose={() => dispatch({ type: "setQuickOpen", open: false })} />}
         {state.newProjectOpen && <NewProjectDialog onClose={() => dispatch({ type: "setNewProject", open: false })} />}
         <CommandPalette
           open={state.paletteOpen}

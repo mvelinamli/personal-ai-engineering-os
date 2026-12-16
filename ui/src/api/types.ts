@@ -22,6 +22,10 @@ export type ProjectTree = S["ProjectTree"];
 export type TreeEntry = S["TreeEntry"];
 export type ProjectFile = S["ProjectFile"];
 export type ProjectSearch = S["ProjectSearch"];
+export type ProjectFileList = S["ProjectFileList"];
+export type FsListing = S["FsListing"];
+export type FsEntry = S["FsEntry"];
+export type FsBreadcrumb = S["FsBreadcrumb"];
 export type SearchMatch = S["SearchMatch"];
 // Sistem teşhisi / kurulum / proje başlatma (ADR-009).
 export type DoctorReport = S["DoctorReport"];

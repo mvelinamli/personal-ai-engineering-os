@@ -324,3 +324,49 @@ def test_project_status_uses_no_optional_locks(
     assert info["clean"] is False
     assert any(a[:2] == ("--no-optional-locks", "status") for a in seen)
     assert index.stat().st_mtime_ns == before
+
+
+# --- hızlı açma: GET /api/projects/{id}/files -----------------------------------------------
+
+
+def _files(daemon: Daemon, pid: str, **params: str | int):
+    return daemon.client.get(f"/api/projects/{pid}/files", params=params, headers=daemon.auth)
+
+
+def test_files_list_respects_hidden_and_gitignore(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    body = _files(daemon, pid).json()
+    assert "src/b.py" in body["paths"] and "a.txt" in body["paths"]
+    assert "ignored.log" not in body["paths"]
+    assert not any(p.startswith(("build/", ".git/", "node_modules/")) for p in body["paths"])
+    assert body["truncated"] is False
+
+
+def test_files_query_ranks_basename_match_first(daemon: Daemon, repo: Path) -> None:
+    pid = _project(daemon, repo)
+    assert _files(daemon, pid, query="b.py").json()["paths"][0] == "src/b.py"
+    assert "src/b.py" in _files(daemon, pid, query="sbp").json()["paths"]  # harf sırası
+    assert _files(daemon, pid, query="zzzzqq").json()["paths"] == []
+
+
+def test_files_limit_truncates_and_skips_symlinks(daemon: Daemon, repo: Path) -> None:
+    (repo / "link.txt").symlink_to(repo / "a.txt")
+    pid = _project(daemon, repo)
+    assert "link.txt" not in _files(daemon, pid).json()["paths"]
+    body = _files(daemon, pid, limit=1).json()
+    assert len(body["paths"]) == 1 and body["truncated"] is True
+    assert _files(daemon, pid, limit=0).status_code == 422
+
+
+def test_files_non_git_project_walks(daemon: Daemon, repo: Path) -> None:
+    import shutil
+
+    pid = _project(daemon, repo)
+    shutil.rmtree(repo / ".git")
+    body = _files(daemon, pid).json()
+    assert "src/b.py" in body["paths"]
+    assert not any(p.startswith("node_modules/") for p in body["paths"])
+
+
+def test_files_unknown_project_404(daemon: Daemon) -> None:
+    assert _files(daemon, "nope").status_code == 404

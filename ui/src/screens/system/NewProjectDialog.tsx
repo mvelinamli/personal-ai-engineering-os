@@ -1,6 +1,7 @@
 // "Yeni Proje Ekle" (ADR-009 D6/D9): `.aios/project.yaml` yazar ve projeyi kaydeder; hiçbir şey commit etmez.
 import { useEffect, useId, useRef, useState } from "react";
 import type { ProjectInitResult } from "../../api/types";
+import { FolderPicker, type PickedFolder } from "../../components/FolderPicker";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { useApi } from "../../hooks";
 import { useT } from "../../i18n";
@@ -55,10 +56,12 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProjectInitResult | null>(null);
   const lock = useRef(false);
+  const [browsing, setBrowsing] = useState(false);
+  const [picked, setPicked] = useState<PickedFolder | null>(null);
   const known = useProjects();
 
   useEffect(() => pathRef.current?.focus(), []);
-  useEscapeLayer(true, () => {
+  useEscapeLayer(!browsing, () => {
     if (!lock.current) onClose();
   });
 
@@ -133,16 +136,30 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           >
             <label className="block space-y-1 text-sm text-ink">
               <span>{t("system.newProject.pathLabel")}</span>
-              <input
-                ref={pathRef}
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder={t("system.newProject.pathPlaceholder")}
-                className={inputCls}
-                spellCheck={false}
-              />
+              <div className="flex gap-2">
+                <input
+                  ref={pathRef}
+                  value={path}
+                  onChange={(e) => {
+                    setPath(e.target.value);
+                    setPicked(null);
+                  }}
+                  placeholder={t("system.newProject.pathPlaceholder")}
+                  className={inputCls}
+                  spellCheck={false}
+                />
+                <Button onClick={() => setBrowsing(true)} disabled={busy}>
+                  {t("folderPicker.browse")}
+                </Button>
+              </div>
               <span className="block text-xs text-ink-3">{t("system.newProject.nameHelp")}</span>
             </label>
+            {picked && picked.path === path && (
+              <p role="status" data-testid="picked-info" className="text-xs text-ink-2">
+                {picked.isGitRepo ? t("folderPicker.pickedGit") : t("folderPicker.pickedNotGit")}
+                {picked.isRegistered ? ` ${t("folderPicker.pickedKnown")}` : ""}
+              </p>
+            )}
             <label className="flex items-start gap-2 text-sm text-ink">
               <input type="checkbox" checked={initGit} onChange={(e) => setInitGit(e.target.checked)} className="mt-1" />
               <span>
@@ -191,6 +208,17 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </form>
         )}
       </div>
+      {browsing && (
+        <FolderPicker
+          initialPath={path.trim()}
+          onCancel={() => setBrowsing(false)}
+          onSelect={(f) => {
+            setPath(f.path);
+            setPicked(f);
+            setBrowsing(false);
+          }}
+        />
+      )}
     </div>
   );
 }

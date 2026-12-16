@@ -367,3 +367,48 @@ describe("kalıcılık", () => {
     expect(initialShellState().panelOpen).toBe(false);
   });
 });
+
+describe("shellReducer: projectRemoved ve hızlı açma", () => {
+  const tab = (id: string, kind: "file" | "run" | "project", projectId: string) => ({
+    id,
+    kind,
+    title: id,
+    ref: { projectId },
+  });
+  const base = () =>
+    initialShellState({
+      activeProjectId: "A",
+      activeRunId: "r1",
+      deleteProjectRequest: "A",
+      tabs: [
+        tab("project:A", "project", "A"),
+        tab("file:A:x", "file", "A"),
+        tab("run:r1", "run", "A"),
+        tab("project:B", "project", "B"),
+      ],
+      activeTabId: "run:r1",
+    });
+
+  it("projenin tüm sekmelerini kapatır, etkin proje/koşuyu ve silme isteğini temizler", () => {
+    const s = shellReducer(base(), { type: "projectRemoved", projectId: "A" });
+    expect(s.tabs.map((t) => t.id)).toEqual(["project:B"]);
+    expect(s.activeTabId).toBe("project:B");
+    expect(s.activeProjectId).toBeNull();
+    expect(s.activeRunId).toBeNull();
+    expect(s.deleteProjectRequest).toBeNull();
+  });
+
+  it("başka projenin sekmelerine ve etkin projesine dokunmaz", () => {
+    const s = shellReducer(base(), { type: "projectRemoved", projectId: "B" });
+    expect(s.tabs.map((t) => t.id)).toEqual(["project:A", "file:A:x", "run:r1"]);
+    expect(s.activeTabId).toBe("run:r1");
+    expect(s.activeProjectId).toBe("A");
+    expect(s.activeRunId).toBe("r1");
+  });
+
+  it("setQuickOpen açar/kapatır", () => {
+    const s = initialShellState();
+    expect(s.quickOpenOpen).toBe(false);
+    expect(shellReducer(s, { type: "setQuickOpen", open: true }).quickOpenOpen).toBe(true);
+  });
+});

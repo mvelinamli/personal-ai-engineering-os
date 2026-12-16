@@ -40,9 +40,11 @@ export function SessionPicker({
     [api, mode, refreshKey, projectId, drafts],
   );
   // Kabuğun paylaştığı proje listesi (çift istek yok, bayat liste yok).
-  const projectList = useProjects().projects;
+  const projectsCtx = useProjects();
+  const projectList = projectsCtx.projects;
+  // Kaldırılmış projeye bağlı oturum: liste yüklüyse ham kimlik yerine "kaldırılmış proje" etiketi.
   const projectName = (id: string | null | undefined) =>
-    id ? (projectList.find((p) => p.id === id)?.name ?? id) : null;
+    id ? (projectList.find((p) => p.id === id)?.name ?? (projectsCtx.loaded ? t("projects.removedLabel") : id)) : null;
   const activeList = Array.isArray(active.data) ? active.data : [];
   const archivedList = Array.isArray(archived.data) ? archived.data : [];
   const listed =

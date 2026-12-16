@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { Command } from "../../commands/registry";
 import { useRegisterCommands } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ApiRequestError } from "../../api/client";
 import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import { errText, useApi, type RunView } from "../../hooks";
 import { t, useT } from "../../i18n";
@@ -91,14 +92,21 @@ export function BuildView({ view }: { view: RunView }) {
     ),
   );
 
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const deleteProject = async () => {
     if (!project) return;
+    setDeleteErr(null);
     try {
       await api.deleteProject(project.id);
-      dispatch({ type: "setProject", projectId: null });
+      dispatch({ type: "projectRemoved", projectId: project.id });
       dispatch({ type: "refreshSidebar" });
       closeDelete();
     } catch (e) {
+      if (e instanceof ApiRequestError && e.code === "project_busy") {
+        // Etkin koşu var: kutu açık kalır, nedeni ve yapılacak şeyi anlatır.
+        setDeleteErr(tx("projects.removeBusy"));
+        return;
+      }
       setErr(errText(e));
       closeDelete();
     }
@@ -138,6 +146,7 @@ export function BuildView({ view }: { view: RunView }) {
           }}
         />
       )}
+      {projectId && projects.loaded && !project && <Empty>{tx("projects.removedNote")}</Empty>}
       {!projectId && !showAdd && (
         <div className="space-y-2">
           <Empty>{tx("build.view.pickProject")}</Empty>
@@ -195,10 +204,15 @@ export function BuildView({ view }: { view: RunView }) {
           title={tx("build.view.deleteTitle")}
           confirmLabel={tx("build.view.deleteConfirm")}
           tone="danger"
+          error={deleteErr}
           onConfirm={deleteProject}
-          onCancel={closeDelete}
+          onCancel={() => {
+            setDeleteErr(null);
+            closeDelete();
+          }}
         >
           <p>{tx("build.view.deleteText", { name: project.name })}</p>
+          <p className="text-ink-2">{tx("projects.removeNote")}</p>
         </ConfirmDialog>
       )}
     </div>
