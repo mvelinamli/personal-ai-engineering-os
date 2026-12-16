@@ -59,6 +59,7 @@ from aios_daemon.api.session_wiring import (
 )
 from aios_daemon.config.env_resolver import resolve_login_env
 from aios_daemon.config.loader import load_app_config, load_routing_policy, validate_cross
+from aios_daemon.config.overlay import overlay_path_for
 from aios_daemon.context.ast_indexer import default_cache_dir
 from aios_daemon.contracts.api import HealthResponse
 from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy
@@ -75,6 +76,7 @@ from aios_daemon.session.drafts import DraftStore
 from aios_daemon.session.promoter import Promoter
 from aios_daemon.session.service import SessionService
 from aios_daemon.session.store import SessionStore
+from aios_daemon.system.providers import Probe, overlay_digest
 
 NowFn = Callable[[], datetime]
 
@@ -293,6 +295,7 @@ def create_app(
     home: Path | None = None,
     token: str | None = None,
     doctor_factory: routes_system.DoctorFactory | None = None,
+    probe_factory: Callable[[], Awaitable[Probe]] | None = None,
 ) -> FastAPI:
     """Daemon uygulaması. Loopback olmayan host ya da joker origin → `ValueError` (açılış reddi).
 
@@ -524,6 +527,9 @@ def create_app(
         or routes_system.default_doctor(settings, lambda: "normal", home=home),
         mode=lambda: "normal",
         home=home,
+        config_path=config_path.expanduser(),
+        probe=probe_factory or routes_system.default_probe(home=home),
+        loaded_overlay_digest=overlay_digest(overlay_path_for(config_path)),
     )
     app.include_router(routes_system.router)
     app.include_router(routes_system.init_router)

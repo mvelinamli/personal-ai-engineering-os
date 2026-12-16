@@ -26,6 +26,7 @@ _DRIVER_FAMILY: dict[DriverName, ModelFamily] = {
     "claude_code_cli": "anthropic",
     "openai_codex_cli": "openai",
     "google_gemini_cli": "google",
+    "google_antigravity_cli": "google",
     "openai_compatible_http": "local",
     "mock": "local",
 }

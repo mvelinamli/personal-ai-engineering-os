@@ -30,6 +30,7 @@ CONCRETE_DRIVERS = (
     "aios_daemon.drivers.claude_cli",
     "aios_daemon.drivers.codex_cli",
     "aios_daemon.drivers.google_cli",
+    "aios_daemon.drivers.antigravity_cli",
     "aios_daemon.drivers.local_http",
     "aios_daemon.drivers.mock",
     "aios_daemon.drivers.registry",
@@ -640,6 +641,7 @@ SYSTEM_IO_MODULES = (
     "system/doctor.py",
     "system/initializer.py",
     "system/bootstrap.py",
+    "system/providers.py",
 )
 # system/ yalnız bunları import eder; core/session/lab/api/context yasak.
 SYSTEM_ALLOWED_INTERNAL = (
@@ -670,6 +672,7 @@ SYSTEM_PURE_IMPURE = (
     "aios_daemon.system.doctor",
     "aios_daemon.system.initializer",
     "aios_daemon.system.bootstrap",
+    "aios_daemon.system.providers",
 )
 SYSTEM_PURE_STDLIB = SESSION_PURE_STDLIB
 SYSTEM_PURE_PRESENT = [m for m in SYSTEM_PURE_MODULES if (PKG / m).is_file()]

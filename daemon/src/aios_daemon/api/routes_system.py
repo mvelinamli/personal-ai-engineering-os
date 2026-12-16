@@ -12,20 +12,28 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from aios_daemon.api.deps import get_state
 from aios_daemon.api.errors import ApiException, mask_paths
+from aios_daemon.config.loader import ConfigError, load_app_config
+from aios_daemon.config.overlay import load_overlay, overlay_path_for
 from aios_daemon.contracts.api import ProjectCreate
-from aios_daemon.contracts.config import DaemonSettings
+from aios_daemon.contracts.config import DaemonSettings, ProviderConfig
 from aios_daemon.contracts.system import (
     BootstrapResult,
     DaemonMode,
     DoctorReport,
     ProjectInitRequest,
     ProjectInitResult,
+    ProviderCheck,
+    ProviderDetection,
+    ProviderList,
+    ProviderMutation,
+    ProviderSource,
+    ProviderUpsert,
     SystemHealth,
 )
 from aios_daemon.system.bootstrap import bootstrap as run_bootstrap
@@ -37,6 +45,20 @@ from aios_daemon.system.ports import (
     HttpxProbe,
     ShutilWhich,
     SubprocessRunner,
+)
+from aios_daemon.system.providers import (
+    Probe,
+    ProviderConfigError,
+    build_provider_config,
+    check_provider,
+    detect_providers,
+    expand_models,
+    make_probe,
+    overlay_digest,
+    remove_overlay_provider,
+    routing_snippet,
+    save_overlay_provider,
+    to_view,
 )
 
 DOCTOR_TIMEOUT_SEC = 20.0
@@ -67,6 +89,12 @@ class SystemContext:
     mode: Callable[[], DaemonMode]
     home: Path | None = None  # init için ev dizini (yalnız test; None → ``~``)
     after_bootstrap: AfterBootstrap | None = None
+    # Sağlayıcı bağlama (ADR-011): ``config.yaml`` yolu (katman yanında), probe fabrikası ve
+    # "çalışan daemon katmanı yükledi mi" bilgisi. Kurulum modunda yeniden başlatma gerekmez.
+    config_path: Path | None = None
+    probe: Callable[[], Awaitable[Probe]] | None = None
+    loaded_overlay_digest: str = ""  # açılışta yüklenen katmanın özeti (``overlay_digest``)
+    restart_on_change: bool = True  # normal modda katman değişikliği yeniden başlatma ister
 
 
 class SelfAwareProbe:
@@ -105,6 +133,19 @@ def default_doctor(
         )
 
     return run
+
+
+def default_probe(*, home: Path | None = None) -> Callable[[], Awaitable[Probe]]:
+    async def make() -> Probe:
+        return await make_probe(
+            home=home or Path.home(),
+            env=dict(os.environ),
+            runner=SubprocessRunner(),
+            http=HttpxProbe(),
+            which=ShutilWhich(),
+        )
+
+    return make
 
 
 def get_system(request: Request) -> SystemContext:
@@ -168,3 +209,130 @@ async def projects_init(body: ProjectInitRequest, request: Request) -> ProjectIn
         else:
             result.hints.append(f"proje kaydedilemedi ({exc.code}): {mask_paths(exc.message)}")
     return result
+
+
+# --- sağlayıcı bağlama (ADR-011 D4) --------------------------------------------------------------
+
+PROVIDER_DETECT_TIMEOUT_SEC = 30.0
+PROVIDER_CHECK_TIMEOUT_SEC = 30.0
+_MAX_SCAN_URLS = 5
+
+
+@dataclass
+class _Merged:
+    configs: dict[str, ProviderConfig]  # config.yaml + katman (config.yaml kazanır)
+    sources: dict[str, ProviderSource]
+    overlay_errors: list[str]
+    overlay_path: Path
+
+
+def _merged(ctx: SystemContext) -> _Merged:
+    cfg_path = (ctx.config_path or ctx.aios_root / "config.yaml").expanduser()
+    overlay_path = overlay_path_for(cfg_path)
+    configs: dict[str, ProviderConfig] = {}
+    sources: dict[str, ProviderSource] = {}
+    if cfg_path.is_file():
+        try:
+            app = load_app_config(cfg_path, with_overlay=False)
+        except ConfigError as exc:
+            raise ApiException(
+                409, "config_invalid", mask_paths(str(exc.errors[0] if exc.errors else exc))
+            ) from None
+        for name, cfg in app.providers.items():
+            configs[name], sources[name] = cfg, "config"
+    overlay = load_overlay(overlay_path)
+    for name, cfg in overlay.providers.items():
+        if name not in configs:
+            configs[name], sources[name] = cfg, "overlay"
+    return _Merged(configs, sources, overlay.errors, overlay_path)
+
+
+async def _probe(ctx: SystemContext) -> Probe:
+    return await (ctx.probe or default_probe(home=ctx.home))()
+
+
+@router.get("/api/system/providers/detect")
+async def providers_detect(
+    request: Request, scan_url: Annotated[list[str] | None, Query()] = None
+) -> ProviderDetection:
+    ctx = get_system(request)
+    merged = await asyncio.to_thread(_merged, ctx)
+    probe = await _probe(ctx)
+    scan = list(scan_url or [])[:_MAX_SCAN_URLS]
+    try:
+        return await asyncio.wait_for(
+            detect_providers(probe, merged.configs, scan), PROVIDER_DETECT_TIMEOUT_SEC
+        )
+    except TimeoutError:
+        raise ApiException(504, "detect_timeout", "provider detection timed out") from None
+
+
+@router.get("/api/system/providers")
+async def providers_list(request: Request) -> ProviderList:
+    ctx = get_system(request)
+    merged = await asyncio.to_thread(_merged, ctx)
+    digest = await asyncio.to_thread(overlay_digest, merged.overlay_path)
+    return ProviderList(
+        providers=[
+            to_view(
+                n, merged.configs[n], merged.sources[n], removable=merged.sources[n] == "overlay"
+            )
+            for n in sorted(merged.configs)
+        ],
+        overlay_errors=merged.overlay_errors,
+        restart_pending=ctx.restart_on_change and digest != ctx.loaded_overlay_digest,
+    )
+
+
+@router.post("/api/system/providers", status_code=201)
+async def providers_upsert(body: ProviderUpsert, request: Request) -> ProviderMutation:
+    ctx = get_system(request)
+    merged = await asyncio.to_thread(_merged, ctx)
+    if merged.sources.get(body.name) == "config":
+        raise ApiException(
+            409, "provider_in_config", "this name is defined in config.yaml; edit that file instead"
+        )
+    try:
+        cfg = build_provider_config(expand_models(body))
+        await asyncio.to_thread(save_overlay_provider, merged.overlay_path, body.name, cfg)
+    except ProviderConfigError as exc:
+        raise ApiException(422, exc.code, str(exc)) from None
+    except OSError as exc:
+        raise ApiException(500, "overlay_write_failed", mask_paths(str(exc))) from None
+    return ProviderMutation(
+        provider=to_view(body.name, cfg, "overlay", removable=True),
+        restart_required=ctx.restart_on_change,
+        routing_snippet=routing_snippet(body.name, cfg),
+    )
+
+
+@router.delete("/api/system/providers/{name}")
+async def providers_delete(name: str, request: Request) -> ProviderMutation:
+    ctx = get_system(request)
+    merged = await asyncio.to_thread(_merged, ctx)
+    source = merged.sources.get(name)
+    if source is None:
+        raise ApiException(404, "provider_not_found", f"unknown provider: {name}")
+    if source == "config":
+        raise ApiException(
+            409, "provider_in_config", "defined in config.yaml; remove it from that file"
+        )
+    try:
+        await asyncio.to_thread(remove_overlay_provider, merged.overlay_path, name)
+    except OSError as exc:
+        raise ApiException(500, "overlay_write_failed", mask_paths(str(exc))) from None
+    return ProviderMutation(provider=None, restart_required=ctx.restart_on_change)
+
+
+@router.post("/api/system/providers/{name}/check")
+async def providers_check(name: str, request: Request) -> ProviderCheck:
+    ctx = get_system(request)
+    merged = await asyncio.to_thread(_merged, ctx)
+    cfg = merged.configs.get(name)
+    if cfg is None:
+        raise ApiException(404, "provider_not_found", f"unknown provider: {name}")
+    probe = await _probe(ctx)
+    try:
+        return await asyncio.wait_for(check_provider(probe, name, cfg), PROVIDER_CHECK_TIMEOUT_SEC)
+    except TimeoutError:
+        raise ApiException(504, "check_timeout", "connection check timed out") from None

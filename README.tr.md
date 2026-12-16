@@ -35,7 +35,7 @@ yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 
 - **Geçici Orchestrator-Worker-Verifier**: alt ajanlar kısa ömürlüdür, yalnızca kendi bağlam dilimini
   alır, raporunu verir ve ölür; her denetimi yeni bir ajan yapar, bağlam kartopu gibi büyümez.
-- **Sıfır API maliyeti**: sürücüler resmi abonelik CLI'ları (`claude`, `codex`, `gemini`) ve OpenAI
+- **Sıfır API maliyeti**: sürücüler resmi abonelik CLI'ları (`claude`, `codex`, `agy`) ve OpenAI
   uyumlu yerel sunuculardır (Ollama, llama.cpp, LM Studio, ...). API anahtarı ve token başına fatura yok.
 - **Bulut denetiminden önce deterministik kapı**: ön kontrol, otomatik düzeltme, hızlı başarısız olan
   lint/tip/test kapısı, ardından deterministik log sıkıştırma (yerel model yalnızca ayrıştırıcıların
@@ -64,7 +64,7 @@ flowchart TD
     SESSION --> DRV
     CORE --> WS["workspace (git worktree'leri)"]
     CORE --> CTX["context (AST dilimleyici)"]
-    DRV --> CLI["Sağlayıcı CLI'ları: claude, codex, gemini"]
+    DRV --> CLI["Sağlayıcı CLI'ları: claude, codex, agy"]
     DRV --> LOCAL["Yerel OpenAI uyumlu sunucu"]
 ```
 
@@ -79,7 +79,7 @@ Ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ve [CONTRIBUTING.tr.m
 - Python >= 3.12 ve [uv](https://docs.astral.sh/uv/)
 - Node.js 20+ (UI, Vite 8 kullanır; Node 20.19+ ya da 22 LTS önerilir) ve npm
 - Rust (stable) - **yalnızca** masaüstü uygulaması için
-- En az bir sürücü: oturumu açık `claude`, `codex` veya `gemini` CLI'ı ya da Ollama gibi yerel
+- En az bir sürücü: oturumu açık `claude`, `codex` veya `agy` (Antigravity) CLI'ı ya da Ollama gibi yerel
   bir OpenAI uyumlu sunucu
 
 ## Hızlı kurulum
@@ -183,6 +183,33 @@ tarafından okunur çıktı için `--json` ekleyin. Projeyi UI'dan da ekleyebili
 | `<depo>/.aios/project.yaml` | projeye özel ayarlar (`aios init` yazar) | `aios init` üretir |
 
 `aios bootstrap` ilk ikisini üretir ve var olan dosyaların üzerine yazmaz.
+
+### Modellerinizi ve aboneliklerinizi bağlama
+
+`config.yaml` dosyasını elle düzenlemeniz gerekmez. Uygulamada **Ayarlar > Sağlayıcılar > Bağlantılar**
+bölümünü açın (ilk kurulum da bunu isteğe bağlı son adım olarak sunar). Kurulu CLI'ları (Claude Code,
+Codex, Antigravity, Gemini API anahtarı) ve yerel sunucuları (`:11434` Ollama, `:1234` LM Studio,
+`:8080` llama.cpp) arar, kopyalanabilir kurulum ve oturum açma komutlarını gösterir; **Bağla** seçimi
+`~/.aios/providers.local.yaml` dosyasına yazar. Kendi `config.yaml` dosyanız asla yeniden yazılmaz (ad
+çakışmasında onun girdileri kazanır), yorumlarınız ve elle düzenlemeleriniz korunur. Bağlantılar daemon
+açılırken yüklenir; panel **yeniden başlatma gerekiyor** bandı gösterir (masaüstü uygulamada Yeniden
+başlat düğmesi vardır). Yeni bir bağlantı, `routing_policy.yaml` içinde listelenene dek hiçbir rolde
+kullanılmaz; panel yapıştırmaya hazır bir örnek verir. Tespit ve "Denetle" hiçbir model çağırmaz.
+
+**Google hesapları: Antigravity CLI kullanın.** Gemini CLI, 2026-06-18'den beri kişisel Google
+hesaplarına (ücretsiz, AI Pro, Ultra) hizmet vermiyor; yalnızca ücretli API anahtarıyla ya da Code
+Assist Standard/Enterprise ile çalışır. Kişisel hesap için Antigravity CLI'ı kurup oturum açın:
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy login            # ya da: agy login --no-browser
+```
+
+`google_antigravity_cli` sürücüsü yalnızca salt okunur rollerle (planlayıcı, denetçi, mimar, triage,
+ASK/DESIGN) sınırlıdır; çünkü `agy`nin belgelenmiş katı bir salt okunur kipi yoktur: yalnız metin
+çağrıları boş geçici dizinde, salt okunur çağrılar worktree'de çalışır ve worktree değişirse politika
+ihlali olarak reddedilir; "her zaman onayla" bayrağı hiçbir zaman geçirilmez. Bayrakları ve çıktı
+biçimleri gerçek bir `agy` ile doğrulanmadı; bkz. [ADR-011](docs/adr/011-saglayici-baglama-antigravity.md).
 
 ## Kullanım
 

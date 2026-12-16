@@ -18,7 +18,7 @@ lifespan'ı (hub, havuz, depolar, token) düzgün kapatılır.
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +49,7 @@ from aios_daemon.contracts.config import DaemonSettings
 from aios_daemon.contracts.system import BootstrapResult
 from aios_daemon.osutil.fsperm import ensure_private_dir
 from aios_daemon.system.bootstrap import restart_required
+from aios_daemon.system.providers import Probe
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ class AppRuntime:
         aios_root: Path | None = None,
         full_app_factory: FullAppFactory | None = None,
         doctor_factory: routes_system.DoctorFactory | None = None,
+        probe_factory: Callable[[], Awaitable[Probe]] | None = None,
     ) -> None:
         ensure_loopback(settings.host)
         self.settings = settings
@@ -92,6 +94,7 @@ class AppRuntime:
         self._stop: asyncio.Event | None = None
         install_log_redaction()
         register_secret(self.token)
+        self._probe_factory = probe_factory
         self.setup_app = self._build_setup_app(doctor_factory)
 
     # --- ASGI -----------------------------------------------------------------------------
@@ -172,6 +175,9 @@ class AppRuntime:
             doctor=doctor_factory or routes_system.default_doctor(self.settings, lambda: "setup"),
             mode=lambda: "setup",
             after_bootstrap=self._after_bootstrap,
+            config_path=self.config_path,
+            probe=self._probe_factory or routes_system.default_probe(),
+            restart_on_change=False,  # kurulum modu: katman geçişte (activate) okunur
         )
         app.include_router(routes_system.router)
 
@@ -204,7 +210,9 @@ class AppRuntime:
     # --- geçiş ----------------------------------------------------------------------------
 
     def _default_factory(self, settings: DaemonSettings, token: str) -> FastAPI:
-        return create_app(settings, config_path=self.config_path, token=token)
+        return create_app(
+            settings, config_path=self.config_path, token=token, probe_factory=self._probe_factory
+        )
 
     async def _after_bootstrap(self, result: BootstrapResult) -> BootstrapResult:
         """Bootstrap sonrası: süreç içi geçişi dener; sonucu (mod/ipuçları) günceller."""

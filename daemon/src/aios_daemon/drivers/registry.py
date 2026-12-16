@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 
 from aios_daemon.contracts.config import AppConfig, DriverName, ProviderConfig
+from aios_daemon.drivers.antigravity_cli import AntigravityCliAdapter
 from aios_daemon.drivers.base import ProviderAdapter
 from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.claude_cli import ClaudeCliAdapter
@@ -22,7 +23,7 @@ HealthCheck = Callable[[], Awaitable[bool]]
 # Yerel CLI ikilisi çalıştıran sürücüler: `health_check()` = `{binary} --version` (ağ/istem yok).
 # Diğerlerinde (HTTP, mock) `binary_found` anlamsızdır → REST'te None (ADR-006 D9).
 CLI_DRIVERS: frozenset[DriverName] = frozenset(
-    {"claude_code_cli", "openai_codex_cli", "google_gemini_cli"}
+    {"claude_code_cli", "openai_codex_cli", "google_gemini_cli", "google_antigravity_cli"}
 )
 
 
@@ -62,6 +63,20 @@ def _google(
     )
 
 
+def _antigravity(
+    name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
+) -> ProviderAdapter:
+    return AntigravityCliAdapter(
+        name,
+        binary=cfg.binary or "agy",
+        models=cfg.models,
+        env=env,
+        command_template=cfg.command_template,
+        parser_mode=cfg.parser_mode,
+        now=now,
+    )
+
+
 def _http(
     name: str, cfg: ProviderConfig, env: dict[str, str] | None, now: NowFn | None
 ) -> ProviderAdapter:
@@ -87,6 +102,7 @@ BUILDERS: dict[DriverName, _Builder] = {
     "claude_code_cli": _claude,
     "openai_codex_cli": _codex,
     "google_gemini_cli": _google,
+    "google_antigravity_cli": _antigravity,
     "openai_compatible_http": _http,
     "mock": _mock,
 }

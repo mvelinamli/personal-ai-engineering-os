@@ -6,6 +6,7 @@ from typing import Any, cast
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from aios_daemon.config.overlay import load_overlay, overlay_path_for
 from aios_daemon.contracts.config import (
     AppConfig,
     DriverName,
@@ -46,8 +47,17 @@ def _load[M: BaseModel](path: Path | str, model: type[M]) -> M:
         ) from exc
 
 
-def load_app_config(path: Path | str) -> AppConfig:
-    return _load(path, AppConfig)
+def load_app_config(path: Path | str, *, with_overlay: bool = True) -> AppConfig:
+    """``config.yaml`` + (varsa) ``providers.local.yaml`` katmanı (ADR-011 D1).
+
+    Ad çakışmasında ``config.yaml`` kazanır; katmanın geçersiz girdileri atlanır (``load_overlay``).
+    """
+    app = _load(path, AppConfig)
+    if with_overlay:
+        overlay = load_overlay(overlay_path_for(path))
+        for name, cfg in overlay.providers.items():
+            app.providers.setdefault(name, cfg)
+    return app
 
 
 def load_routing_policy(path: Path | str) -> RoutingPolicy:
@@ -65,6 +75,7 @@ _DRIVER_CAN_EDIT: dict[DriverName, bool] = {
     "openai_codex_cli": False,
     "openai_compatible_http": False,
     "google_gemini_cli": False,
+    "google_antigravity_cli": False,
     "mock": True,
 }
 
