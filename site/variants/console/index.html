@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aios: Delegate the diff. Keep the merge.</title>
+<meta name="description" content="aios is an open-source local orchestrator for the AI CLIs you already use. One main agent, sub-agents in isolated git worktrees, cheap checks before any model review, a verifier from another model family, and a merge card only you can approve.">
+<meta name="theme-color" content="#141416">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23141416'/%3E%3Cpath d='M4 11.5 8 4l4 7.5' fill='none' stroke='%23f5a524' stroke-width='1.8'/%3E%3C/svg%3E">
+<script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav">
+  <div class="nav-in">
+    <a class="word" href="#top" aria-label="aios, home"><span class="word-mark" aria-hidden="true"></span>aios</a>
+    <nav class="nav-links" aria-label="Site">
+      <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#providers" data-i18n="nav.providers">Providers</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/docs/ARCHITECTURE.md" rel="noopener" data-i18n="nav.docs">Docs</a>
+    </nav>
+    <div class="nav-end">
+      <span class="lang" role="group" aria-label="Language" data-i18n-attr="aria-label:lang.label">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="tr" aria-pressed="false">TR</button>
+      </span>
+      <a class="gh" href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 .6l2.2 4.6 5 .7-3.6 3.5.9 5L8 12l-4.5 2.4.9-5L.8 5.9l5-.7z"/></svg>
+        <span data-i18n="nav.star">Star on GitHub</span>
+      </a>
+      <a class="btn btn-sm" href="#install" data-i18n="nav.install">Install</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="wrap">
+    <a class="pill" href="https://github.com/mvelinamli/personal-ai-engineering-os/releases" rel="noopener"><span>v1.1.1</span><span data-i18n="hero.pill">Release notes on GitHub</span><span aria-hidden="true">&rarr;</span></a>
+    <h1 data-i18n-html="hero.h">Delegate the diff.<br>Keep the merge.</h1>
+    <p class="lede" data-i18n="hero.lede">aios is a local orchestrator for the AI CLIs you already pay for. You talk to one main agent. It plans, runs sub-agents in isolated git worktrees, lets cheap deterministic checks fail first, has a different model family review the result, and hands you a merge card.</p>
+
+    <div class="install" role="group" aria-label="Install command">
+      <code id="cmd-hero"><span class="ps" aria-hidden="true">$ </span>git clone https://github.com/mvelinamli/personal-ai-engineering-os &amp;&amp; cd personal-ai-engineering-os/daemon &amp;&amp; uv sync &amp;&amp; uv run aios bootstrap</code>
+      <button class="copy" type="button" data-copy="cmd-hero" data-i18n="copy">Copy</button>
+    </div>
+    <div class="cta-row">
+      <a class="btn" href="#install" data-i18n="hero.cta1">Get started</a>
+      <a class="btn btn-ghost" href="#how" data-i18n="hero.cta2">See how a run works</a>
+      <p class="meta"><span>v1.1.1</span><span aria-hidden="true">&middot;</span><span>MIT</span><span aria-hidden="true">&middot;</span><span data-i18n="hero.meta">macOS app + local daemon</span></p>
+    </div>
+
+    <figure class="shot hero-shot">
+      <div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div>
+      <img data-shot="ide" src="./img/ide.png" width="1600" height="1000" alt="The aios IDE-style window: activity bar, file tree, an open file tab, agent panel and status bar." data-i18n-attr="alt:alt.ide" decoding="async" fetchpriority="high">
+    </figure>
+  </div>
+</section>
+
+<section class="facts" aria-label="Summary">
+  <ul class="wrap facts-grid">
+    <li><h2 class="fh" data-i18n="fa.1t">No API keys</h2><p data-i18n="fa.1d">Drivers are the official subscription CLIs you are already signed in to, or a local OpenAI-compatible server.</p></li>
+    <li><h2 class="fh" data-i18n="fa.2t">Your repo stays clean</h2><p data-i18n="fa.2d">Sub-agents work in git worktrees under ~/.aios/worktrees/, outside your repository.</p></li>
+    <li><h2 class="fh" data-i18n="fa.3t">Checks before models</h2><p data-i18n="fa.3d">Precheck, autofix and a fail-fast gate run in plain Python. 0 tokens.</p></li>
+    <li><h2 class="fh" data-i18n="fa.4t">Loopback only</h2><p data-i18n="fa.4d">The daemon binds to 127.0.0.1. There is no hosted service.</p></li>
+  </ul>
+</section>
+
+<section class="how" id="how" aria-labelledby="how-h">
+  <div class="wrap how-head">
+    <p class="kicker" data-i18n="how.k">How it works</p>
+    <h2 id="how-h" data-i18n="how.h">One request, from doctor to merge.</h2>
+    <p class="sub" data-i18n="how.p">Scroll. The left side is a session replay, the right side is the same run as a graph: agents as nodes, dependencies as edges, worktrees as tiles, gates as rings.</p>
+  </div>
+
+  <div class="track" id="track">
+    <div class="stage" id="stage">
+      <div class="steps" role="group" aria-label="Session steps" id="steps">
+        <button type="button" data-step="0"><b>01</b><span data-i18n="st.0">Doctor</span></button>
+        <button type="button" data-step="1"><b>02</b><span data-i18n="st.1">Init</span></button>
+        <button type="button" data-step="2"><b>03</b><span data-i18n="st.2">Request</span></button>
+        <button type="button" data-step="3"><b>04</b><span data-i18n="st.3">Plan</span></button>
+        <button type="button" data-step="4"><b>05</b><span data-i18n="st.4">Worktrees</span></button>
+        <button type="button" data-step="5"><b>06</b><span data-i18n="st.5">Gates</span></button>
+        <button type="button" data-step="6"><b>07</b><span data-i18n="st.6">Review</span></button>
+        <button type="button" data-step="7"><b>08</b><span data-i18n="st.7">Merge</span></button>
+        <button type="button" data-step="8"><b>09</b><span data-i18n="st.8">Lab</span></button>
+        <i class="bar" id="bar" aria-hidden="true"></i>
+      </div>
+
+      <div class="panes">
+        <div class="term" id="term-box">
+          <div class="term-top"><span class="term-t">aios &middot; shop-api</span><span class="term-tag" data-i18n="term.tag">illustrative session</span></div>
+          <div class="term-body" id="term" role="log" aria-live="off" aria-label="Illustrative aios session transcript" data-i18n-attr="aria-label:term.aria"></div>
+        </div>
+        <div class="graph" id="graph">
+          <canvas id="gl" aria-hidden="true"></canvas>
+          <div class="labels" id="labels" aria-hidden="true"></div>
+          <ul class="legend" aria-hidden="true">
+            <li><i class="d-p"></i><span data-i18n="lg.p">pending</span></li>
+            <li><i class="d-r"></i><span data-i18n="lg.r">running / awaiting you</span></li>
+            <li><i class="d-g"></i><span data-i18n="lg.g">passed</span></li>
+            <li><i class="d-f"></i><span data-i18n="lg.f">failed</span></li>
+          </ul>
+          <p class="nogl" id="nogl" hidden data-i18n="nogl">The run graph needs WebGL. The transcript on the left contains the same information.</p>
+        </div>
+      </div>
+
+      <div class="cap">
+        <h3 id="cap-t">Start with a diagnosis, not a guess.</h3>
+        <p id="cap-d">aios doctor checks git, uv, Python, your config and every configured provider. It is deterministic, costs 0 tokens, and its exit code is 0, 1 or 2.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap how-end">
+    <p data-i18n="how.end">That is the whole loop. Everything in it that can be deterministic is, and the one irreversible step is yours.</p>
+    <a class="btn" href="#install" data-i18n="how.cta">Run it on a throwaway repo</a>
+  </div>
+</section>
+
+<section class="features" id="features" aria-labelledby="feat-h">
+  <div class="wrap">
+    <p class="kicker" data-i18n="fe.k">Features</p>
+    <h2 id="feat-h" data-i18n="fe.h">Built so the expensive part comes last.</h2>
+
+    <div class="row">
+      <div class="row-t">
+        <h3 data-i18n="r1.h">Read the diff, then merge.</h3>
+        <p data-i18n="r1.p">Every run ends in a merge approval: the staged diff, the gate result and the reviewer's verdict on one card. Merge or Reject. Non-blocking findings wait here instead of restarting the loop.</p>
+        <p class="note" data-i18n="r1.n">Screenshots use a scripted stand-in for the provider CLI, no real LLM.</p>
+      </div>
+      <figure class="shot"><div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div><img data-shot="run" src="./img/run.png" width="1600" height="1000" alt="The aios Run tab showing a staged diff, a passed gate and Merge and Reject buttons." data-i18n-attr="alt:alt.run" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <div class="row flip">
+      <div class="row-t">
+        <h3 data-i18n="r2.h">An AI Lab that only proposes.</h3>
+        <p data-i18n="r2.p">Telemetry goes to a local SQLite file, ~/.aios/lab.db. The Lab shows per-model statistics, optional shadow A/B runs and a deterministic advisor. Changes to routing_policy.yaml are written only as a diff you approve.</p>
+        <p class="note" data-i18n="r2.n">Results under the minimum sample count are not shown, because they are unreliable.</p>
+      </div>
+      <figure class="shot"><div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div><img data-shot="lab" src="./img/lab.png" width="1600" height="1000" alt="The AI Lab: per-model statistics and run history of three completed runs." data-i18n-attr="alt:alt.lab" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <div class="row">
+      <div class="row-t">
+        <h3 data-i18n="r3.h">Know the setup works before you start.</h3>
+        <p data-i18n="r3.p">System health runs the same diagnosis as aios doctor and shows driver status. If ~/.aios/config.yaml is missing, the daemon starts in setup mode and one click runs the bootstrap.</p>
+      </div>
+      <figure class="shot"><div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div><img data-shot="settings" src="./img/settings.png" width="1600" height="1000" alt="Settings, System health: environment diagnosis and driver status." data-i18n-attr="alt:alt.settings" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <ul class="grid">
+      <li><h3 data-i18n="g1.t">Ask, Design, Build</h3><p data-i18n="g1.d">Read-only code Q&amp;A, a design workshop that another model family critiques, and full worktree builds that end in a merge card.</p></li>
+      <li><h3 data-i18n="g2.t">Ephemeral workers</h3><p data-i18n="g2.d">Sub-agents get only their own context slice, report and die. A fresh agent does every review, so context never snowballs.</p></li>
+      <li><h3 data-i18n="g3.t">Two attempts, then you</h3><p data-i18n="g3.d">The cap is two attempts per task, the first included. Blocked, no-progress and infra failures, or a repeated error, escalate straight to you.</p></li>
+      <li><h3 data-i18n="g4.t">Cross-family review</h3><p data-i18n="g4.d">A different model family reviews in read-only mode. Only blocker and major findings restart work.</p></li>
+      <li><h3 data-i18n="g5.t">Circuit breakers</h3><p data-i18n="g5.d">A provider that keeps failing is cut out by a persistent circuit breaker instead of burning your retries.</p></li>
+      <li><h3 data-i18n="g6.t">Keyboard first</h3><p data-i18n="g6.d">Command palette on Cmd/Ctrl+K, go to file on Cmd/Ctrl+P, project-wide search that opens at the matching line.</p></li>
+      <li><h3 data-i18n="g7.t">Read-only editor</h3><p data-i18n="g7.d">An IDE-style layout with file tree, tabs, an agent panel and a status bar. It sits next to your IDE and never edits files.</p></li>
+      <li><h3 data-i18n="g8.t">Secure by default</h3><p data-i18n="g8.d">A bearer token is regenerated on every start, files under ~/.aios are owner-only, and secrets are never logged.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="providers" id="providers" aria-labelledby="prov-h">
+  <div class="wrap">
+    <p class="kicker" data-i18n="pv.k">Providers</p>
+    <h2 id="prov-h" data-i18n="pv.h">Bring the subscriptions you already have.</h2>
+    <p class="sub" data-i18n="pv.p">In the app, Settings &gt; Providers &gt; Connections finds installed CLIs and local servers, shows install and sign-in commands you can copy, and Connect writes ~/.aios/providers.local.yaml. Detection never calls a model.</p>
+    <div class="table" role="table" aria-label="Supported drivers" data-i18n-attr="aria-label:pv.aria">
+      <div class="tr th" role="row"><span role="columnheader" data-i18n="pv.c1">Driver</span><span role="columnheader" data-i18n="pv.c2">Account</span><span role="columnheader" data-i18n="pv.c3">Notes</span></div>
+      <div class="tr" role="row"><span role="cell"><code>claude</code> Claude Code</span><span role="cell" data-i18n="pv.a1">Your subscription, official CLI</span><span role="cell" data-i18n="pv.n1">Signed in under your own account and terms.</span></div>
+      <div class="tr" role="row"><span role="cell"><code>codex</code> Codex</span><span role="cell" data-i18n="pv.a2">Your subscription, official CLI</span><span role="cell" data-i18n="pv.n2">Signed in under your own account and terms.</span></div>
+      <div class="tr" role="row"><span role="cell"><code>agy</code> Antigravity</span><span role="cell" data-i18n="pv.a3">Personal Google account</span><span role="cell" data-i18n="pv.n3">Read-only roles only: planner, verifier, architect, triage, Ask and Design. agy has no documented strict read-only mode, and its flags and output shapes are unverified against a live agy (ADR-011).</span></div>
+      <div class="tr" role="row"><span role="cell"><code>gemini</code> Gemini CLI</span><span role="cell" data-i18n="pv.a4">API key or Code Assist</span><span role="cell" data-i18n="pv.n4">Stopped serving personal Google accounts on 2026-06-18. Works with a paid API key or Code Assist Standard/Enterprise. For a personal account, use Antigravity.</span></div>
+      <div class="tr" role="row"><span role="cell">Ollama, LM Studio, llama.cpp</span><span role="cell" data-i18n="pv.a5">Local, no account</span><span role="cell" data-i18n="pv.n5">Any OpenAI-compatible server. Detected on :11434, :1234 and :8080.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="install-s" id="install" aria-labelledby="inst-h">
+  <div class="wrap">
+    <p class="kicker" data-i18n="in.k">Install</p>
+    <h2 id="inst-h" data-i18n="in.h">From clone to first run.</h2>
+    <p class="sub" data-i18n="in.p">You need git 2.30+, Python 3.12+ with uv, Node.js 20+ for the UI, and at least one driver: the claude, codex or agy CLI (logged in), or a local OpenAI-compatible server.</p>
+
+    <ol class="steps-i">
+      <li>
+        <h3 data-i18n="in.1t">Install the daemon and generate config</h3>
+        <div class="code"><pre id="c1"><span class="ps">$ </span>git clone https://github.com/mvelinamli/personal-ai-engineering-os
+<span class="ps">$ </span>cd personal-ai-engineering-os/daemon &amp;&amp; uv sync
+<span class="ps">$ </span>uv run aios bootstrap</pre><button class="copy" type="button" data-copy="c1" data-i18n="copy">Copy</button></div>
+        <p data-i18n="in.1d">bootstrap writes ~/.aios config and never overwrites existing files.</p>
+      </li>
+      <li>
+        <h3 data-i18n="in.2t">Check your environment</h3>
+        <div class="code"><pre id="c2"><span class="ps">$ </span>uv run aios doctor</pre><button class="copy" type="button" data-copy="c2" data-i18n="copy">Copy</button></div>
+        <p data-i18n="in.2d">Exit code 0 means ok, 1 warnings, 2 blocking problems.</p>
+      </li>
+      <li>
+        <h3 data-i18n="in.3t">Start the daemon and the UI</h3>
+        <div class="code"><pre id="c3"><span class="ps">$ </span>uv run aios serve
+<span class="ps">$ </span>cd ../ui &amp;&amp; npm ci &amp;&amp; npm run dev     <span class="cm"># http://localhost:5173</span></pre><button class="copy" type="button" data-copy="c3" data-i18n="copy">Copy</button></div>
+        <p data-i18n-html="in.3d">Prefer the desktop app? <code>npx tauri dev</code> starts and stops the daemon for you. It is currently macOS arm64, unsigned, debug builds only.</p>
+      </li>
+      <li>
+        <h3 data-i18n="in.4t">Add a project</h3>
+        <div class="code"><pre id="c4"><span class="ps">$ </span>uv run aios init /path/to/your/repo</pre><button class="copy" type="button" data-copy="c4" data-i18n="copy">Copy</button></div>
+        <p data-i18n-html="in.4d">Or click <b>+ Project</b> in the app and pick the folder with <b>Browse&hellip;</b>. init never commits and never overwrites unless you pass <code>--overwrite</code>.</p>
+      </li>
+    </ol>
+    <p class="note-l" data-i18n-html="in.try">No CLI or subscription yet? The README shows how to try the whole pipeline with the built-in mock driver in a throwaway home directory. It cannot write code, it only proves the plumbing.</p>
+  </div>
+</section>
+
+<section class="faq" id="faq" aria-labelledby="faq-h">
+  <div class="wrap faq-w">
+    <div>
+      <p class="kicker" data-i18n="fq.k">FAQ</p>
+      <h2 id="faq-h" data-i18n="fq.h">Questions, answered from the docs.</h2>
+    </div>
+    <div class="qa">
+      <details><summary data-i18n="q1">Do I need API keys?</summary><p data-i18n="a1">No. aios drives the official CLIs you are already signed in to (claude, codex, agy) and OpenAI-compatible local servers. There are no API keys and no per-token billing from aios.</p></details>
+      <details><summary data-i18n="q2">Which providers work?</summary><p data-i18n="a2">Claude Code, Codex, Antigravity (read-only roles only, experimental), and local servers such as Ollama, LM Studio and llama.cpp. Gemini CLI no longer serves personal Google accounts, so use Antigravity for those.</p></details>
+      <details><summary data-i18n="q3">Does my code leave my machine?</summary><p data-i18n="a3">aios itself does not: the daemon runs on loopback and there is no hosted service. What a model sees depends on the driver you route to. A cloud CLI sends its context slice to that vendor under your own account and terms; a local server keeps it on your machine. Each sub-agent receives only its own slice, not the whole repository.</p></details>
+      <details><summary data-i18n="q4">What does it cost?</summary><p data-i18n="a4">aios is free and MIT-licensed. Usage runs on the subscriptions or local models you already have, under their terms.</p></details>
+      <details><summary data-i18n="q5">Can the agents change my files directly?</summary><p data-i18n="a5">No. Build work happens in git worktrees outside your repository and lands only through the merge card. Ask and Design sessions are read-only and never open worktrees.</p></details>
+      <details><summary data-i18n="q6">Windows or Linux?</summary><p data-i18n="a6">The desktop app is macOS arm64 only (unsigned, debug builds). The daemon is Python and the UI runs in a browser, and the shortcut table lists Ctrl for Windows and Linux, but the docs do not claim Windows or Linux as tested.</p></details>
+      <details><summary data-i18n="q7">What happens when the checks keep failing?</summary><p data-i18n="a7">A task gets two attempts, the first included, and the retry gets a short deterministic digest instead of the full log. After that, or on a blocked, no-progress or infra failure, the task is escalated: it needs your decision.</p></details>
+      <details><summary data-i18n="q8">Is it an IDE?</summary><p data-i18n="a8">No. The UI uses an IDE-style layout, but files are read-only. It runs next to your IDE and works on your git repositories.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="final" aria-labelledby="fin-h">
+  <div class="wrap">
+    <h2 id="fin-h" data-i18n-html="fin.h">The last click is yours.</h2>
+    <p class="sub" data-i18n="fin.p">Open source, MIT, and on your machine.</p>
+    <div class="install" role="group" aria-label="Install command">
+      <code id="cmd-end"><span class="ps" aria-hidden="true">$ </span>git clone https://github.com/mvelinamli/personal-ai-engineering-os &amp;&amp; cd personal-ai-engineering-os/daemon &amp;&amp; uv sync &amp;&amp; uv run aios bootstrap</code>
+      <button class="copy" type="button" data-copy="cmd-end" data-i18n="copy">Copy</button>
+    </div>
+    <div class="cta-row">
+      <a class="btn" href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener" data-i18n="fin.gh">View on GitHub</a>
+      <a class="btn btn-ghost" href="#how" data-i18n="fin.again">Replay the session</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <a class="word" href="#top" aria-label="aios, top"><span class="word-mark" aria-hidden="true"></span>aios</a>
+      <p data-i18n="ft.tag">Personal AI Engineering OS</p>
+      <p class="fine" data-i18n="ft.disc">aios is an independent open-source project. It does not bundle, resell or bypass any third-party AI service; you invoke the official CLIs under your own accounts and terms.</p>
+    </div>
+    <nav class="foot-col" aria-label="Product">
+      <h2 data-i18n="ft.p">Product</h2>
+      <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#providers" data-i18n="nav.providers">Providers</a>
+      <a href="#install" data-i18n="nav.install">Install</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <nav class="foot-col" aria-label="Documentation">
+      <h2 data-i18n="ft.d">Docs</h2>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os#readme" rel="noopener">README</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/docs/ARCHITECTURE.md" rel="noopener" data-i18n="ft.arch">Architecture</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/tree/main/docs/adr" rel="noopener">ADRs</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/CONTRIBUTING.md" rel="noopener" data-i18n="ft.contrib">Contributing</a>
+    </nav>
+    <nav class="foot-col" aria-label="Project">
+      <h2 data-i18n="ft.r">Project</h2>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener">GitHub</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/releases" rel="noopener" data-i18n="ft.rel">Releases and changelog</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/LICENSE" rel="noopener" data-i18n="ft.lic">MIT License</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
