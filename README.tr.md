@@ -18,13 +18,13 @@ yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 *Ana IDE görünümü: etkinlik çubuğu, dosya ağacı, açık dosya sekmesi, ajan paneli ve durum çubuğu.*
 
 ![Koşu sekmesi](docs/images/run-tr.png)
-*Koşu sekmesi: canlı olay günlüğü ve koşu yükseltildiğinde çıkan karar kartı (mock sürücü).*
+*Biten bir koşunun birleştirme onayı: hazırlanan diff, kapı sonucu ve Birleştir / Reddet eylemleri (ekran görüntüleri sağlayıcı CLI yerine betikli bir taklit kullanır, gerçek LLM yok).*
 
 ![Komut paleti](docs/images/palette-tr.png)
 *Komut paleti (`Cmd+K` / `Ctrl+K`).*
 
 ![AI Lab](docs/images/lab-tr.png)
-*AI Lab: model başına istatistikler ve koşu geçmişi; gölge A/B ve danışman sekmeleri.*
+*AI Lab: üç tamamlanmış koşunun model başına istatistikleri ve koşu geçmişi; gölge A/B ve danışman sekmeleri.*
 
 ![Sistem Sağlığı](docs/images/settings-tr.png)
 *Ayarlar / Sistem Sağlığı: ortam teşhisi ve sürücü durumu.*

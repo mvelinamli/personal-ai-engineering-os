@@ -18,13 +18,13 @@ produce decisions or code.
 *Main IDE view: activity bar, file tree, an open file tab, agent panel and status bar.*
 
 ![Run tab](docs/images/run.png)
-*Run tab: live event log and the decision card shown when a run escalates (mock driver).*
+*Merge approval for a finished run: the staged diff, gate result and Merge / Reject actions (screenshots use a scripted stand-in for the provider CLI, no real LLM).*
 
 ![Command palette](docs/images/palette.png)
 *Command palette (`Cmd+K` / `Ctrl+K`).*
 
 ![AI Lab](docs/images/lab.png)
-*AI Lab: per-model statistics and run history; shadow A/B and advisor tabs.*
+*AI Lab: per-model statistics and run history of three completed runs; shadow A/B and advisor tabs.*
 
 ![System Health](docs/images/settings.png)
 *Settings / System health: environment diagnosis and driver status.*
