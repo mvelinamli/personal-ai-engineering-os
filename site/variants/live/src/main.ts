@@ -155,9 +155,10 @@ function onScroll(): void {
 }
 
 function want3D(): boolean {
-  return !reduce && innerWidth >= 1100 && innerHeight >= 560;
+  return !reduce && innerWidth >= 1280 && innerHeight >= 560;
 }
 
+let deepLinked = false;
 async function enter3D(): Promise<void> {
   if (mode3d || loading) return;
   loading = true;
@@ -175,6 +176,13 @@ async function enter3D(): Promise<void> {
     capCh = -1;
     s.setActive(visible);
     s.setProgress(progress());
+    if (!deepLinked && location.hash.length > 1) {
+      // The 3D layout changes page height after load; land on the deep-linked section again.
+      deepLinked = true;
+      let target: Element | null = null;
+      try { target = document.querySelector(decodeURIComponent(location.hash)); } catch { target = null; }
+      if (target) requestAnimationFrame(() => target.scrollIntoView({ behavior: "instant" as ScrollBehavior }));
+    }
     new ResizeObserver(() => { if (stage) { stage.resize(); stage.relayout(); } }).observe(stageEl);
   } catch {
     leaveFlat();

@@ -109,7 +109,7 @@ function update(): void {
   if (!isStatic) {
     caps.forEach((c, k) => {
       const d = Math.abs(y - anchors[k]!) / vh;
-      const o = k === 0 ? Math.min(1, Math.max(0, 1 - (d - 0.15) / 0.3)) : Math.min(1, Math.max(0, 1 - (d - 0.3) / 0.35));
+      const o = k === 0 ? Math.min(1, Math.max(0, 1 - (d - 0.15) / 0.3)) : Math.min(1, Math.max(0, 1 - (d - 0.2) / 0.25));
       const q = Math.round(o * 50) / 50;
       if (q !== capO[k]) { c.style.opacity = String(q); c.style.pointerEvents = q < 0.2 ? "none" : ""; capO[k] = q; }
     });

@@ -4,6 +4,7 @@ import { hydrateDots } from "./dot";
 import type { DotScene } from "./scene";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const root = document.documentElement;
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const CH = 8;
 
@@ -42,7 +43,7 @@ const smooth = (a: number, b: number, x: number): number => {
 };
 
 function chapters(): void {
-  if (shownStep === step) return;
+  if (reduce || shownStep === step) return;
   shownStep = step;
   articles.forEach((a, i) => {
     const on = i === step;
@@ -79,7 +80,7 @@ function fromScroll(): void {
   step = Math.floor(q);
   f = q - step;
   if (started) chapters();
-  const inStory = top < innerHeight * 0.45;
+  const inStory = !reduce && top < innerHeight * 0.45;
   place(inStory ? slotStory : slotHero);
   pushScene();
 }
@@ -136,6 +137,34 @@ function kick(): void {
   if (!raf && !reduce) raf = requestAnimationFrame(loop);
 }
 
+// ---- reduced motion: a plain stacked list, each chapter with one static form ----
+if (reduce) {
+  root.classList.add("stack");
+  articles.forEach((a) => {
+    a.classList.add("on");
+    a.removeAttribute("inert");
+    a.removeAttribute("aria-hidden");
+  });
+  ill.hidden = true;
+  mainLab.hidden = true;
+}
+function staticForms(s: DotScene): void {
+  articles.forEach((a, i) => {
+    s.resize(560, 420, 6);
+    s.set(i + 1, i + 1, 0, 0.3);
+    s.render();
+    const img = document.createElement("img");
+    img.className = "form-img";
+    img.width = 560;
+    img.height = 420;
+    img.alt = a.querySelector(".lg span")?.textContent ?? "";
+    img.src = canvas.toDataURL("image/png");
+    a.appendChild(img);
+  });
+  size();
+  pushScene();
+}
+
 // ---- lazy three after first paint ----
 function loadScene(): void {
   if (loading || scene) return;
@@ -146,6 +175,7 @@ function loadScene(): void {
     scene = s;
     size();
     fromScroll();
+    if (reduce) staticForms(s);
     kick();
   });
 }
