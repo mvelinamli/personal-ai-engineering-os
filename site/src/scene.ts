@@ -343,7 +343,7 @@ export function createStoryScene(canvas: HTMLCanvasElement): StoryScene {
 
   let seg = -1, mixE = 0, noise = 0.3, sway = 1, w4 = 0;
   let px = 0, py = 0, cx = 0, cy = 0, W = 1, H = 1;
-  let last = 0;
+  let last = 0, sized = false;
 
   function setSeg(s: number): void {
     seg = s;
@@ -412,7 +412,10 @@ export function createStoryScene(canvas: HTMLCanvasElement): StoryScene {
     },
     setPointer(x, y) { px = x; py = y; },
     resize(w, h) {
-      W = Math.max(1, w); H = Math.max(1, h);
+      const nw = Math.max(1, w), nh = Math.max(1, h);
+      if (nw === W && nh === H && sized) return; // mobile URL-bar resizes: avoid clearing the canvas
+      sized = true;
+      W = nw; H = nh;
       renderer.setSize(W, H, false);
       layout();
     },

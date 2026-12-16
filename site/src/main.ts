@@ -16,7 +16,12 @@ const bar = $("progress")!;
 const dotsNav = $("dots")!;
 const hudCh = $("hud-ch")!;
 const hudTxt = $("hud-txt")!;
-const parEls = [...document.querySelectorAll<HTMLElement>("[data-par]")];
+const parEls = [...document.querySelectorAll<HTMLElement>("[data-par]")].map((el) => ({
+  el,
+  k: parseFloat(el.dataset.par ?? "0.07"),
+  i: chapters.indexOf(el.parentElement as HTMLElement),
+}));
+let parReset = false;
 
 let scene: StoryScene | null = null;
 let centers: number[] = [];
@@ -74,16 +79,20 @@ function tick(): void {
   setActive(idx, reduced);
 
   if (!reduced) {
-    for (const el of parEls) {
-      const k = parseFloat(el.dataset.par ?? "0.07");
-      const i = chapters.indexOf(el.parentElement!);
-      const off = i >= 0 ? sy + probe - centers[i]! : 0;
-      el.style.transform = `translate3d(0,${(-off * k).toFixed(1)}px,0)`;
+    parReset = false;
+    for (const p of parEls) {
+      const off = p.i >= 0 ? sy + probe - centers[p.i]! : 0;
+      p.el.style.transform = `translate3d(0,${(-off * p.k).toFixed(1)}px,0)`;
     }
     if (hud.shown < hud.text.length) {
       const n = Math.min(hud.text.length, Math.floor((performance.now() - hud.start) / 22));
       if (n !== hud.shown) { hud.shown = n; hudTxt.textContent = hud.text.slice(0, n); }
     }
+  }
+
+  else if (!parReset) {
+    parReset = true;
+    for (const p of parEls) p.el.style.transform = "";
   }
 
   if (scene && storyVisible) {
@@ -193,6 +202,7 @@ document.addEventListener("visibilitychange", invalidate);
 reducedMq.addEventListener("change", () => { measure(); invalidate(); });
 mobileMq.addEventListener("change", () => { measure(); invalidate(); });
 window.addEventListener("pagehide", () => { scene?.destroy(); scene = null; });
+window.addEventListener("pageshow", (e) => { if (e.persisted && !scene) mountScene(); });
 new ResizeObserver(() => { measure(); invalidate(); }).observe(story);
 canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); document.documentElement.classList.add("no-webgl"); });
 
