@@ -2,8 +2,11 @@
 
 Static product website for Personal AI Engineering OS: Vite + TypeScript + Three.js. No backend,
 no analytics, no external fonts or CDNs; it works offline. English by default with a TR/EN toggle
-(stored in `localStorage`). The hero scene respects `prefers-reduced-motion` (single static frame),
-pauses when the tab is hidden or scrolled out of view, and caps the pixel ratio at 2.
+(stored in `localStorage`). The page is a scroll-driven story: a pinned Three.js stage (one Points cloud morphing between 10
+chapter formations) with HTML panels scrolling past it. Native scrolling only, no wheel hijack.
+Deep links: `#ch0`..`#ch9` or `?chapter=N` (also `?lang=tr`). `prefers-reduced-motion` renders a
+static frame per chapter; the render loop runs only while the story is visible and the tab is
+visible, and the pixel ratio is capped at 2. On <760px the stage is a sticky band above the text.
 
 ## Develop
 
@@ -26,7 +29,8 @@ npm run preview    # serves site/dist
 
 - Copy lives in `src/i18n.ts` (EN and TR dictionaries, keyed by `data-i18n` attributes in `index.html`).
 - Screenshots in `public/img/` are copies of `docs/images/`; refresh them when those change.
-- The Three.js scene is `src/scene.ts`.
+- Story copy: `src/story-i18n.ts` (EN/TR). Chapters are `section.chapter` in `index.html`.
+- The Three.js scene (formations per chapter) is `src/scene.ts`; scroll logic is `src/main.ts`.
 
 ## Deploying to GitHub Pages (manual, not automated here)
 

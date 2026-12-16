@@ -1,57 +1,155 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script>document.documentElement.classList.add("js")</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>aios - Personal AI Engineering OS</title>
 <meta name="description" content="Zero-API-cost, multi-provider AI orchestration engine with isolated git worktree execution, cross-family verification and a local AI Lab.">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b1020">
+<meta property="og:title" content="aios - Personal AI Engineering OS">
+<meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1020'/%3E%3Ccircle cx='9' cy='16' r='4' fill='%23a78bfa'/%3E%3Ccircle cx='23' cy='8' r='3' fill='%2338bdf8'/%3E%3Ccircle cx='23' cy='24' r='3' fill='%234ade80'/%3E%3C/svg%3E">
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<div class="progress" aria-hidden="true"><i id="progress"></i></div>
 <header class="top">
-  <a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="16" r="4" fill="#a78bfa"/><circle cx="23" cy="8" r="3" fill="#38bdf8"/><circle cx="23" cy="24" r="3" fill="#4ade80"/><path d="M12 15l8-6M12 17l8 6" stroke="#64748b" fill="none"/></svg>aios</a>
+  <a class="brand" href="#ch0"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="16" r="4" fill="#a78bfa"/><circle cx="23" cy="8" r="3" fill="#38bdf8"/><circle cx="23" cy="24" r="3" fill="#4ade80"/><path d="M12 15l8-6M12 17l8 6" stroke="#64748b" fill="none"/></svg>aios</a>
   <nav aria-label="Main">
-    <a href="#how" data-i18n="nav.how">How it works</a>
-    <a href="#features" data-i18n="nav.features">Features</a>
-    <a href="#gallery" data-i18n="nav.gallery">Screenshots</a>
-    <a href="#architecture" data-i18n="nav.arch">Architecture</a>
-    <a href="#start" data-i18n="nav.start">Get started</a>
+    <a href="#ch1" data-i18n="nav.story">x</a>
+    <a href="#gallery" data-i18n="nav.gallery">x</a>
+    <a href="#architecture" data-i18n="nav.arch">x</a>
+    <a href="#start" data-i18n="nav.start">x</a>
   </nav>
   <div class="lang" role="group" data-i18n-attr="aria-label:lang.label" aria-label="Language">
     <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="tr" aria-pressed="false">TR</button>
   </div>
 </header>
+<nav class="dots" id="dots" aria-label="Story chapters"><a href="#ch0" data-dot="0" data-i18n-attr="aria-label:ch.0.k"><span class="dl" data-i18n="ch.0.k">x</span></a><a href="#ch1" data-dot="1" data-i18n-attr="aria-label:ch.1.k"><span class="dl" data-i18n="ch.1.k">x</span></a><a href="#ch2" data-dot="2" data-i18n-attr="aria-label:ch.2.k"><span class="dl" data-i18n="ch.2.k">x</span></a><a href="#ch3" data-dot="3" data-i18n-attr="aria-label:ch.3.k"><span class="dl" data-i18n="ch.3.k">x</span></a><a href="#ch4" data-dot="4" data-i18n-attr="aria-label:ch.4.k"><span class="dl" data-i18n="ch.4.k">x</span></a><a href="#ch5" data-dot="5" data-i18n-attr="aria-label:ch.5.k"><span class="dl" data-i18n="ch.5.k">x</span></a><a href="#ch6" data-dot="6" data-i18n-attr="aria-label:ch.6.k"><span class="dl" data-i18n="ch.6.k">x</span></a><a href="#ch7" data-dot="7" data-i18n-attr="aria-label:ch.7.k"><span class="dl" data-i18n="ch.7.k">x</span></a><a href="#ch8" data-dot="8" data-i18n-attr="aria-label:ch.8.k"><span class="dl" data-i18n="ch.8.k">x</span></a><a href="#ch9" data-dot="9" data-i18n-attr="aria-label:ch.9.k"><span class="dl" data-i18n="ch.9.k">x</span></a></nav>
 <main id="main">
-  <section class="hero" id="top">
-    <canvas id="hero-canvas" aria-hidden="true"></canvas>
-    <div class="hero-copy">
-      <p class="eyebrow" data-i18n="hero.eyebrow">Open source</p>
-      <h1 data-i18n="hero.title">One main agent.</h1>
-      <p class="lead" data-i18n="hero.lead">x</p>
-      <p class="cta"><a class="btn primary" href="#start" data-i18n="hero.cta1">Get started</a> <a class="btn" href="#how" data-i18n="hero.cta2">How</a> <a class="btn" href="https://github.com/mvelinamli/personal-ai-engineering-os" data-i18n="hero.cta3">GitHub</a></p>
-      <p class="sr-only" data-i18n="hero.sr">x</p>
-      <p class="legend" aria-hidden="true" data-i18n="hero.legend">x</p>
+  <div class="story" id="story">
+    <div class="stage" aria-hidden="true">
+      <canvas id="stage-canvas"></canvas>
+      <div class="hud"><span class="hud-ch" id="hud-ch">00/09</span><span class="hud-txt" id="hud-txt"></span></div>
     </div>
-    <ul class="pills">
-      <li data-i18n="pill.0">x</li><li data-i18n="pill.1">x</li><li data-i18n="pill.2">x</li><li data-i18n="pill.3">x</li>
-    </ul>
+  <section class="chapter" id="ch0" data-ch="0" aria-labelledby="ch0-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">00/09</span> <span data-i18n="ch.0.k">x</span></p>
+      <h1 id="ch0-h" class="ch-title" data-i18n="ch.0.t">x</h1>
+      <p class="body" data-i18n="ch.0.d">x</p>
+      <ul class="tags" aria-hidden="false"><li data-i18n="tag.0">x</li><li data-i18n="tag.1">x</li><li data-i18n="tag.2">x</li></ul>
+      <p class="cta"><a class="btn primary" href="#ch1" data-i18n="hero.cta1">x</a> <a class="btn" href="#start" data-i18n="hero.cta2">x</a> <a class="btn" href="https://github.com/mvelinamli/personal-ai-engineering-os" data-i18n="hero.cta3">x</a></p>
+      <a class="scrollcue" href="#ch1" aria-label="Scroll"><span class="mouse" aria-hidden="true"><i></i></span><span data-i18n="cue">x</span></a>
+      <a class="next" href="#ch1"><span data-i18n="ch.0.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch1" data-ch="1" aria-labelledby="ch1-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">01/09</span> <span data-i18n="ch.1.k">x</span></p>
+      <h2 id="ch1-h" class="ch-title" data-i18n="ch.1.t">x</h2>
+      <p class="body" data-i18n="ch.1.d">x</p>
+      <a class="next" href="#ch2"><span data-i18n="ch.1.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch2" data-ch="2" aria-labelledby="ch2-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">02/09</span> <span data-i18n="ch.2.k">x</span></p>
+      <h2 id="ch2-h" class="ch-title" data-i18n="ch.2.t">x</h2>
+      <p class="body" data-i18n="ch.2.d">x</p>
+      <a class="next" href="#ch3"><span data-i18n="ch.2.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch3" data-ch="3" aria-labelledby="ch3-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">03/09</span> <span data-i18n="ch.3.k">x</span></p>
+      <h2 id="ch3-h" class="ch-title" data-i18n="ch.3.t">x</h2>
+      <p class="body" data-i18n="ch.3.d">x</p>
+      <a class="next" href="#ch4"><span data-i18n="ch.3.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch4" data-ch="4" aria-labelledby="ch4-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">04/09</span> <span data-i18n="ch.4.k">x</span></p>
+      <h2 id="ch4-h" class="ch-title" data-i18n="ch.4.t">x</h2>
+      <p class="body" data-i18n="ch.4.d">x</p>
+      <ol class="pipe"><li data-i18n="pipe.0">x</li><li data-i18n="pipe.1">x</li><li data-i18n="pipe.2">x</li><li data-i18n="pipe.3">x</li><li class="exp" data-i18n="pipe.4">x</li></ol>
+      <div class="metrics"><div class="metric"><b data-count="4" data-from="0">4</b><span data-i18n="m.gates">x</span></div><div class="metric"><b data-count="2" data-from="9">2</b><span data-i18n="m.attempts">x</span></div></div>
+      <a class="next" href="#ch5"><span data-i18n="ch.4.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch5" data-ch="5" aria-labelledby="ch5-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">05/09</span> <span data-i18n="ch.5.k">x</span></p>
+      <h2 id="ch5-h" class="ch-title" data-i18n="ch.5.t">x</h2>
+      <p class="body" data-i18n="ch.5.d">x</p>
+      <a class="next" href="#ch6"><span data-i18n="ch.5.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch6" data-ch="6" aria-labelledby="ch6-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">06/09</span> <span data-i18n="ch.6.k">x</span></p>
+      <h2 id="ch6-h" class="ch-title" data-i18n="ch.6.t">x</h2>
+      <p class="body" data-i18n="ch.6.d">x</p>
+      <div class="mergecard" aria-hidden="true">
+        <div class="mc-h"><span class="dot g"></span><span data-i18n="mc.title">x</span><span class="mc-tag" data-i18n="mc.tag">x</span></div>
+        <pre class="mc-diff"><span class="d-">- retries = None</span>
+<span class="d+">+ retries = RetryPolicy(max_attempts=2)</span>
+<span class="d+">+ test_retry_budget()</span></pre>
+        <div class="mc-r"><span class="ok" data-i18n="mc.gate">x</span><span class="ok" data-i18n="mc.verify">x</span></div>
+        <div class="mc-b"><span class="b-merge" data-i18n="mc.merge">x</span><span class="b-rej" data-i18n="mc.reject">x</span></div>
+      </div>
+      <div class="metrics"><div class="metric"><b data-count="1" data-from="9">1</b><span data-i18n="m.approval">x</span></div></div>
+      <a class="next" href="#ch7"><span data-i18n="ch.6.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch7" data-ch="7" aria-labelledby="ch7-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">07/09</span> <span data-i18n="ch.7.k">x</span></p>
+      <h2 id="ch7-h" class="ch-title" data-i18n="ch.7.t">x</h2>
+      <p class="body" data-i18n="ch.7.d">x</p>
+      <ul class="tags"><li data-i18n="lab.0">x</li><li data-i18n="lab.1">x</li><li data-i18n="lab.2">x</li></ul>
+      <div class="metrics"><div class="metric"><b data-count="0" data-from="9">0</b><span data-i18n="m.advisor">x</span></div></div>
+      <a class="next" href="#ch8"><span data-i18n="ch.7.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch8" data-ch="8" aria-labelledby="ch8-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">08/09</span> <span data-i18n="ch.8.k">x</span></p>
+      <h2 id="ch8-h" class="ch-title" data-i18n="ch.8.t">x</h2>
+      <p class="body" data-i18n="ch.8.d">x</p>
+      <ul class="tags prov"><li class="p1">Claude Code</li><li class="p2">Codex</li><li class="p3">Google (Antigravity CLI)</li><li class="p4">Ollama / LM Studio</li></ul>
+      <div class="metrics"><div class="metric"><b data-count="0" data-from="9">0</b><span data-i18n="m.keys">x</span></div></div>
+      <a class="next" href="#ch9"><span data-i18n="ch.8.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  <section class="chapter" id="ch9" data-ch="9" aria-labelledby="ch9-h">
+    <div class="panel" data-par="0.07">
+      <p class="kicker"><span class="kn" aria-hidden="true">09/09</span> <span data-i18n="ch.9.k">x</span></p>
+      <h2 id="ch9-h" class="ch-title" data-i18n="ch.9.t">x</h2>
+      <p class="body" data-i18n="ch.9.d">x</p>
+      <p class="cta"><a class="btn primary big" href="#start" data-i18n="hero.cta1">x</a> <a class="btn big" href="https://github.com/mvelinamli/personal-ai-engineering-os"><span aria-hidden="true">&#9733;</span> <span data-i18n="cta.star">x</span></a></p>
+      <a class="next" href="#gallery"><span data-i18n="ch.9.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
+    </div>
+  </section>
+  </div>
+
+  <section id="gallery" class="sec finale" aria-labelledby="gal-h">
+    <h2 id="gal-h" class="reveal" data-i18n="gal.title">x</h2>
+    <p class="lead reveal" data-i18n="gal.lead">x</p>
+    <div class="shots">
+        <figure class="reveal" style="--i:0"><a href="#" data-shot-link="ide" target="_blank" rel="noopener"><img data-shot="ide" data-i18n-attr="alt:gal.ide" src="./img/ide.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.ide">x</figcaption></figure>
+        <figure class="reveal" style="--i:1"><a href="#" data-shot-link="run" target="_blank" rel="noopener"><img data-shot="run" data-i18n-attr="alt:gal.run" src="./img/run.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.run">x</figcaption></figure>
+        <figure class="reveal" style="--i:2"><a href="#" data-shot-link="lab" target="_blank" rel="noopener"><img data-shot="lab" data-i18n-attr="alt:gal.lab" src="./img/lab.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.lab">x</figcaption></figure>
+        <figure class="reveal" style="--i:0"><a href="#" data-shot-link="palette" target="_blank" rel="noopener"><img data-shot="palette" data-i18n-attr="alt:gal.palette" src="./img/palette.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.palette">x</figcaption></figure>
+        <figure class="reveal" style="--i:1"><a href="#" data-shot-link="search" target="_blank" rel="noopener"><img data-shot="search" data-i18n-attr="alt:gal.search" src="./img/search.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.search">x</figcaption></figure>
+        <figure class="reveal" style="--i:2"><a href="#" data-shot-link="settings" target="_blank" rel="noopener"><img data-shot="settings" data-i18n-attr="alt:gal.settings" src="./img/settings.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.settings">x</figcaption></figure>
+    </div>
   </section>
 
-  <section id="how" class="sec" aria-labelledby="how-h">
-    <h2 id="how-h" data-i18n="how.title">How it works</h2>
-    <p class="lead" data-i18n="how.lead">x</p>
-    <ol class="steps">
-        <li class="step"><span class="num" aria-hidden="true">1</span><div><h3 data-i18n="how.1.t">x</h3><p data-i18n="how.1.d">x</p></div></li>
-        <li class="step"><span class="num" aria-hidden="true">2</span><div><h3 data-i18n="how.2.t">x</h3><p data-i18n="how.2.d">x</p></div></li>
-        <li class="step"><span class="num" aria-hidden="true">3</span><div><h3 data-i18n="how.3.t">x</h3><p data-i18n="how.3.d">x</p></div></li>
-        <li class="step"><span class="num" aria-hidden="true">4</span><div><h3 data-i18n="how.4.t">x</h3><p data-i18n="how.4.d">x</p></div></li>
-        <li class="step"><span class="num" aria-hidden="true">5</span><div><h3 data-i18n="how.5.t">x</h3><p data-i18n="how.5.d">x</p></div></li>
-    </ol>
-  </section>
-
-  <section id="features" class="sec" aria-labelledby="feat-h">
+  <section id="features" class="sec quiet" aria-labelledby="feat-h">
+    <p class="eyebrow" data-i18n="under">x</p>
     <h2 id="feat-h" data-i18n="feat.title">Features</h2>
     <p class="lead" data-i18n="feat.lead">x</p>
     <div class="grid">
@@ -66,20 +164,7 @@
     </div>
   </section>
 
-  <section id="gallery" class="sec" aria-labelledby="gal-h">
-    <h2 id="gal-h" data-i18n="gal.title">Screenshots</h2>
-    <p class="lead" data-i18n="gal.lead">x</p>
-    <div class="shots">
-        <figure><a href="#" data-shot-link="ide" target="_blank" rel="noopener"><img data-shot="ide" data-i18n-attr="alt:gal.ide" src="./img/ide.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.ide">x</figcaption></figure>
-        <figure><a href="#" data-shot-link="run" target="_blank" rel="noopener"><img data-shot="run" data-i18n-attr="alt:gal.run" src="./img/run.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.run">x</figcaption></figure>
-        <figure><a href="#" data-shot-link="lab" target="_blank" rel="noopener"><img data-shot="lab" data-i18n-attr="alt:gal.lab" src="./img/lab.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.lab">x</figcaption></figure>
-        <figure><a href="#" data-shot-link="palette" target="_blank" rel="noopener"><img data-shot="palette" data-i18n-attr="alt:gal.palette" src="./img/palette.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.palette">x</figcaption></figure>
-        <figure><a href="#" data-shot-link="search" target="_blank" rel="noopener"><img data-shot="search" data-i18n-attr="alt:gal.search" src="./img/search.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.search">x</figcaption></figure>
-        <figure><a href="#" data-shot-link="settings" target="_blank" rel="noopener"><img data-shot="settings" data-i18n-attr="alt:gal.settings" src="./img/settings.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.settings">x</figcaption></figure>
-    </div>
-  </section>
-
-  <section id="architecture" class="sec" aria-labelledby="arch-h">
+  <section id="architecture" class="sec quiet" aria-labelledby="arch-h">
     <h2 id="arch-h" data-i18n="arch.title">Architecture</h2>
     <p class="lead" data-i18n="arch.lead">x</p>
     <div class="arch" role="group" aria-labelledby="arch-h">
@@ -99,9 +184,9 @@
     <p class="note" data-i18n="arch.note">x</p>
   </section>
 
-  <section id="start" class="sec" aria-labelledby="start-h">
-    <h2 id="start-h" data-i18n="start.title">Get started</h2>
-    <p class="lead" data-i18n="start.lead">x</p>
+  <section id="start" class="sec finale final" aria-labelledby="start-h">
+    <h2 id="start-h" class="reveal" data-i18n="start.title">x</h2>
+    <p class="lead reveal" data-i18n="start.lead">x</p>
     <div class="codes">
       <div class="code"><h3 data-i18n="start.cli">x</h3><pre><code>git clone https://github.com/mvelinamli/personal-ai-engineering-os.git
 cd personal-ai-engineering-os
@@ -125,6 +210,10 @@ uv run aios init /path/to/your/repo --git   # also git init</code></pre><button 
 npx tauri dev</code></pre><button type="button" class="copy" data-i18n="start.copy">Copy</button></div>
     </div>
     <p class="note" data-i18n="start.note">x</p>
+    <div class="final-cta reveal">
+      <p class="final-line" data-i18n="final.line">x</p>
+      <p class="cta"><a class="btn primary big" href="https://github.com/mvelinamli/personal-ai-engineering-os"><span aria-hidden="true">&#9733;</span> <span data-i18n="cta.star">x</span></a> <a class="btn big" href="https://github.com/mvelinamli/personal-ai-engineering-os/tree/main/docs" data-i18n="foot.docs">x</a></p>
+    </div>
   </section>
 </main>
 <footer>
