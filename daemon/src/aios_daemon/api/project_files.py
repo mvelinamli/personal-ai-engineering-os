@@ -13,6 +13,7 @@ izlenmez). Gizli yollar (`HIDDEN_NAMES`, `.aios/worktrees`, `.gitignore` ile yok
 
 import asyncio
 import errno
+import logging
 import os
 import stat
 from pathlib import Path, PurePosixPath
@@ -25,6 +26,8 @@ from aios_daemon.api.errors import ApiException
 from aios_daemon.api.projects import ProjectRegistry
 from aios_daemon.contracts.api import ProjectFile, ProjectFileList, ProjectTree, TreeEntry
 from aios_daemon.workspace.git import git
+
+log = logging.getLogger(__name__)
 
 MAX_TREE_ENTRIES = 2000
 MAX_FILE_BYTES = 1024 * 1024
@@ -251,11 +254,14 @@ async def _candidate_files(root: Path) -> list[str]:
             check=False,
             timeout=10.0,
         )
-    except Exception:
+    except Exception as exc:
+        log.warning("git ls-files başarısız (%s); dizin yürüyüşüne düşülüyor", type(exc).__name__)
         res = None
     if res is not None and res.ok:
         names = [p for p in res.stdout.split("\0") if p]
     else:
+        if res is not None:
+            log.warning("git ls-files çıkış kodu %s; dizin yürüyüşüne düşülüyor", res.exit_code)
         names = await asyncio.to_thread(_walk_files, root)
     return sorted({n for n in names if not is_hidden(tuple(n.split("/")))})
 

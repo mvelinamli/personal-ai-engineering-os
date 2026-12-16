@@ -143,6 +143,14 @@ describe("Ctrl+P hızlı açma", () => {
     expect(screen.queryByTestId("quick-open")).toBeNull();
   });
 
+  it("'Yeni proje' kutusu açıkken Ctrl+P hızlı açmayı açmaz", async () => {
+    setup({ initial: { newProjectOpen: true } });
+    await screen.findByTestId("project-row-p1");
+    ctrl("KeyP");
+    expect(screen.queryByTestId("quick-open")).toBeNull();
+    expect(st.quickOpenOpen).toBe(false);
+  });
+
   it("komut paletinde 'Dosyaya git…' vardır ve hızlı açmayı açar", async () => {
     setup();
     await screen.findByTestId("project-row-p1");

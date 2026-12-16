@@ -81,6 +81,16 @@ describe("QuickOpen", () => {
     expect(urls).toHaveLength(0);
   });
 
+  it("proje yokken odaklı 'Kapat' düğmesi vardır ve kapatır", () => {
+    const { onClose } = setup(null);
+    const btn = screen.getByRole("button", { name: "Kapat" });
+    expect(btn).toHaveFocus();
+    fireEvent.click(btn);
+    expect(onClose).toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
   it("Esc kapatır", async () => {
     const { onClose } = setup("p1", ok);
     await screen.findByRole("option", { name: /README/ });

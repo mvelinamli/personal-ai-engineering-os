@@ -40,6 +40,7 @@ export const filesTr: Record<keyof typeof filesEn, string> = {
   "quickOpen.empty": "Eşleşen dosya yok.",
   "quickOpen.loading": "Aranıyor…",
   "quickOpen.noProject": "Dosyalarını açmak için önce bir proje seçin.",
+  "quickOpen.close": "Kapat",
   "quickOpen.err": "Dosyalar listelenemedi: {detail}",
   "quickOpen.cmd": "Dosyaya git…",
   "quickOpen.truncated": "Daha fazla dosya eşleşiyor; daraltmak için yazmaya devam edin.",

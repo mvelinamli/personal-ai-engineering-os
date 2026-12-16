@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 import { useEscapeLayer } from "../lib/escapeStack";
 import { fileBaseName, fileTab } from "../layout/tabs";
 import { useShell } from "../layout/shellState";
-import { inputCls } from "./ui";
+import { Button, inputCls } from "./ui";
 
 export const QUICK_OPEN_DEBOUNCE_MS = 120;
 const LIMIT = 50;
@@ -89,7 +89,12 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
           {t("quickOpen.title")}
         </h2>
         {!projectId ? (
-          <p className="text-sm text-ink-3">{t("quickOpen.noProject")}</p>
+          <>
+            <p className="text-sm text-ink-3">{t("quickOpen.noProject")}</p>
+            <Button autoFocus onClick={onClose}>
+              {t("quickOpen.close")}
+            </Button>
+          </>
         ) : (
           <>
             <input

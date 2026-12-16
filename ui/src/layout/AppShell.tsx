@@ -263,7 +263,8 @@ export function AppShell({
       }
       // ⌘/Ctrl+P: "Dosyaya git" (hızlı açma); yazı alanındayken de çalışır, palet açıksa yok sayılır.
       if (e.code === "KeyP") {
-        if (paletteOpen) return;
+        // Palet ya da "Yeni proje" kutusu açıkken yok sayılır (üst üste modal olmasın).
+        if (paletteOpen || stateRef.current.newProjectOpen) return;
         e.preventDefault();
         dispatch({ type: "setQuickOpen", open: !stateRef.current.quickOpenOpen });
         return;

@@ -38,6 +38,7 @@ export const filesEn = {
   "quickOpen.empty": "No matching files.",
   "quickOpen.loading": "Searching…",
   "quickOpen.noProject": "Select a project first to open its files.",
+  "quickOpen.close": "Close",
   "quickOpen.err": "Could not list files: {detail}",
   "quickOpen.cmd": "Go to file…",
   "quickOpen.truncated": "More files match; keep typing to narrow down.",
