@@ -32,15 +32,16 @@ providers:
   # Optional: Antigravity CLI (`agy`), Google's replacement for Gemini CLI on personal accounts
   # (ADR-011). Install: curl -fsSL https://antigravity.google/cli/install.sh | bash ; sign in: agy login.
   # Easiest: Settings > Connections writes this for you (no need to edit this file). Read-only roles
-  # only (planner/verifier/architect/triage); it cannot edit files. UNVERIFIED defaults: the model
-  # IDs below (see `agy models`) and the command_template (same grammar as google_cli; prompt via stdin).
+  # only (planner/verifier/architect/triage); it cannot edit files. Model IDs below were seen on agy 1.5.32
+  # (`agy models` lists yours: gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}, claude-*-5-5-* ...).
+  # agy ignores stdin: the prompt is passed as the `-p` argument (command_template uses `-p {prompt}`).
   # antigravity_cli:
   #   driver: "google_antigravity_cli"
   #   binary: "agy"
   #   parser_mode: "json"               # json | stream_json | text
   #   max_concurrency: 1
   #   cooldown_on_quota_sec: 900
-  #   models: { pro: "gemini-3-pro", flash: "gemini-3-flash" }
+  #   models: { pro: "gemini-4-neon-high", flash: "gemini-4-neon-low" }
   # Optional: enable if Gemini CLI is installed (ADR-006). NOTE: since 2026-06-18 Gemini CLI no
   # longer serves personal Google accounts; it works only with a paid API key (GEMINI_API_KEY) or
   # Code Assist Standard/Enterprise. Personal accounts: use the antigravity_cli block above.

@@ -148,10 +148,14 @@ def test_apply_finding_new_revision() -> None:
 
 
 def test_profile_default_and_policy() -> None:
-    assert [r.provider for r in default_critic_profile().chain()] == ["google_cli", "claude_cli"]
+    assert [r.provider for r in default_critic_profile().chain()] == [
+        "antigravity_cli",
+        "codex_cli",
+        "claude_cli",
+    ]
     custom = Profile(primary=ModelRef(provider="x", model="y"))
     assert critic_profile({"design_critic": custom}) is custom
-    assert critic_profile({}).chain()[0].provider == "google_cli"
+    assert critic_profile({}).chain()[0].provider == "antigravity_cli"
 
 
 def test_unregistered_cross_provider_is_no_cross_family(tmp_path: Path) -> None:

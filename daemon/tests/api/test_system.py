@@ -172,7 +172,7 @@ def test_bootstrap_partial_oserror_is_200_with_hints(
 def test_bootstrap_runs_in_worker_thread(sysd: Daemon, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[bool] = []
 
-    def spy(root: Path, *, running: DaemonSettings | None = None):  # type: ignore[no-untyped-def]
+    def spy(root: Path, *, running: DaemonSettings | None = None, **_: object):  # type: ignore[no-untyped-def]
         seen.append(threading.current_thread() is threading.main_thread())
         from aios_daemon.contracts.system import BootstrapResult
 

@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -33,13 +34,13 @@ open(os.path.join(here, "argv.json"), "w").write(json.dumps({{"argv": args, "cwd
 if args[:2] == ["login", "--status"]:
     sys.exit(0 if mode != "signed_out" else 1)
 if args[:1] == ["models"]:
-    print("gemini-3-pro  (default)")
-    print("gemini-3-flash")
+    print("gemini-4-neon-high  (default)")
+    print("gemini-4-neon-low")
     sys.exit(0)
 if args[:1] == ["--version"]:
     print("agy 0.1.0")
     sys.exit(0)
-prompt = sys.stdin.read()
+prompt = args[args.index("-p") + 1] if "-p" in args else ""
 fmt = next((a.split("=", 1)[1] for a in args if a.startswith("--output-format=")), "text")
 if mode == "auth":
     sys.stderr.write("Error: not signed in. Run agy login\\n")
@@ -97,7 +98,7 @@ def adapter(
     return AntigravityCliAdapter(
         "agy",
         binary=str(path),
-        models={"pro": "gemini-3-pro"},
+        models={"pro": "gemini-4-neon-high"},
         env={},
         parser_mode=parser_mode,  # type: ignore[arg-type]
         home=tmp,
@@ -117,13 +118,13 @@ def repo(path: Path) -> Path:
 
 
 def test_build_command_has_no_permission_bypass() -> None:
-    cmd = build_command("agy", "gemini-3-pro", "json")
+    cmd = build_command("agy", "gemini-4-neon-high", "json", prompt="do {x} work")
     assert cmd == [
         "agy",
-        "--model=gemini-3-pro",
+        "--model=gemini-4-neon-high",
         "--output-format=json",
         "-p",
-        "Follow the instructions above.",
+        "do {x} work",
     ]
     assert not any("dangerously" in a or "yolo" in a for a in cmd)
 
@@ -138,7 +139,7 @@ def test_template_rejects_dangerous_flag() -> None:
                 "--output-format={output_format}",
                 "--dangerously-skip-permissions",
                 "-p",
-                "x",
+                "{prompt}",
             ],
         )
 
@@ -210,7 +211,9 @@ def test_error_classification(
 
 
 def test_missing_binary_is_unavailable(tmp_path: Path) -> None:
-    a = AntigravityCliAdapter("agy", binary=str(tmp_path / "nope"), models={"pro": "gemini-3-pro"})
+    a = AntigravityCliAdapter(
+        "agy", binary=str(tmp_path / "nope"), models={"pro": "gemini-4-neon-high"}
+    )
     res = asyncio.run(a.invoke(req(tmp_path, "text_only")))
     assert res.error_kind == "unavailable"
 
@@ -251,7 +254,7 @@ def test_snapshot_non_git_directory(tmp_path: Path) -> None:
 
 def test_registry_builds_antigravity_and_forbids_gemini_fields() -> None:
     cfg = ProviderConfig.model_validate(
-        {"driver": "google_antigravity_cli", "models": {"pro": "gemini-3-pro"}}
+        {"driver": "google_antigravity_cli", "models": {"pro": "gemini-4-neon-high"}}
     )
     ad = build_adapter("agy", cfg)
     assert isinstance(ad, AntigravityCliAdapter)
@@ -260,7 +263,7 @@ def test_registry_builds_antigravity_and_forbids_gemini_fields() -> None:
         ProviderConfig.model_validate(
             {
                 "driver": "google_antigravity_cli",
-                "models": {"pro": "gemini-3-pro"},
+                "models": {"pro": "gemini-4-neon-high"},
                 "gemini_extensions": ["x"],
             }
         )
@@ -326,3 +329,44 @@ def test_read_only_no_false_violation_when_snapshot_unreliable(
     res = asyncio.run(adapter(agy, "json", tmp_path).invoke(req(project, "read_only")))
     assert "policy violation" not in res.error_detail
     assert "unreliable" in res.error_detail
+
+
+def test_prompt_reaches_argv_not_stdin(tmp_path: Path) -> None:
+    agy = fake_agy(tmp_path)
+    r = InvokeRequest.model_validate(
+        {
+            "prompt": "PROMPT-{braces}-BODY",
+            "system_prompt": "SYS",
+            "workdir": tmp_path,
+            "mode": "text_only",
+            "model": "pro",
+            "timeout_sec": 20,
+        }
+    )
+    res = asyncio.run(adapter(agy).invoke(r))
+    assert res.ok, res.error_detail
+    argv = cast("list[str]", seen(agy)["argv"])
+    assert argv[argv.index("-p") + 1] == "SYS\n\nPROMPT-{braces}-BODY"
+    assert res.raw_output == f"hello {len('SYS\n\nPROMPT-{braces}-BODY')}"
+
+
+def test_oversized_prompt_fails_loudly(tmp_path: Path) -> None:
+    agy = fake_agy(tmp_path)
+    big = req(tmp_path, prompt="x" * 100_001)
+    res = asyncio.run(adapter(agy).invoke(big))
+    assert res.error_kind == "crash"
+    assert "prompt too large" in res.error_detail
+
+
+def test_template_requires_prompt_placeholder() -> None:
+    with pytest.raises(ValueError, match="prompt"):
+        AntigravityCliAdapter(
+            "agy",
+            command_template=[
+                "{binary}",
+                "--model={model}",
+                "--output-format={output_format}",
+                "-p",
+                "Follow the instructions above.",
+            ],
+        )

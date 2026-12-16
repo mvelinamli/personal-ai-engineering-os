@@ -86,11 +86,13 @@ class CritiqueOutcome:
 
 
 def default_critic_profile() -> Profile:
-    """``design_critic`` yoksa kod içi varsayılan (ADR D5/D9): google pro, claude sonnet
-    (maliyet: opus değil); ``run_critique`` aktif aileye göre süzer."""
+    """``design_critic`` yoksa kod içi varsayılan (ADR D5/D9; ADR-011 değişikliği 2026-12-16):
+    antigravity pro, codex, claude sonnet (maliyet: opus değil); kayıtlı olmayanlar ve aktif aile
+    ``run_critique``'ta süzülür. google_cli (gemini) artık varsayılan değildir."""
     return Profile(
         candidates=[
-            ModelRef(provider="google_cli", model="pro"),
+            ModelRef(provider="antigravity_cli", model="pro"),
+            ModelRef(provider="codex_cli", model="default"),
             ModelRef(provider="claude_cli", model="sonnet"),
         ]
     )

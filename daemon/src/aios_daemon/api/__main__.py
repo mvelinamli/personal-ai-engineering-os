@@ -73,7 +73,7 @@ def _setup_mode(config_path: Path) -> int:
         # Erken, okunur ret: çalışan daemon'un token'ı ezilmesin (runtime._startup de sınar).
         if (running := _already_running(Path(settings.aios_home).expanduser())) is not None:
             return _report_already_running(running)
-        runtime = AppRuntime(settings=settings, config_path=config_path)
+        runtime = AppRuntime(settings=settings, config_path=config_path, autoconnect=True)
     except (InsecureBindError, ValueError) as exc:
         print(f"aios-daemon failed to start: {exc}", file=sys.stderr)
         return EXIT_STARTUP_ERROR

@@ -17,7 +17,7 @@ GEMINI = FamilyCandidate("google_cli", "pro", "google")
 def test_family_for_names() -> None:
     assert family_for("claude_cli") == "anthropic"
     assert family_for("google_cli") == "google"
-    assert family_for("x", "gemini-3-pro") == "google"
+    assert family_for("x", "gemini-4-neon-high") == "google"
     assert family_for("x", "claude-opus-5") == "anthropic"
     assert family_for("codex_cli") == "openai"
     assert family_for("bilinmeyen", "bilinmeyen") is None

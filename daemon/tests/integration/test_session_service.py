@@ -1,6 +1,6 @@
 """SessionService (ADR-008 S5): mock sürücülerle tur yaşam döngüsü, akış, sıkıştırma, eleştiri.
 
-Gerçek LLM yok. ``claude_cli``/``google_cli`` adlı iki MockAdapter (aileler anthropic/google):
+Gerçek LLM yok. ``claude_cli``/``antigravity_cli`` adlı iki MockAdapter (aileler anthropic/google):
 varsayılan profil zincirleri (sonnet / haiku / google pro) gerçek adlarla çalışır.
 """
 
@@ -171,7 +171,7 @@ class Env:
         self.brain = Brain()
         self.claude = claude_cls("claude_cli", "anthropic", script=[self.brain], deltas=deltas)
         self.google_brain_calls = 0
-        self.google = MockAdapter("google_cli", "google", script=[self._google])
+        self.google = MockAdapter("antigravity_cli", "google", script=[self._google])
         adapters: dict[str, ProviderAdapter] = {"claude_cli": self.claude}
         cfgs = {
             "claude_cli": ProviderConfig(
@@ -179,8 +179,10 @@ class Env:
             ),
         }
         if google:
-            adapters["google_cli"] = self.google
-            cfgs["google_cli"] = ProviderConfig(driver="mock", models={"pro": "p", "flash": "f"})
+            adapters["antigravity_cli"] = self.google
+            cfgs["antigravity_cli"] = ProviderConfig(
+                driver="mock", models={"pro": "p", "flash": "f"}
+            )
         self.pool = ProviderPool(adapters, cfgs)
         self.store = SessionStore(tmp / "sessions.db")
         self.clock = Clock()
@@ -215,13 +217,15 @@ class Env:
                 driver="mock", models={"sonnet": "s", "haiku": "h", "opus": "o"}
             )
         }
-        if "google_cli" in self.pool._adapters:  # pyright: ignore[reportPrivateUsage]
-            out["google_cli"] = ProviderConfig(driver="mock", models={"pro": "p", "flash": "f"})
+        if "antigravity_cli" in self.pool._adapters:  # pyright: ignore[reportPrivateUsage]
+            out["antigravity_cli"] = ProviderConfig(
+                driver="mock", models={"pro": "p", "flash": "f"}
+            )
         return out
 
     def _google(self, req: InvokeRequest) -> InvokeResult:
         self.google_brain_calls += 1
-        return _text("google_cli", json.dumps(CRITIQUE_JSON))
+        return _text("antigravity_cli", json.dumps(CRITIQUE_JSON))
 
     def design(self) -> Session:
         return self.svc.create_session("design")
@@ -321,7 +325,7 @@ def test_create_validation(tmp_path: Path) -> None:
             with pytest.raises(SessionError) as ei:
                 env.svc.create_session(**kw)
             assert (ei.value.status, ei.value.code) == (status, code)
-        s = env.svc.create_session("design", provider="google_cli", model="pro")
+        s = env.svc.create_session("design", provider="antigravity_cli", model="pro")
         assert s.active_family == "google"
 
     run(body, tmp_path)
@@ -338,11 +342,11 @@ def test_unsupported_sandbox_provider_rejected(tmp_path: Path) -> None:
 
 
 def test_default_model_from_profile(tmp_path: Path) -> None:
-    prof = {"design_default": Profile(primary=ModelRef(provider="google_cli", model="flash"))}
+    prof = {"design_default": Profile(primary=ModelRef(provider="antigravity_cli", model="flash"))}
 
     async def body(env: Env) -> None:
         s = env.design()
-        assert (s.active_provider, s.active_model) == ("google_cli", "flash")
+        assert (s.active_provider, s.active_model) == ("antigravity_cli", "flash")
 
     run(body, tmp_path, profiles=prof)
 
@@ -787,9 +791,9 @@ def test_compression_on_family_change_before_switch(tmp_path: Path) -> None:
         same = await env.svc.change_model(s.session_id, "claude_cli", "opus")
         assert same.active_model == "opus" and env.brain.compress_calls == 0
         # aile değişti: önce sıkıştır, sonra model değişir
-        new = await env.svc.change_model(s.session_id, "google_cli", "pro")
+        new = await env.svc.change_model(s.session_id, "antigravity_cli", "pro")
         assert env.brain.compress_calls == 1
-        assert new.active_provider == "google_cli" and new.active_family == "google"
+        assert new.active_provider == "antigravity_cli" and new.active_family == "google"
         assert env.store.get_ledger(s.session_id) is not None
         types = env.types(s.session_id)
         assert types.index("session.ledger_updated") < len(types) - 1
@@ -808,7 +812,7 @@ def test_compression_on_family_change_before_switch(tmp_path: Path) -> None:
 def test_ask_family_change_does_not_compress(tmp_path: Path) -> None:
     async def body(env: Env) -> None:
         s = env.ask()
-        await env.svc.change_model(s.session_id, "google_cli", "pro")
+        await env.svc.change_model(s.session_id, "antigravity_cli", "pro")
         assert env.brain.compress_calls == 0
 
     run(body, tmp_path)
@@ -826,7 +830,7 @@ def test_compression_failure_degrades_and_no_retry_without_new_user_turn(tmp_pat
         assert [w["code"] for w in warns] == ["ledger_degraded"]
         assert ("ledger_compress", "claude_cli", "quota_limit") in env.calls()
         # yeni kullanıcı turu gelmeden (model değişimi dahil) yeniden deneme YOK
-        await env.svc.change_model(s.session_id, "google_cli", "pro")
+        await env.svc.change_model(s.session_id, "antigravity_cli", "pro")
         assert env.brain.compress_calls == 1
         await env.svc.change_model(s.session_id, "claude_cli", "sonnet")
         assert env.brain.compress_calls == 1
@@ -896,7 +900,7 @@ def test_critique_card_event_call_row_and_apply_finding(tmp_path: Path) -> None:
         assert card.critic_model_family == "google" and len(card.findings) == 2
         assert env.store.get_critique(s.session_id, card.critique_id) is not None
         assert "session.critique_ready" in env.types(s.session_id)
-        assert env.calls() == [("design_critique", "google_cli", "none")]
+        assert env.calls() == [("design_critique", "antigravity_cli", "none")]
         assert env.google.calls[0].mode == "text_only"
         assert env.store.list_turns(s.session_id)[-1].role == "critique"
         # bulgu kabulü: eklendi → revizyon + olay
@@ -945,7 +949,7 @@ def test_start_critique_background_and_failure_warning(tmp_path: Path) -> None:
         await env.svc.wait_idle()
         assert "session.critique_ready" in env.types(s.session_id)
         # eleştirmen başarısız (şema hatası) → limit_warning(critique_failed), kart yok
-        _set_script(env.google, _const("google_cli", "JSON değil"))
+        _set_script(env.google, _const("antigravity_cli", "JSON değil"))
         env.svc.start_critique(s.session_id)
         await env.svc.wait_idle()
         warns = [p for _, t, p in env.events(s.session_id) if t == "session.limit_warning"]
@@ -959,11 +963,11 @@ def test_critique_quota_error_has_error_kind(tmp_path: Path) -> None:
     async def body(env: Env) -> None:
         s = env.design()
         _seed_ledger(env, s.session_id)
-        _set_script(env.google, _const("google_cli", "", "quota_limit"))
+        _set_script(env.google, _const("antigravity_cli", "", "quota_limit"))
         with pytest.raises(SessionError) as ei:
             await env.svc.critique(s.session_id)
         assert ei.value.code == "critique_failed" and ei.value.error_kind == "quota_limit"
-        assert env.calls() == [("design_critique", "google_cli", "quota_limit")]
+        assert env.calls() == [("design_critique", "antigravity_cli", "quota_limit")]
         assert env.claude.calls == []  # aynı aileye sessiz düşüş yok
 
     run(body, tmp_path)
@@ -1126,13 +1130,13 @@ def test_change_model_waits_for_background_compression(tmp_path: Path) -> None:
         env.svc.send_turn(sid, "m3")  # 4. tur → bitince arka plan sıkıştırma (kapıda bekler)
         await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
         assert env.svc.in_flight(sid) is None
-        change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+        change = asyncio.ensure_future(env.svc.change_model(sid, "antigravity_cli", "pro"))
         await asyncio.sleep(0.05)
         assert not change.done()  # süren sıkıştırma bitmeden model değişmez
         assert env.store.get_session(sid).active_provider == "claude_cli"  # pyright: ignore
         gate.set()
         new = await change
-        assert new.active_provider == "google_cli"
+        assert new.active_provider == "antigravity_cli"
         assert env.brain.compress_calls == 1  # yeniden sıkıştırma yok (defter güncel)
         types = env.types(sid)
         assert types.index("session.ledger_updated") < types.index("session.model_changed")
@@ -1152,7 +1156,7 @@ def test_change_model_caller_cancel_cancels_tracked_compression(tmp_path: Path) 
             return await orig(req)
 
         _set_script(env.claude, slow)
-        change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+        change = asyncio.ensure_future(env.svc.change_model(sid, "antigravity_cli", "pro"))
         await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
         change.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -1187,7 +1191,7 @@ def test_change_model_caller_cancel_waits_for_compression_task_end(tmp_path: Pat
             return await orig(req)
 
         _set_script(env.claude, slow)
-        change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+        change = asyncio.ensure_future(env.svc.change_model(sid, "antigravity_cli", "pro"))
         await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
         change.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -1211,7 +1215,7 @@ def test_change_model_unexpected_compress_error_is_wrapped(
 
         monkeypatch.setattr(mod, "compress_ledger", boom)
         with caplog.at_level("ERROR"), pytest.raises(SessionError) as ei:
-            await env.svc.change_model(sid, "google_cli", "pro")
+            await env.svc.change_model(sid, "antigravity_cli", "pro")
         assert (ei.value.status, ei.value.code) == (500, "internal_error")
         assert "gizli-icerik" not in str(ei.value)
         assert all("gizli-icerik" not in r.getMessage() for r in caplog.records)
@@ -1226,7 +1230,7 @@ def test_change_model_after_failed_background_compression_does_not_retry(tmp_pat
         sid = await _design_with_three_turns(env)
         await env.turn(sid, "m3")  # arka plan sıkıştırma başarısız
         assert env.brain.compress_calls == 1
-        await env.svc.change_model(sid, "google_cli", "pro")
+        await env.svc.change_model(sid, "antigravity_cli", "pro")
         assert env.brain.compress_calls == 1  # tekrar engeli korunur
 
     run(body, tmp_path)
@@ -1240,7 +1244,7 @@ def test_delete_session_cancels_background_tasks_and_blocks_new_turn(tmp_path: P
 
         async def slow(req: InvokeRequest) -> InvokeResult:
             await gate.wait()
-            return _text("google_cli", json.dumps(CRITIQUE_JSON))
+            return _text("antigravity_cli", json.dumps(CRITIQUE_JSON))
 
         _set_script(env.google, slow)
         env.svc.start_critique(s.session_id)
@@ -1268,7 +1272,7 @@ def test_critique_not_reentrant_per_session(tmp_path: Path) -> None:
 
         async def slow(req: InvokeRequest) -> InvokeResult:
             await gate.wait()
-            return _text("google_cli", json.dumps(CRITIQUE_JSON))
+            return _text("antigravity_cli", json.dumps(CRITIQUE_JSON))
 
         _set_script(env.google, slow)
         env.svc.start_critique(s.session_id)
@@ -1304,7 +1308,7 @@ def test_closing_rejects_critique_and_change_model(tmp_path: Path) -> None:
         with pytest.raises(SessionError) as e2:
             await env.svc.critique(s.session_id)
         with pytest.raises(SessionError) as e3:
-            await env.svc.change_model(s.session_id, "google_cli", "pro")
+            await env.svc.change_model(s.session_id, "antigravity_cli", "pro")
         for e in (e1, e2, e3):
             assert (e.value.status, e.value.code) == (503, "shutting_down")
 
@@ -1327,7 +1331,7 @@ async def _change_model_waiting(env: Env) -> tuple[str, "asyncio.Future[Any]", l
     _set_script(env.claude, slow)
     env.svc.send_turn(sid, "m3")
     await _until(lambda: sid in env.svc._compressing, "sıkıştırma")  # pyright: ignore
-    change = asyncio.ensure_future(env.svc.change_model(sid, "google_cli", "pro"))
+    change = asyncio.ensure_future(env.svc.change_model(sid, "antigravity_cli", "pro"))
     await asyncio.sleep(0.05)
     assert not change.done()
     return sid, change, calls

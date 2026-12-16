@@ -26,7 +26,9 @@ from aios_daemon.system.providers import (
 
 
 class Runner:
-    def __init__(self, login_code: int = 0, models: str = "gemini-3-pro\ngemini-3-flash\n") -> None:
+    def __init__(
+        self, login_code: int = 0, models: str = "gemini-4-neon-high\ngemini-4-neon-low\n"
+    ) -> None:
         self.calls: list[list[str]] = []
         self.login_code = login_code
         self.models = models
@@ -106,7 +108,10 @@ def test_detect_clis_and_local_servers(tmp_path: Path) -> None:
     assert clis["claude"].installed and clis["claude"].version == "claude 1.2.3"
     assert not clis["codex"].installed and clis["codex"].version is None
     agy = clis["agy"]
-    assert agy.auth == "signed_in" and agy.available_models == ["gemini-3-pro", "gemini-3-flash"]
+    assert agy.auth == "signed_in" and agy.available_models == [
+        "gemini-4-neon-high",
+        "gemini-4-neon-low",
+    ]
     assert "agy login" in agy.login_hint
     assert "curl -fsSL https://antigravity.google/cli/install.sh" in agy.install_hint
     assert not clis["gemini"].installed
@@ -143,12 +148,12 @@ def test_detect_custom_scan_loopback_only(tmp_path: Path) -> None:
 
 def test_check_cli_states(tmp_path: Path) -> None:
     cfg = ProviderConfig.model_validate(
-        {"driver": "google_antigravity_cli", "models": {"pro": "gemini-3-pro"}}
+        {"driver": "google_antigravity_cli", "models": {"pro": "gemini-4-neon-high"}}
     )
     ok = asyncio.run(
         check_provider(probe_of(Runner(), Http({}), frozenset({"agy"}), tmp_path), "a", cfg)
     )
-    assert ok.status == "ok" and ok.models_found == ["gemini-3-pro"]
+    assert ok.status == "ok" and ok.models_found == ["gemini-4-neon-high"]
     out = asyncio.run(
         check_provider(
             probe_of(Runner(login_code=1), Http({}), frozenset({"agy"}), tmp_path), "a", cfg
@@ -166,7 +171,7 @@ def test_check_cli_states(tmp_path: Path) -> None:
             cfg,
         )
     )
-    assert miss.status == "warn" and miss.models_missing == ["gemini-3-pro"]
+    assert miss.status == "warn" and miss.models_missing == ["gemini-4-neon-high"]
 
 
 def test_check_local(tmp_path: Path) -> None:
@@ -221,8 +226,8 @@ def test_build_provider_config_rejects(body: ProviderUpsert) -> None:
 
 
 def test_helpers() -> None:
-    assert parse_model_lines("* gemini-3-pro (default)\n\n- flash-2\nweird line\n")[:2] == [
-        "gemini-3-pro",
+    assert parse_model_lines("* gemini-4-neon-high (default)\n\n- flash-2\nweird line\n")[:2] == [
+        "gemini-4-neon-high",
         "flash-2",
     ]
     assert model_alias("a", {"a"}) == "a_2"
@@ -264,3 +269,28 @@ def test_binary_must_be_bare_or_detected() -> None:
     assert build_provider_config(body("/opt/bin/claude"), {"/opt/bin/claude"}).binary == (
         "/opt/bin/claude"
     )
+
+
+def test_detect_default_providers() -> None:
+    from aios_daemon.system.providers import detect_default_providers
+
+    async def go(login_code: int, present: tuple[str, ...]) -> list[str]:
+        def which(name: str, path: str | None = None) -> str | None:
+            return f"/fake/{name}" if name in present else None
+
+        async def login_env() -> dict[str, str]:
+            return {"PATH": "/x"}
+
+        probe = await make_probe(
+            home=Path("/"),
+            env={"PATH": "/usr/bin"},
+            runner=Runner(login_code=login_code),
+            http=Http({}),
+            which=which,
+            login_env_resolver=login_env,
+        )
+        return await detect_default_providers(probe)
+
+    assert asyncio.run(go(0, ("claude",))) == []
+    assert asyncio.run(go(0, ("claude", "codex", "agy"))) == ["codex_cli", "antigravity_cli"]
+    assert asyncio.run(go(1, ("agy", "codex"))) == ["codex_cli"]  # agy oturumu kapalı → dışarıda

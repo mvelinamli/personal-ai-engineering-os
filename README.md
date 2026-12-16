@@ -215,8 +215,17 @@ agy login            # or: agy login --no-browser
 The `google_antigravity_cli` driver is limited to read-only roles (planner, verifier, architect,
 triage, ASK/DESIGN), because `agy` has no documented strict read-only mode: text-only calls run in an
 empty temporary directory, read-only calls run in the worktree and are rejected as a policy violation
-if the worktree changed, and no always-approve flag is ever passed. Its flags and output shapes are
-unverified against a live `agy`; see [ADR-011](docs/adr/011-saglayici-baglama-antigravity.md).
+if the worktree changed, and no always-approve flag is ever passed. `agy` ignores stdin, so the prompt
+is passed as the `-p` argument (limit 100 000 bytes; larger prompts fail loudly and routing falls back).
+Probed on agy 1.5.32; see [ADR-011](docs/adr/011-saglayici-baglama-antigravity.md).
+
+**Default verifiers.** `aios bootstrap` (and first-run setup) detects `codex` and `agy` and generates the
+verifier / architect chains: `verifier_full` = codex, antigravity (`pro`), claude (opus); `verifier_light` =
+codex, antigravity (`flash`), claude (haiku); `architect_wide_context` = antigravity (if present), claude.
+A single provider failing (auth, quota, open circuit) therefore never leaves zero verifiers. Gemini CLI
+(`google_cli`) is no longer a default anywhere. With `require_cross_family: true` and claude workers,
+the claude entries are filtered out (`core/agents.py` `verifier_exclusions`), so the effective chain is
+codex then antigravity; the shipped default is `false` (claude is a last resort).
 
 ## Usage
 

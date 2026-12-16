@@ -634,6 +634,7 @@ def test_session_rules_catch_violations() -> None:
 SYSTEM_PURE_MODULES = (
     "system/report.py",
     "system/detect.py",
+    "system/routing_defaults.py",
 )
 SYSTEM_IO_MODULES = (
     "system/__init__.py",

@@ -79,6 +79,7 @@ class AppRuntime:
         full_app_factory: FullAppFactory | None = None,
         doctor_factory: routes_system.DoctorFactory | None = None,
         probe_factory: Callable[[], Awaitable[Probe]] | None = None,
+        autoconnect: bool = False,
     ) -> None:
         ensure_loopback(settings.host)
         self.settings = settings
@@ -95,6 +96,7 @@ class AppRuntime:
         install_log_redaction()
         register_secret(self.token)
         self._probe_factory = probe_factory
+        self._autoconnect = autoconnect
         self.setup_app = self._build_setup_app(doctor_factory)
 
     # --- ASGI -----------------------------------------------------------------------------
@@ -175,6 +177,7 @@ class AppRuntime:
             doctor=doctor_factory or routes_system.default_doctor(self.settings, lambda: "setup"),
             mode=lambda: "setup",
             after_bootstrap=self._after_bootstrap,
+            autoconnect=self._autoconnect,
             config_path=self.config_path,
             probe=self._probe_factory or routes_system.default_probe(),
             restart_on_change=False,  # kurulum modu: katman geçişte (activate) okunur
