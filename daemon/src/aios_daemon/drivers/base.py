@@ -139,7 +139,7 @@ def apply_schema_check(result: InvokeResult, req: InvokeRequest) -> InvokeResult
         return result.model_copy(
             update={
                 "error_kind": "schema_error",
-                "error_detail": "eksik zorunlu alanlar: " + ", ".join(missing),
+                "error_detail": "missing required fields: " + ", ".join(missing),
             }
         )
     return result.model_copy(update={"parsed_json": parsed})

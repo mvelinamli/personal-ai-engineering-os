@@ -5,6 +5,7 @@ import type { OSEvent, ProjectInfo, RunSnapshot, RunSummary } from "../../api/ty
 import { CommandRegistry, CommandRegistryContext, builtinCommands, type CommandContext } from "../../commands/registry";
 import { ApiContext, type RunView } from "../../hooks";
 import { ProjectsContext } from "../../layout/projects";
+import { runTab } from "../../layout/tabs";
 import { ShellProvider, useShell, type ShellState } from "../../layout/shellState";
 import { expectEnglishUi, useEnglish } from "../../test/en";
 import { BuildView } from "./BuildView";
@@ -480,7 +481,7 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
   it("koşu komutları durumla değişir; iptal komutu onay sonrası abort çağırır", async () => {
     const { ui, calls, runCommand, commandIds } = setup(() => json(202, { run_id: "A", action: "abort", accepted: true }));
     const { rerender } = render(ui(mkView(baseSnap())));
-    expect(commandIds()).toEqual(expect.arrayContaining(["build.project.add", "project.delete.P", "build.runs.refresh", "build.run.refresh", "build.run.abort"]));
+    expect(commandIds()).toEqual(expect.arrayContaining(["project.delete.P", "build.runs.refresh", "build.run.refresh", "build.run.abort"]));
     expect(commandIds()).not.toContain("build.plan.reject");
     runCommand("build.run.abort");
     fireEvent.click(within(dialog("Koşuyu iptal et")).getByRole("button", { name: "Koşuyu iptal et" }));
@@ -573,17 +574,20 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Proje ekle komutu formu açar; mevcut API ile eklenir ve proje seçilir", async () => {
-    const { ui, calls, runCommand } = setup((u, init) => (init?.method === "POST" && u.endsWith("/api/projects") ? json(201, { id: "N", name: "yeni", path: "/tmp/yeni", added_at: "2026-12-13T10:00:00Z" }) : json(404, { code: "x", message: "x" })), { projectId: null, runId: null });
+  it("hiç proje yokken ekleme formu görünür; mevcut API ile eklenir ve proje seçilir", async () => {
+    const { ui, calls } = setup((u, init) => (init?.method === "POST" && u.endsWith("/api/projects") ? json(201, { id: "N", name: "yeni", path: "/tmp/yeni", added_at: "2026-12-13T10:00:00Z" }) : json(404, { code: "x", message: "x" })), { projectId: null, runId: null, projects: [] });
     render(ui(mkView(null)));
-    expect(screen.queryByLabelText("Proje yolu")).toBeNull();
-    runCommand("build.project.add");
     fireEvent.change(screen.getByLabelText("Proje yolu"), { target: { value: " /tmp/yeni " } });
     fireEvent.change(screen.getByLabelText("Proje adı"), { target: { value: "yeni" } });
     fireEvent.click(screen.getByRole("button", { name: "Proje ekle" }));
     await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/api/projects"))?.body).toEqual({ path: "/tmp/yeni", name: "yeni" }));
     await waitFor(() => expect(shellRef.activeProjectId).toBe("N"));
-    expect(screen.queryByLabelText("Proje yolu")).toBeNull();
+  });
+
+  it("palette 'Proje ekle' komutunu BuildView tekrar kaydetmez (kabuktaki project.new tek giriş)", () => {
+    const { ui, commandIds } = setup(undefined, { projectId: null, runId: null });
+    render(ui(mkView(null)));
+    expect(commandIds()).not.toContain("build.project.add");
   });
 
   it("hiç proje yokken ekleme formu kendiliğinden görünür; proje listesi varken proje seçimi sunulur", () => {
@@ -632,6 +636,30 @@ describe("Esc (ConfirmDialog)", () => {
 });
 
 describe("koşu seçimi sekme açar", () => {
+  it("başlıksız (ham koşu kimlikli) açılan koşu sekmesi liste gelince istek metniyle adlanır", async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) =>
+      String(url).includes("/api/runs?")
+        ? json(200, [{ run_id: "R1", project_id: "P", state: "COMPLETED", request: "istek R1", task_count: 0, created_at: "2026-12-13T10:00:00Z" }])
+        : json(404, { code: "x", message: "x" }),
+    );
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <CommandRegistryContext.Provider value={new CommandRegistry()}>
+          <ProjectsContext.Provider value={{ projects: [PROJECT], loaded: true, error: null }}>
+            <ShellProvider initial={{ activeProjectId: "P", activeRunId: null }}>
+              <Capture registryProjects={[PROJECT]} />
+              <BuildView view={mkView(null)} />
+            </ShellProvider>
+          </ProjectsContext.Provider>
+        </CommandRegistryContext.Provider>
+      </ApiContext.Provider>,
+    );
+    act(() => ctxRef.dispatch({ type: "openTab", tab: runTab("P", "R1") }));
+    expect(shellRef.tabs[0]?.title).toBe("R1");
+    await waitFor(() => expect(shellRef.tabs[0]?.title).toBe("istek R1"));
+  });
+
   it("koşu seçici koşu sekmesi açar (ref.projectId ile) ve koşuyu etkin yapar; boş seçim koşuyu bırakır", async () => {
     const fetchFn = vi.fn(async (url: string | URL | Request) =>
       String(url).includes("/api/runs?")

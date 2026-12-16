@@ -14,15 +14,20 @@ Yalnızca Ana Ajan ile konuşursunuz; o işi böler, alt ajanları yalıtılmı�
 worktree'ler, bütçeler ve devre kesiciler deterministik Python koduyla (0 token) yönetilir; LLM'ler
 yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
 
-<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
-![Sistem Sağlığı](docs/images/settings.png)
-*Sistem Sağlığı: ortam teşhisi ve sürücü durumu.*
+![Ana IDE görünümü](docs/images/ide-tr.png)
+*Ana IDE görünümü: etkinlik çubuğu, dosya ağacı, açık dosya sekmesi, ajan paneli ve durum çubuğu.*
 
-![Komut paleti](docs/images/palette.png)
+![Koşu sekmesi](docs/images/run-tr.png)
+*Biten bir koşunun birleştirme onayı: hazırlanan diff, kapı sonucu ve Birleştir / Reddet eylemleri (ekran görüntüleri sağlayıcı CLI yerine betikli bir taklit kullanır, gerçek LLM yok).*
+
+![Komut paleti](docs/images/palette-tr.png)
 *Komut paleti (`Cmd+K` / `Ctrl+K`).*
 
-![AI Lab](docs/images/lab.png)
-*AI Lab: gölge A/B deneyleri ve istatistikler.*
+![AI Lab](docs/images/lab-tr.png)
+*AI Lab: üç tamamlanmış koşunun model başına istatistikleri ve koşu geçmişi; gölge A/B ve danışman sekmeleri.*
+
+![Sistem Sağlığı](docs/images/settings-tr.png)
+*Ayarlar / Sistem Sağlığı: ortam teşhisi ve sürücü durumu.*
 
 > Arayüz varsayılan olarak İngilizcedir; Türkçe, Ayarlar'dan ya da Cmd/Ctrl+K ("Dil: Türkçe") ile seçilir.
 
@@ -215,7 +220,8 @@ Arayüzde dosya düzenleme yoktur. Daemon bunun için üç salt okunur uç sunar
 sınırlıdır, `.gitignore`'a uyar, symlink'leri ve gizli yolları reddeder:
 `GET /api/projects/{id}/tree`, `/file` ve `/search` (bkz. ADR-010 D7).
 
-<!-- TODO: yeni IDE düzeni ekran görüntüleri -->
+![Proje araması](docs/images/search-tr.png)
+*Ara paneli: proje genelinde sonuçlar; her biri kendi satırında açılır.*
 
 ### Klavye kısayolları
 

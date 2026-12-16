@@ -2,7 +2,7 @@
 
 - **Durum:** KABUL — uygulandı (2026-12-15; Aşama 0–7 tamam). K-07…K-11 kapatıldı (aşağıda "Kapatılan sorular").
 - **Kapsam:** `ui/src/layout/*`, `ui/src/components/*`, `ui/src/screens/*`, `ui/src/commands/registry.ts`, `ui/src/styles/tokens.css`;
-  Aşama 6 (K-09 a) için `daemon/src/aios_daemon/api/projects.py` (salt okunur dosya ağacı / dosya / arama uçları) ve testleri.
+  Aşama 6 (K-09 a) için `daemon/src/aios_daemon/api/project_files.py` (salt okunur dosya ağacı / dosya uçları), `daemon/src/aios_daemon/api/project_search.py` (arama ucu) ve `api/projects.py` (ProjectInfo dal/temizlik/kapı alanları) ve testleri.
 - **Değiştirdiği kararlar:** ADR-009 D11'in şu maddeleri:
   - "3 derinlik katmanı (220px şerit + `max-width:780px` akış; isteğe bağlı sağ çekmece)" → beş bölgeli IDE ızgarası (D1).
   - "Sabit sağ panel … kaldırılır" → sağda **kalıcı ajan paneli** (D3). Gerekçe: ajanla konuşma uygulamanın ana etkileşimi; ekran değiştikçe kesilmemesi gerekiyor.

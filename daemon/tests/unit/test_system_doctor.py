@@ -147,6 +147,13 @@ def test_all_good_is_ready_with_fixed_order(home: Path) -> None:
     assert doctor(home).model_dump() == rep.model_dump()  # deterministik
 
 
+def test_dir_check_messages_are_english(home: Path) -> None:
+    make_config(home)
+    items = by_id(doctor(home))
+    assert items["config.aios_home"].detail.startswith("~/.aios directory ready: ")
+    assert items["config.worktrees"].detail.startswith("worktrees directory ready: ")
+
+
 def test_mock_driver_counts_as_ready_provider(home: Path) -> None:
     d = home / ".aios"
     (d / "worktrees").mkdir(parents=True)

@@ -526,8 +526,8 @@ async def _run(
             )
             routing_path = aios_home / "routing_policy.yaml"
         checks_cfg: list[DoctorCheckItem] = [
-            _check_dir("aios_home", "~/.aios dizini", aios_dir),
-            _check_dir("worktrees", "worktrees dizini", worktrees),
+            _check_dir("aios_home", "~/.aios directory", aios_dir),
+            _check_dir("worktrees", "worktrees directory", worktrees),
             _check_lab_db(lab_db),
         ]
         files, app = _check_config_files(app_path, routing_path, env)
