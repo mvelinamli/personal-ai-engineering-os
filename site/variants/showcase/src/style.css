@@ -90,7 +90,7 @@ h2 { font-size: clamp(30px, 3.4vw, 48px); font-weight: 660; line-height: 1.06; l
 
 /* 3D mode */
 html:not(.static) .ch[data-ch] { min-height: 150vh; }
-html:not(.static) .cap { position: sticky; top: calc(50vh - 150px); width: var(--cap-w); margin-left: var(--cap-x); }
+html:not(.static) .cap { position: sticky; top: calc(50vh - 150px); width: var(--cap-w); margin-left: var(--cap-x); margin-bottom: 22vh; }
 html:not(.static) .fin { min-height: 130vh; }
 html:not(.static) .fin .cap { width: min(640px, 90vw); margin: 0 auto; text-align: center; top: auto; position: sticky; bottom: 7vh; top: calc(100vh - 330px); }
 html:not(.static) .fin .eyebrow { justify-content: center; }

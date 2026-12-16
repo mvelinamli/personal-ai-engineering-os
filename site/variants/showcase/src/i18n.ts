@@ -88,13 +88,13 @@ export const en: Dict = {
 };
 
 export const tr: Dict = {
-  "meta.title": "aios: Yapay zekâ ajanlar çalışır, birleştirmeyi siz yaparsanız",
+  "meta.title": "aios: Yapay zekâ ajanlar çalışır, birleştirmeyi siz yaparsınız",
   "meta.desc": "aios açık kaynaklı bir masaüstü uygulaması ve yerel daemon. İsteği izole git worktree'lerinde çalışan yapay zekâ ajanlarına böler, sonucu denetler ve size birleştireceğiniz ya da reddedeceğiniz bir diff bırakır. MIT lisanslı.",
   skip: "İçeriğe geç",
   "nav.how": "Nasıl çalışır", "nav.feat": "Özellikler", "nav.docs": "Belgeler", "nav.gh": "GitHub", "nav.cta": "Başlayın",
   "nav.label": "Ana menü", "lang.label": "Dil",
 
-  "hero.h": "Yapay zekâ ajanlar çalışır. Birleştirmeyi siz yaparsanız.",
+  "hero.h": "Yapay zekâ ajanlar çalışır. Birleştirmeyi siz yaparsınız.",
   "hero.p": "aios bir masaüstü uygulaması ve yerel daemon. İsteği izole git worktree'lerinde çalışan ajanlara böler, dönen işi denetler ve yalnızca sizin onaylayabileceğiniz bir diff'te durur.",
   "hero.cta": "Başlayın", "hero.gh": "GitHub'da görün",
   "hero.meta": "v1.1.1 · MIT · macOS masaüstü uygulaması + yerel daemon",
