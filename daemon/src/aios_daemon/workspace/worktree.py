@@ -490,13 +490,42 @@ class WorktreeManager:
         base = await self.resolve_commit(base_commit)
         path.parent.mkdir(parents=True, exist_ok=True)
         no_hooks = () if run_hooks else ("-c", f"core.hooksPath={os.devnull}")
-        async with self._meta_lock:
-            await git(
-                self.repo, *no_hooks, "worktree", "add", "--quiet", "-b", branch, str(path), base
-            )
-        return WorktreeInfo(
+        info = WorktreeInfo(
             run_id=run_id, task_id=task_id, path=str(path), branch=branch, base_commit=base
         )
+
+        async def add() -> None:
+            async with self._meta_lock:
+                await git(
+                    self.repo,
+                    *no_hooks,
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    branch,
+                    str(path),
+                    base,
+                )
+
+        # `git worktree add` iptalle SIGKILL'lenirse worktree `locked initializing` olarak (ve dalı
+        # ile birlikte) kalır; `worktree remove --force` kilitli ağacı kaldırmaz → sızıntı. Bu
+        # yüzden ekleme iptalden korunur: iptalde bitmesi beklenir, açılan ağaç hemen kaldırılır
+        # (çağıran henüz `info` almadığından kimse onu temizlemez), iptal yeniden yükseltilir.
+        task = asyncio.ensure_future(add())
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            while not task.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is None:
+                with contextlib.suppress(GitError, OSError):
+                    await self.remove(info, force=True)
+            elif not task.cancelled():
+                task.exception()  # "never retrieved" uyarısı çıkmasın
+            raise
+        return info
 
     async def remove(
         self, wt: WorktreeInfo, *, force: bool = False, delete_branch: bool = True
@@ -584,6 +613,9 @@ class WorktreeManager:
         try:
             await self.remove(info, delete_branch=delete_branch)
         except GitError:
+            # Yarım kalmış açılıştan (`locked initializing`, ör. süreç öldürüldü) arta kalan kilit
+            # `--force` ile aşılmaz: daemon'a ait olduğundan kilit açılıp yeniden denenir.
+            await git(self.repo, "worktree", "unlock", info.path, check=False)
             await self.remove(info, force=True, delete_branch=delete_branch)
 
     @contextlib.asynccontextmanager
