@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aios: AI agents do the work, you press merge</title>
+<meta name="description" content="aios is an open-source desktop app and local daemon. It splits a request across AI agents in isolated git worktrees, checks the result, and hands you a diff to merge or reject. MIT licensed.">
+<meta name="theme-color" content="#f4f5f7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c0c0e'/%3E%3Crect x='9' y='9' width='14' height='14' rx='3' fill='%2334c27a'/%3E%3C/svg%3E">
+<script>if(innerWidth<900||matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.classList.add("static")</script>
+<script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="nav-in">
+    <a class="brand" href="#top" aria-label="aios"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">aios</span></a>
+    <nav class="nav-links" aria-label="Main" data-i18n-attr="aria-label:nav.label">
+      <a href="#c1" data-i18n="nav.how">How it works</a>
+      <a href="#features" data-i18n="nav.feat">Features</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os#readme" rel="noopener" data-i18n="nav.docs">Docs</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener" data-i18n="nav.gh">GitHub</a>
+    </nav>
+    <div class="nav-end">
+      <span class="lang" role="group" aria-label="Language" data-i18n-attr="aria-label:lang.label">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="tr" aria-pressed="false">TR</button>
+      </span>
+      <a class="btn btn-primary btn-sm" href="#install" data-i18n="nav.cta">Get started</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<div class="story" id="story">
+
+  <div class="stage" aria-hidden="true">
+    <canvas id="gl"></canvas>
+    <div class="tags" id="tags">
+      <span class="tag tag-repo" data-layer="0" data-i18n="tag.repo">Your repository</span>
+      <span class="tag" data-layer="1" data-i18n="tag.wt">Worktree</span>
+      <span class="tag" data-layer="2" data-i18n="tag.wt">Worktree</span>
+      <span class="tag" data-layer="3" data-i18n="tag.wt">Worktree</span>
+    </div>
+    <ol class="steps" id="steps">
+      <li><i></i><span data-i18n="step.1">Agent</span></li>
+      <li><i></i><span data-i18n="step.2">Worktrees</span></li>
+      <li><i></i><span data-i18n="step.3">Review</span></li>
+      <li><i></i><span data-i18n="step.4">Merge</span></li>
+      <li><i></i><span data-i18n="step.5">Lab</span></li>
+      <li><i></i><span data-i18n="step.6">Connect</span></li>
+    </ol>
+  </div>
+
+  <section class="hero" id="top" data-ch="0" aria-labelledby="h-hero">
+    <div class="hero-in">
+      <h1 id="h-hero" data-i18n="hero.h">AI agents do the work. You press merge.</h1>
+      <p class="hero-p" data-i18n="hero.p">aios is a desktop app and local daemon. It splits a request across agents working in isolated git worktrees, checks what comes back, and stops at a diff that only you can accept.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#install" data-i18n="hero.cta">Get started</a>
+        <a class="btn btn-ghost" href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener" data-i18n="hero.gh">View on GitHub</a>
+      </div>
+      <p class="hero-meta" data-i18n="hero.meta">v1.1.1 &middot; MIT &middot; macOS desktop app + local daemon</p>
+    </div>
+    <figure class="hero-shot" id="hero-shot">
+      <img data-shot="ide" src="./img/ide.webp" width="1600" height="1000" alt="" data-i18n-attr="alt:alt.hero" fetchpriority="high" decoding="async">
+    </figure>
+    <a class="scroll-cue" href="#c1" data-i18n="hero.scroll">See how it works</a>
+  </section>
+
+  <article class="ch" id="c1" data-ch="1" aria-labelledby="h1">
+    <div class="cap"><p class="eyebrow"><b>01</b><span data-i18n="c1.k">Ask, Design, Build</span></p><h2 id="h1" data-i18n="c1.h">One agent to talk to.</h2><p data-i18n="c1.p"></p></div>
+    <figure class="shot" data-crop="1040,20,1600,400"><img data-shot="ide" alt="" data-i18n-attr="alt:alt.1" loading="lazy" decoding="async"></figure>
+  </article>
+
+  <article class="ch" id="c2" data-ch="2" aria-labelledby="h2">
+    <div class="cap"><p class="eyebrow"><b>02</b><span data-i18n="c2.k">Worktrees</span></p><h2 id="h2" data-i18n="c2.h">Every worker gets its own room.</h2><p data-i18n="c2.p"></p></div>
+    <figure class="shot stack" data-crop="0,0,1600,1000"><img data-shot="ide" alt="" data-i18n-attr="alt:alt.2" loading="lazy" decoding="async"></figure>
+  </article>
+
+  <article class="ch" id="c3" data-ch="3" aria-labelledby="h3">
+    <div class="cap"><p class="eyebrow"><b>03</b><span data-i18n="c3.k">Gates and review</span></p><h2 id="h3" data-i18n="c3.h">Cheap checks first.</h2><p data-i18n="c3.p"></p></div>
+    <figure class="shot" data-crop="340,70,1135,690"><img data-shot="lab" alt="" data-i18n-attr="alt:alt.3" loading="lazy" decoding="async"></figure>
+  </article>
+
+  <article class="ch" id="c4" data-ch="4" aria-labelledby="h4">
+    <div class="cap"><p class="eyebrow"><b>04</b><span data-i18n="c4.k">Merge approval</span></p><h2 id="h4" data-i18n="c4.h">Nothing merges until you press the button.</h2><p data-i18n="c4.p"></p></div>
+    <figure class="shot" data-crop="340,95,1140,640"><img data-shot="run" alt="" data-i18n-attr="alt:alt.4" loading="lazy" decoding="async"></figure>
+  </article>
+
+  <article class="ch" id="c5" data-ch="5" aria-labelledby="h5">
+    <div class="cap"><p class="eyebrow"><b>05</b><span data-i18n="c5.k">AI Lab</span></p><h2 id="h5" data-i18n="c5.h">A lab that suggests and never decides.</h2><p data-i18n="c5.p"></p></div>
+    <figure class="shot" data-crop="340,40,1140,420"><img data-shot="lab" alt="" data-i18n-attr="alt:alt.5" loading="lazy" decoding="async"></figure>
+  </article>
+
+  <article class="ch" id="c6" data-ch="6" aria-labelledby="h6">
+    <div class="cap"><p class="eyebrow"><b>06</b><span data-i18n="c6.k">Connections</span></p><h2 id="h6" data-i18n="c6.h">Bring the subscriptions you already have.</h2><p data-i18n="c6.p"></p></div>
+    <figure class="shot" data-crop="340,80,1140,640"><img data-shot="settings" alt="" data-i18n-attr="alt:alt.6" loading="lazy" decoding="async"></figure>
+  </article>
+
+  <section class="ch fin" id="fin" data-ch="7" aria-labelledby="h-fin">
+    <div class="cap">
+      <h2 id="h-fin" data-i18n="fin.h">Your machine. Your accounts. Your merge.</h2>
+      <p data-i18n="fin.p"></p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#install" data-i18n="fin.cta">Get started</a>
+        <a class="btn btn-ghost" href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener" data-i18n="fin.gh">Read the source</a>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="sec" id="features" aria-labelledby="h-feat">
+  <div class="wrap">
+    <p class="k" data-i18n="feat.k">Features</p>
+    <h2 id="h-feat" data-i18n="feat.h">Everything runs on your machine.</h2>
+    <p class="lead" data-i18n="feat.p"></p>
+    <ul class="grid">
+      <li><h3 data-i18n="f1.t"></h3><p data-i18n="f1.d"></p></li>
+      <li><h3 data-i18n="f2.t"></h3><p data-i18n="f2.d"></p></li>
+      <li><h3 data-i18n="f3.t"></h3><p data-i18n="f3.d"></p></li>
+      <li><h3 data-i18n="f4.t"></h3><p data-i18n="f4.d"></p></li>
+      <li><h3 data-i18n="f5.t"></h3><p data-i18n="f5.d"></p></li>
+      <li><h3 data-i18n="f6.t"></h3><p data-i18n="f6.d"></p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec alt" id="everyday" aria-labelledby="h-ev">
+  <div class="wrap">
+    <p class="k" data-i18n="ev.k">Everyday</p>
+    <h2 id="h-ev" data-i18n="ev.h">Built for working in it all day.</h2>
+    <div class="duo">
+      <figure><img class="win" data-shot="palette" src="./img/palette.webp" width="1600" height="1000" alt="" data-i18n-attr="alt:alt.pal" loading="lazy" decoding="async"><figcaption data-i18n="ev.pal"></figcaption></figure>
+      <figure><img class="win" data-shot="search" src="./img/search.webp" width="1600" height="1000" alt="" data-i18n-attr="alt:alt.search" loading="lazy" decoding="async"><figcaption data-i18n="ev.search"></figcaption></figure>
+    </div>
+    <div class="pair">
+      <div><h3 data-i18n="ev.add.t"></h3><p data-i18n="ev.add.d"></p></div>
+      <div><h3 data-i18n="ev.rm.t"></h3><p data-i18n="ev.rm.d"></p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="providers" aria-labelledby="h-prov">
+  <div class="wrap">
+    <p class="k" data-i18n="prov.k">Providers</p>
+    <h2 id="h-prov" data-i18n="prov.h">Works with what you already run.</h2>
+    <p class="lead" data-i18n="prov.p"></p>
+    <ul class="chips">
+      <li>Claude Code</li><li>Codex</li><li>Antigravity CLI <small data-i18n="prov.agy">read-only roles only</small></li><li>Ollama</li><li>LM Studio</li><li>llama.cpp</li>
+    </ul>
+    <p class="fine" data-i18n="prov.note"></p>
+  </div>
+</section>
+
+<section class="sec alt" id="install" aria-labelledby="h-ins">
+  <div class="wrap">
+    <p class="k" data-i18n="ins.k">Install</p>
+    <h2 id="h-ins" data-i18n="ins.h">Running in a few commands.</h2>
+    <p class="lead" data-i18n="ins.p"></p>
+    <ol class="steps-ins">
+      <li><span class="n">1</span><div><h3 data-i18n="ins.s1"></h3>
+        <div class="code"><pre id="k1">git clone https://github.com/mvelinamli/personal-ai-engineering-os.git
+cd personal-ai-engineering-os/daemon
+uv sync
+uv run aios bootstrap</pre><button type="button" class="copy" data-copy="k1" data-i18n="copy">Copy</button></div></div></li>
+      <li><span class="n">2</span><div><h3 data-i18n="ins.s2"></h3>
+        <div class="code"><pre id="k2">uv run aios doctor</pre><button type="button" class="copy" data-copy="k2" data-i18n="copy">Copy</button></div>
+        <p class="note" data-i18n="ins.n2"></p></div></li>
+      <li><span class="n">3</span><div><h3 data-i18n="ins.s3"></h3>
+        <div class="code"><pre id="k3">uv run aios serve</pre><button type="button" class="copy" data-copy="k3" data-i18n="copy">Copy</button></div></div></li>
+      <li><span class="n">4</span><div><h3 data-i18n="ins.s4"></h3>
+        <div class="code"><pre id="k4">cd ui && npm ci && npm run dev</pre><button type="button" class="copy" data-copy="k4" data-i18n="copy">Copy</button></div>
+        <p class="note" data-i18n="ins.n4"></p></div></li>
+      <li><span class="n">5</span><div><h3 data-i18n="ins.s5"></h3>
+        <div class="code"><pre id="k5">cd ui && npm ci && cd ../desktop && npm ci
+npx tauri dev</pre><button type="button" class="copy" data-copy="k5" data-i18n="copy">Copy</button></div>
+        <p class="note" data-i18n="ins.n5"></p></div></li>
+    </ol>
+    <p class="fine" data-i18n="ins.mock"></p>
+    <p><a class="link" href="https://github.com/mvelinamli/personal-ai-engineering-os#readme" rel="noopener" data-i18n="ins.readme">Read the full README</a></p>
+  </div>
+</section>
+
+<section class="sec" id="faq" aria-labelledby="h-faq">
+  <div class="wrap narrow">
+    <p class="k" data-i18n="faq.k">FAQ</p>
+    <h2 id="h-faq" data-i18n="faq.h">Questions, answered.</h2>
+    <div class="faq">
+      <details><summary data-i18n="q1"></summary><p data-i18n="a1"></p></details>
+      <details><summary data-i18n="q2"></summary><p data-i18n="a2"></p></details>
+      <details><summary data-i18n="q3"></summary><p data-i18n="a3"></p></details>
+      <details><summary data-i18n="q4"></summary><p data-i18n="a4"></p></details>
+      <details><summary data-i18n="q5"></summary><p data-i18n="a5"></p></details>
+      <details><summary data-i18n="q6"></summary><p data-i18n="a6"></p></details>
+      <details><summary data-i18n="q7"></summary><p data-i18n="a7"></p></details>
+      <details><summary data-i18n="q8"></summary><p data-i18n="a8"></p></details>
+    </div>
+  </div>
+</section>
+
+<section class="end" aria-labelledby="h-end">
+  <div class="wrap">
+    <h2 id="h-end" data-i18n="end.h">Ready when you are.</h2>
+    <p data-i18n="end.p"></p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="#install" data-i18n="hero.cta">Get started</a>
+      <a class="btn btn-ghost" href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener" data-i18n="hero.gh">View on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="foot-brand"><span class="brand-mark" aria-hidden="true"></span> aios</p>
+    <p class="fine" data-i18n="foot.disc"></p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener" data-i18n="foot.repo">GitHub repository</a></li>
+      <li><a href="https://github.com/mvelinamli/personal-ai-engineering-os#readme" rel="noopener" data-i18n="foot.docs">Documentation</a></li>
+      <li><a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/LICENSE" rel="noopener" data-i18n="foot.lic">MIT License</a></li>
+      <li><a href="#top" data-i18n="foot.top">Back to top</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
