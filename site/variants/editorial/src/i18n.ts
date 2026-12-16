@@ -91,7 +91,7 @@ export const tr: Record<string, string> = {
   "f.8": "Sizin makineniz", "h.8": "Sizin oturumlarınız, sizin modelleriniz, sizin loopback'iniz.",
   "p.8a": "aios, zaten oturum açtığınız resmî komut satırı araçlarını sürer: Claude Code, Codex ve Google'ın Antigravity CLI'ı. Yerel modeller Ollama ya da LM Studio ile katılır. Kendi API anahtarı da, token başına faturası da yoktur.",
   "p.8b": "Daemon yalnızca loopback'i dinler ve her istek, başlangıçta üretilen bir bearer token ister. Worktree'ler deponuzun dışında durur.",
-  "n.dated": "Tarihli not", "n.8": "Gemini CLI, 18 Haziran 2026'da kişisel Google hesaplarına hizmet vermeyi bıraktı. Kişisel hesap için Antigravity CLI kurun. Kurulum ekranı elinizdekini bulur ve komutları gösterir; algılama hiçbir model çağırmaz.",
+  "n.dated": "Tarihli not", "n.8": "Gemini CLI, 18 Haziran 2026'da kişisel Google hesaplarına hizmet vermeyi bıraktı. Kişisel hesap için Antigravity CLI kurun; sürücüsü şimdilik yalnızca okuma rollerinde (planlama, denetim) çalışır. Kurulum ekranı elinizdekini bulur ve komutları gösterir; algılama hiçbir model çağırmaz.",
   "st.k": "gereken API anahtarı sayısı.",
 
   "f.9": "Sıra sizde", "h.9": "Klonlayın, çalıştırın, ilk birleştirmenizi onaylayın.",

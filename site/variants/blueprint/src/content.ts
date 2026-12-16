@@ -90,7 +90,7 @@ export const en: Dict = {
   "n.7": "Data does not leave the machine.",
 
   "h.8": "Your subscriptions on one loopback bus.",
-  "b.8": "aios drives the official CLIs you are already signed in to: Claude Code, Codex, Google Antigravity CLI. Local models (Ollama, LM Studio) plug into the same bus. No API keys, no per-token billing. The daemon listens on loopback only.",
+  "b.8": "aios drives the official CLIs you are already signed in to: Claude Code, Codex, Google Antigravity CLI. Local models (Ollama, LM Studio) plug into the same bus. The Antigravity socket is limited to read-only roles for now. No API keys, no per-token billing. The daemon listens on loopback only.",
   "p.8": "Provider bus.|Socket: Claude Code.|Socket: Codex.|Socket: Antigravity CLI.|Socket: Ollama / LM Studio.|API keys: 0. Loopback only.",
   "n.8": "Plug in what you already pay for.",
 
@@ -263,7 +263,7 @@ export const tr: Dict = {
   "n.7": "Veri makineden çıkmaz.",
 
   "h.8": "Abonelikleriniz, tek bir loopback barasında.",
-  "b.8": "aios, zaten oturum açtığınız resmî CLI'ları sürer: Claude Code, Codex, Google Antigravity CLI. Yerel modeller (Ollama, LM Studio) aynı baraya takılır. API anahtarı yok, token başına ücret yok. Daemon yalnızca loopback'i dinler.",
+  "b.8": "aios, zaten oturum açtığınız resmî CLI'ları sürer: Claude Code, Codex, Google Antigravity CLI. Yerel modeller (Ollama, LM Studio) aynı baraya takılır. Antigravity soketi şimdilik yalnızca okuma rollerinde çalışır. API anahtarı yok, token başına ücret yok. Daemon yalnızca loopback'i dinler.",
   "p.8": "Sağlayıcı barası.|Soket: Claude Code.|Soket: Codex.|Soket: Antigravity CLI.|Soket: Ollama / LM Studio.|API anahtarı: 0. Yalnızca loopback.",
   "n.8": "Zaten ödediğinizi takın.",
 

@@ -72,8 +72,9 @@ function buildSections(): void {
 }
 
 function codeBlock(title: string, lines: string[]): string {
+  const copyLabel = lang === "tr" ? "kopyala" : "copy";
   const txt = lines.join("\n");
-  return `<div class="cmd"><div class="cmd-h"><span>${esc(title)}</span><button type="button" class="copy" data-copy="${esc(txt).replace(/"/g, "&quot;")}">copy</button></div><pre><code>${esc(txt)}</code></pre></div>`;
+  return `<div class="cmd"><div class="cmd-h"><span>${esc(title)}</span><button type="button" class="copy" data-copy="${esc(txt).replace(/"/g, "&quot;")}">${copyLabel}</button></div><pre><code>${esc(txt)}</code></pre></div>`;
 }
 
 function renderText(c: Content): void {
@@ -120,6 +121,7 @@ function renderText(c: Content): void {
       extra += `<p class="metric"><b>${esc(ch.metric[0])}</b><span>${esc(ch.metric[1])}</span></p>`;
     }
     if (i === NS - 1) {
+      const tr = lang === "tr";
       extra += `<p class="lead">${esc(c.cta.lead)}</p>`;
       extra += codeBlock("1 / " + c.cta.step1, [
         "git clone " + REPO + ".git",
@@ -127,13 +129,13 @@ function renderText(c: Content): void {
       ]);
       extra += codeBlock("2 / " + c.cta.step2, [
         "cd daemon && uv sync",
-        "uv run aios bootstrap   # writes ~/.aios config, never overwrites",
-        "uv run aios doctor      # which provider CLIs it found",
+        tr ? "uv run aios bootstrap   # ~/.aios yapılandırmasını yazar, üzerine yazmaz" : "uv run aios bootstrap   # writes ~/.aios config, never overwrites",
+        tr ? "uv run aios doctor      # bulduğu sağlayıcı CLI'ları" : "uv run aios doctor      # which provider CLIs it found",
         "uv run aios serve",
       ]);
-      extra += codeBlock("3 / " + c.cta.step3 + "  (second terminal)", [
+      extra += codeBlock("3 / " + c.cta.step3 + (tr ? "  (ikinci terminal)" : "  (second terminal)"), [
         "cd ui && npm ci && npm run dev",
-        "# open http://localhost:5173",
+        (tr ? "# açın: http://localhost:5173" : "# open http://localhost:5173"),
       ]);
       extra += `<p class="note">${esc(c.cta.note)}</p>`;
       extra += `<p class="links"><a class="btn" href="${REPO}" rel="noopener">${esc(c.cta.github)}</a><span class="fine">${esc(c.cta.license)} · ${esc(c.cta.local)}</span></p>`;

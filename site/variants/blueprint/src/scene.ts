@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 
 export type Tfn = (k: string) => string;
 
@@ -7,7 +10,9 @@ const DIM = 0x8fb8de;
 const ACC = 0xffd166;
 const R2 = Math.SQRT1_2;
 
-type LineMat = THREE.LineBasicMaterial | THREE.LineDashedMaterial;
+type LineMat = LineMaterial;
+/** Line width in CSS px (Line2 keeps it constant on HiDPI, unlike GL_LINES). */
+const LW = 1.35;
 type Kind = "ink" | "dim" | "acc" | "accl" | "dash" | "hid" | "lead";
 interface M { m: LineMat; base: number; lead: boolean }
 interface Lab {
@@ -23,6 +28,7 @@ interface Lab {
   textEl: HTMLElement;
   mini?: boolean;
   subEl: HTMLElement | null;
+  w?: number;
 }
 interface Part {
   id: string;
@@ -112,20 +118,20 @@ export function createScene(
   }
 
   function mat(p: Part, kind: Kind): LineMat {
-    let m: LineMat;
     let base = 1;
+    const o: ConstructorParameters<typeof LineMaterial>[0] = { color: INK, linewidth: LW };
     switch (kind) {
-      case "ink": m = new THREE.LineBasicMaterial({ color: INK }); break;
-      case "dim": m = new THREE.LineBasicMaterial({ color: DIM }); base = 0.8; break;
-      case "acc": case "accl": m = new THREE.LineBasicMaterial({ color: ACC }); break;
-      case "lead": m = new THREE.LineBasicMaterial({ color: DIM, depthTest: false }); base = 0.85; break;
-      case "dash": m = new THREE.LineDashedMaterial({ color: DIM, dashSize: 0.18, gapSize: 0.12 }); base = 0.9; break;
+      case "ink": break;
+      case "dim": o.color = DIM; base = 0.8; break;
+      case "acc": case "accl": o.color = ACC; break;
+      case "lead": o.color = DIM; o.depthTest = false; base = 0.85; break;
+      case "dash": o.color = DIM; o.dashed = true; o.dashSize = 0.18; o.gapSize = 0.12; o.linewidth = LW * 0.85; base = 0.9; break;
       default:
-        m = new THREE.LineDashedMaterial({
-          color: DIM, dashSize: 0.1, gapSize: 0.08, depthFunc: THREE.GreaterDepth,
-        });
+        o.color = DIM; o.dashed = true; o.dashSize = 0.1; o.gapSize = 0.08; o.linewidth = LW * 0.7;
+        o.depthFunc = THREE.GreaterDepth;
         base = 0.6;
     }
+    const m = new LineMaterial(o);
     m.transparent = true;
     m.depthWrite = false;
     p.mats.push({ m, base, lead: kind === "lead" || kind === "accl" });
@@ -135,10 +141,10 @@ export function createScene(
 
   function seg(p: Part, obj: THREE.Object3D, pts: number[], kind: Kind): void {
     if (!pts.length) return;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pts), 3));
+    const g = new LineSegmentsGeometry();
+    g.setPositions(pts);
     geos.push(g);
-    const ls = new THREE.LineSegments(g, mat(p, kind));
+    const ls = new LineSegments2(g, mat(p, kind));
     if (kind === "dash" || kind === "hid") ls.computeLineDistances();
     obj.add(ls);
   }
@@ -537,15 +543,15 @@ cloud2(gates, 4.9, 3.0, 4.3, 1.2, "accl");
       callout(prov, keys[i]!, sx, sy - 0.2, sx, -2.6 - i * 0.62, { align: "r", num: i === 0 ? "09" : undefined, kind: i === 0 ? "num" : "note" });
     }
     callout(prov, "c.bus", -3.3, 2.0, -4.6, 3.2, { align: "r", sub: "c.loop", kind: "note" });
-    callout(prov, "c.keys", 4.6, -1.0, 5.6, 0.2, { align: "l", tone: "acc" });
+    callout(prov, "c.keys", 4.4, -1.0, 4.6, 0.2, { align: "l", tone: "acc" });
   }
   // riser from the bus up to the roles (dashed), vertices updated per frame
   const riser = mkPart("riser", 8, -1, ZERO, ZERO);
-  const riserPos = new Float32Array(5 * 2 * 3);
-  const riserGeo = new THREE.BufferGeometry();
-  riserGeo.setAttribute("position", new THREE.BufferAttribute(riserPos, 3));
+  const riserPos = new Float32Array(6 * 2 * 3);
+  const riserGeo = new LineSegmentsGeometry();
+  riserGeo.setPositions(riserPos);
   geos.push(riserGeo);
-  const riserLine = new THREE.LineSegments(riserGeo, mat(riser, "dash"));
+  const riserLine = new LineSegments2(riserGeo, mat(riser, "dash"));
   riserLine.frustumCulled = false;
   riser.group.add(riserLine);
   const RX = -5.4;
@@ -607,6 +613,7 @@ cloud2(gates, 4.9, 3.0, 4.3, 1.2, "accl");
       }
     }
     langDirty = false;
+    for (const p of order) for (const l of p.labs) l.w = undefined;
   }
 
   function render(sRaw: number): void {
@@ -674,7 +681,10 @@ cloud2(gates, 4.9, 3.0, 4.3, 1.2, "accl");
         r[n++] = RX; r[n++] = y; r[n++] = 0; r[n++] = -2.1; r[n++] = y; r[n++] = 0;
       }
       r[n++] = RX; r[n++] = bus.y; r[n++] = 0; r[n++] = -4.7; r[n++] = bus.y; r[n++] = 0;
-      riserGeo.attributes.position!.needsUpdate = true;
+      // write straight into the instanced interleaved buffer (no per-frame allocation)
+      const ib = (riserGeo.attributes.instanceStart as THREE.InterleavedBufferAttribute).data;
+      (ib.array as Float32Array).set(r);
+      ib.needsUpdate = true;
       riserLine.computeLineDistances();
     }
 
@@ -698,9 +708,16 @@ cloud2(gates, 4.9, 3.0, 4.3, 1.2, "accl");
         tmp.copy(l.p);
         l.obj.localToWorld(tmp);
         tmp.project(cam);
-        const px = (tmp.x * 0.5 + 0.5) * W;
-        const py = (1 - (tmp.y * 0.5 + 0.5)) * H;
+        let px = (tmp.x * 0.5 + 0.5) * W;
+        let py = (1 - (tmp.y * 0.5 + 0.5)) * H;
         l.el.style.visibility = "visible";
+        if (W < 700) {
+          // narrow stage: keep the label text inside the band instead of cropping it at the edge
+          const w = l.w ?? (l.w = l.el.offsetWidth);
+          const [a, b] = l.align === "l" ? [6, 6 + w] : l.align === "r" ? [-6 - w, -6] : [-w / 2, w / 2];
+          px = Math.min(Math.max(px, 4 - a), W - 4 - b);
+          py = Math.min(Math.max(py, 14), H - 12);
+        }
         l.el.style.opacity = o.toFixed(2);
         l.el.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0)`;
       }
@@ -711,8 +728,10 @@ cloud2(gates, 4.9, 3.0, 4.3, 1.2, "accl");
 
   function resize(w: number, h: number): void {
     W = Math.max(1, w); H = Math.max(1, h);
+    for (const p of order) for (const l of p.labs) l.w = undefined;
     asp = W / H;
     renderer.setSize(W, H, false);
+    for (const m of mats) if (m instanceof LineMaterial) m.resolution.set(W, H);
   }
 
   function dispose(): void {

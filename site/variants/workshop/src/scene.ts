@@ -1459,7 +1459,7 @@ export function createScene(canvas: HTMLCanvasElement, reduced: boolean): SceneA
     sun.target.position.copy(vTgt);
     sun.position.set(vTgt.x - 8, vTgt.y + 17, vTgt.z + 10);
     sun.target.updateMatrixWorld();
-    for (let i = 0; i < N; i++) st[i].visible = Math.abs(i - f) < 1.55;
+    for (let i = 0; i < N; i++) st[i].visible = Math.abs(i - f) < 2.55;
   }
 
   function frame(now: number): void {

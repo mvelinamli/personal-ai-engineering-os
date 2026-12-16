@@ -17,7 +17,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 20px; -webkit-text-size-adjust: 100%; }
+html { overflow-x: clip; scroll-behavior: smooth; scroll-padding-top: 20px; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   background: var(--cream);
@@ -214,8 +214,10 @@ main { position: relative; }
   .st-hero .ttl { font-size: 46px; }
   .st-hero .d { font-size: 17px; }
   .ruler { left: 0; right: 0; bottom: 0; transform: none; border-width: 2px 0 0; box-shadow: none; }
+  .ruler { overflow: hidden; }
+  .tape { right: 6px; }
   .ruler ol { width: 100%; }
-  .ruler li { flex: 1; }
+  .ruler li { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
   .ruler a { justify-content: center; padding: 0; height: 30px; font-size: 10px; }
   .ruler a b { font-size: 10px; }
   .metric b { font-size: 64px; }
