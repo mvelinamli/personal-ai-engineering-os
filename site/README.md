@@ -34,15 +34,15 @@ npm run preview    # serves site/dist
 
 ## Variants
 
-Three alternative story-driven sites live in `variants/` (editorial, workshop, blueprint). Each is
+Four alternative story-driven sites live in `variants/`: editorial (magazine long-read), showcase (the product in light space, real screenshots on 3D panels), folio (editorial meets product page, ink line art that turns into real UI) and console (scroll-driven terminal replay with a 3D run graph). Each is
 self-contained (own `vite.config.ts`, `tsconfig.json`, `src/`, `public/`) and shares only the
 `three` dependency.
 
 ```bash
-npm run dev:editorial   # or dev:workshop / dev:blueprint
-npm run build:variants  # -> dist/variants/{editorial,workshop,blueprint} + dist/variants/index.html (chooser)
+npm run dev:editorial   # or dev:showcase / dev:folio / dev:console
+npm run build:variants  # -> dist/variants/{editorial,showcase,folio,console} + dist/variants/index.html (chooser)
 npm run build:all       # main site first (it empties dist/), then the variants
-npm run typecheck       # main + all three variants
+npm run typecheck       # main + all four variants
 ```
 
 Build order matters: the main build empties `dist/`, the variant builds only empty their own folder.
