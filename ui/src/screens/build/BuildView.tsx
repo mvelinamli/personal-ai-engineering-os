@@ -13,7 +13,7 @@ import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import { errText, useApi, type RunView } from "../../hooks";
 import { t, useT } from "../../i18n";
 import { useProjects } from "../../layout/projects";
-import { runTab } from "../../layout/tabs";
+import { runTab, runTabTitle } from "../../layout/tabs";
 import { useShell } from "../../layout/shellState";
 import { RUN_STATE_LABEL, fmtTime } from "../../lib/labels";
 import { FileView } from "../files/FileView";
@@ -32,7 +32,6 @@ export function BuildView({ view }: { view: RunView }) {
   const projects = useProjects();
   const project = projects.projects.find((p) => p.id === projectId) ?? null;
   const runs = useRunList(projectId, runId, view.snapshot);
-  const [adding, setAdding] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Etkin sekme türü (ADR-010): `project` → ProjectOverview, `merge` → MergeView, aksi halde koşu ekranı.
   const activeTab = state.tabs.find((x) => x.id === state.activeTabId) ?? null;
@@ -63,17 +62,19 @@ export function BuildView({ view }: { view: RunView }) {
     [dispatch, projectId, runs.items],
   );
 
+  // Başlıksız açılan koşu sekmeleri (ham koşu kimliği) istek metni listeden gelince adlandırılır.
+  useEffect(() => {
+    for (const tab of state.tabs) {
+      if (tab.kind !== "run" || !tab.ref.runId || tab.title !== tab.ref.runId) continue;
+      const req = runs.items.find((r) => r.run_id === tab.ref.runId)?.request;
+      if (req) dispatch({ type: "setTabTitle", id: tab.id, title: runTabTitle(tab.ref.runId, req) });
+    }
+  }, [state.tabs, runs.items, dispatch]);
+
   // Proje düzeyi komutlar (Cmd+K): ikincil düğmelerin yeni yeri.
   useRegisterCommands(
     useCallback(
       (): Command[] => [
-        {
-          id: "build.project.add",
-          title: t("build.view.addProject"),
-          group: t("build.view.groupProject"),
-          keywords: t("build.view.kwAdd").split(", "),
-          run: () => setAdding(true),
-        },
         ...(project
           ? [
               {
@@ -103,7 +104,7 @@ export function BuildView({ view }: { view: RunView }) {
     }
   };
 
-  const showAdd = adding || (projects.loaded && projects.projects.length === 0 && !projectId);
+  const showAdd = (projects.loaded && projects.projects.length === 0 && !projectId);
 
   return (
     <div className="space-y-6">
@@ -132,11 +133,9 @@ export function BuildView({ view }: { view: RunView }) {
       {showAdd && (
         <AddProject
           onDone={(id) => {
-            setAdding(false);
             dispatch({ type: "refreshSidebar" });
             if (id) dispatch({ type: "setProject", projectId: id });
           }}
-          onCancel={projects.projects.length > 0 ? () => setAdding(false) : undefined}
         />
       )}
       {!projectId && !showAdd && (
@@ -208,7 +207,7 @@ export function BuildView({ view }: { view: RunView }) {
 
 // --- proje ekleme (mevcut API; `aios init` sonraki paket) -------------------------------------
 
-function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void; onCancel: (() => void) | undefined }) {
+function AddProject({ onDone }: { onDone: (id: string | null) => void }) {
   const api = useApi();
   const tx = useT();
   const [path, setPath] = useState("");
@@ -250,11 +249,6 @@ function AddProject({ onDone, onCancel }: { onDone: (id: string | null) => void;
         <Button tone="primary" type="submit" disabled={busy || !path.trim()}>
           {tx("build.view.addProject")}
         </Button>
-        {onCancel && (
-          <Button onClick={onCancel} disabled={busy}>
-            {tx("build.view.cancel")}
-          </Button>
-        )}
       </div>
     </form>
   );

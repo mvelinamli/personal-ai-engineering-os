@@ -12,20 +12,21 @@ export function projectTab(p: { id: string; name: string }): EditorTab {
 
 const RUN_TITLE_MAX = 28;
 
+/** Koşu sekme başlığı: istek metni (kırpılmış); yoksa koşu kimliği. */
+export function runTabTitle(runId: string, title?: string): string {
+  const t = (title ?? "").trim();
+  return t ? (t.length > RUN_TITLE_MAX ? `${t.slice(0, RUN_TITLE_MAX - 1)}…` : t) : runId;
+}
+
 export function runTab(
   projectId: string,
   runId: string,
   title?: string,
 ): EditorTab {
-  const t = (title ?? "").trim();
   return {
     id: `run:${runId}`,
     kind: "run",
-    title: t
-      ? t.length > RUN_TITLE_MAX
-        ? `${t.slice(0, RUN_TITLE_MAX - 1)}…`
-        : t
-      : runId,
+    title: runTabTitle(runId, title),
     ref: { projectId, runId },
   };
 }
