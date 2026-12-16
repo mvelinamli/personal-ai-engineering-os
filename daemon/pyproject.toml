@@ -1,6 +1,6 @@
 [project]
 name = "aios-daemon"
-version = "0.1.0.dev0"
+version = "1.1.0"
 description = "Personal AI Engineering OS — headless orchestration daemon"
 requires-python = ">=3.12"
 license = "MIT"
