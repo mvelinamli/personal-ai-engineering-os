@@ -1,6 +1,6 @@
 [package]
 name = "aios-desktop"
-version = "1.1.0"
+version = "1.1.1"
 description = "AI Engineering OS — saf Tauri kabuğu (iş mantığı yok)"
 edition = "2021"
 publish = false
