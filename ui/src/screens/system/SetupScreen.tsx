@@ -58,7 +58,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
     <main className="mx-auto flex min-h-full max-w-[560px] flex-col justify-center gap-6 px-6 py-16">
       <header className="space-y-2">
         <span aria-hidden="true" className="text-xs font-semibold tracking-wide text-ink-3">
-          AIOS
+          aios
         </span>
         <h1 className="text-xl font-semibold text-ink">{t("system.setup.welcome")}</h1>
         <p className="text-sm text-ink-2">

@@ -1,4 +1,4 @@
-# Personal AI Engineering OS — v0.2 Mimari ve Uygulama Planı (Faz 6–7)
+# aios — v0.2 Mimari ve Uygulama Planı (Faz 6–7)
 
 Bu doküman, v0.1 çekirdeğinin (Faz 0–5) üzerine inşa edilecek **v0.2** sürümünün teknik tasarım anayasasıdır. v0.2 iki ana mühendislik hedefine odaklanır:
 

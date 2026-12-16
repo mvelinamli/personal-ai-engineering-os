@@ -1,1 +1,1 @@
-"""Personal AI Engineering OS — headless daemon."""
+"""aios — headless daemon."""

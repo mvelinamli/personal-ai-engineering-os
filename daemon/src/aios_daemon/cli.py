@@ -167,15 +167,13 @@ def _cmd_serve(args: argparse.Namespace, execv: ExecFn | None) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="aios", description="Personal AI Engineering OS — diagnosis and startup"
-    )
+    parser = argparse.ArgumentParser(prog="aios", description="aios — diagnosis and startup")
     sub = parser.add_subparsers(dest="command", required=True)
     doctor = sub.add_parser(
         "doctor", help="system diagnosis (exit 0 ready / 1 degraded / 2 blocked)"
     )
     doctor.add_argument("--json", action="store_true", help="DoctorReport JSON output")
-    init = sub.add_parser("init", help="prepare a git repository as an AIOS project")
+    init = sub.add_parser("init", help="prepare a git repository as an aios project")
     init.add_argument("path", nargs="?", default=".", help="project directory (default: .)")
     init.add_argument("--git", action="store_true", help="git deposu yoksa `git init` yap")
     init.add_argument("--overwrite", action="store_true", help="project.yaml/context.md ez")

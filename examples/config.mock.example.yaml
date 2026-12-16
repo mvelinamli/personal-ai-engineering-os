@@ -1,4 +1,4 @@
-# AI Engineering OS - mock-driver config: try the daemon WITHOUT any LLM, CLI or subscription.
+# aios - mock-driver config: try the daemon WITHOUT any LLM, CLI or subscription.
 # The provider keeps the name `claude_cli` and the same model aliases as config.example.yaml, so
 # the routing policy written by `aios bootstrap` (routing_policy.yaml) validates unchanged.
 # The mock driver answers with canned replies and never starts a process or touches the network.

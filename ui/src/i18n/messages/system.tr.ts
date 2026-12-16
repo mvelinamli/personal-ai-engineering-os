@@ -106,7 +106,7 @@ export const systemTr: Record<keyof typeof systemEn, string> = {
   "system.setup.continue": "Devam et",
   "system.setup.healthAria": "Sistem sağlığı",
   "system.setup.installing": "Kuruluyor…",
-  "system.setup.intro": "Personal AI Engineering OS ilk kez açılıyor. Kurulum, ev dizininizdeki ~/.aios klasörüne varsayılan yapılandırma dosyalarını yazar. Var olan hiçbir dosyanın üzerine yazılmaz; hiçbir şey commit edilmez ve hiçbir model çağrılmaz.",
+  "system.setup.intro": "aios ilk kez açılıyor. Kurulum, ev dizininizdeki ~/.aios klasörüne varsayılan yapılandırma dosyalarını yazar. Var olan hiçbir dosyanın üzerine yazılmaz; hiçbir şey commit edilmez ve hiçbir model çağrılmaz.",
   "system.setup.previewHelp": "İsterseniz önce nelerin eksik olduğunu görebilirsiniz.",
   "system.setup.recheck": "Yeniden kontrol et",
   "system.setup.start": "Kurulumu başlat",

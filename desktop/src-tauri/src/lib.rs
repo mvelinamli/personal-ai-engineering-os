@@ -1,4 +1,4 @@
-//! AI Engineering OS masaüstü kabuğu. Rust'ta iş mantığı YOKTUR (ADR-003): pencere, tepsi,
+//! aios masaüstü kabuğu. Rust'ta iş mantığı YOKTUR (ADR-003): pencere, tepsi,
 //! bildirim eklentisi ve daemon sürecinin başlatılması/durdurulması dışında hiçbir şey yapılmaz.
 //! Orkestrasyon, Git ve ajan mantığı Python daemon'dadır; UI daemon ile HTTP/WS üzerinden konuşur.
 

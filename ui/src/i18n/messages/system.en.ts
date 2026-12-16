@@ -104,7 +104,7 @@ export const systemEn = {
   "system.setup.continue": "Continue",
   "system.setup.healthAria": "System health",
   "system.setup.installing": "Setting up…",
-  "system.setup.intro": "Personal AI Engineering OS is starting for the first time. Setup writes default configuration files to ~/.aios in your home directory. No existing file is overwritten, nothing is committed and no model is called.",
+  "system.setup.intro": "aios is starting for the first time. Setup writes default configuration files to ~/.aios in your home directory. No existing file is overwritten, nothing is committed and no model is called.",
   "system.setup.previewHelp": "If you like, you can first see what is missing.",
   "system.setup.recheck": "Check again",
   "system.setup.start": "Start setup",
