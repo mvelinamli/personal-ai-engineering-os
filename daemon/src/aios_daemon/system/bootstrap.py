@@ -85,19 +85,36 @@ def bootstrap(
         fresh = not any((root / name).exists() for _, name in TEMPLATE_FILES)
         wanted = sorted(set(providers) & _CONNECTABLE) if fresh else []
         connected: list[str] = []
+        all_ok = True
+        routing_target: Path | None = None
+        routing_template = ""
         for template, target_name in TEMPLATE_FILES:
             target = root / target_name
             data = read_template(template)
             if template == "routing_policy.yaml" and wanted:
-                connected = _connect(root, wanted, result)
-                data = render_routing_policy(data.decode("utf-8"), connected).encode("utf-8")
+                routing_template = data.decode("utf-8")
+                data = render_routing_policy(routing_template, wanted).encode("utf-8")
             try:
                 if write_private_new(target, data):
                     result.created_files.append(str(target))
+                    if template == "routing_policy.yaml" and wanted:
+                        routing_target = target
                 else:
                     result.skipped_files.append(str(target))
             except OSError as exc:
+                all_ok = False
                 result.hints.append(f"{target} could not be written: {exc.strerror or exc}")
+        # Katman, şablon dosyaları BAŞARIYLA yazıldıktan sonra yazılır; böylece yarım kurulum
+        # (config/routing yok) providers.local.yaml bırakmaz.
+        if wanted and all_ok and routing_target is not None:
+            connected = _connect(root, wanted, result)
+            if connected != wanted:  # kısmi başarısızlık: politika yalnız bağlananlarla yeniden
+                try:
+                    routing_target.write_bytes(
+                        render_routing_policy(routing_template, connected).encode("utf-8")
+                    )
+                except OSError as exc:
+                    result.hints.append(f"{routing_target} could not be updated: {exc}")
     if connected:
         result.hints.append(
             "connected " + ", ".join(connected) + " (providers.local.yaml); default verifiers: "

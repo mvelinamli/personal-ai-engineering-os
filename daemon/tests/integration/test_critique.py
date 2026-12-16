@@ -152,6 +152,7 @@ def test_profile_default_and_policy() -> None:
         "antigravity_cli",
         "codex_cli",
         "claude_cli",
+        "google_cli",
     ]
     custom = Profile(primary=ModelRef(provider="x", model="y"))
     assert critic_profile({"design_critic": custom}) is custom

@@ -10,7 +10,13 @@ from typing import Any
 import pytest
 
 from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig
-from aios_daemon.contracts.drivers import ErrorKind, InvokeRequest, InvokeResult, NormalizedEvent
+from aios_daemon.contracts.drivers import (
+    PROMPT_TOO_LARGE_PREFIX,
+    ErrorKind,
+    InvokeRequest,
+    InvokeResult,
+    NormalizedEvent,
+)
 from aios_daemon.contracts.health import ProviderHealth
 from aios_daemon.drivers.circuit import HealthPersistence
 from aios_daemon.drivers.mock import MockAdapter, mock_result
@@ -98,6 +104,23 @@ def test_unavailable_falls_back_and_last_error_returned() -> None:
     b = MockAdapter("b", script=[_err("auth_error")])
     r = _run(_pool({"a": a, "b": b}).invoke(_profile("a", "b"), _req()))
     assert r.error_kind == "auth_error"
+
+
+def test_prompt_too_large_falls_back_without_opening_circuit() -> None:
+    big = _err("crash", detail=f"{PROMPT_TOO_LARGE_PREFIX}: 200000 bytes > 100000")
+    a = MockAdapter("a", script=[big, {"ok": 1}])
+    b = MockAdapter("b", script=[{"ok": 2}])
+    pool = _pool({"a": a, "b": b})
+    r = _run(pool.invoke(_profile("a", "b"), _req()))
+    assert r.ok and r.provider == "b"
+    assert not pool.is_open("a") and not pool.status()["a"].open
+    # normal boyutlu istem hala a'ya gider
+    r2 = _run(pool.invoke(_profile("a", "b"), _req()))
+    assert r2.ok and r2.provider == "a"
+    # son aday da büyükse sonuç crash olarak döner
+    c = MockAdapter("c", script=[big])
+    r3 = _run(_pool({"c": c}).invoke(_profile("c"), _req()))
+    assert r3.error_kind == "crash"
 
 
 def test_no_fallback_on_timeout_schema_crash() -> None:

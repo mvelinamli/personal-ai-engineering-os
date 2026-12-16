@@ -58,6 +58,7 @@ from aios_daemon.contracts.config import (
     command_template_errors,
 )
 from aios_daemon.contracts.drivers import (
+    PROMPT_TOO_LARGE_PREFIX,
     AdapterCapabilities,
     ErrorKind,
     InvokeRequest,
@@ -484,7 +485,7 @@ class AntigravityCliAdapter(ProviderAdapter):
             return self._result(
                 model,
                 "crash",
-                f"prompt too large for Antigravity: {size} bytes > {MAX_PROMPT_ARG_BYTES} "
+                f"{PROMPT_TOO_LARGE_PREFIX}: {size} bytes > {MAX_PROMPT_ARG_BYTES} "
                 "(agy takes the prompt as a command-line argument and ignores stdin; "
                 "reduce the context or let routing fall back to another provider)",
             )

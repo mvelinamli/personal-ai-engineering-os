@@ -3,7 +3,8 @@
 Saf modül: I/O yok, LLM yok, saat/rastgelelik yok. ``routing_policy.yaml`` şablonundaki
 ``# >>> aios:default-verifiers`` ... ``# <<< aios:default-verifiers`` bölgesini, bağlanan
 sağlayıcılara göre yeniden üretir: doğrulayıcı zincirinde Codex ilk, Antigravity (``agy``) ikinci,
-Claude son çare; mimar birincil Antigravity (bağlıysa) yoksa Claude opus. Yalnız ``providers``
+Claude son çare; mimar birincil Claude opus, Antigravity (bağlıysa) yedek
+(mimar istemleri büyüktür; agy istemi argv'den alır, 100 KB üstü yedeğe düşer). Yalnız ``providers``
 içinde adı geçen sağlayıcılar yazılır; böylece üretilen politika her zaman aynı kurulumun
 yapılandırmasıyla doğrulanır (``validate_cross``). ``providers`` boşsa çıktı şablonun kendi
 bölgesiyle birebir aynıdır (yalnız Claude).
@@ -30,7 +31,7 @@ def render_region(providers: Collection[str], header: list[str]) -> str:
     """Bölge metni (BEGIN/END dahil). ``header`` şablondaki açıklama satırlarıdır."""
     agy = ANTIGRAVITY in providers
     codex = CODEX in providers
-    architect = [_ref(ANTIGRAVITY, "pro"), _ref(CLAUDE, "opus")] if agy else [_ref(CLAUDE, "opus")]
+    architect = [_ref(CLAUDE, "opus"), _ref(ANTIGRAVITY, "pro")] if agy else [_ref(CLAUDE, "opus")]
     full = [
         *([_ref(CODEX, "default")] if codex else []),
         *([_ref(ANTIGRAVITY, "pro")] if agy else []),

@@ -73,7 +73,7 @@ def test_render_claude_and_agy_chains() -> None:
     chains = _chains(render_routing_policy(tpl, ["antigravity_cli"]))
     assert chains["verifier_full"] == ["antigravity_cli/pro", "claude_cli/opus"]
     assert chains["verifier_light"] == ["antigravity_cli/flash", "claude_cli/haiku"]
-    assert chains["architect_wide_context"] == ["antigravity_cli/pro", "claude_cli/opus"]
+    assert chains["architect_wide_context"] == ["claude_cli/opus", "antigravity_cli/pro"]
 
 
 def test_render_all_clis_chains_codex_first() -> None:
@@ -128,3 +128,25 @@ def test_unconfigured_candidate_is_rejected_by_validation(tmp_path: Path) -> Non
         load_app_config(root / "config.yaml"), load_routing_policy(root / "routing_policy.yaml")
     )
     assert any("unknown provider 'antigravity_cli'" in e for e in errors)
+
+
+def test_bootstrap_writes_overlay_only_after_template_files(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from aios_daemon.config.overlay import overlay_path_for
+
+    root = tmp_path / ".aios"
+    real = bootstrap.__globals__["write_private_new"]
+
+    def failing(path: Path, data: bytes, mode: int = 0o600) -> bool:
+        if path.name == "routing_policy.yaml":
+            raise OSError(28, "No space left")
+        return real(path, data, mode)
+
+    with patch.dict(bootstrap.__globals__, {"write_private_new": failing}):
+        result = bootstrap(root, providers=["antigravity_cli"])
+    assert any("could not be written" in h for h in result.hints)
+    assert not overlay_path_for(root / "config.yaml").exists()
+    ok = tmp_path / "ok" / ".aios"
+    bootstrap(ok, providers=["antigravity_cli"])
+    assert overlay_path_for(ok / "config.yaml").exists()
