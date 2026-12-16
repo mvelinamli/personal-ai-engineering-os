@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "aios",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "identifier": "com.aios.desktop",
   "build": {
     "frontendDist": "../../ui/dist",
