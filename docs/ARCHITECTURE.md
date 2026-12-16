@@ -1,6 +1,6 @@
-# Personal AI Engineering OS — Mimari ve Uygulama Başlangıç Paketi
+# aios — Mimari ve Uygulama Başlangıç Paketi
 
-Bu doküman, açık kaynaklı **Personal AI Engineering OS** projesinin fikirsel tasarım aşamasında mühürlenen tüm mimari kararlarını, veri sözleşmelerini, protokollerini ve v0.1 uygulama yol haritasını tek bir kaynakta toplar.
+Bu doküman, açık kaynaklı **aios** projesinin fikirsel tasarım aşamasında mühürlenen tüm mimari kararlarını, veri sözleşmelerini, protokollerini ve v0.1 uygulama yol haritasını tek bir kaynakta toplar.
 
 ---
 

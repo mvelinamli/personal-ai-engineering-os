@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AI Engineering OS",
+  "productName": "aios",
   "version": "1.2.0",
   "identifier": "com.aios.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AI Engineering OS",
+        "title": "aios",
         "width": 1280,
         "height": 820,
         "minWidth": 900,

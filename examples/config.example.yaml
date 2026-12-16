@@ -1,4 +1,4 @@
-# AI Engineering OS - daemon configuration (copy to ~/.aios/config.yaml).
+# aios - daemon configuration (copy to ~/.aios/config.yaml).
 # `aios bootstrap` writes this file for you; it enables only the drivers found on your PATH.
 # Keep it private (chmod 600): it points at the token file and the local databases.
 version: 1

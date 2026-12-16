@@ -27,7 +27,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon_templated(TRAY_ICON)
-        .tooltip("AI Engineering OS")
+        .tooltip("aios")
         .menu(&menu)
         // Sol tık pencereyi gösterir; menü sağ tıkla açılır.
         .show_menu_on_left_click(false)

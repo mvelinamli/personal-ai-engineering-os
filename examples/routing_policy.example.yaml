@@ -1,4 +1,4 @@
-# AI Engineering OS - routing policy (copy to ~/.aios/routing_policy.yaml).
+# aios - routing policy (copy to ~/.aios/routing_policy.yaml).
 # Maps task roles to provider/model chains. Every `provider` must exist in config.yaml and every
 # `model` must be one of that provider's aliases. This template uses only `claude_cli`; widen the
 # fallback chains as you add Codex / Gemini / local providers.

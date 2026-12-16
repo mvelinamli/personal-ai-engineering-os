@@ -1,4 +1,4 @@
-# Personal AI Engineering OS (`aios`)
+# aios — personal AI engineering OS
 
 [Türkçe](README.tr.md) | **English**
 
