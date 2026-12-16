@@ -52,6 +52,7 @@ from aios_daemon.system.providers import (
     build_provider_config,
     check_provider,
     detect_providers,
+    detected_binary_paths,
     expand_models,
     make_probe,
     overlay_digest,
@@ -292,11 +293,16 @@ async def providers_upsert(body: ProviderUpsert, request: Request) -> ProviderMu
         raise ApiException(
             409, "provider_in_config", "this name is defined in config.yaml; edit that file instead"
         )
+    detected: set[str] = set()
+    if body.binary and body.binary.startswith("/"):
+        detected = await detected_binary_paths(await _probe(ctx))
     try:
-        cfg = build_provider_config(expand_models(body))
+        cfg = build_provider_config(expand_models(body), detected)
         await asyncio.to_thread(save_overlay_provider, merged.overlay_path, body.name, cfg)
     except ProviderConfigError as exc:
-        raise ApiException(422, exc.code, str(exc)) from None
+        raise ApiException(
+            400 if exc.code == "invalid_binary" else 422, exc.code, str(exc)
+        ) from None
     except OSError as exc:
         raise ApiException(500, "overlay_write_failed", mask_paths(str(exc))) from None
     return ProviderMutation(

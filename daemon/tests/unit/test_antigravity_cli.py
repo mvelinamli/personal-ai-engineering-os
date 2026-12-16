@@ -276,3 +276,53 @@ def test_environ_strips_gemini_isolation_vars_but_keeps_api_key(
     assert env["GEMINI_API_KEY"] == "k"
     assert os.environ.get("GEMINI_SANDBOX") == "docker"
     assert stat.S_ISREG(os.stat(fake_agy(tmp_path)).st_mode)
+
+
+def test_snapshot_sees_top_level_ignored_entries(tmp_path: Path) -> None:
+    project = repo(tmp_path / "p")
+    (project / ".gitignore").write_text("build/\n")
+    subprocess.run(["git", "add", "-A"], cwd=project, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q", "-m", "ig"],
+        cwd=project,
+        check=True,
+        capture_output=True,
+    )
+    (project / "build").mkdir()
+    (project / "build" / "o.bin").write_text("1")
+    first = asyncio.run(snapshot_worktree(project))
+    (project / "build" / "o.bin").write_text("12345")
+    assert asyncio.run(snapshot_worktree(project)) != first
+
+
+def test_snapshot_unreliable_when_git_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aios_daemon.drivers import antigravity_cli as mod
+
+    project = repo(tmp_path / "p")
+
+    async def hang(*_a: object, **_k: object) -> tuple[int | None, bytes]:
+        return None, b""
+
+    monkeypatch.setattr(mod, "_git_stream", hang)
+    assert asyncio.run(snapshot_worktree(project)) is None
+
+
+def test_read_only_no_false_violation_when_snapshot_unreliable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aios_daemon.drivers import antigravity_cli as mod
+
+    agy = fake_agy(tmp_path, "write")
+    project = repo(tmp_path / "proj")
+    calls = {"n": 0}
+
+    async def flaky(_w: Path) -> str | None:
+        calls["n"] += 1
+        return "x" if calls["n"] == 1 else None
+
+    monkeypatch.setattr(mod, "snapshot_worktree", flaky)
+    res = asyncio.run(adapter(agy, "json", tmp_path).invoke(req(project, "read_only")))
+    assert "policy violation" not in res.error_detail
+    assert "unreliable" in res.error_detail

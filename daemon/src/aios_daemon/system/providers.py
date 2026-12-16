@@ -16,7 +16,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -199,9 +199,16 @@ def model_alias(model_id: str, taken: set[str]) -> str:
 
 
 def is_loopback_url(url: str) -> bool:
+    """http(s) + loopback ana makine; kullanıcı bilgisi (``user:pw@``), ters bölü ve kontrol
+    karakterleri reddedilir (``evil.com\\@127.0.0.1`` gibi ayrıştırıcı kaçamakları)."""
+    if "\\" in url or any(ord(c) < 33 or ord(c) == 127 for c in url):
+        return False
     try:
         parts = urlsplit(url)
+        _ = parts.port
     except ValueError:
+        return False
+    if "@" in parts.netloc or parts.username is not None or parts.password is not None:
         return False
     return parts.scheme in ("http", "https") and (parts.hostname or "") in LOOPBACK_HOSTS
 
@@ -509,8 +516,16 @@ class ProviderConfigError(Exception):
         super().__init__(message)
 
 
-def build_provider_config(body: ProviderUpsert) -> ProviderConfig:
-    """İstekten ``ProviderConfig`` üretir ve ``ProviderConfig`` doğrulamasından geçirir."""
+_BARE_BINARY_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9._-]+$")
+
+
+def build_provider_config(
+    body: ProviderUpsert, detected_paths: Collection[str] = ()
+) -> ProviderConfig:
+    """İstekten ``ProviderConfig`` üretir ve ``ProviderConfig`` doğrulamasından geçirir.
+
+    ``binary`` yalnız çıplak komut adı ya da tam olarak ``detected_paths`` (algılamanın döndürdüğü
+    yollar) içindeki bir yol olabilir; başka mutlak yol reddedilir (``invalid_binary``)."""
     if body.kind == "local":
         driver: DriverName = "openai_compatible_http"
         if body.driver not in (None, driver):
@@ -539,6 +554,11 @@ def build_provider_config(body: ProviderUpsert) -> ProviderConfig:
             "models": dict(body.models or spec.suggested_models),
         }
         if body.binary:
+            if not _BARE_BINARY_RE.fullmatch(body.binary) and body.binary not in detected_paths:
+                raise ProviderConfigError(
+                    "invalid_binary",
+                    "binary must be a bare command name or a path found by detection",
+                )
             data["binary"] = body.binary
         if spec.parser_mode is not None:
             data["parser_mode"] = spec.parser_mode
@@ -603,3 +623,9 @@ def remove_overlay_provider(overlay_path: Path, name: str) -> bool:
     del current.providers[name]
     write_overlay(overlay_path, current.providers)
     return True
+
+
+async def detected_binary_paths(probe: Probe) -> set[str]:
+    """Algılamanın bulduğu CLI yolları (``binary`` için izin verilen mutlak yollar)."""
+    found = [await probe.find(s.binary) for s in CLI_SPECS]
+    return {f for f in found if f}

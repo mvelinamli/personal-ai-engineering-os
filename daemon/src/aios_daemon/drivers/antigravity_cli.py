@@ -15,7 +15,11 @@ sürücü:
   dosyası yok);
 * ``read_only``: çalışma ağacında çalışır; çağrıdan ÖNCE ve SONRA anlık görüntü (``git status`` +
   ``git diff HEAD`` + izlenmeyen dosyaların boyut/mtime'ı) alınır; fark varsa çağrı politika ihlali
-  (``crash``, ayrıntı ``policy violation``) olarak başarısız sayılır;
+  (``crash``, ayrıntı ``policy violation``) olarak başarısız sayılır. SINIRLAR: git'in yok saydığı
+  dosyalardaki değişiklikler yalnız üst düzey girdi boyut/mtime'ı (``--ignored=matching``) kadar
+  görülür; çalışma ağacı DIŞINA yazmalar algılanmaz; kullanıcının çağrı sürerken yaptığı eşzamanlı
+  düzenleme yanlış ihlal tetikleyebilir; git başarısız/zaman aşımı olursa anlık görüntü güvenilmez
+  sayılır ve ihlal bildirilmez (uyarı günlüğü + ``error_detail`` notu);
 * ``--dangerously-skip-permissions`` ya da "her zaman ilerle" kipini ASLA geçirmez: komut şablonu
   yalnız ``-m/--model``, ``-o/--output-format``, ``-p/--prompt`` yuvalarına izin verir
   (``contracts.config.command_template_errors``);
@@ -34,6 +38,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -88,7 +93,11 @@ AGY_EXTRA_HAZARD_NAMES: tuple[str, ...] = (".antigravity", ".agy")
 FORCED_ENV: dict[str, str] = {"NO_COLOR": "1"}
 LOGIN_HINT = "run `agy login` (or `agy login --no-browser`) in a terminal"
 _DETAIL_MAX = 2000
+log = logging.getLogger(__name__)
 _WALK_LIMIT = 50_000
+_GIT_OUT_CAP = 16 * 1024 * 1024
+_GIT_TIMEOUT = 30.0
+_IGNORED_CHILD_LIMIT = 200
 
 _AGY_AUTH_RE = re.compile(
     r"not (?:signed|logged)[ -]?in|sign[ -]?in required|login required|unauthenticated|"
@@ -172,9 +181,39 @@ def _stream_result(stdout: str) -> tuple[dict[str, Any] | None, str]:
 # --- çalışma ağacı anlık görüntüsü (read_only doğrulaması) ----------------------------------------
 
 
-async def _git_out(workdir: Path, *args: str) -> tuple[int | None, bytes]:
-    res = await proc.run(["git", *args], workdir, timeout=30.0)
-    return res.exit_code, res.stdout.encode("utf-8", errors="surrogateescape")
+async def _git_stream(workdir: Path, *args: str, hasher: Any = None) -> tuple[int | None, bytes]:
+    """git çıktısını akışla okur: ``hasher`` verilirse bayt bayt özetlenir (bellekte tutulmaz),
+    yoksa en çok ``_GIT_OUT_CAP`` bayt tutulur. Zaman aşımı → ``(None, b"")``."""
+    proc_ = await asyncio.create_subprocess_exec(
+        "git",
+        *args,
+        cwd=workdir,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    assert proc_.stdout is not None
+    kept = bytearray()
+
+    async def pump() -> None:
+        assert proc_.stdout is not None
+        while chunk := await proc_.stdout.read(65536):
+            if hasher is not None:
+                hasher.update(chunk)
+            elif len(kept) < _GIT_OUT_CAP:
+                kept.extend(chunk[: _GIT_OUT_CAP - len(kept)])
+
+    try:
+        await asyncio.wait_for(pump(), timeout=_GIT_TIMEOUT)
+        code = await asyncio.wait_for(proc_.wait(), timeout=_GIT_TIMEOUT)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc_.pid, 9)
+        with contextlib.suppress(Exception):
+            await proc_.wait()
+        return None, b""
+    return code, bytes(kept)
 
 
 def _stat_sig(path: Path) -> str:
@@ -183,6 +222,15 @@ def _stat_sig(path: Path) -> str:
     except OSError:
         return "missing"
     return f"{st.st_size}:{st.st_mtime_ns}"
+
+
+def _dir_children_sig(path: Path) -> str:
+    """Yok sayılan dizinin doğrudan çocuklarının boyut/mtime'ı (sınırlı)."""
+    try:
+        names = sorted(os.listdir(path))[:_IGNORED_CHILD_LIMIT]
+    except OSError:
+        return ""
+    return "".join(f"{n}:{_stat_sig(path / n)}\n" for n in names)
 
 
 def _walk_snapshot(workdir: Path) -> str:
@@ -200,31 +248,43 @@ def _walk_snapshot(workdir: Path) -> str:
     return h.hexdigest()
 
 
-async def snapshot_worktree(workdir: Path) -> str:
-    """Çalışma ağacının içerik özeti: git deposunda ``status`` + ``diff HEAD`` + izlenmeyen
-    dosyaların boyut/mtime'ı; değilse (ya da git yoksa) dosya ağacı yürüyüşü."""
+async def snapshot_worktree(workdir: Path) -> str | None:
+    """Çalışma ağacının içerik özeti: git deposunda ``status`` + ``diff HEAD`` (akışla özetlenir) +
+    izlenmeyen ve ``--ignored=matching`` üst düzey girdilerin boyut/mtime'ı; git deposu değilse
+    dosya ağacı yürüyüşü. Git zaman aşımına uğrar ya da çıktı sınırı aşılırsa ``None`` (GÜVENİLMEZ
+    anlık görüntü; çağıran sahte ihlal bildirmez).
+
+    Sınırlar: git'in yok saydığı dosyalardaki değişiklikler yalnız üst düzey girdi boyut/mtime'ı
+    kadar görülür; çalışma ağacı dışına yazmalar ve kullanıcının eşzamanlı düzenlemeleri
+    (yanlış ihlal tetikleyebilir) ayırt edilemez."""
     try:
-        code, status = await _git_out(
-            workdir, "status", "--porcelain=v1", "-z", "--untracked-files=all"
+        code, status = await _git_stream(
+            workdir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"
         )
     except OSError:
-        code, status = None, b""
+        code, status = 128, b""  # git yok → dosya ağacı yürüyüşü
+    if code is None or len(status) >= _GIT_OUT_CAP:
+        return None
     if code != 0:
         return await asyncio.to_thread(_walk_snapshot, workdir)
     h = hashlib.sha256(status)
     try:
-        dcode, diff = await _git_out(workdir, "diff", "HEAD", "--binary")
+        dcode, _ = await _git_stream(workdir, "diff", "HEAD", "--binary", hasher=h)
+        if dcode is None:
+            return None
+        if dcode != 0:  # HEAD yok (ilk commit öncesi): dizin farkı
+            h = hashlib.sha256(status)
+            dcode, _ = await _git_stream(workdir, "diff", "--binary", hasher=h)
+            if dcode != 0:
+                return None
     except OSError:
-        dcode, diff = None, b""
-    if dcode == 0:
-        h.update(diff)
-    else:  # HEAD yok (ilk commit öncesi): dizin farkı
-        _, diff = await _git_out(workdir, "diff", "--binary")
-        h.update(diff)
+        return None
     for entry in status.split(b"\0"):
-        if entry.startswith(b"?? "):
-            rel = entry[3:].decode(errors="replace")
+        if entry.startswith((b"?? ", b"!! ")):
+            rel = entry[3:].decode(errors="replace").rstrip("/")
             h.update(f"{rel}:{_stat_sig(workdir / rel)}\n".encode())
+            if entry.startswith(b"!! "):
+                h.update(_dir_children_sig(workdir / rel).encode())
     return h.hexdigest()
 
 
@@ -377,6 +437,19 @@ class AntigravityCliAdapter(ProviderAdapter):
         before = await snapshot_worktree(req.workdir)
         result = await self._run(req, model, req.workdir, on_event)
         after = await snapshot_worktree(req.workdir)
+        if before is None or after is None:
+            log.warning(
+                "antigravity read_only snapshot unreliable (git failed/timed out); "
+                "violation check skipped"
+            )
+            if result.error_kind == "none":
+                return result.model_copy(
+                    update={
+                        "error_detail": "note: read_only worktree snapshot was unreliable; "
+                        "violation check skipped"
+                    }
+                )
+            return result
         if before != after:
             return self._result(
                 model,

@@ -230,3 +230,37 @@ def test_helpers() -> None:
     cfg = ProviderConfig.model_validate({"driver": "google_antigravity_cli", "models": {"p": "m"}})
     snippet = routing_snippet("agy1", cfg)
     assert snippet and 'provider: "agy1"' in snippet and snippet.startswith("#")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://user:pw@127.0.0.1:1234/v1",
+        "http://user@127.0.0.1/v1",
+        "http://evil.com\\@127.0.0.1/v1",
+        "http://127.0.0.1\\@evil.com/v1",
+        "http://:pw@localhost/v1",
+        "http://127.0.0.1 /v1",
+    ],
+)
+def test_loopback_rejects_userinfo_and_backslash(url: str) -> None:
+    assert not is_loopback_url(url)
+    with pytest.raises(ProviderConfigError):
+        build_provider_config(
+            ProviderUpsert(name="x", kind="local", base_url=url, models={"a": "b"})
+        )
+    assert is_loopback_url("http://127.0.0.1:1234/v1")
+
+
+def test_binary_must_be_bare_or_detected() -> None:
+    def body(binary: str) -> ProviderUpsert:
+        return ProviderUpsert(name="x", kind="cli", driver="claude_code_cli", binary=binary)
+
+    assert build_provider_config(body("claude")).binary == "claude"
+    for bad in ("/tmp/evil", "../claude", "..", "a b", "c/d"):
+        with pytest.raises(ProviderConfigError) as ei:
+            build_provider_config(body(bad))
+        assert ei.value.code == "invalid_binary"
+    assert build_provider_config(body("/opt/bin/claude"), {"/opt/bin/claude"}).binary == (
+        "/opt/bin/claude"
+    )

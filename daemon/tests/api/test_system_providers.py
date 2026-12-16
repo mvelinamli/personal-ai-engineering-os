@@ -186,6 +186,29 @@ def test_validation_errors_write_nothing(full: Daemon, body: dict[str, Any]) -> 
     assert not (full.tmp_path / ".aios" / "providers.local.yaml").exists()
 
 
+def test_binary_path_rejected_unless_detected(full: Daemon) -> None:
+    base = {"name": "c2", "kind": "cli", "driver": "claude_code_cli"}
+    r = full.client.post(
+        "/api/system/providers", json={**base, "binary": "/tmp/evil"}, headers=H(full)
+    )
+    assert r.status_code == 400 and r.json()["code"] == "invalid_binary"
+    assert not (full.tmp_path / ".aios" / "providers.local.yaml").exists()
+    r = full.client.post(
+        "/api/system/providers", json={**base, "binary": "/fake/claude"}, headers=H(full)
+    )
+    assert r.status_code == 201, r.text  # algılamanın döndürdüğü yol
+
+
+def test_detect_ignores_userinfo_scan_urls(full: Daemon) -> None:
+    r = full.client.get(
+        "/api/system/providers/detect",
+        headers=H(full),
+        params={"scan_url": ["http://u:p@127.0.0.1:5000/v1", "http://evil.com\\@127.0.0.1/v1"]},
+    )
+    assert r.status_code == 200
+    assert not any(s["id"].startswith("custom") for s in r.json()["local_servers"])
+
+
 def test_check_agy_provider(full: Daemon) -> None:
     body = {"name": "agy1", "kind": "cli", "driver": "google_antigravity_cli"}
     assert full.client.post("/api/system/providers", json=body, headers=H(full)).status_code == 201

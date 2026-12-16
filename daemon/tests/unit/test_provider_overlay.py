@@ -101,3 +101,27 @@ def test_atomic_write_refuses_symlink_and_leaves_no_temp(tmp_path: Path) -> None
         write_private_atomic(link, b"x")
     assert target.read_text() == "keep"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["link", "real"]
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe\x00\x80garbage", b"- a\n- b\n", b"just a scalar"])
+def test_load_overlay_never_raises_on_bad_content(tmp_path: Path, content: bytes) -> None:
+    path = tmp_path / OVERLAY_NAME
+    path.write_bytes(content)
+    loaded = load_overlay(path)
+    assert loaded.providers == {}
+    assert loaded.errors
+
+
+def test_load_overlay_directory_at_path(tmp_path: Path) -> None:
+    path = tmp_path / OVERLAY_NAME
+    path.mkdir()
+    loaded = load_overlay(path)
+    assert loaded.providers == {}
+    assert any("unreadable" in e for e in loaded.errors)
+
+
+def test_load_app_config_survives_binary_overlay(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(BASE)
+    (tmp_path / OVERLAY_NAME).write_bytes(b"\xff\xfe\x00")
+    assert "claude_cli" in load_app_config(cfg).providers

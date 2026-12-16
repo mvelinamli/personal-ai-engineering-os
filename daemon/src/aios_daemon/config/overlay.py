@@ -44,12 +44,13 @@ def load_overlay(path: Path) -> OverlayLoad:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return out
-    except OSError as exc:
-        out.errors.append(f"{path.name}: unreadable: {exc.strerror or exc}")
+    except (OSError, UnicodeError, ValueError) as exc:
+        reason = (exc.strerror if isinstance(exc, OSError) else None) or type(exc).__name__
+        out.errors.append(f"{path.name}: unreadable: {reason}")
         return out
     try:
         data: Any = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError, ValueError):
         out.errors.append(f"{path.name}: invalid YAML")
         return out
     if data is None:
