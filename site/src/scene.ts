@@ -143,6 +143,7 @@ export function createHeroScene(canvas: HTMLCanvasElement, reducedMotion: boolea
   let last = performance.now();
   let t = reducedMotion ? 6 : 0;
   let running = false;
+  let inView = true;
 
   function frame(now: number): void {
     const dt = Math.min((now - last) / 1000, 0.1);
@@ -176,7 +177,7 @@ export function createHeroScene(canvas: HTMLCanvasElement, reducedMotion: boolea
     running = false;
     cancelAnimationFrame(raf);
   }
-  const onVis = (): void => (document.hidden ? stop() : start());
+  const onVis = (): void => (document.hidden || !inView ? stop() : start());
 
   const ro = new ResizeObserver(() => { resize(); if (reducedMotion || !running) frame(performance.now()); });
   ro.observe(canvas);
@@ -185,7 +186,7 @@ export function createHeroScene(canvas: HTMLCanvasElement, reducedMotion: boolea
 
   // Pause when scrolled out of view
   const io = new IntersectionObserver((entries) => {
-    for (const e of entries) { if (e.isIntersecting && !document.hidden) start(); else stop(); }
+    for (const e of entries) { inView = e.isIntersecting; if (inView && !document.hidden) start(); else stop(); }
   });
   io.observe(canvas);
 

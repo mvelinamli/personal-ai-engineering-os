@@ -20,7 +20,7 @@ export const en: Dict = {
   "how.5.t": "Human merge approval", "how.5.d": "You get a merge card with the staged diff and gate result. Accept or reject. Nothing is merged without you.",
   "feat.title": "Features",
   "feat.lead": "Everything runs locally on loopback. No hosted service, no API keys.",
-  "f.pool.t": "Multi-provider pool", "f.pool.d": "Drivers are the official subscription CLIs (claude, codex, gemini) behind a ProviderPool with a persistent circuit breaker, so a failing provider is skipped instead of retried forever.",
+  "f.pool.t": "Multi-provider pool", "f.pool.d": "Drivers are the official subscription CLIs (claude, codex and a Google CLI) behind a ProviderPool with a persistent circuit breaker, so a failing provider is skipped instead of retried forever.",
   "f.local.t": "Local models", "f.local.d": "Any OpenAI-compatible local server works as a driver: Ollama, llama.cpp, LM Studio and others.",
   "f.lab.t": "AI Lab", "f.lab.d": "Telemetry in a local SQLite file, optional shadow A/B experiments and a deterministic statistics advisor. Routing policy changes are written only as diffs you approve.",
   "f.sess.t": "Ask and Design sessions", "f.sess.d": "Read-only code Q&A with AST context, and a repository-independent design workshop where a different model family critiques the design. Promote a design to a Build run.",
@@ -42,11 +42,11 @@ export const en: Dict = {
   "arch.ui": "UI (React) / Desktop shell (Tauri)", "arch.api": "daemon api (FastAPI)",
   "arch.core": "core: control loop, DAG, router", "arch.session": "session: ASK / DESIGN", "arch.system": "system: doctor, init, bootstrap",
   "arch.drv": "drivers: ProviderAdapter, ProviderPool, circuit breaker", "arch.ws": "workspace: git worktrees", "arch.ctx": "context: AST slicer",
-  "arch.cli": "Provider CLIs: claude, codex, gemini", "arch.local": "Local OpenAI-compatible server",
+  "arch.cli": "Provider CLIs: claude, codex, Google CLI", "arch.local": "Local OpenAI-compatible server",
   "arch.link": "REST + WebSocket, loopback",
   "arch.note": "Details in docs/ARCHITECTURE.md. The architecture documents and ADRs are written in Turkish.",
   "start.title": "Get started",
-  "start.lead": "Requires git 2.30+, Python 3.12+ with uv, Node.js 20+, and at least one driver: a logged-in claude, codex or gemini CLI, or a local OpenAI-compatible server such as Ollama.",
+  "start.lead": "Requires git 2.30+, Python 3.12+ with uv, Node.js 20+, and at least one driver: a logged-in claude or codex CLI, a Google CLI (such as the Antigravity CLI), or a local OpenAI-compatible server such as Ollama.",
   "start.cli": "Daemon and UI",
   "start.add": "Add a project",
   "start.desk": "Desktop app (macOS)",
@@ -54,6 +54,8 @@ export const en: Dict = {
   "start.copy": "Copy", "start.copied": "Copied",
   "disc": "aios is an independent open-source orchestration layer. It does not bundle, resell or bypass any third-party AI service. You invoke official CLI tools under your own accounts and terms of service, alongside local open-weight models.",
   "foot.license": "MIT License", "foot.repo": "GitHub repository", "foot.docs": "Documentation", "foot.top": "Back to top",
+  "meta.title": "aios - Personal AI Engineering OS",
+  "meta.desc": "Zero-API-cost, multi-provider AI orchestration engine with isolated git worktree execution, cross-family verification and a local AI Lab.",
   "lang.label": "Language", "lang.switch": "Switch language",
 };
 
@@ -77,7 +79,7 @@ export const tr: Dict = {
   "how.5.t": "İnsan birleştirme onayı", "how.5.d": "Hazırlanan diff ve kapı sonucunu içeren bir merge kartı alırsınız. Kabul edin ya da reddedin. Siz olmadan hiçbir şey birleştirilmez.",
   "feat.title": "Özellikler",
   "feat.lead": "Her şey loopback üzerinde yerelde çalışır. Barındırılan hizmet yok, API anahtarı yok.",
-  "f.pool.t": "Çok sağlayıcılı havuz", "f.pool.d": "Sürücüler resmî abonelik CLI'larıdır (claude, codex, gemini). Kalıcı devre kesicili bir ProviderPool arkasında çalışır; hata veren sağlayıcı sonsuza dek denenmek yerine atlanır.",
+  "f.pool.t": "Çok sağlayıcılı havuz", "f.pool.d": "Sürücüler resmî abonelik CLI'larıdır (claude, codex ve bir Google CLI'ı). Kalıcı devre kesicili bir ProviderPool arkasında çalışır; hata veren sağlayıcı sonsuza dek denenmek yerine atlanır.",
   "f.local.t": "Yerel modeller", "f.local.d": "OpenAI uyumlu her yerel sunucu sürücü olarak çalışır: Ollama, llama.cpp, LM Studio ve diğerleri.",
   "f.lab.t": "AI Lab", "f.lab.d": "Yerel bir SQLite dosyasında telemetri, isteğe bağlı gölge A/B deneyleri ve deterministik bir istatistik danışmanı. Yönlendirme politikası değişiklikleri yalnızca onayladığınız diff olarak yazılır.",
   "f.sess.t": "Ask ve Design oturumları", "f.sess.d": "AST bağlamıyla salt okunur kod soru-cevabı ve farklı bir model ailesinin tasarımı eleştirdiği, depodan bağımsız bir tasarım atölyesi. Tasarımı bir Build koşusuna dönüştürebilirsiniz.",
@@ -99,11 +101,11 @@ export const tr: Dict = {
   "arch.ui": "Arayüz (React) / Masaüstü kabuğu (Tauri)", "arch.api": "daemon api (FastAPI)",
   "arch.core": "core: kontrol döngüsü, DAG, yönlendirici", "arch.session": "session: ASK / DESIGN", "arch.system": "system: doctor, init, bootstrap",
   "arch.drv": "drivers: ProviderAdapter, ProviderPool, devre kesici", "arch.ws": "workspace: git worktree'leri", "arch.ctx": "context: AST dilimleyici",
-  "arch.cli": "Sağlayıcı CLI'ları: claude, codex, gemini", "arch.local": "Yerel OpenAI uyumlu sunucu",
+  "arch.cli": "Sağlayıcı CLI'ları: claude, codex, Google CLI", "arch.local": "Yerel OpenAI uyumlu sunucu",
   "arch.link": "REST + WebSocket, loopback",
   "arch.note": "Ayrıntılar docs/ARCHITECTURE.md içinde. Mimari belgeler ve ADR'ler Türkçe yazılmıştır.",
   "start.title": "Başlayın",
-  "start.lead": "git 2.30+, uv ile Python 3.12+, Node.js 20+ ve en az bir sürücü gerekir: oturum açılmış bir claude, codex ya da gemini CLI'ı veya Ollama gibi yerel bir OpenAI uyumlu sunucu.",
+  "start.lead": "git 2.30+, uv ile Python 3.12+, Node.js 20+ ve en az bir sürücü gerekir: oturum açılmış bir claude ya da codex CLI'ı, Antigravity CLI gibi bir Google CLI'ı ya da Ollama gibi yerel bir OpenAI uyumlu sunucu.",
   "start.cli": "Daemon ve arayüz",
   "start.add": "Proje ekleyin",
   "start.desk": "Masaüstü uygulaması (macOS)",
@@ -111,6 +113,8 @@ export const tr: Dict = {
   "start.copy": "Kopyala", "start.copied": "Kopyalandı",
   "disc": "aios bağımsız, açık kaynaklı bir orkestrasyon katmanıdır. Üçüncü taraf hiçbir yapay zekâ hizmetini paketlemez, yeniden satmaz ya da atlatmaz. Resmî CLI araçlarını kendi hesaplarınız ve kullanım koşullarınız altında, yerel açık ağırlıklı modellerin yanında çalıştırırsınız.",
   "foot.license": "MIT Lisansı", "foot.repo": "GitHub deposu", "foot.docs": "Belgeler", "foot.top": "Başa dön",
+  "meta.title": "aios - Personal AI Engineering OS",
+  "meta.desc": "Sıfır API maliyetli, çok sağlayıcılı yapay zekâ orkestrasyon motoru: yalıtılmış git worktree yürütmesi, çapraz aile doğrulaması ve yerel AI Lab.",
   "lang.label": "Dil", "lang.switch": "Dili değiştir",
 };
 
@@ -118,6 +122,8 @@ export type Lang = "en" | "tr";
 const KEY = "aios-site-lang";
 
 export function initialLang(): Lang {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "en" || q === "tr") return q;
   try {
     const s = localStorage.getItem(KEY);
     if (s === "en" || s === "tr") return s;
@@ -128,6 +134,8 @@ export function initialLang(): Lang {
 export function applyLang(lang: Lang): void {
   const d = lang === "tr" ? tr : en;
   document.documentElement.lang = lang;
+  document.title = d["meta.title"]!;
+  document.querySelector('meta[name="description"]')?.setAttribute("content", d["meta.desc"]!);
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
     const v = d[el.dataset.i18n!];
     if (v !== undefined) el.textContent = v;
