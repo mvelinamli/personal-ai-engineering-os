@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aios: Agents do the work. You own the merge.</title>
+<meta name="description" content="aios is an open-source local orchestrator for the AI CLIs you already use. One main agent, sub-agents in isolated git worktrees, cheap checks before any model review, a verifier from another model family, and a merge card only you can approve.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='%230a0a0a'%3E%3Ccircle cx='4' cy='4' r='1.6'/%3E%3Ccircle cx='8' cy='4' r='1.6'/%3E%3Ccircle cx='12' cy='4' r='1.6'/%3E%3Ccircle cx='4' cy='8' r='1.6'/%3E%3Ccircle cx='12' cy='8' r='1.6'/%3E%3Ccircle cx='4' cy='12' r='1.6'/%3E%3Ccircle cx='8' cy='12' r='1.6'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='1.6' fill='%23d4201a'/%3E%3C/svg%3E">
+<script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav">
+  <div class="nav-in">
+    <a class="word" href="#top" aria-label="aios, home"><span class="dot" data-dot="aios" aria-hidden="true">aios</span></a>
+    <nav class="nav-links" aria-label="Site">
+      <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#specs" data-i18n="nav.specs">Specs</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/docs/ARCHITECTURE.md" rel="noopener" data-i18n="nav.docs">Docs</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener">GitHub</a>
+    </nav>
+    <div class="nav-end">
+      <span class="lang" role="group" aria-label="Language" data-i18n-attr="aria-label:lang.label">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="tr" aria-pressed="false">TR</button>
+      </span>
+      <a class="btn btn-sm" href="#install" data-i18n="nav.cta">Get started</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div class="hero-t">
+      <p class="eyebrow"><i class="sig" aria-hidden="true"></i><span data-i18n="hero.eb">Local orchestrator for AI CLIs</span></p>
+      <h1 data-i18n-html="hero.h">Agents do the work.<br>You own the merge.</h1>
+      <p class="lede" data-i18n="hero.lede">aios is a local orchestrator for the AI CLIs you already pay for. You talk to one main agent. It plans, runs sub-agents in isolated git worktrees, lets cheap deterministic checks fail first, has a different model family review the result, and hands you a merge card.</p>
+      <div class="cta-row">
+        <a class="btn" href="#install" data-i18n="hero.cta1">Get started</a>
+        <a class="btn btn-ghost" href="#how" data-i18n="hero.cta2">See how a run works</a>
+      </div>
+      <p class="meta"><a href="https://github.com/mvelinamli/personal-ai-engineering-os/releases" rel="noopener">v1.1.1</a><span aria-hidden="true">&middot;</span><span>MIT</span><span aria-hidden="true">&middot;</span><span data-i18n="hero.meta">macOS app + local daemon</span></p>
+    </div>
+    <div class="hero-v">
+      <div class="panel" id="slot-hero">
+        <canvas id="gl" aria-hidden="true"></canvas>
+        <noscript><p class="nogl">Three.js scene needs JavaScript. The eight stages are described in the text below.</p></noscript>
+      </div>
+      <p class="panel-cap"><span data-i18n="hero.cap">Diagram: the main agent as a dot sphere. It changes shape as you scroll.</span></p>
+    </div>
+  </div>
+
+  <ul class="wrap strip" aria-label="Summary">
+    <li><span class="dot big" data-dot="0" aria-hidden="true">0</span><h2 class="sh" data-i18n="fa.1t">API keys</h2><p data-i18n="fa.1d">Drivers are the official subscription CLIs you are already signed in to, or a local OpenAI-compatible server.</p></li>
+    <li><span class="dot big" data-dot="2" aria-hidden="true">2</span><h2 class="sh" data-i18n="fa.2t">Attempts per task, at most</h2><p data-i18n="fa.2d">The first attempt included. Then the task is escalated to you.</p></li>
+    <li><span class="dot big mid" data-dot="127.0.0.1" aria-hidden="true">127.0.0.1</span><h2 class="sh" data-i18n="fa.3t">Loopback only</h2><p data-i18n="fa.3d">The daemon binds to 127.0.0.1. There is no hosted service.</p></li>
+    <li><span class="dot big red" data-dot="1" aria-hidden="true">1</span><h2 class="sh" data-i18n="fa.4t">Merge card, approved by you</h2><p data-i18n="fa.4d">Nothing lands on main until you press Merge.</p></li>
+  </ul>
+</section>
+
+<section class="how" id="how" aria-labelledby="how-h">
+  <div class="wrap how-head">
+    <p class="kicker"><span data-i18n="how.k">How it works</span> <span class="k-n" aria-hidden="true">01&ndash;08</span></p>
+    <h2 id="how-h" data-i18n="how.h">One request, eight stages, one decision.</h2>
+    <p class="sub" data-i18n="how.p">Scroll. A single field of dots changes shape at every stage: sockets, a sphere, a graph, cubes in frames, rings, an octahedron, a bar. It is a diagram of the roles, not live data.</p>
+  </div>
+
+  <div class="track" id="track">
+    <div class="stage" id="stage">
+      <div class="st-l">
+        <div class="chs" id="chs">
+          <article class="ch on" data-ch="0" id="ch1" aria-labelledby="ch1-h">
+            <span class="num dot" data-dot="01" aria-hidden="true">01</span>
+            <p class="ck" data-i18n="c1.k">Providers &middot; doctor &middot; init</p>
+            <h3 id="ch1-h" data-i18n="c1.h">Plug in what you already have.</h3>
+            <p data-i18n="c1.p">aios drives the official CLIs you are signed in to (claude, codex, agy) and OpenAI-compatible local servers. aios doctor checks git, uv, Python, your config and every provider. It is deterministic, costs 0 tokens, and exits with 0, 1 or 2.</p>
+            <p class="lg"><i aria-hidden="true"></i><span data-i18n="c1.l">Form: four sockets in a row are the providers.</span></p>
+          </article>
+          <article class="ch" data-ch="1" id="ch2" aria-labelledby="ch2-h">
+            <span class="num dot" data-dot="02" aria-hidden="true">02</span>
+            <p class="ck" data-i18n="c2.k">Main agent</p>
+            <h3 id="ch2-h" data-i18n="c2.h">You talk to one agent.</h3>
+            <p data-i18n="c2.p">The main agent reads a context slice of your repository, not all of it, and never touches your working tree. It splits the work and delegates every dirty job.</p>
+            <p class="lg"><i aria-hidden="true"></i><span data-i18n="c2.l">Form: the sphere is the main agent, the ring is its context slice.</span></p>
+          </article>
+          <article class="ch" data-ch="2" id="ch3" aria-labelledby="ch3-h">
+            <span class="num dot" data-dot="03" aria-hidden="true">03</span>
+            <p class="ck" data-i18n="c3.k">Planner &middot; DAG</p>
+            <h3 id="ch3-h" data-i18n="c3.h">You approve the plan first.</h3>
+            <p data-i18n="c3.p">The plan is a DAG of tasks, each with its allowed paths. Independent tasks run in parallel, a task that depends on another waits for it. Nothing starts until you press Approve plan.</p>
+            <p class="lg"><i aria-hidden="true"></i><span data-i18n="c3.l">Form: a node graph is the planner's DAG.</span></p>
+          </article>
+          <article class="ch" data-ch="3" id="ch4" aria-labelledby="ch4-h">
+            <span class="num dot" data-dot="04" aria-hidden="true">04</span>
+            <p class="ck" data-i18n="c4.k">Workers &middot; worktrees</p>
+            <h3 id="ch4-h" data-i18n="c4.h">Every worker gets its own room.</h3>
+            <p data-i18n="c4.p">Each task runs in a git worktree under ~/.aios/worktrees/, outside your repository. Workers are short-lived: they get their own slice, report and are gone. A fix goes to a fresh worker.</p>
+            <p class="lg"><i aria-hidden="true"></i><span data-i18n="c4.l">Form: a cube inside a transparent frame is a worker in its worktree.</span></p>
+          </article>
+          <article class="ch" data-ch="4" id="ch5" aria-labelledby="ch5-h">
+            <span class="num dot" data-dot="05" aria-hidden="true">05</span>
+            <p class="ck" data-i18n="c5.k">Gates &middot; 0 tokens</p>
+            <h3 id="ch5-h" data-i18n="c5.h">Cheap checks before any model.</h3>
+            <p data-i18n="c5.p">Precheck, autofix, then a fail-fast gate. Failures that already exist on the base commit are subtracted. A failure returns as a short digest, not a log. Two attempts per task, the first included.</p>
+            <p class="lg"><i aria-hidden="true"></i><span data-i18n="c5.l">Form: four stacked rings are precheck, autofix, gate and log compression.</span></p>
+          </article>
+          <article class="ch" data-ch="5" id="ch6" aria-labelledby="ch6-h">
+            <span class="num dot" data-dot="06" aria-hidden="true">06</span>
+            <p class="ck" data-i18n="c6.k">Verifier &middot; read-only</p>
+            <h3 id="ch6-h" data-i18n="c6.h">A different model family reviews.</h3>
+            <p data-i18n="c6.p">A fresh, read-only reviewer from another family reads each result. Only blocker and major findings send work back. Minor ones wait on the merge card.</p>
+            <p class="lg"><i class="r" aria-hidden="true"></i><span data-i18n="c6.l">Form: the octahedron is the verifier. Red means it flagged a finding.</span></p>
+          </article>
+          <article class="ch" data-ch="6" id="ch7" aria-labelledby="ch7-h">
+            <span class="num dot" data-dot="07" aria-hidden="true">07</span>
+            <p class="ck" data-i18n="c7.k">Merge card</p>
+            <h3 id="ch7-h" data-i18n="c7.h">The merge is yours.</h3>
+            <p data-i18n="c7.p">One card: the staged diff, the gate result and the review summary. Merge or Reject. Nothing lands on main without you.</p>
+            <p class="lg"><i class="r" aria-hidden="true"></i><span data-i18n="c7.l">Form: the workers collapse into one bar, main. The red cell is the approval waiting for you.</span></p>
+          </article>
+          <article class="ch" data-ch="7" id="ch8" aria-labelledby="ch8-h">
+            <span class="num dot" data-dot="08" aria-hidden="true">08</span>
+            <p class="ck" data-i18n="c8.k">AI Lab &middot; local SQLite</p>
+            <h3 id="ch8-h" data-i18n="c8.h">The run becomes local data.</h3>
+            <p data-i18n="c8.p">Telemetry goes to ~/.aios/lab.db. The AI Lab shows per-model statistics, optional shadow A/B runs and a deterministic advisor. Policy changes arrive only as a diff you approve.</p>
+            <p class="lg"><i aria-hidden="true"></i><span data-i18n="c8.l">Form: a dot bar chart. Illustrative: the heights are not data.</span></p>
+          </article>
+        </div>
+        <ol class="ticks" id="ticks" aria-label="Stages" data-i18n-attr="aria-label:ticks.label">
+          <li><button type="button" data-step="0"><b>01</b><span data-i18n="t1">Providers</span></button></li>
+          <li><button type="button" data-step="1"><b>02</b><span data-i18n="t2">Agent</span></button></li>
+          <li><button type="button" data-step="2"><b>03</b><span data-i18n="t3">Plan</span></button></li>
+          <li><button type="button" data-step="3"><b>04</b><span data-i18n="t4">Workers</span></button></li>
+          <li><button type="button" data-step="4"><b>05</b><span data-i18n="t5">Gates</span></button></li>
+          <li><button type="button" data-step="5"><b>06</b><span data-i18n="t6">Verifier</span></button></li>
+          <li><button type="button" data-step="6"><b>07</b><span data-i18n="t7">Merge</span></button></li>
+          <li><button type="button" data-step="7"><b>08</b><span data-i18n="t8">Lab</span></button></li>
+        </ol>
+      </div>
+      <div class="st-r">
+        <div class="panel" id="slot-story">
+          <span class="tag" id="ill" hidden data-i18n="tag.ill">Illustrative</span>
+          <span class="tag tag-main" id="mainlab" hidden>main</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="features" id="features" aria-labelledby="feat-h">
+  <div class="wrap">
+    <p class="kicker"><span data-i18n="fe.k">Features</span> <span class="k-n" aria-hidden="true">F</span></p>
+    <h2 id="feat-h" data-i18n="fe.h">What you get in the window.</h2>
+
+    <div class="row">
+      <div class="row-t">
+        <p class="fid" aria-hidden="true">F-01</p>
+        <h3 data-i18n="r1.h">Your repos in one IDE-style window.</h3>
+        <p data-i18n="r1.p">Activity bar, file tree, tabs, a persistent agent panel and a status bar. Files are read-only: aios runs next to your IDE, not instead of it.</p>
+        <ul class="bul">
+          <li data-i18n="r1.b1">Add a project with Browse&hellip;, a folder dialog. No typing paths.</li>
+          <li data-i18n="r1.b2">Remove a project from the workspace with x. Your files, git history and run history stay untouched.</li>
+          <li data-i18n="r1.b3">Ask, Design and Build modes in the agent panel.</li>
+        </ul>
+      </div>
+      <figure class="fig"><figcaption class="fig-b"><span>FIG. 01</span><span data-i18n="f1.c">Main window</span></figcaption><img data-shot="ide" src="./img/ide.png" width="1600" height="1000" alt="The aios IDE-style window: activity bar, file tree, an open file tab, agent panel and status bar." data-i18n-attr="alt:alt.ide" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <div class="row flip">
+      <div class="row-t">
+        <p class="fid" aria-hidden="true">F-02</p>
+        <h3 data-i18n="r2.h">Read the diff, then merge.</h3>
+        <p data-i18n="r2.p">Every run ends in a merge approval: the staged diff, the gate result and the reviewer's verdict on one card. Merge or Reject. Non-blocking findings wait here instead of restarting the loop.</p>
+        <p class="note" data-i18n="r2.n">Screenshots use a scripted stand-in for the provider CLI, no real LLM.</p>
+      </div>
+      <figure class="fig"><figcaption class="fig-b"><span>FIG. 02</span><span data-i18n="f2.c">Run tab, merge approval</span></figcaption><img data-shot="run" src="./img/run.png" width="1600" height="1000" alt="The aios Run tab showing a staged diff, a passed gate and Merge and Reject buttons." data-i18n-attr="alt:alt.run" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <div class="row">
+      <div class="row-t">
+        <p class="fid" aria-hidden="true">F-03</p>
+        <h3 data-i18n="r3.h">An AI Lab that only proposes.</h3>
+        <p data-i18n="r3.p">Telemetry goes to a local SQLite file, ~/.aios/lab.db. The Lab shows per-model statistics, optional shadow A/B runs and a deterministic advisor. Changes to routing_policy.yaml are written only as a diff you approve.</p>
+        <p class="note" data-i18n="r3.n">Results under the minimum sample count are not shown, because they are unreliable.</p>
+      </div>
+      <figure class="fig"><figcaption class="fig-b"><span>FIG. 03</span><span data-i18n="f3.c">AI Lab</span></figcaption><img data-shot="lab" src="./img/lab.png" width="1600" height="1000" alt="The AI Lab: per-model statistics and run history of three completed runs." data-i18n-attr="alt:alt.lab" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <div class="row flip">
+      <div class="row-t">
+        <p class="fid" aria-hidden="true">F-04</p>
+        <h3 data-i18n="r4.h">Connect models without editing YAML.</h3>
+        <p data-i18n="r4.p">Settings &gt; Providers &gt; Connections finds installed CLIs and local servers (Ollama, LM Studio, llama.cpp), shows install and sign-in commands you can copy, and Connect writes ~/.aios/providers.local.yaml. Detection never calls a model. System health runs the same diagnosis as aios doctor.</p>
+      </div>
+      <figure class="fig"><figcaption class="fig-b"><span>FIG. 04</span><span data-i18n="f4.c">Settings, system health</span></figcaption><img data-shot="settings" src="./img/settings.png" width="1600" height="1000" alt="Settings, System health: environment diagnosis and driver status." data-i18n-attr="alt:alt.settings" loading="lazy" decoding="async"></figure>
+    </div>
+
+    <div class="two">
+      <figure class="fig"><figcaption class="fig-b"><span>FIG. 05</span><span data-i18n="f5.c">Command palette, Cmd/Ctrl+K</span></figcaption><img data-shot="palette" src="./img/palette.png" width="1600" height="1000" alt="The command palette." data-i18n-attr="alt:alt.palette" loading="lazy" decoding="async"></figure>
+      <figure class="fig"><figcaption class="fig-b"><span>FIG. 06</span><span data-i18n="f6.c">Project-wide search</span></figcaption><img data-shot="search" src="./img/search.png" width="1600" height="1000" alt="Search panel: project-wide results, each opening at its line." data-i18n-attr="alt:alt.search" loading="lazy" decoding="async"></figure>
+    </div>
+  </div>
+</section>
+
+<section class="specs" id="specs" aria-labelledby="spec-h">
+  <div class="wrap">
+    <div class="spec-head">
+      <div>
+        <p class="kicker"><span data-i18n="sp.k">Specifications</span> <span class="k-n" aria-hidden="true">S</span></p>
+        <h2 id="spec-h" data-i18n="sp.h">The short version, as a table.</h2>
+      </div>
+      <span class="dot ver" data-dot="v1.1.1" aria-hidden="true">v1.1.1</span>
+    </div>
+    <dl class="table">
+      <div><dt data-i18n="s1k">Drivers</dt><dd data-i18n="s1v">claude, codex, agy (Antigravity CLI), and OpenAI-compatible local servers such as Ollama, LM Studio and llama.cpp. No API keys, no per-token billing from aios.</dd></div>
+      <div><dt data-i18n="s2k">Roles</dt><dd data-i18n="s2v">triage, planner, worker, compressor, verifier. Antigravity serves read-only roles only, and its flags and output are unverified against a live agy.</dd></div>
+      <div><dt data-i18n="s3k">Isolation</dt><dd data-i18n="s3v">One git worktree per task under ~/.aios/worktrees/, outside your repository. Ask and Design sessions are read-only and never open worktrees.</dd></div>
+      <div><dt data-i18n="s4k">Gates</dt><dd data-i18n="s4v">Precheck, autofix, fail-fast gate, deterministic log compression. All plain Python: 0 tokens.</dd></div>
+      <div><dt data-i18n="s5k">Attempts</dt><dd data-i18n="s5v">max_attempts = 2 per task, the first included. Blocked, no-progress and infra failures escalate at once.</dd></div>
+      <div><dt data-i18n="s6k">Verification</dt><dd data-i18n="s6v">A different model family, read-only. Only blocker and major findings restart the loop.</dd></div>
+      <div><dt data-i18n="s7k">Merge</dt><dd data-i18n="s7v">Human approval on a merge card: Merge or Reject.</dd></div>
+      <div><dt data-i18n="s8k">Storage</dt><dd data-i18n="s8v">Local SQLite (~/.aios/lab.db). Config in ~/.aios/. Nothing is uploaded by aios.</dd></div>
+      <div><dt data-i18n="s9k">Network</dt><dd data-i18n="s9v">Loopback only (127.0.0.1). Every request needs a bearer token regenerated at each start.</dd></div>
+      <div><dt data-i18n="s10k">Platforms</dt><dd data-i18n="s10v">Desktop app: macOS arm64, unsigned, debug builds. Daemon: Python 3.12+ and git 2.30+. UI: a browser. Windows and Linux are not claimed as tested.</dd></div>
+      <div><dt data-i18n="s11k">Languages</dt><dd data-i18n="s11v">The UI is English by default, Turkish is selectable.</dd></div>
+      <div><dt data-i18n="s12k">License</dt><dd data-i18n="s12v">MIT.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="install-s" id="install" aria-labelledby="inst-h">
+  <div class="wrap">
+    <p class="kicker"><span data-i18n="in.k">Install</span> <span class="k-n" aria-hidden="true">I</span></p>
+    <h2 id="inst-h" data-i18n="in.h">Four commands to a first run.</h2>
+    <p class="sub" data-i18n="in.p">You need git 2.30+, Python 3.12+ with uv, Node.js 20+ and at least one driver: a signed-in claude, codex or agy CLI, or a local server such as Ollama. Try a throwaway repository first.</p>
+
+    <ol class="steps">
+      <li>
+        <div class="st-h"><b>1</b><h3 data-i18n="in.1t">Install the daemon and generate config</h3></div>
+        <div class="code"><pre id="c1">git clone https://github.com/mvelinamli/personal-ai-engineering-os.git
+cd personal-ai-engineering-os/daemon
+uv sync
+uv run aios bootstrap</pre><button class="copy" type="button" data-copy="c1" data-i18n="copy">Copy</button></div>
+        <p class="hint" data-i18n="in.1h">Existing files in ~/.aios are never overwritten.</p>
+      </li>
+      <li>
+        <div class="st-h"><b>2</b><h3 data-i18n="in.2t">Check your environment</h3></div>
+        <div class="code"><pre id="c2">uv run aios doctor</pre><button class="copy" type="button" data-copy="c2" data-i18n="copy">Copy</button></div>
+        <p class="hint" data-i18n="in.2h">Exit code 0 is ok, 1 means warnings, 2 means blocking problems.</p>
+      </li>
+      <li>
+        <div class="st-h"><b>3</b><h3 data-i18n="in.3t">Start the daemon, then the UI</h3></div>
+        <div class="code"><pre id="c3">uv run aios serve</pre><button class="copy" type="button" data-copy="c3" data-i18n="copy">Copy</button></div>
+        <div class="code"><pre id="c3b">cd ui &amp;&amp; npm ci &amp;&amp; npm run dev</pre><button class="copy" type="button" data-copy="c3b" data-i18n="copy">Copy</button></div>
+        <p class="hint" data-i18n="in.3h">Run the second command from the repository root in another terminal, then open http://localhost:5173. Without ~/.aios/config.yaml the daemon starts in setup mode.</p>
+      </li>
+      <li>
+        <div class="st-h"><b>4</b><h3 data-i18n="in.4t">Add a project</h3></div>
+        <div class="code"><pre id="c4">uv run aios init /path/to/your/repo</pre><button class="copy" type="button" data-copy="c4" data-i18n="copy">Copy</button></div>
+        <p class="hint" data-i18n="in.4h">Or click + Project in the app and pick the folder with Browse&hellip;. aios init never commits and never overwrites existing files.</p>
+      </li>
+    </ol>
+
+    <div class="alt">
+      <div>
+        <h3 data-i18n="in.5t">Google account? Use Antigravity CLI.</h3>
+        <p data-i18n="in.5p">Gemini CLI stopped serving personal Google accounts on 2026-06-18. For a personal account install Antigravity CLI and sign in. Its driver is limited to read-only roles and parts of it are unverified against a live agy.</p>
+        <div class="code"><pre id="c5">curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy login</pre><button class="copy" type="button" data-copy="c5" data-i18n="copy">Copy</button></div>
+      </div>
+      <div>
+        <h3 data-i18n="in.6t">Prefer the desktop app?</h3>
+        <p data-i18n="in.6p">The Tauri shell starts and stops the daemon for you. macOS arm64, unsigned, debug builds only. Rust is needed for this path.</p>
+        <div class="code"><pre id="c6">cd ui &amp;&amp; npm ci &amp;&amp; cd ../desktop &amp;&amp; npm ci
+npx tauri dev</pre><button class="copy" type="button" data-copy="c6" data-i18n="copy">Copy</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="faq" id="faq" aria-labelledby="faq-h">
+  <div class="wrap faq-w">
+    <div>
+      <p class="kicker"><span data-i18n="fq.k">FAQ</span> <span class="k-n" aria-hidden="true">Q</span></p>
+      <h2 id="faq-h" data-i18n="fq.h">Questions, answered from the docs.</h2>
+    </div>
+    <div class="qs">
+      <details><summary data-i18n="q1">Do I need API keys?</summary><p data-i18n="a1">No. aios drives the official CLIs you are already signed in to (claude, codex, agy) and OpenAI-compatible local servers. There are no API keys and no per-token billing from aios.</p></details>
+      <details><summary data-i18n="q2">Which providers work?</summary><p data-i18n="a2">Claude Code, Codex, Antigravity (read-only roles only, partly unverified) and local servers such as Ollama, LM Studio and llama.cpp. Gemini CLI no longer serves personal Google accounts, so use Antigravity for those.</p></details>
+      <details><summary data-i18n="q3">Does my code leave my machine?</summary><p data-i18n="a3">aios itself does not: the daemon runs on loopback and there is no hosted service. What a model sees depends on the driver you route to. A cloud CLI sends its context slice to that vendor under your own account and terms; a local server keeps it on your machine. Each sub-agent receives only its own slice, not the whole repository.</p></details>
+      <details><summary data-i18n="q4">What does it cost?</summary><p data-i18n="a4">aios is free and MIT-licensed. Usage runs on the subscriptions or local models you already have, under their terms.</p></details>
+      <details><summary data-i18n="q5">Can the agents change my files directly?</summary><p data-i18n="a5">No. Build work happens in git worktrees outside your repository and lands only through the merge card. Ask and Design sessions are read-only.</p></details>
+      <details><summary data-i18n="q6">Windows or Linux?</summary><p data-i18n="a6">The desktop app is macOS arm64 only (unsigned, debug builds). The daemon is Python and the UI runs in a browser, and the shortcut table lists Ctrl for Windows and Linux, but the docs do not claim Windows or Linux as tested.</p></details>
+      <details><summary data-i18n="q7">What happens when the checks keep failing?</summary><p data-i18n="a7">A task gets two attempts, the first included, and the retry gets a short deterministic digest instead of the full log. After that, or on a blocked, no-progress or infra failure, the task is escalated: it needs your decision.</p></details>
+      <details><summary data-i18n="q8">Is it an IDE?</summary><p data-i18n="a8">No. The UI uses an IDE-style layout, but files are read-only. It runs next to your IDE and works on your git repositories.</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-top">
+      <div>
+        <span class="dot fw" data-dot="aios" aria-hidden="true">aios</span>
+        <p class="foot-p" data-i18n="ft.p">Run it on a throwaway repo first. The only irreversible step is yours.</p>
+      </div>
+      <a class="btn btn-inv" href="#install" data-i18n="nav.cta">Get started</a>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os" rel="noopener">GitHub</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/docs/ARCHITECTURE.md" rel="noopener" data-i18n="nav.docs">Docs</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/releases" rel="noopener" data-i18n="ft.rel">Releases</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/CONTRIBUTING.md" rel="noopener" data-i18n="ft.con">Contributing</a>
+      <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/LICENSE" rel="noopener" data-i18n="ft.lic">License (MIT)</a>
+    </nav>
+    <p class="disc" data-i18n="ft.d">aios is an independent open-source orchestration layer. It does not bundle, resell, or bypass any third-party AI service. Users invoke official CLI tools under their own accounts and terms of service, alongside local open-weight models. The scenes on this page are diagrams; any numbers or bars shown are illustrative.</p>
+  </div>
+</footer>
+</body>
+</html>
