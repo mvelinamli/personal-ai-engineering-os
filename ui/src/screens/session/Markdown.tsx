@@ -84,14 +84,18 @@ const HEADING_CLASS = ["", "text-base font-semibold", "text-base font-semibold",
 
 export function Markdown({
   text,
+  blocks: given,
   renderTask,
 }: {
   text: string;
+  /** Çağıran zaten ayrıştırdıysa (ör. görev bloğu var mı diye) aynı bloklar; ikinci ayrıştırma olmaz. */
+  blocks?: readonly Block[];
   /** `index`: bu blok metindeki kaçıncı görev bloğu; `last`: son görev bloğu mu (daemon sonuncuyu okur). */
   renderTask?: (block: TaskBlock, index: number, last: boolean) => ReactNode;
 }) {
   const t = useT();
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const parsed = useMemo(() => (given ? null : parseMarkdown(text)), [given, text]);
+  const blocks = given ?? parsed ?? [];
   const taskCount = blocks.filter((b) => b.kind === "task").length;
   let taskIdx = -1;
   return (
@@ -109,7 +113,7 @@ export function Markdown({
           case "para":
             return (
               <p key={i} className="whitespace-pre-wrap">
-                <Text text={b.text} />
+                {b.plain ? b.text : <Text text={b.text} />}
               </p>
             );
           case "list": {

@@ -80,7 +80,8 @@ export function ModelPicker({
 }) {
   const t = useT();
   const [openState, setOpenState] = useState(false);
-  const open = openProp ?? openState;
+  // Devre dışıyken (ör. yanıt akarken) denetimli açılış da yok sayılır (P2-F m4).
+  const open = (openProp ?? openState) && !disabled;
   const setOpen = (v: boolean) => {
     if (openProp === undefined) setOpenState(v);
     onOpenChange?.(v);
@@ -93,6 +94,12 @@ export function ModelPicker({
   const listId = useId();
   const sections = useMemo(() => buildSections(catalog, query), [catalog, query]);
   const flat = useMemo(() => enabledOptions(sections), [sections]);
+  // DOM kimlikleri sıra numarasıyla: `a.b` ile `a_b` gibi anahtarlar çakışmaz (kararlı, benzersiz).
+  const optIndex = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const sec of sections) for (const g of sec.groups) for (const o of g.options) if (!m.has(o.key)) m.set(o.key, m.size);
+    return m;
+  }, [sections]);
   const selectedKey = value ? `${value.provider}::${findOption(catalog, value)?.alias ?? value.model}` : null;
 
   const close = (refocus: boolean) => {
@@ -152,13 +159,13 @@ export function ModelPicker({
   };
 
   const activeKey = flat[active]?.key ?? null;
-  const optId = (key: string) => `${listId}-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const optId = (key: string) => `${listId}-o${optIndex.get(key) ?? -1}`;
   useEffect(() => {
     if (!open || !activeKey) return;
     document.getElementById(optId(activeKey))?.scrollIntoView?.({ block: "nearest" });
-    // optId saf
+    // optId yalnız optIndex'e bağlı
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeKey]);
+  }, [open, activeKey, optIndex]);
 
   const current = findOption(catalog, value);
   const currentProvider = value ? findProvider(catalog, value.provider) : null;
@@ -210,16 +217,16 @@ export function ModelPicker({
                 {t("session.model.noMatch")}
               </p>
             )}
-            {sections.map((sec) => (
+            {sections.map((sec, si) => (
               <div role="presentation" key={sec.kind} data-testid={`model-section-${sec.kind}`}>
                 <div role="presentation" className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-ink-3">
                   {t(sec.kind === "local" ? "session.model.local" : "session.model.subscription")}
                 </div>
-                {sec.groups.map((g) => (
+                {sec.groups.map((g, gi) => (
                   <ProviderGroup
                     key={g.provider.provider}
                     provider={g.provider}
-                    idBase={optId(`g-${g.provider.provider}`)}
+                    idBase={`${listId}-g${si}-${gi}`}
                   >
                     {g.options.map((o) => {
                       const selected = o.key === selectedKey;

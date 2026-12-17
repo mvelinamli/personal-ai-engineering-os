@@ -5,11 +5,12 @@
 // tutucudur (öneri gelmeden önce başlık gösterilir).
 import { useState } from "react";
 import { ApiRequestError } from "../../api/client";
-import type { RunState, SessionTask } from "../../api/types";
+import type { SessionTask } from "../../api/types";
 import { Button, ErrorNote } from "../../components/ui";
 import { errText } from "../../hooks";
 import { useT, type MessageKey } from "../../i18n";
 import { RUN_STATE_LABEL, stateTone } from "../../lib/labels";
+import type { RunStateView } from "./useRunStates";
 
 /** `POST /api/sessions/{id}/tasks` hata kodları → anlaşılır ileti (bilinmeyen kod: genel hata metni). */
 const TASK_ERROR_CODES = [
@@ -53,7 +54,8 @@ export function TaskCard({
   fallbackTitle?: string;
   /** Akış sürüyor (blok henüz kapanmadı). */
   pending?: boolean;
-  runState?: RunState | undefined;
+  /** "unknown": anlık görüntü alınamadı (sonsuz yükleme yerine). */
+  runState?: RunStateView | undefined;
   canStart: boolean;
   /** Başlatılamıyorsa görünür açıklama (ör. proje yok, arşivli oturum). */
   blockedReason?: string | null;
@@ -103,8 +105,16 @@ export function TaskCard({
           {t(task?.source === "manual" ? "session.task.manualLabel" : "session.task.label")}
         </span>
         {task?.run_id && (
-          <span className={`text-xs ${runState ? stateTone(runState) : "text-ink-3"}`} data-testid="task-run-state" aria-live="polite">
-            {runState ? RUN_STATE_LABEL[runState] : t("session.task.runLoading")}
+          <span
+            className={`text-xs ${runState && runState !== "unknown" ? stateTone(runState) : "text-ink-3"}`}
+            data-testid="task-run-state"
+            aria-live="polite"
+          >
+            {runState === "unknown"
+              ? t("session.task.runUnknown")
+              : runState
+                ? RUN_STATE_LABEL[runState]
+                : t("session.task.runLoading")}
           </span>
         )}
       </div>

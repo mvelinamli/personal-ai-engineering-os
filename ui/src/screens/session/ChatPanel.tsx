@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "
 import type {
   ChatTurn,
   ModelCatalog,
-  RunState,
   Session,
   SessionTask,
   StartTaskRequest,
@@ -29,6 +28,7 @@ import { CopyButton, Markdown } from "./Markdown";
 import { ModelPicker } from "./ModelPicker";
 import { ProjectChip } from "./ProjectChip";
 import { TaskCard, taskErrorText } from "./TaskCard";
+import type { RunStateView } from "./useRunStates";
 
 export interface CatalogState {
   data: ModelCatalog | null;
@@ -62,7 +62,7 @@ export interface ChatPanelProps {
   /** Sohbetten görev (ADR-012 D4); hata fırlatır. */
   onStartTask?: (body: StartTaskRequest) => Promise<unknown>;
   onOpenRun?: (runId: string) => void;
-  runStates?: Record<string, RunState>;
+  runStates?: Record<string, RunStateView>;
   /** Yeni sohbetten taşınan (gönderilemeyen) metin. */
   initialDraft?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
@@ -88,6 +88,8 @@ export function ChatPanel(p: ChatPanelProps) {
   const [dismissed, setDismissedState] = useState<string[]>(() => readDismissed());
   const [turnTaskBusy, setTurnTaskBusy] = useState<string | null>(null);
   const [turnTaskErr, setTurnTaskErr] = useState<{ turnId: string; text: string } | null>(null);
+  const [sendingTask, setSendingTask] = useState(false);
+  const [taskSendErr, setTaskSendErr] = useState<string | null>(null);
   const hasTokenWarning = state.warnings.some((w) => w.code === "session_est_tokens");
   useEffect(() => {
     if (hasTokenWarning) setNeedTokenOk(true);
@@ -96,6 +98,12 @@ export function ChatPanel(p: ChatPanelProps) {
   const archived = session.status === "archived";
   const isChat = session.mode === "chat";
   const catalog = p.catalog?.data ?? null;
+
+  // Yanıt akarken model seçici açık kalmaz (P2-F m4; açılış da engellenir).
+  const { modelFormOpen, onModelFormOpen } = p;
+  useEffect(() => {
+    if (streaming && modelFormOpen) onModelFormOpen(false);
+  }, [streaming, modelFormOpen, onModelFormOpen]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
@@ -182,6 +190,23 @@ export function ChatPanel(p: ChatPanelProps) {
     }
   };
 
+  // "Görev olarak gönder" (P2-F M2): yazılan metin doğrudan BUILD görevi olur; model turu açılmaz (0 token).
+  // Başarıda metin temizlenir ve kart akışta (taskStarted / session.task_started) görünür; hatada metin kalır.
+  const sendAsTask = async () => {
+    const content = text.trim();
+    if (!content || !p.onStartTask || !canStartTask || sendingTask || sending) return;
+    setSendingTask(true);
+    setTaskSendErr(null);
+    try {
+      await p.onStartTask({ request: content });
+      setText("");
+    } catch (e) {
+      setTaskSendErr(taskErrorText(e, t));
+    } finally {
+      setSendingTask(false);
+    }
+  };
+
   const changeModel = async (provider: string, model: string) => {
     if (provider === session.active_provider && model === session.active_model) return;
     // Hata: oturumun modeli değişmez (seçim geri alınmış olur), ileti giriş kutusunun üstünde görünür.
@@ -189,7 +214,8 @@ export function ChatPanel(p: ChatPanelProps) {
   };
 
   const family = findProvider(catalog, session.active_provider)?.family ?? session.active_family ?? null;
-  const nonClaude = family !== null && family !== "anthropic";
+  // Aile bilinmiyorsa temkinli taraf: uyarı gösterilir (gizli dosya süzgeci yalnız Claude'da tam).
+  const nonClaude = family !== "anthropic";
   const truncated = state.warnings.find((w) => w.code === "context_truncated");
   const banners = state.warnings.filter((w) => w.code !== "context_truncated");
 
@@ -332,7 +358,10 @@ export function ChatPanel(p: ChatPanelProps) {
 
       <Composer
         value={text}
-        onChange={setText}
+        onChange={(v) => {
+          setText(v);
+          if (taskSendErr) setTaskSendErr(null);
+        }}
         onSubmit={() => void submitContent(text.trim(), true)}
         placeholder={
           isChat
@@ -345,8 +374,20 @@ export function ChatPanel(p: ChatPanelProps) {
         submitLabel={t("session.chat.send")}
         canSubmit={!!text.trim() && !sending && !streaming && !archived}
         disabled={archived}
-        error={p.actionError}
+        error={taskSendErr ?? p.actionError}
+        readOnly={sending || sendingTask}
         {...(p.inputRef ? { inputRef: p.inputRef } : {})}
+        {...(p.onStartTask
+          ? {
+              alt: {
+                label: sendingTask ? t("session.task.starting") : t("session.chat.sendAsTask"),
+                hint: t("session.chat.sendAsTaskHint"),
+                onRun: () => void sendAsTask(),
+                disabled: !canStartTask || !text.trim() || sendingTask || sending,
+                reason: blockedReason,
+              },
+            }
+          : {})}
         leading={
           <>
             <ModelPicker
@@ -425,11 +466,10 @@ function TurnBubble({
   const t = useT();
   const mine = turn.role === "user";
   const bad = turn.status === "failed" || turn.status === "interrupted";
+  // Tek ayrıştırma: aynı bloklar hem çizime hem "görev bloğu var mı" sorusuna gider (P2-F M1).
+  const blocks = useMemo(() => (mine || !turn.content ? null : parseMarkdown(turn.content)), [mine, turn.content]);
   // Son görev bloğu (daemon sonuncuyu okur) ilk öneriyle eşlenir; bloğu olmayan öneri metnin altına çizilir.
-  const placed = useMemo(
-    () => !mine && tasks.length > 0 && parseMarkdown(turn.content ?? "").some((b) => b.kind === "task"),
-    [mine, tasks.length, turn.content],
-  );
+  const placed = !mine && tasks.length > 0 && !!blocks?.some((b) => b.kind === "task");
   return (
     <div
       data-testid={`turn-${turn.idx}`}
@@ -456,6 +496,7 @@ function TurnBubble({
       ) : turn.content ? (
         <Markdown
           text={turn.content}
+          {...(blocks ? { blocks } : {})}
           renderTask={(b, i, last) => {
             if (last && tasks[0]) return renderCard(tasks[0], b.title);
             return renderCard(null, b.title, !b.closed, `${turn.turn_id}-b${i}`);

@@ -9,19 +9,20 @@
 // Eleştiri / Promote / Karar Defteri başlıktaki "⋯" menüsündedir (R8). Eski DESIGN oturumlarında üst
 // çubuktaki tekil bağlamsal eylem (Eleştiri Al → Build'e Aktar → Koşuyu aç) korunur.
 import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { ApiRequestError } from "../../api/client";
 import type { Session } from "../../api/types";
 import type { WsLike } from "../../api/ws";
 import { useRegisterCommands, type Command } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FoldedLine } from "../../components/InlineCards";
-import { Button, Empty, ErrorNote } from "../../components/ui";
+import { Button, Empty, ErrorNote, inputCls } from "../../components/ui";
 import { errText, useApi } from "../../hooks";
 import { useT, useTn } from "../../i18n";
 import { useProjects } from "../../layout/projects";
 import { useOptionalShell, useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
 import { ChatPanel, type CatalogState } from "./ChatPanel";
-import { findProvider, readLastModel, titleFromMessage, writeLastModel, type ModelChoice } from "./chatPrefs";
+import { findDefault, findProvider, readLastModel, titleFromMessage, writeLastModel, type ModelChoice } from "./chatPrefs";
 import { Composer } from "./Composer";
 import { CritiqueCardView } from "./CritiqueCard";
 import { ledgerTab, specTab } from "./docTabs";
@@ -30,6 +31,7 @@ import { PromoteCard } from "./PromoteCard";
 import { ProjectChip } from "./ProjectChip";
 import { SessionMenu, type MenuItem } from "./SessionMenu";
 import { SessionPicker } from "./SessionPicker";
+import { taskErrorText } from "./TaskCard";
 import { useRunStates } from "./useRunStates";
 import { useSession } from "./useSession";
 
@@ -97,6 +99,7 @@ export function SessionScreen({
           catalog={catalogState}
           inputRef={inputRef}
           {...(carry?.id === selected ? { carry } : {})}
+          onCarryConsumed={() => setCarry(null)}
           onGone={() => {
             onSelect(null);
             setRefreshKey((k) => k + 1);
@@ -125,7 +128,8 @@ export function SessionScreen({
   );
 }
 
-/** Seçili oturum yokken: boş yazma alanı; ilk iletide `chat` oturumu açılır (ADR-012 D5). */
+/** Seçili oturum yokken: boş yazma alanı; ilk iletide `chat` oturumu açılır (ADR-012 D5). "Görev olarak
+ *  gönder" (P2-F M2): oturum açılır ve metin doğrudan görev olur (model turu yok). */
 function NewChat({
   catalog,
   inputRef,
@@ -144,14 +148,17 @@ function NewChat({
   const [choice, setChoice] = useState<ModelChoice | null>(() => readLastModel());
   const [readOn, setReadOn] = useState(true);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"send" | "task" | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const family = choice ? (findProvider(catalog.data, choice.provider)?.family ?? null) : null;
+  // Seçim yoksa daemon varsayılanı (katalogda `default`) gösterilir ve aile ondan çözülür (P2-F m2).
+  const effective = choice ?? findDefault(catalog.data);
+  const family = effective ? (findProvider(catalog.data, effective.provider)?.family ?? null) : null;
 
-  const submit = async () => {
+  const submit = async (asTask: boolean) => {
     const content = text.trim();
     if (!content || busy) return;
-    setBusy(true);
+    if (asTask && !project) return;
+    setBusy(asTask ? "task" : "send");
     setErr(null);
     let s: Session;
     try {
@@ -165,15 +172,16 @@ function NewChat({
       });
     } catch (e) {
       setErr(errText(e));
-      setBusy(false);
+      setBusy(null);
       return;
     }
     try {
-      await api.sendTurn(s.session_id, content);
+      if (asTask) await api.startSessionTask(s.session_id, { request: content });
+      else await api.sendTurn(s.session_id, content);
       onCreated(s, null);
     } catch (e) {
-      // Oturum açıldı ama ileti gitmedi: oturuma geçilir, metin ve hata yazma alanında kalır.
-      onCreated(s, { text: content, error: errText(e) });
+      // Oturum açıldı ama ileti/görev gitmedi: oturuma geçilir, metin ve hata yazma alanında kalır.
+      onCreated(s, { text: content, error: asTask ? taskErrorText(e, t) : errText(e) });
     }
   };
 
@@ -185,13 +193,21 @@ function NewChat({
       <Composer
         value={text}
         onChange={setText}
-        onSubmit={() => void submit()}
+        onSubmit={() => void submit(false)}
         placeholder={t("session.chat.placeholderChat")}
         ariaLabel={t("session.chat.message")}
         submitLabel={t("session.chat.send")}
         canSubmit={!!text.trim() && !busy}
+        readOnly={busy !== null}
         error={err}
         inputRef={inputRef}
+        alt={{
+          label: busy === "task" ? t("session.task.starting") : t("session.chat.sendAsTask"),
+          hint: t("session.chat.sendAsTaskHint"),
+          onRun: () => void submit(true),
+          disabled: !project || !text.trim() || busy !== null,
+          reason: project ? null : t("session.task.needProject"),
+        }}
         leading={
           <>
             <ModelPicker
@@ -199,8 +215,8 @@ function NewChat({
               loading={catalog.loading}
               error={catalog.error}
               {...(catalog.refresh ? { onRefresh: catalog.refresh } : {})}
-              value={choice}
-              disabled={busy}
+              value={effective}
+              disabled={busy !== null}
               onSelect={(c) => {
                 setChoice(c);
                 writeLastModel(c);
@@ -209,8 +225,9 @@ function NewChat({
             <ProjectChip
               projectName={project?.name ?? null}
               readOn={readOn}
-              disabled={busy}
-              nonClaude={family !== null && family !== "anthropic"}
+              disabled={busy !== null}
+              // Aile bilinmiyorsa (katalog yok/yükleniyor, sağlayıcı katalogda değil) temkinli taraf: uyarı.
+              nonClaude={family !== "anthropic"}
               onToggle={() => setReadOn((v) => !v)}
             />
           </>
@@ -230,6 +247,7 @@ export function SessionView({
   catalog,
   inputRef,
   carry,
+  onCarryConsumed,
 }: {
   sessionId: string;
   onOpenRun: Props["onOpenRun"];
@@ -240,13 +258,24 @@ export function SessionView({
   catalog?: CatalogState;
   inputRef?: Ref<HTMLTextAreaElement>;
   carry?: Carry;
+  /** Taşınan metin/hata görünüme alındı: üst bileşen taşımayı bırakır (geri dönüşte yinelenmez). */
+  onCarryConsumed?: () => void;
 }) {
   const api = useApi();
   const t = useT();
   const tn = useTn();
   const s = useSession(sessionId, createSocket ? { createSocket } : {});
   const projects = useProjects();
+  // Taşıma yalnız ilk bağlanışta okunur (ChatPanel oturum yüklenince bağlanır; metin burada saklanır).
+  const [draft] = useState(carry?.text);
   const [opErr, setOpErr] = useState<string | null>(carry?.error ?? null);
+  const consumedRef = useRef(onCarryConsumed);
+  useEffect(() => {
+    if (carry) consumedRef.current?.();
+    // yalnız bağlanışta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [modelFormOpen, setModelFormOpen] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -294,9 +323,26 @@ export function SessionView({
       setConfirmDelete(false);
       onGone();
     } catch (e) {
-      setOpErr(errText(e));
+      // 409 task_starting: oturumda görev başlatılıyor (P1-F F2); bekleyip yeniden denenir.
+      setOpErr(
+        e instanceof ApiRequestError && e.code === "task_starting" ? t("session.view.deleteTaskStarting") : errText(e),
+      );
       setConfirmDelete(false);
     }
+  };
+
+  const rename = async (title: string) => {
+    const s2 = await api.updateSession(sessionId, { title });
+    s.reload();
+    onChanged?.();
+    return s2;
+  };
+
+  // İlk başarılı gönderim taşınan/önceki işlem hatasını temizler (P2-F m1).
+  const send = async (content: string) => {
+    const ok = await s.send(content);
+    if (ok) setOpErr(null);
+    return ok;
   };
 
   const startCritique = s.startCritique;
@@ -307,7 +353,6 @@ export function SessionView({
     useCallback((): Command[] => {
       if (!session) return [];
       const out: Command[] = [
-        { id: "session.model", title: t("session.chat.changeModel"), group: t("session.cmd.group"), keywords: ["model", "sağlayıcı", "provider"], run: () => setModelFormOpen(true) },
         {
           id: "session.archive",
           title: session.status === "active" ? t("session.cmd.archive") : t("session.cmd.activate"),
@@ -317,6 +362,10 @@ export function SessionView({
         },
         { id: "session.delete", title: t("session.cmd.delete"), group: t("session.cmd.group"), keywords: ["sil", "delete", "kaldır"], run: () => setConfirmDelete(true) },
       ];
+      // Yanıt sürerken model değiştirilemez (seçici de kilitlidir; P2-F m4).
+      if (!askToolsLocked && session.status === "active")
+        out.unshift({ id: "session.model", title: t("session.chat.changeModel"), group: t("session.cmd.group"), keywords: ["model", "sağlayıcı", "provider"], run: () => setModelFormOpen(true) });
+      out.push({ id: "session.rename", title: t("session.menu.rename"), group: t("session.cmd.group"), keywords: ["ad", "başlık", "rename", "title"], run: () => setRenameOpen(true) });
       // Yanıt sürerken ask_tools değiştirilemez (proje çipi de kilitlidir).
       if (session.mode !== "design" && session.project_id && !askToolsLocked) {
         out.push({
@@ -380,6 +429,7 @@ export function SessionView({
     );
   }
   menu.push(
+    { id: "rename", label: t("session.menu.rename"), run: () => setRenameOpen(true) },
     {
       id: "archive",
       label: session.status === "active" ? t("session.cmd.archive") : t("session.cmd.activate"),
@@ -421,7 +471,7 @@ export function SessionView({
         status={s.status}
         busy={s.busy}
         actionError={s.actionError}
-        onSend={s.send}
+        onSend={send}
         onCancel={() => void s.cancel()}
         onChangeModel={s.changeModel}
         onToggleAskTools={(on) => void s.setAskTools(on)}
@@ -434,7 +484,7 @@ export function SessionView({
         runStates={runStates}
         {...(catalog ? { catalog } : {})}
         {...(inputRef ? { inputRef } : {})}
-        {...(carry ? { initialDraft: carry.text } : {})}
+        {...(draft !== undefined ? { initialDraft: draft } : {})}
       >
         {ledgerCapable && (
           <>
@@ -505,6 +555,16 @@ export function SessionView({
           </>
         )}
       </ChatPanel>
+      {renameOpen && (
+        <RenameDialog
+          initial={session.title ?? ""}
+          onSave={async (title) => {
+            await rename(title);
+            setRenameOpen(false);
+          }}
+          onCancel={() => setRenameOpen(false)}
+        />
+      )}
       {confirmDelete && (
         <ConfirmDialog
           title={t("session.cmd.delete")}
@@ -517,5 +577,71 @@ export function SessionView({
         </ConfirmDialog>
       )}
     </div>
+  );
+}
+
+const TITLE_MAX = 200;
+
+/** Yeniden adlandırma (P2-F m6): `ConfirmDialog` deseni; Enter kaydeder, Esc/Vazgeç iptal; hata görünür. */
+function RenameDialog({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  onSave: (title: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const t = useT();
+  const [value, setValue] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // ConfirmDialog odağı "Vazgeç"e verir; ad alanı odak alır ve metin seçilir.
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+  const save = async () => {
+    const title = value.trim();
+    if (!title) {
+      setErr(t("session.rename.empty"));
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await onSave(title);
+    } catch (e) {
+      setErr(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <ConfirmDialog
+      title={t("session.rename.title")}
+      confirmLabel={t("session.rename.save")}
+      busy={busy}
+      error={err}
+      onConfirm={save}
+      onCancel={onCancel}
+    >
+      <label className="block space-y-1">
+        <span className="text-xs text-ink-3">{t("session.rename.label")}</span>
+        <input
+          ref={inputRef}
+          className={inputCls}
+          value={value}
+          maxLength={TITLE_MAX}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void save();
+            }
+          }}
+        />
+      </label>
+    </ConfirmDialog>
   );
 }

@@ -368,13 +368,15 @@ describe("Sohbetten görev akışı (SessionScreen)", () => {
     expect(eventSockets).toHaveLength(0); // izlenecek koşu yokken /ws/events açılmaz
     fireEvent.click(within(card).getByRole("button", { name: "Görevi başlat" }));
     await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/tasks"))?.body).toEqual({ proposal_id: "p-1" }));
-    expect(await within(card).findByText("Planlanıyor")).toBeInTheDocument();
     await waitFor(() => expect(eventSockets).toHaveLength(1));
     const u = new URL(eventSockets[0]!.url);
     expect(u.pathname).toBe("/ws/events");
     expect(u.searchParams.get("types")).toContain("run.state_changed");
+    // Anlık görüntü hello'dan SONRA alınır (boşluk koruması; P2-F m3).
+    expect(calls.some((c) => c.url.endsWith("/api/runs/r1/snapshot"))).toBe(false);
+    act(() => eventSockets[0]!.push({ type: "hello", last_seq: 10 }));
+    expect(await within(card).findByText("Planlanıyor")).toBeInTheDocument();
     act(() => {
-      eventSockets[0]!.push({ type: "hello", last_seq: 10 });
       eventSockets[0]!.push({ seq_id: 11, run_id: "other", event_type: "run.state_changed", payload: { to: "ABORTED" }, ts: "x" });
       eventSockets[0]!.push({ seq_id: 12, run_id: "r1", event_type: "run.state_changed", payload: { from: "PLANNING", to: "AWAITING_PLAN_APPROVAL" }, ts: "x" });
     });

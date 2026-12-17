@@ -1,5 +1,7 @@
 """ADR-012 D4: ``aios-task`` bloğu ayrıştırma ve elle görev metni (saf, deterministik)."""
 
+import pytest
+
 from aios_daemon.contracts.session import TASK_REQUEST_MAX_CHARS
 from aios_daemon.session.task_proposal import (
     SPEC_HEADER,
@@ -123,3 +125,47 @@ def test_unbalanced_inner_fence_gives_no_proposal() -> None:
 def test_parser_is_linear_on_pathological_input() -> None:
     text = "```aios-task\nBaşlık\n" + ("`" * 5000 + " a\n") * 200 + "x" * 1000
     assert parse_task_block(text) is None
+
+
+# --- P2-F m7: UI çizicisi (ui/src/lib/markdown.ts) ile parite ----------------------------------
+# Aynı sabit liste ui/src/lib/markdown.test.ts `PARITY_CASES` içinde de vardır; iki taraf aynı
+# sonucu bekler ((başlık, tanım) ya da None). Üst düzey sıradan çit içindeki aios-task örnektir,
+# öneri değil.
+PARITY_CASES: list[tuple[str, tuple[str, str] | None]] = [
+    (
+        "Tamam.\n\n````aios-task\n# Giriş sayfasını düzelt\nAdımlar:\n```python\nprint(1)\n```\n````\nSon.",  # noqa: E501
+        ("Giriş sayfasını düzelt", "Adımlar:\n```python\nprint(1)\n```"),
+    ),
+    (
+        "```aios-task\nTitle: Testleri ekle\n```ts\nx()\n```\nbitti\n```",
+        ("Testleri ekle", "```ts\nx()\n```\nbitti"),
+    ),
+    ("```markdown\n```aios-task\nÖrnek\nTanım\n```\n```", None),
+    ("`````markdown\n````aios-task\nÖrnek\nTanım\n````\n`````", None),
+    ("~~~\n````aios-task\nÖrnek\nTanım\n````\n~~~", None),
+    (
+        "```md\n````aios-task\nÖrnek\nTanım\n````\n```\n\n````aios-task\nGerçek\nYapılacak iş\n````",  # noqa: E501
+        None,
+    ),
+    (
+        "`````md\n````aios-task\nÖrnek\nTanım\n````\n`````\n\n````aios-task\nGerçek\nYapılacak iş\n````",  # noqa: E501
+        ("Gerçek", "Yapılacak iş"),
+    ),
+    ("````aios-task\nYarım\ntanım", None),
+    ("````aios-task\nBir\nilk\n````\n```\nkapanmamış kod", ("Bir", "ilk")),
+    ("````aios-task\nBir\nilk\n````\n````aios-task\nİki\nikinci\n````", ("İki", "ikinci")),
+    ("````aios-task\nBir\nilk\n````\n````aios-task\nİki", None),
+    ("````aios-task\nYalnız başlık\n````", None),
+    ("```aios-task\nBaşlık: T\nR\n```\nsonra\n```", ("T", "R")),
+    ("- madde\n  ````aios-task\n  Girintili\n  tanım\n  ````", ("Girintili", "tanım")),
+    ("```a`b\n````aios-task\nBilgi\ndizgesi\n````", ("Bilgi", "dizgesi")),
+    ("> ````aios-task\n> Alıntı\n> tanım\n> ````", None),
+    ("    ````aios-task\n    Dört boşluk\n    tanım\n    ````", None),
+    ("````AIOS-TASK\nBüyük harf\ntanım\n````", ("Büyük harf", "tanım")),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PARITY_CASES)
+def test_parity_with_ui_renderer(text: str, expected: tuple[str, str] | None) -> None:
+    p = parse_task_block(text)
+    assert (None if p is None else (p.title, p.request)) == expected

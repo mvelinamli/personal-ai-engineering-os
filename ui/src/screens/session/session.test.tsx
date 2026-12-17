@@ -1056,10 +1056,14 @@ describe("'⋯' menüsü (ADR-012 R8)", () => {
     expect(await screen.findByRole("dialog", { name: "Oturumu sil" })).toBeInTheDocument();
   });
 
-  it("eski Ask oturumunda menüde yalnız arşivle/sil vardır; başlıkta eski etiketi", async () => {
+  it("eski Ask oturumunda menüde yalnız yeniden adlandır/arşivle/sil vardır; başlıkta eski etiketi", async () => {
     screenSetup({ mode: "ask" });
     fireEvent.click(await screen.findByRole("button", { name: "Diğer eylemler" }));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((x) => x.textContent)).toEqual(["Oturumu arşivle", "Oturumu sil"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((x) => x.textContent)).toEqual([
+      "Yeniden adlandır",
+      "Oturumu arşivle",
+      "Oturumu sil",
+    ]);
     expect(screen.getByTestId("legacy-tag")).toHaveTextContent("Ask (eski)");
   });
 });

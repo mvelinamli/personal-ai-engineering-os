@@ -1,7 +1,7 @@
 // Sohbet başlığındaki "⋯" menüsü (ADR-012 D5, R8): Eleştiri, Promote, Karar Defteri (+ arşivle/sil).
 // Mod değil eylem. Devre dışı öğe nedenini görünür alt satırda söyler (ör. defter henüz yok).
-// Klavye: ↑/↓ gezinir, Esc kapatır (odak düğmeye döner); dış tık kapatır.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+// Klavye: ↑/↓ gezinir, Esc kapatır (odak düğmeye döner); dış tık kapatır; eylemden sonra da odak düğmede.
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "../../i18n";
 import { ESC_PRIORITY, useEscapeLayer } from "../../lib/escapeStack";
 
@@ -18,6 +18,8 @@ export interface MenuItem {
 export function SessionMenu({ items }: { items: MenuItem[] }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const baseId = useId();
+  const reasonId = (id: string) => `${baseId}-reason-${id}`;
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -75,9 +77,11 @@ export function SessionMenu({ items }: { items: MenuItem[] }) {
               type="button"
               role="menuitem"
               disabled={it.disabled}
-              aria-describedby={it.disabled && it.reason ? `menu-reason-${it.id}` : undefined}
+              aria-describedby={it.disabled && it.reason ? reasonId(it.id) : undefined}
               onClick={() => {
-                close(false);
+                // Odak önce tetik düğmesine döner; eylem bir iletişim kutusu açarsa kutu odağı alır ve
+                // kapanınca yine düğmeye bırakır.
+                close(true);
                 it.run();
               }}
               className={`block w-full rounded px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed ${
@@ -86,7 +90,7 @@ export function SessionMenu({ items }: { items: MenuItem[] }) {
             >
               <span className="block">{it.label}</span>
               {it.disabled && it.reason && (
-                <span id={`menu-reason-${it.id}`} className="block text-xs text-ink-3">
+                <span id={reasonId(it.id)} className="block text-xs text-ink-3">
                   {it.reason}
                 </span>
               )}

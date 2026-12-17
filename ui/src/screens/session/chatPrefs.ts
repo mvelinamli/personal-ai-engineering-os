@@ -135,3 +135,13 @@ export function titleFromMessage(text: string): string {
   const line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
   return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
+
+/** Katalogdaki varsayılan seçenek (`ModelOption.default`; daemon `chat_default` profili): yeni sohbette
+ *  seçim yokken seçicinin etiketi ve aile uyarısı buna göre çözülür. */
+export function findDefault(catalog: ModelCatalog | null): ModelChoice | null {
+  for (const p of catalog?.providers ?? []) {
+    const m = (p.models ?? []).find((x) => x.default);
+    if (m) return { provider: p.provider, model: m.alias };
+  }
+  return null;
+}

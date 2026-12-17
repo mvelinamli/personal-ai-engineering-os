@@ -5,6 +5,17 @@ import type { KeyboardEvent, ReactNode, Ref } from "react";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { ContextChip } from "./ContextChip";
 
+/** İkincil tek seferlik eylem (ör. "Görev olarak gönder"; mod değil). Kısayol: Shift+Cmd/Ctrl+Enter. */
+export interface ComposerAltAction {
+  label: string;
+  /** Düğme ipucu (etkinken). */
+  hint: string;
+  onRun: () => void;
+  disabled: boolean;
+  /** Devre dışıyken görünür/okunur açıklama (ör. proje yok). */
+  reason?: string | null;
+}
+
 export function Composer({
   value,
   onChange,
@@ -20,6 +31,8 @@ export function Composer({
   leading,
   trailing,
   inputRef,
+  readOnly = false,
+  alt,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -39,10 +52,17 @@ export function Composer({
   /** Gönder düğmesinin solunda ek öğe (ör. iptal). */
   trailing?: ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
+  /** Gönderim sürerken metin değiştirilemez (odak ve seçim korunur). */
+  readOnly?: boolean;
+  alt?: ComposerAltAction;
 }) {
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
       e.preventDefault();
+      if (e.shiftKey && alt) {
+        if (!alt.disabled) alt.onRun();
+        return;
+      }
       onSubmit();
     }
   };
@@ -67,6 +87,7 @@ export function Composer({
         aria-label={ariaLabel}
         maxLength={maxLength}
         disabled={disabled}
+        readOnly={readOnly}
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -74,6 +95,18 @@ export function Composer({
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {trailing}
+          {alt && (
+            <Button
+              disabled={alt.disabled}
+              title={alt.disabled && alt.reason ? alt.reason : alt.hint}
+              aria-keyshortcuts="Shift+Meta+Enter Shift+Control+Enter"
+              onClick={alt.onRun}
+              data-testid="send-as-task"
+            >
+              {alt.label}
+              {alt.disabled && alt.reason && <span className="sr-only"> ({alt.reason})</span>}
+            </Button>
+          )}
           <Button tone="primary" type="submit" disabled={!canSubmit}>
             {submitLabel}
           </Button>

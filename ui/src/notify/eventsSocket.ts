@@ -61,6 +61,9 @@ export interface EventsStreamOptions {
   token: string | null;
   types: readonly string[];
   onEvent: (ev: OSEvent) => void;
+  /** Her bağlantıda sunucunun `hello`'su geldi (ilk bağlantı ve yeniden bağlanmalar): bu andan sonraki
+   *  olaylar akışa gelir; anlık görüntü burada alınırsa aradaki olay kaçmaz. */
+  onHello?: () => void;
   /**
    * Token değişiminden sonra yakalanan geçmiş olaylar. Bir catch-up oturumu (token değişimi →
    * canlıya geçiş, kopuşlar dahil) birden çok partiye bölünebilir; hepsi aynı `session` ile gelir
@@ -102,8 +105,8 @@ export class EventsStream {
   private disposed = false;
   /** Her bağlan/durdur/token değişiminde artar; bayat refresh sonuçlarını ayıklar. */
   private gen = 0;
-  private readonly o: Required<Omit<EventsStreamOptions, "onBacklog" | "refreshToken">> &
-    Pick<EventsStreamOptions, "onBacklog" | "refreshToken">;
+  private readonly o: Required<Omit<EventsStreamOptions, "onBacklog" | "refreshToken" | "onHello">> &
+    Pick<EventsStreamOptions, "onBacklog" | "refreshToken" | "onHello">;
 
   constructor(opts: EventsStreamOptions) {
     this.o = {
@@ -281,6 +284,7 @@ export class EventsStream {
     if (o.type === "hello") {
       if (typeof o.last_seq !== "number") return;
       this.onHello(sock, o.last_seq);
+      if (this.sock === sock) this.o.onHello?.();
       return;
     }
     const ev = parseEvent(data);
