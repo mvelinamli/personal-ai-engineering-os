@@ -21,7 +21,8 @@ class ProjectRef:
 
 
 class RunStarter(Protocol):
-    """Promote'un BUILD başlatma kapısı (gerçeği: ``OrchestratorHub.start_run`` üstünde adaptör)."""
+    """Promote'un ve sohbetten görevin (ADR-012 D4) BUILD başlatma kapısı (gerçeği:
+    ``OrchestratorHub.start_run`` üstünde adaptör)."""
 
     async def start(self, project_id: str, request: str) -> str:
         """Koşuyu başlatır, ``run_id`` döner."""
@@ -48,3 +49,10 @@ class ProjectResolver(Protocol):
 
 class Clock(Protocol):
     def now(self) -> SessionTime: ...
+
+
+class ModelDiscovery(Protocol):
+    """ADR-012 D2: yerel (``local_http``) sunucuda keşfedilmiş model kimlikleri (gerçeği:
+    ``api/model_catalog.ModelCatalogService``; ``GET /api/models`` ile dolar)."""
+
+    def is_discovered(self, provider: str, model_id: str) -> bool: ...

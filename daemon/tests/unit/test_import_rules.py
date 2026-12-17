@@ -463,6 +463,8 @@ SESSION_PURE_MODULES = (
     "session/context_builder.py",
     "session/ask_hints.py",
     "session/families.py",
+    "session/chat_prompt.py",  # ADR-012 D3
+    "session/task_proposal.py",  # ADR-012 D4
 )
 SESSION_IO_MODULES = (
     "session/__init__.py",

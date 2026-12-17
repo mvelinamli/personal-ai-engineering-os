@@ -13,6 +13,7 @@ from starlette.requests import HTTPConnection
 
 from aios_daemon.api.binary_cache import BinaryCache
 from aios_daemon.api.hub import OrchestratorHub
+from aios_daemon.api.model_catalog import ModelCatalogService
 from aios_daemon.contracts.config import AppConfig, DaemonSettings, RoutingPolicy
 from aios_daemon.core.orchestrator import Orchestrator
 from aios_daemon.lab.policy_manager import PolicyManager
@@ -37,6 +38,7 @@ class DaemonState:
     now: Callable[[], datetime]  # UTC duvar saati; havuzla AYNI kaynak (server_time)
     policy_manager: PolicyManager  # routing_policy.yaml'ın tek yazıcısı (ADR-007 D10)
     sessions: SessionService  # ASK/DESIGN oturumları (ADR-008)
+    models: ModelCatalogService  # model kataloğu + yerel keşif (ADR-012 D1)
 
     @property
     def policy(self) -> RoutingPolicy:

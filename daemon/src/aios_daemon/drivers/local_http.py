@@ -93,7 +93,7 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
             model_family="local",
         )
 
-    def _headers(self) -> dict[str, str]:
+    def auth_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
     def _client(self, timeout: float) -> httpx.AsyncClient:
@@ -102,7 +102,7 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
     async def health_check(self) -> bool:
         try:
             async with self._client(5.0) as client:
-                resp = await client.get(f"{self._base_url}/models", headers=self._headers())
+                resp = await client.get(f"{self._base_url}/models", headers=self.auth_headers())
             return resp.status_code == 200
         except httpx.HTTPError:
             return False
@@ -171,7 +171,7 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
                         "POST",
                         f"{self._base_url}/chat/completions",
                         json=payload,
-                        headers=self._headers(),
+                        headers=self.auth_headers(),
                     ) as sresp:
                         if sresp.status_code < 400:
                             try:
@@ -187,7 +187,9 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
                             resp = sresp
                 else:
                     resp = await client.post(
-                        f"{self._base_url}/chat/completions", json=payload, headers=self._headers()
+                        f"{self._base_url}/chat/completions",
+                        json=payload,
+                        headers=self.auth_headers(),
                     )
         except httpx.ConnectError as e:
             return self._fail(model, start, "unavailable", f"could not connect: {e}")

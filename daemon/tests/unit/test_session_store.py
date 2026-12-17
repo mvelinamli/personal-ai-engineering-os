@@ -63,7 +63,7 @@ def store(tmp_path: Path) -> Iterator[SessionStore]:
 def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
     path = tmp_path / "sub" / "sessions.db"
     with SessionStore(path) as s:
-        assert s.schema_version == 2
+        assert s.schema_version == 4
         assert s.journal_mode == "wal"
         assert {
             "sessions",
@@ -75,7 +75,7 @@ def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
         } <= set(s.table_names())
         s.create_session(_session())
     with SessionStore(path) as s2:  # v1 DB yeniden açılır: göç tekrarlanır, veri durur
-        assert s2.schema_version == 2
+        assert s2.schema_version == 4
         assert s2.get_session("aaaaaaaaaaaa") is not None
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     for suffix in ("-wal", "-shm"):  # WAL/shm de 0600 (açıkken)
@@ -104,7 +104,7 @@ def test_migration_v1_db_upgrades_to_v2_keeping_rows(tmp_path: Path) -> None:
     db.commit()
     db.close()
     with SessionStore(path) as s:
-        assert s.schema_version == 2
+        assert s.schema_version == 4
         got = s.get_session("cccccccccccc")
         assert got is not None
         assert got.title == "eski" and got.promoted_run_id == "run-1"
@@ -113,7 +113,7 @@ def test_migration_v1_db_upgrades_to_v2_keeping_rows(tmp_path: Path) -> None:
         again = s.get_session("cccccccccccc")
         assert again is not None and again.promoted_project_id == "proj-1"
     with SessionStore(path) as s2:  # yeniden açılış: göç tekrarlanmaz
-        assert s2.schema_version == 2
+        assert s2.schema_version == 4
         row = s2.get_session("cccccccccccc")
         assert row is not None and row.promoted_project_id == "proj-1"
 
@@ -412,3 +412,168 @@ def test_usage_since_must_be_aware() -> None:
 
     with pytest.raises(ValueError):
         SessionUsage(since=datetime(2026, 1, 1), calls=0, tokens_in=0, tokens_out=0)
+
+
+# --- ADR-012: v3 göçü (chat modu, chat çağrı türü, görevler) ---------------------------------
+
+
+def _v2_db(path: Path) -> None:
+    """Gerçek v2 DB: ilk iki göç + oturum, tur, olay, çağrı, defter revizyonu satırları."""
+    from aios_daemon.session import store as store_mod
+
+    migrations: list[str] = store_mod._MIGRATIONS  # pyright: ignore[reportPrivateUsage]
+    db = sqlite3.connect(path, isolation_level=None)
+    for i, sql in enumerate(migrations[:2], start=1):
+        db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+    ts = "2026-01-01T00:00:00+00:00"
+    db.execute(
+        "INSERT INTO sessions (session_id, mode, title, project_id, active_provider, "
+        "active_model, ask_tools, ledger_json, ledger_rev, promoted_run_id, status, created_at, "
+        "updated_at, promoted_project_id) VALUES "
+        "('dddddddddddd','ask','eski','p1','claude_cli','opus',0,NULL,0,NULL,'archived',?,?,'p9')",
+        (ts, ts),
+    )
+    db.execute(
+        "INSERT INTO session_turns (turn_id, session_id, idx, role, content, status, created_at) "
+        "VALUES ('t0','dddddddddddd',0,'user','merhaba','complete',?)",
+        (ts,),
+    )
+    db.execute(
+        "INSERT INTO session_events VALUES ('dddddddddddd',1,'session.turn_started','{}',?)", (ts,)
+    )
+    db.execute(
+        "INSERT INTO session_calls VALUES "
+        "('c1','dddddddddddd','t0','ask','claude_cli','opus',5,6,NULL,10,'none',?)",
+        (ts,),
+    )
+    db.execute(
+        "INSERT INTO ledger_revisions VALUES ('dddddddddddd',1,?,'llm',?)",
+        (_ledger(1).model_dump_json(), ts),
+    )
+    db.close()
+
+
+def test_migration_v2_to_v3_keeps_all_rows_and_cascade(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    _v2_db(path)
+    with SessionStore(path) as s:
+        assert s.schema_version == 4
+        assert "session_tasks" in s.table_names()
+        got = s.get_session("dddddddddddd")
+        assert got is not None
+        assert (got.mode, got.title, got.project_id, got.ask_tools, got.status) == (
+            "ask",
+            "eski",
+            "p1",
+            False,
+            "archived",
+        )
+        assert got.promoted_project_id == "p9" and got.task_run_ids == []
+        assert [t.content for t in s.list_turns("dddddddddddd")] == ["merhaba"]
+        assert s.last_seq("dddddddddddd") == 1
+        assert s.usage(T0 - timedelta(days=400)).calls == 1
+        assert s.list_ledger_revisions("dddddddddddd")[0][0] == 1
+        # foreign_keys yeniden açık: CASCADE hâlâ çalışır, çocuk tablolar yeni sessions'a bağlı
+        assert s._db.execute("PRAGMA foreign_keys").fetchone()[0] == 1  # pyright: ignore
+        s.create_session(_session("eeeeeeeeeeee", mode="chat"))
+        s.record_call(
+            SessionCall(
+                call_id="c2",
+                session_id="eeeeeeeeeeee",
+                kind="chat",
+                provider="claude_cli",
+                model_name="sonnet",
+                created_at=T0,
+            )
+        )
+        assert s.delete_session("dddddddddddd")
+        assert s.list_turns("dddddddddddd") == [] and s.last_seq("dddddddddddd") == 0
+        with pytest.raises(KeyError):
+            s.add_turn(_turn("dddddddddddd", 5))
+    with SessionStore(path) as s2:  # yeniden açılış: göç tekrarlanmaz
+        assert s2.schema_version == 4
+        chat = s2.get_session("eeeeeeeeeeee")
+        assert chat is not None and chat.mode == "chat"
+
+
+def test_migration_v3_to_v4_model_source_defaults_config(tmp_path: Path) -> None:
+    """P1-F F3: v3 satırları ``model_source="config"`` ile taşınır; alan yazılır/güncellenir."""
+    from aios_daemon.session import store as store_mod
+
+    path = tmp_path / "sessions.db"
+    migrations: list[str] = store_mod._MIGRATIONS  # pyright: ignore[reportPrivateUsage]
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute("PRAGMA foreign_keys=OFF")
+    for i, sql in enumerate(migrations[:3], start=1):
+        db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+    ts = "2026-01-01T00:00:00+00:00"
+    db.execute(
+        "INSERT INTO sessions (session_id, mode, title, project_id, active_provider, "
+        "active_model, ask_tools, ledger_rev, status, created_at, updated_at) VALUES "
+        "('ffffffffffff','chat','v3',NULL,'ollama','llama3:8b',1,0,'active',?,?)",
+        (ts, ts),
+    )
+    db.close()
+    with SessionStore(path) as s:
+        assert s.schema_version == 4
+        got = s.get_session("ffffffffffff")
+        assert got is not None and got.model_source == "config"
+        s.create_session(_session("eeeeeeeeeeee", mode="chat", model_source="discovered"))
+        new = s.get_session("eeeeeeeeeeee")
+        assert new is not None and new.model_source == "discovered"
+        assert s.update_session("eeeeeeeeeeee", T0, active_model="m", model_source="config")
+        again = s.get_session("eeeeeeeeeeee")
+        assert again is not None and again.model_source == "config"
+        with pytest.raises(sqlite3.IntegrityError):
+            s.update_session("eeeeeeeeeeee", T0, model_source="bogus")
+
+
+def test_tasks_crud_and_mark_started(store: SessionStore) -> None:
+    from aios_daemon.contracts.session import SessionTask
+
+    store.create_session(_session(mode="chat", project_id="p1"))
+    task = SessionTask(
+        proposal_id="prop1",
+        session_id="aaaaaaaaaaaa",
+        turn_id="t1",
+        source="model",
+        title="Başlık",
+        request="yap",
+        created_at=T0,
+    )
+    store.add_task(task)
+    assert store.get_task("aaaaaaaaaaaa", "prop1") == task
+    assert store.task_for_turn("aaaaaaaaaaaa", "t1", "model") == task
+    assert store.task_for_turn("aaaaaaaaaaaa", "t1", "manual") is None
+    store.mark_task_started("aaaaaaaaaaaa", "prop1", "run-1", T0 + timedelta(minutes=1))
+    got = store.get_task("aaaaaaaaaaaa", "prop1")
+    assert got is not None and got.run_id == "run-1" and got.started_at is not None
+    sess = store.get_session("aaaaaaaaaaaa")
+    assert sess is not None and sess.task_run_ids == ["run-1"]
+    with pytest.raises(ValueError, match="already started"):
+        store.mark_task_started("aaaaaaaaaaaa", "prop1", "run-2", T0)
+    with pytest.raises(KeyError):
+        store.mark_task_started("aaaaaaaaaaaa", "yok", "run-3", T0)
+    with pytest.raises(KeyError):
+        store.add_task(task.model_copy(update={"proposal_id": "p2", "session_id": "bbbbbbbbbbbb"}))
+    assert [t.proposal_id for t in store.list_tasks("aaaaaaaaaaaa")] == ["prop1"]
+    store.delete_session("aaaaaaaaaaaa")
+    assert store.list_tasks("aaaaaaaaaaaa") == []
+
+
+def test_migration_failure_rolls_back_and_restores_fk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aios_daemon.session import store as store_mod
+
+    path = tmp_path / "sessions.db"
+    _v2_db(path)
+    migrations: list[str] = list(store_mod._MIGRATIONS)  # pyright: ignore[reportPrivateUsage]
+    migrations[2] = migrations[2] + "\nSELECT * FROM yok_tablo;"
+    monkeypatch.setattr(store_mod, "_MIGRATIONS", migrations)
+    with pytest.raises(sqlite3.OperationalError):
+        SessionStore(path)
+    monkeypatch.undo()
+    with SessionStore(path) as s:  # eski sürümden temiz yeniden göç
+        assert s.schema_version == 4
+        assert s.get_session("dddddddddddd") is not None

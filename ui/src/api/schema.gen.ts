@@ -710,7 +710,10 @@ export interface paths {
         /** List Sessions */
         get: operations["list_sessions_api_sessions_get"];
         put?: never;
-        /** Create Session */
+        /**
+         * Create Session
+         * @description ``mode`` verilmezse ``chat`` (ADR-012 D3); model verilmezse ``chat_default``.
+         */
         post: operations["create_session_api_sessions_post"];
         delete?: never;
         options?: never;
@@ -936,6 +939,48 @@ export interface paths {
         put?: never;
         /** Promote Confirm */
         post: operations["promote_confirm_api_sessions__session_id__promote_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Tasks */
+        get: operations["list_tasks_api_sessions__session_id__tasks_get"];
+        put?: never;
+        /**
+         * Start Task
+         * @description Onaylanan görevi BUILD hattında başlatır (``RunStarter``). Koşu durumu ``/ws/events``.
+         */
+        post: operations["start_task_api_sessions__session_id__tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models
+         * @description Sağlayıcıya göre gruplu modeller. ``local_http`` grubunda sunucu kapalıysa
+         *     ``health="offline"`` + ``error`` döner (yapılandırılmış takma adlar yine listelenir).
+         */
+        get: operations["list_models_api_models_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1174,9 +1219,10 @@ export interface components {
         CreateSessionRequest: {
             /**
              * Mode
+             * @default chat
              * @enum {string}
              */
-            mode: "ask" | "design";
+            mode: "ask" | "design" | "chat";
             /**
              * Title
              * @default
@@ -1724,6 +1770,39 @@ export interface components {
              */
             created_at: string;
         };
+        /** ModelCapabilities */
+        ModelCapabilities: {
+            /** Read Project */
+            read_project: boolean;
+            /** Stream */
+            stream: boolean;
+            /** Json Schema */
+            json_schema: boolean;
+        };
+        /** ModelCatalog */
+        ModelCatalog: {
+            /** Providers */
+            providers?: components["schemas"]["ProviderModels"][];
+        };
+        /** ModelOption */
+        ModelOption: {
+            /** Alias */
+            alias: string;
+            /** Model Id */
+            model_id: string;
+            /** Label */
+            label: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "config" | "discovered";
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
+        };
         /**
          * PlanApproveBody
          * @description `POST /api/runs/{id}/plan/approve` → ResolveAction.APPROVE_PLAN.
@@ -2255,6 +2334,36 @@ export interface components {
              */
             restart_pending: boolean;
         };
+        /** ProviderModels */
+        ProviderModels: {
+            /** Provider */
+            provider: string;
+            /**
+             * Driver
+             * @enum {string}
+             */
+            driver: "claude_code_cli" | "openai_codex_cli" | "openai_compatible_http" | "google_gemini_cli" | "google_antigravity_cli" | "mock";
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "anthropic" | "openai" | "google" | "local";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "subscription" | "local";
+            /**
+             * Health
+             * @enum {string}
+             */
+            health: "ok" | "degraded" | "open" | "offline" | "unknown";
+            capabilities: components["schemas"]["ModelCapabilities"];
+            /** Models */
+            models?: components["schemas"]["ModelOption"][];
+            /** Error */
+            error?: string | null;
+        };
         /** ProviderMutation */
         ProviderMutation: {
             provider?: components["schemas"]["ConfiguredProvider"] | null;
@@ -2450,7 +2559,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "ask" | "design";
+            mode: "ask" | "design" | "chat";
             /**
              * Title
              * @default
@@ -2462,6 +2571,12 @@ export interface components {
             active_provider: string;
             /** Active Model */
             active_model: string;
+            /**
+             * Model Source
+             * @default config
+             * @enum {string}
+             */
+            model_source: "config" | "discovered";
             /** Active Family */
             active_family?: ("anthropic" | "openai" | "google" | "local") | null;
             /**
@@ -2484,6 +2599,8 @@ export interface components {
             promoted_run_id?: string | null;
             /** Promoted Project Id */
             promoted_project_id?: string | null;
+            /** Task Run Ids */
+            task_run_ids?: string[];
             /**
              * Created At
              * Format: date-time
@@ -2509,6 +2626,38 @@ export interface components {
             in_flight?: components["schemas"]["InFlightTurn"] | null;
             /** Critiques */
             critiques?: components["schemas"]["CritiqueCard"][];
+            /** Tasks */
+            tasks?: components["schemas"]["SessionTask"][];
+        };
+        /**
+         * SessionTask
+         * @description Oturumdaki görev önerisi / başlatılmış görev (snapshot ``tasks``).
+         */
+        SessionTask: {
+            /** Proposal Id */
+            proposal_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Turn Id */
+            turn_id?: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "model" | "manual";
+            /** Title */
+            title: string;
+            /** Request */
+            request: string;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at?: string | null;
         };
         /**
          * SessionUsage
@@ -2802,6 +2951,30 @@ export interface components {
         StartRunResponse: {
             /** Run Id */
             run_id: string;
+        };
+        /**
+         * StartTaskRequest
+         * @description ``POST /api/sessions/{id}/tasks``: TAM OLARAK biri verilir (aksi 422 invalid_task_request).
+         *
+         *     ``proposal_id`` → modelin önerisi; ``turn_id`` → kullanıcının kendi mesajı ("Görev olarak
+         *     başlat"; varsa Karar Defteri spec'i eklenir); ``request`` → serbest görev metni.
+         */
+        StartTaskRequest: {
+            /** Proposal Id */
+            proposal_id?: string | null;
+            /** Turn Id */
+            turn_id?: string | null;
+            /** Request */
+            request?: string | null;
+        };
+        /** StartTaskResponse */
+        StartTaskResponse: {
+            /** Run Id */
+            run_id: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Title */
+            title: string;
         };
         /** StatsParams */
         StatsParams: {
@@ -4450,7 +4623,7 @@ export interface operations {
     list_sessions_api_sessions_get: {
         parameters: {
             query?: {
-                mode?: ("ask" | "design") | null;
+                mode?: ("ask" | "design" | "chat") | null;
                 project_id?: string | null;
                 status?: ("active" | "archived") | null;
                 drafts_only?: boolean;
@@ -5039,6 +5212,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tasks_api_sessions__session_id__tasks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionTask"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_task_api_sessions__session_id__tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_api_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalog"];
                 };
             };
         };

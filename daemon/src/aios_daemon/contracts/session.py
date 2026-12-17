@@ -1,5 +1,5 @@
-"""ASK / DESIGN oturum şemaları (Faz 7.5, ADR-008). Yalnız Pydantic + saf yardımcılar; I/O yok,
-iç modül olarak yalnız ``contracts/``.
+"""ASK / DESIGN / CHAT oturum şemaları (Faz 7.5, ADR-008; ``chat`` ADR-012 D3). Yalnız Pydantic +
+saf yardımcılar; I/O yok, iç modül olarak yalnız ``contracts/``.
 
 Oturumlar ``Run`` değildir: kendi deposu (``sessions.db``), kendi olay zarfı (``SessionEvent``;
 ``OSEvent`` değişmez, ADR-008 D10) ve kendi uçları vardır.
@@ -20,12 +20,13 @@ _log = logging.getLogger(__name__)
 
 # Saat portu (session/ports.Clock) için tür takma adı: saf modüller datetime import etmez.
 SessionTime = AwareDatetime
-SessionMode = Literal["ask", "design"]
+# ``chat`` (ADR-012 D3): yeni oturumların tek modu; ``ask``/``design`` eski oturumlar için (R9).
+SessionMode = Literal["ask", "design", "chat"]
 SessionStatus = Literal["active", "archived"]
 TurnRole = Literal["user", "assistant", "critique"]
 TurnStatus = Literal["streaming", "complete", "failed", "interrupted"]
 LedgerReason = Literal["llm", "window_degrade", "finding", "manual"]
-CallKind = Literal["ask", "design", "ledger_compress", "design_critique"]
+CallKind = Literal["ask", "design", "chat", "ledger_compress", "design_critique"]
 Severity = Literal["critical", "tradeoff", "simplification"]
 SessionEventType = Literal[
     "session.turn_started",
@@ -36,6 +37,8 @@ SessionEventType = Literal[
     "session.critique_ready",
     "session.model_changed",
     "session.limit_warning",
+    "session.task_proposed",  # ADR-012 D4: payload = TaskProposal
+    "session.task_started",  # ADR-012 D4: payload = TaskStarted
 ]
 # Kalıcı olaylar (session_events tablosuna seq ile yazılır). message_delta yalnız canlıdır (D10).
 PERSISTENT_EVENT_TYPES: frozenset[str] = frozenset(
@@ -47,6 +50,8 @@ PERSISTENT_EVENT_TYPES: frozenset[str] = frozenset(
         "session.critique_ready",
         "session.model_changed",
         "session.limit_warning",
+        "session.task_proposed",
+        "session.task_started",
     }
 )
 
@@ -55,6 +60,8 @@ SPEC_FILENAME_RE = re.compile(r"[A-Za-z0-9._-]+\.md")
 
 # StartRunRequest.request üst sınırı (contracts/api.py ile aynı; Promote metni bunun içine sığar).
 PROMOTE_REQUEST_MAX_CHARS = 20_000
+TASK_REQUEST_MAX_CHARS = PROMOTE_REQUEST_MAX_CHARS  # ADR-012 D4: görev tanımı (aios-task bloğu)
+TASK_TITLE_MAX_CHARS = 200
 LEDGER_SPEC_MAX_CHARS = 16_000  # request sınırından küçük (başlık + kararlar payı)
 SUMMARY_MAX_CHARS = 600
 
@@ -137,6 +144,10 @@ class Session(BaseModel):
     project_id: str | None = None  # kayıtlı proje; serbest yol yok (U5)
     active_provider: str
     active_model: str  # ProviderConfig.models takma adı
+    # ADR-012 D2 (P1-F F3): modelin seçildiği kaynak. "discovered" yalnız ``local_http``'de
+    # yapılandırmada olmayan, katalogda keşfedilmiş somut kimliktir; yeniden başlatmadan sonra
+    # yalnız bu kaynaklı kimlik havuza yeniden kaydedilir (kaldırılan takma ad ham kimlik olmaz).
+    model_source: Literal["config", "discovered"] = "config"
     # Türetilir (pool.family_of); depoda tutulmaz, servis doldurur.
     active_family: ModelFamily | None = None
     # K2: ASK'te dosya araçları (read_only + proje kökü). False → text_only + nötr dizin.
@@ -145,6 +156,8 @@ class Session(BaseModel):
     ledger_rev: int = Field(default=0, ge=0)
     promoted_run_id: str | None = None
     promoted_project_id: str | None = None  # Promote confirm'de kullanılan/kaydedilen proje
+    # ADR-012 D4: sohbetten başlatılan BUILD koşuları (başlatma sırasıyla).
+    task_run_ids: list[str] = Field(default_factory=list[str])
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
@@ -326,7 +339,7 @@ class SessionPing(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
-    mode: SessionMode
+    mode: SessionMode = "chat"  # ADR-012 D3: varsayılan tek mod
     title: str = Field(default="", max_length=200)
     project_id: str | None = None
     provider: str | None = None
@@ -359,6 +372,58 @@ class InFlightTurn(BaseModel):
     offset: int = Field(ge=0)
 
 
+# --- sohbetten görev (ADR-012 D4) ----------------------------------------------------------
+
+TaskSource = Literal["model", "manual"]
+
+
+class TaskProposal(BaseModel):
+    """``session.task_proposed`` olay yükü: asistan yanıtındaki ``aios-task`` bloğu."""
+
+    proposal_id: str
+    turn_id: str  # öneriyi içeren asistan turu
+    title: str = Field(min_length=1, max_length=TASK_TITLE_MAX_CHARS)
+    request: str = Field(min_length=1, max_length=TASK_REQUEST_MAX_CHARS)
+
+
+class TaskStarted(BaseModel):
+    """``session.task_started`` olay yükü (koşu durumu UI'da ``/ws/events``'ten okunur)."""
+
+    proposal_id: str
+    turn_id: str | None = None  # model önerisinde asistan turu, elle görevde kullanıcı turu
+    source: TaskSource
+    run_id: str
+    project_id: str
+    title: str
+
+
+class SessionTask(BaseModel):
+    """Oturumdaki görev önerisi / başlatılmış görev (snapshot ``tasks``)."""
+
+    proposal_id: str
+    session_id: str
+    turn_id: str | None = None
+    source: TaskSource
+    title: str = Field(max_length=TASK_TITLE_MAX_CHARS)
+    request: str = Field(max_length=TASK_REQUEST_MAX_CHARS)
+    run_id: str | None = None
+    created_at: AwareDatetime
+    started_at: AwareDatetime | None = None
+
+
+class StartTaskRequest(BaseModel):
+    """``POST /api/sessions/{id}/tasks``: TAM OLARAK biri verilir (aksi 422 invalid_task_request).
+
+    ``proposal_id`` → modelin önerisi; ``turn_id`` → kullanıcının kendi mesajı ("Görev olarak
+    başlat"; varsa Karar Defteri spec'i eklenir); ``request`` → serbest görev metni."""
+
+    proposal_id: str | None = Field(default=None, max_length=64)
+    turn_id: str | None = Field(default=None, max_length=64)
+    # Uzunluk sınırı şemada DEĞİL serviste (P1-F N1): ``TASK_REQUEST_MAX_CHARS`` aşımı tek ve net
+    # hata kodudur — 413 ``task_too_large`` (422 ``validation_error`` değil).
+    request: str | None = None
+
+
 class SessionSnapshot(BaseModel):
     session: Session
     turns: list[ChatTurn]
@@ -366,6 +431,7 @@ class SessionSnapshot(BaseModel):
     last_seq: int = 0
     in_flight: InFlightTurn | None = None
     critiques: list[CritiqueCard] = Field(default_factory=list[CritiqueCard])
+    tasks: list[SessionTask] = Field(default_factory=list[SessionTask])  # ADR-012 D4
 
 
 # --- Promote (iki aşama; ADR-008 D12, K3, K4) ------------------------------------------------
@@ -415,6 +481,12 @@ class PromoteResponse(BaseModel):
     run_id: str | None = None
     created_repo: bool = False
     spec_truncated: bool = False
+
+
+class StartTaskResponse(BaseModel):
+    run_id: str
+    proposal_id: str
+    title: str
 
 
 class SessionUsage(BaseModel):

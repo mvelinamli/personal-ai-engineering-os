@@ -21,12 +21,17 @@ def test_ledger_mode_has_ledger_and_last_3_turns_only() -> None:
 
 def test_window_mode_when_no_ledger_or_stale_or_window_setting() -> None:
     turns = convo(7)  # 14 tur; pencere = son 6 çift
-    for kw, ledg in (
-        ({}, None),
-        ({"ledger_stale": True}, ledger(["x"], based_on=5)),
+    for stale, ledg in (
+        (False, None),
+        (True, ledger(["x"], based_on=5)),
     ):
         p = build_design_prompt(
-            system_prompt=SYS, ledger=ledg, turns=turns, new_message="m", limits=L, **kw
+            system_prompt=SYS,
+            ledger=ledg,
+            turns=turns,
+            new_message="m",
+            limits=L,
+            ledger_stale=stale,
         )
         assert p.mode == "window" and p.turn_idxs == tuple(range(2, 14))
         assert "Karar Defteri" not in p.prompt

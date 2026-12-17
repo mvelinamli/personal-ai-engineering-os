@@ -402,8 +402,10 @@ class Promoter:
         self, session: Session, ledger: DecisionLedger, req: PromotePrepareRequest
     ) -> PromotePlan:
         """Yalnız doğrular ve plan döner; diske/depoya/kayda HİÇBİR ŞEY yazmaz."""
-        if session.mode != "design":
-            raise PromoteError(422, "not_design_session", "only a design session can be promoted")
+        if session.mode not in ("design", "chat"):  # ADR-012 D3: chat de defter tutar
+            raise PromoteError(
+                422, "not_design_session", "only a design/chat session can be promoted"
+            )
         if not ledger.active_spec_markdown.strip():
             raise PromoteError(422, "empty_spec", "no active spec in the Decision Ledger")
         tgt = await self._inspect(req)

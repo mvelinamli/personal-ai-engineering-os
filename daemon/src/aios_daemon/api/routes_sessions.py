@@ -1,4 +1,5 @@
-"""ASK/DESIGN oturum uçları (ADR-008 D11). Hepsi token/Host/Origin korumasının arkasındadır.
+"""ASK/DESIGN/CHAT oturum uçları (ADR-008 D11; ADR-012 D4 görev ucu). Hepsi token/Host/Origin
+korumasının arkasındadır.
 
 İnce katman: iş mantığı ``SessionService``'tedir; ``SessionError`` ``api/errors.py``'de
 ``{code, message, error_kind?}`` gövdesiyle ve aynı HTTP durumuyla döner.
@@ -32,7 +33,10 @@ from aios_daemon.contracts.session import (
     SessionMode,
     SessionSnapshot,
     SessionStatus,
+    SessionTask,
     SessionUsage,
+    StartTaskRequest,
+    StartTaskResponse,
     UpdateSessionRequest,
 )
 from aios_daemon.session.service import SessionService
@@ -84,6 +88,7 @@ class ApplyFindingResponse(BaseModel):
 
 @router.post("", status_code=201)
 async def create_session(body: CreateSessionRequest, svc: Svc) -> Session:
+    """``mode`` verilmezse ``chat`` (ADR-012 D3); model verilmezse ``chat_default``."""
     return svc.create_session(
         body.mode,
         title=body.title,
@@ -228,3 +233,20 @@ async def promote_confirm(
     session_id: str, body: PromoteConfirmRequest, svc: Svc
 ) -> PromoteResponse:
     return await svc.promote_confirm(session_id, body)
+
+
+# --- sohbetten görev (ADR-012 D4) --------------------------------------------------------
+
+
+@router.get("/{session_id}/tasks")
+async def list_tasks(session_id: str, svc: Svc) -> list[SessionTask]:
+    return svc.list_tasks(session_id)
+
+
+@router.post("/{session_id}/tasks", status_code=201)
+async def start_task(session_id: str, body: StartTaskRequest, svc: Svc) -> StartTaskResponse:
+    """Onaylanan görevi BUILD hattında başlatır (``RunStarter``). Koşu durumu ``/ws/events``."""
+    res = await svc.start_task(
+        session_id, proposal_id=body.proposal_id, turn_id=body.turn_id, request=body.request
+    )
+    return StartTaskResponse(run_id=res.run_id, proposal_id=res.proposal_id, title=res.title)

@@ -23,6 +23,7 @@ const session = (over: Partial<Session> = {}): Session => ({
   project_id: null,
   active_provider: "claude",
   active_model: "opus",
+  model_source: "config",
   active_family: "anthropic",
   ask_tools: true,
   status: "active",

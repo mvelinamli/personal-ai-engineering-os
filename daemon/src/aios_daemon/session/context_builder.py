@@ -27,6 +27,9 @@ class DesignPrompt:
     turn_idxs: tuple[int, ...]  # istemde yer alan ham turlar (eskiden yeniye)
     truncated: bool  # bütçe nedeniyle tur düştü/kırpıldı
     over_budget: bool = False  # sabit kısım (sistem+defter+yeni mesaj) tek başına bütçeyi aşıyor
+    # İstemde OLMAYAN ve defterin de kapsamadığı tamamlanmış kullanıcı turu sayısı (pencere ya da
+    # bütçe nedeniyle düştü; sıkıştırma gecikti/başarısız). >0 → bu turlar model için kayıp.
+    uncovered_dropped: int = 0
 
     @property
     def chars(self) -> int:
@@ -62,21 +65,29 @@ def build_design_prompt(
     new_message: str,
     limits: SessionLimits,
     ledger_stale: bool = False,
+    window_pairs: int | None = None,
+    extra_section: str = "",
 ) -> DesignPrompt:
     """``turns`` = yeni kullanıcı mesajından ÖNCEKİ geçmiş (yeni mesaj ayrıca ``new_message``).
 
     Defter modu: defter + son ``raw_tail_turns`` ÇİFT; defter henüz kapsamadığı kullanıcı turu varsa
     (sıkıştırma sürüyor, D8 eşzamanlılık) kuyruk bunları da içerir, ``fallback_window_turns`` çifti
-    aşmaz. Pencere modu: defter None, ``ledger_stale`` ya da ``ledger_mode == "window"``."""
+    aşmaz. Pencere modu: defter None, ``ledger_stale`` ya da ``ledger_mode == "window"``.
+
+    ``window_pairs`` (ADR-012 D3, chat): verilirse her iki modda kuyruk bu kadar ÇİFTTİR.
+    ``extra_section`` (ör. depo bağlamı): defterden sonra eklenir, bütçeye SAYILMAZ (kendi sınırı
+    çağıranda) ve kırpılmaz."""
     hist = _eligible(turns)
     use_ledger = ledger is not None and not ledger_stale and limits.ledger_mode == "llm"
     if use_ledger and ledger is not None:
         uncovered = sum(1 for t in hist if t.role == "user" and t.idx > ledger.based_on_turn_idx)
         n = min(max(limits.raw_tail_turns, uncovered), limits.fallback_window_turns)
+        if window_pairs is not None:
+            n = window_pairs
         head = render_ledger(ledger)
         mode: ContextMode = "ledger"
     else:
-        n = limits.fallback_window_turns
+        n = limits.fallback_window_turns if window_pairs is None else window_pairs
         head = ""
         mode = "window"
     tail = _tail_pairs(hist, n)
@@ -88,12 +99,16 @@ def build_design_prompt(
         sections: list[str] = []
         if head:
             sections.append(head)
+        if extra_section:
+            sections.append(extra_section)
         if kept:
             sections.append("## Son turlar\n\n" + "\n\n".join(_render_turn(t) for t in kept))
         sections.append(new_section)
         return "\n\n".join(sections)
 
-    budget = limits.design_prompt_chars - len(system)
+    budget = (
+        limits.design_prompt_chars - len(system) + (len(extra_section) + 2 if extra_section else 0)
+    )
     over_budget = len(assemble([])) > budget
     kept = list(tail)
     if not over_budget:
@@ -104,6 +119,11 @@ def build_design_prompt(
                 kept.pop(0)
     else:
         kept = []
+    kept_idx = {t.idx for t in kept}
+    covered = ledger.based_on_turn_idx if use_ledger and ledger is not None else -1
+    uncovered_dropped = sum(
+        1 for t in hist if t.role == "user" and t.idx > covered and t.idx not in kept_idx
+    )
     return DesignPrompt(
         system_prompt=system,
         prompt=assemble(kept),
@@ -111,4 +131,5 @@ def build_design_prompt(
         turn_idxs=tuple(t.idx for t in kept),
         truncated=len(kept) < len(tail) or over_budget,
         over_budget=over_budget,
+        uncovered_dropped=uncovered_dropped,
     )

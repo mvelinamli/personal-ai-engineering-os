@@ -55,7 +55,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning";
+            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning" | "session.task_proposed" | "session.task_started";
         };
         /** SessionHello */
         SessionHello: {
@@ -109,6 +109,44 @@ export interface components {
              * @constant
              */
             type: "ping";
+        };
+        /**
+         * TaskProposal
+         * @description ``session.task_proposed`` olay yükü: asistan yanıtındaki ``aios-task`` bloğu.
+         */
+        TaskProposal: {
+            /** Proposal Id */
+            proposal_id: string;
+            /** Request */
+            request: string;
+            /** Title */
+            title: string;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /**
+         * TaskStarted
+         * @description ``session.task_started`` olay yükü (koşu durumu UI'da ``/ws/events``'ten okunur).
+         */
+        TaskStarted: {
+            /** Project Id */
+            project_id: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "model" | "manual";
+            /** Title */
+            title: string;
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id: string | null;
         };
     };
     responses: never;

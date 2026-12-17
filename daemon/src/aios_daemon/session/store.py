@@ -33,6 +33,7 @@ from aios_daemon.contracts.session import (
     SessionCall,
     SessionMode,
     SessionStatus,
+    SessionTask,
     SessionUsage,
 )
 from aios_daemon.osutil.fsperm import prepare_private_db, restrict_sqlite_files
@@ -123,7 +124,79 @@ _MIGRATIONS: list[str] = [
     """
     ALTER TABLE sessions ADD COLUMN promoted_project_id TEXT;
     """,
+    # v3 (ADR-012 D3/D4): ``chat`` modu ve ``chat`` çağrı türü (CHECK kısıtları SQLite'ta ALTER ile
+    # değişmez → tablo yeniden kurulur; SQLite'ın 12 adımlı prosedürü, foreign_keys KAPALIYKEN:
+    # ``_migrate``), ``sessions.task_run_ids_json`` ve ``session_tasks``. Satırlar aynen taşınır.
+    """
+    CREATE TABLE sessions_v3 (
+        session_id          TEXT PRIMARY KEY,
+        mode                TEXT NOT NULL CHECK (mode IN ('ask','design','chat')),
+        title               TEXT NOT NULL,
+        project_id          TEXT,
+        active_provider     TEXT NOT NULL,
+        active_model        TEXT NOT NULL,
+        ask_tools           INTEGER NOT NULL DEFAULT 1,
+        ledger_json         TEXT,
+        ledger_rev          INTEGER NOT NULL DEFAULT 0,
+        promoted_run_id     TEXT,
+        status              TEXT NOT NULL CHECK (status IN ('active','archived')),
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL,
+        promoted_project_id TEXT,
+        task_run_ids_json   TEXT NOT NULL DEFAULT '[]'
+    );
+    INSERT INTO sessions_v3 (session_id, mode, title, project_id, active_provider, active_model,
+        ask_tools, ledger_json, ledger_rev, promoted_run_id, status, created_at, updated_at,
+        promoted_project_id)
+    SELECT session_id, mode, title, project_id, active_provider, active_model, ask_tools,
+        ledger_json, ledger_rev, promoted_run_id, status, created_at, updated_at,
+        promoted_project_id
+    FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_v3 RENAME TO sessions;
+    CREATE INDEX ix_sessions_listing ON sessions(mode, project_id, status, updated_at);
+    CREATE TABLE session_calls_v3 (
+        call_id       TEXT PRIMARY KEY,
+        session_id    TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        turn_id       TEXT,
+        kind          TEXT NOT NULL CHECK (kind IN
+                          ('ask','design','chat','ledger_compress','design_critique')),
+        provider      TEXT NOT NULL,
+        model_name    TEXT NOT NULL,
+        tokens_in     INTEGER,
+        tokens_out    INTEGER,
+        cached_tokens INTEGER,
+        duration_ms   INTEGER NOT NULL,
+        error_kind    TEXT NOT NULL,
+        created_at    TEXT NOT NULL
+    );
+    INSERT INTO session_calls_v3 SELECT call_id, session_id, turn_id, kind, provider, model_name,
+        tokens_in, tokens_out, cached_tokens, duration_ms, error_kind, created_at
+    FROM session_calls;
+    DROP TABLE session_calls;
+    ALTER TABLE session_calls_v3 RENAME TO session_calls;
+    CREATE INDEX ix_session_calls_time ON session_calls(created_at);
+    CREATE TABLE session_tasks (
+        proposal_id TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        turn_id     TEXT,
+        source      TEXT NOT NULL CHECK (source IN ('model','manual')),
+        title       TEXT NOT NULL,
+        request     TEXT NOT NULL,
+        run_id      TEXT,
+        created_at  TEXT NOT NULL,
+        started_at  TEXT
+    );
+    CREATE INDEX ix_session_tasks_session ON session_tasks(session_id, created_at);
+    """,
+    # v4 (ADR-012 P1-F F3): oturum modelinin kaynağı. Eski satırlar "config" (geriye uyumlu).
+    """
+    ALTER TABLE sessions ADD COLUMN model_source TEXT NOT NULL DEFAULT 'config'
+        CHECK (model_source IN ('config','discovered'));
+    """,
 ]
+# Tablo yeniden kuran (foreign_keys kapalı çalışması gereken) göç sürümleri.
+_REBUILD_VERSIONS = frozenset({3})
 
 _SESSION_COLUMNS = (
     "session_id",
@@ -139,6 +212,8 @@ _SESSION_COLUMNS = (
     "status",
     "created_at",
     "updated_at",
+    "task_run_ids_json",
+    "model_source",
 )
 _TURN_COLUMNS = (
     "turn_id",
@@ -161,6 +236,7 @@ _UPDATABLE_SESSION = frozenset(
         "status",
         "active_provider",
         "active_model",
+        "model_source",
         "ask_tools",
         "promoted_run_id",
         "promoted_project_id",
@@ -207,10 +283,36 @@ class SessionStore:
         self._migrate()
 
     def _migrate(self) -> None:
+        """Eksik göçleri sırayla uygular. Tablo yeniden kuran adımlar (``_REBUILD_VERSIONS``)
+        ``foreign_keys=OFF`` iken çalışır (aksi halde ``DROP TABLE sessions`` çocuk satırları
+        CASCADE ile silerdi); işlem sonunda ``foreign_key_check`` boş olmalıdır, değilse geri
+        alınır. Hata olursa açık işlem geri alınır ve veritabanı eski sürümde kalır."""
         with self._lock:
             version: int = self._db.execute("PRAGMA user_version").fetchone()[0]
             for i, sql in enumerate(_MIGRATIONS[version:], start=version + 1):
-                self._db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+                rebuild = i in _REBUILD_VERSIONS
+                if rebuild:
+                    self._db.execute("PRAGMA foreign_keys=OFF")  # işlem DIŞINDA etkilidir
+                try:
+                    if rebuild:
+                        self._db.executescript(f"BEGIN;\n{sql}")
+                        bad = self._db.execute("PRAGMA foreign_key_check").fetchall()
+                        if bad:
+                            raise sqlite3.IntegrityError(
+                                f"session store migration {i}: foreign key check failed"
+                            )
+                        # execute (executescript değil): bekleyen işlemi örtük COMMIT etmez
+                        self._db.execute(f"PRAGMA user_version={i}")
+                        self._db.execute("COMMIT")
+                    else:
+                        self._db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+                except BaseException:
+                    if self._db.in_transaction:
+                        self._db.execute("ROLLBACK")
+                    raise
+                finally:
+                    if rebuild:
+                        self._db.execute("PRAGMA foreign_keys=ON")
 
     @property
     def schema_version(self) -> int:
@@ -226,6 +328,7 @@ class SessionStore:
     def _session_from(row: sqlite3.Row) -> Session:
         data: dict[str, Any] = {k: row[k] for k in _SESSION_COLUMNS}
         data["ask_tools"] = bool(data["ask_tools"])
+        data["task_run_ids"] = json.loads(data.pop("task_run_ids_json") or "[]")
         return Session.model_validate(data)
 
     def create_session(self, s: Session) -> None:
@@ -243,6 +346,8 @@ class SessionStore:
             s.status,
             _iso(s.created_at),
             _iso(s.updated_at),
+            json.dumps(s.task_run_ids),
+            s.model_source,
         )
         marks = ",".join("?" * len(_SESSION_COLUMNS))
         with self._lock:
@@ -534,6 +639,116 @@ class SessionStore:
             except ValueError:  # ValidationError dahil
                 _log.warning("sessions: corrupt critique row skipped (%s)", session_id)
         return out
+
+    # --- sohbetten görev (ADR-012 D4) -----------------------------------------------------------
+
+    @staticmethod
+    def _task_from(row: sqlite3.Row) -> SessionTask:
+        return SessionTask.model_validate(
+            {
+                "proposal_id": row["proposal_id"],
+                "session_id": row["session_id"],
+                "turn_id": row["turn_id"],
+                "source": row["source"],
+                "title": row["title"],
+                "request": row["request"],
+                "run_id": row["run_id"],
+                "created_at": row["created_at"],
+                "started_at": row["started_at"],
+            }
+        )
+
+    def add_task(self, t: SessionTask) -> None:
+        """Öneri/görev satırı; oturum yoksa ``KeyError``."""
+        self._insert(
+            "INSERT INTO session_tasks (proposal_id, session_id, turn_id, source, title, request, "
+            "run_id, created_at, started_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                t.proposal_id,
+                t.session_id,
+                t.turn_id,
+                t.source,
+                t.title,
+                t.request,
+                t.run_id,
+                _iso(t.created_at),
+                _iso(t.started_at) if t.started_at is not None else None,
+            ),
+            t.session_id,
+        )
+
+    def get_task(self, session_id: str, proposal_id: str) -> SessionTask | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM session_tasks WHERE session_id=? AND proposal_id=?",
+                (session_id, proposal_id),
+            ).fetchone()
+        return self._task_from(row) if row else None
+
+    def task_for_turn(self, session_id: str, turn_id: str, source: str) -> SessionTask | None:
+        """Tura bağlı (verilen kaynaklı) en son görev satırı."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM session_tasks WHERE session_id=? AND turn_id=? AND source=? "
+                "ORDER BY created_at DESC LIMIT 1",
+                (session_id, turn_id, source),
+            ).fetchone()
+        return self._task_from(row) if row else None
+
+    def list_tasks(self, session_id: str, limit: int = 200) -> list[SessionTask]:
+        """Eskiden yeniye, en son ``limit`` görev."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM session_tasks WHERE session_id=? "
+                "ORDER BY created_at DESC, proposal_id DESC LIMIT ?",
+                (session_id, limit),
+            ).fetchall()
+        out: list[SessionTask] = []
+        for row in reversed(rows):
+            try:
+                out.append(self._task_from(row))
+            except ValidationError:
+                _log.warning("sessions: corrupt task row skipped (%s)", session_id)
+        return out
+
+    def mark_task_started(
+        self, session_id: str, proposal_id: str, run_id: str, started_at: datetime
+    ) -> None:
+        """Görevi başlatılmış işaretler ve ``sessions.task_run_ids_json``'a ekler (tek işlem).
+        Görev yoksa ``KeyError``; zaten başlatılmışsa ``ValueError``."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                cur = self._db.execute(
+                    "UPDATE session_tasks SET run_id=?, started_at=? "
+                    "WHERE session_id=? AND proposal_id=? AND run_id IS NULL",
+                    (run_id, _iso(started_at), session_id, proposal_id),
+                )
+                if cur.rowcount == 0:
+                    exists = self._db.execute(
+                        "SELECT 1 FROM session_tasks WHERE session_id=? AND proposal_id=?",
+                        (session_id, proposal_id),
+                    ).fetchone()
+                    if exists is None:
+                        raise KeyError(proposal_id)
+                    raise ValueError(f"task already started: {proposal_id}")
+                row = self._db.execute(
+                    "SELECT task_run_ids_json FROM sessions WHERE session_id=?", (session_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(session_id)
+                ids: list[str] = json.loads(row["task_run_ids_json"] or "[]")
+                if run_id not in ids:
+                    ids.append(run_id)
+                self._db.execute(
+                    "UPDATE sessions SET task_run_ids_json=?, updated_at=MAX(updated_at, ?) "
+                    "WHERE session_id=?",
+                    (json.dumps(ids), _iso(started_at), session_id),
+                )
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     # --- kullanım (K5) ------------------------------------------------------------------------
 

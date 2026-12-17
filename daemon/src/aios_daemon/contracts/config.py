@@ -456,6 +456,9 @@ class SessionLimits(BaseModel):
     ledger_mode: Literal["llm", "window"] = "llm"  # K1
     ledger_max_dropped_decisions: int = Field(default=1, ge=0)
     ask_tools_default: bool = True  # K2: yeni ASK oturumlarında salt okunur dosya araçları açık
+    # ADR-012 D3 (K5): chat turunda tam metin giden son kullanıcı turu (çift) sayısı; daha eskiler
+    # Karar Defteri özetiyle temsil edilir.
+    chat_window_turns: int = Field(default=12, ge=1)
     ask_timeout_sec: int = Field(default=300, ge=1)
     aux_timeout_sec: int = Field(default=120, ge=1)  # sıkıştırma / eleştiri
 

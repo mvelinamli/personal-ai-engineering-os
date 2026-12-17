@@ -71,7 +71,7 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
 
 ### D4 — Sohbetten görev (BUILD hattı)
 - **Öneri protokolü:** sistem istemi, kullanıcı kod/dosya değişikliği istediğinde yanıtın sonuna tek bir
-  ` ```aios-task ` çitli blok (ilk satır başlık, sonrası görev tanımı; ≤ 20 000 karakter) koymasını söyler. Saf
+  ` ````aios-task ` çitli blok (4 backtick dış çit, P1-F F1) (ilk satır başlık, sonrası görev tanımı; ≤ 20 000 karakter) koymasını söyler. Saf
   `session/task_proposal.py` bloğu deterministik ayrıştırır (yoksa/bozuksa öneri yok; LLM'siz). Bulunursa turun sonunda kalıcı
   `task_proposed` olayı (`TaskProposal{proposal_id, turn_id, title, request}`) yayılır; blok yanıt metninde kalır, UI onu kart
   olarak çizer.
@@ -111,4 +111,69 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
 - **P3 — kapanış:** tüm kalite kapıları, README kısayol/özellik notu, bu ADR'nin durumu "KABUL — uygulandı".
 
 ## Uygulama durumu
-- P1: başladı.
+- P1 (daemon, 2026-12-17): uygulandı — D1–D4 + R2/R3/R6/R7/R9 daemon tarafı, testler, şema üretimi
+  (`dump_event_schema`: `TaskProposal`, `TaskStarted`), `test_import_rules` (`chat_prompt.py`,
+  `task_proposal.py` saf). UI'da yalnız üretilen tipler + `SessionCommands.tsx` en küçük uyum
+  (`chat` oturumu P2'ye dek DESIGN görünümünde açılır).
+- P1-F (FixPacket, 2026-12-17): P1-D bulguları düzeltildi.
+  - **F1:** `TASK_PROTOCOL` dış çit olarak 4 backtick (` ````aios-task ` … ` ```` `) ister; ayrıştırıcı
+    3 ve 4+ backtick dış çiti kabul eder, kapanış CommonMark'a uygun (≥ açılış uzunluğu, bilgi
+    dizgesiz). 3'lü dış çitte bilgi dizgeli iç açılış (` ```python `) izlenir; dengelenemeyen
+    (kapanmamış) blok varsa öneri **yok** (önceki geçerli bloklar dahil). Doğrusal, saf.
+  - **F2:** oturumda başlatılmakta olan görev varken `DELETE /api/sessions/{id}` → **409
+    `task_starting`** (beklemez; başlatma bitince silme yeniden denenir).
+  - **F3:** `Session.model_source: "config" | "discovered"` (varsayılan `config`; sessions.db **v4**
+    göçü `ALTER TABLE … ADD COLUMN model_source … DEFAULT 'config'`, eski satırlar `config`).
+    Oluşturma ve model değişiminde doğrulamanın sonucu yazılır. Tur başında yalnız `discovered`
+    kaynaklı ve yapılandırmada olmayan kimlik havuza yeniden kaydedilir; yapılandırmadan kaldırılan
+    takma ad ham kimlik olarak gönderilmez → havuz reddeder, tur `turn_failed`.
+  - **F4:** chat isteminde defterin kapsamadığı tamamlanmış kullanıcı turu pencereden/bütçeden
+    düşerse `session.limit_warning` `{code: "context_truncated", dropped_turns, window_turns}`.
+  - **F5:** `ProviderAdapter.auth_headers()` (yalnız `local_http` dolu) → `ProviderPool.auth_headers`
+    → katalog keşfi bunu yalnız yapılandırmadaki `base_url`'ye gönderir; anahtar günlüğe/yanıta girmez.
+    (Not: `drivers/registry.py` bugün `api_key` geçirmiyor; kaynak eklendiğinde ikisi birlikte alır.)
+  - **N1:** `StartTaskRequest.request` şemada uzunluk sınırı taşımaz; 20 000 karakter aşımı tek
+    davranış: **413 `task_too_large`** (önceki 422 `validation_error` yerine). Yukarıdaki P1 notundaki
+    hata tablosu buna göre okunmalıdır.
+  - **N2:** keşfedilen model kimlikleri `GOOGLE_MODEL_ID_RE` (≤ 200 karakter) ile süzülür;
+    geçersizler katalogdan ve `is_discovered`'dan atılır.
+  - **N3:** `capabilities.stream` sürücünün gerçek delta davranışını yansıtır (`contracts/models.streams_text`):
+    claude, `local_http` → true; gemini yalnız `parser_mode="stream_json"` iken true; codex (`--json`
+    tam öğe, ADR-008 U9) ve antigravity → false.
+
+### P1 notları (ADR ile kod tabanı arasındaki dar kararlar)
+- **Olay adları:** mevcut `session.*` ön ekiyle `session.task_proposed` / `session.task_started` (kalıcı,
+  `seq`'li). `task_started` yükü D4'tekinden geniş: `{proposal_id, turn_id?, source: "model"|"manual",
+  run_id, project_id, title}`. Elle başlatılan görev de bir `proposal_id` alır (tek tablo `session_tasks`).
+- **`StartTaskRequest`:** `proposal_id`, `turn_id`, `request` alanlarından **tam olarak biri** (aksi 422
+  `invalid_task_request`). `turn_id` yalnız kullanıcı turu (422 `not_user_turn`); aynı tur iki kez
+  görev olamaz (409). `request` 20 000 karakteri aşarsa 413 `task_too_large` (P1-F N1). Yanıt 201
+  `{run_id, proposal_id, title}`. RunStarter hatası 502
+  `build_start_failed` (ayrıntı iletisi sızdırılmaz); başlatıcı yoksa 503 `tasks_unavailable`.
+- **Öneri yalnız proje bağlı chat'te:** görev projesiz başlatılamadığı (409) için `aios-task` protokolü
+  sistem istemine yalnız proje bağlıyken eklenir ve öneri yalnız orada ayrıştırılır. `ask` oturumu da
+  projeye bağlı olduğundan elle görev ucu onda da çalışır; `design` (projesiz) 409 döner.
+- **Sıkıştırma tetiği (chat):** DESIGN'ın "her N turda" tetiği yerine, defterin kapsamadığı kullanıcı
+  turu sayısı `chat_window_turns`'ü **aştığında** (bir tur pencereden düşecekken; token tasarrufu).
+  Aile değişiminde de aynı kural geçerlidir: yeni model pencereyi tam metin gördüğü için ayrıca
+  sıkıştırılmaz (R3'teki "aile değişiminde sıkıştırma" yalnız pencere taşmışsa çalışır).
+- **Bütçe:** chat geçmiş bütçesi mevcut `design_prompt_chars`; depo dilimi bütçeye sayılmaz (kendi sınırı
+  `ask_context_chars`). Yeni ayar yalnız `SessionLimits.chat_window_turns=12`.
+- **Okuma kipi (D3):** proje + `ask_tools` + dosya araçlı sürücü (`claude/codex/gemini/antigravity`) →
+  `read_only`, proje kökü, gizli deny kuralları, AST dilimi; proje + `ask_tools` + `local_http` → AST
+  dilimi + `text_only` + taslak dizini; aksi `text_only` + taslak dizini. `ask_runner.run_ask` chat için
+  genelleştirildi (`system_prompt`, `compose`, `file_tools` parametreleri).
+- **Keşfedilen yerel modeller (D2):** `api/model_catalog.ModelCatalogService` süreç boyunca görülen
+  kimlikleri hatırlar (`session/ports.ModelDiscovery`); oturum doğrulaması bunları kabul eder ve
+  `ProviderPool.allow_runtime_model` ile takma ad = kimlik olarak havuza ekler (yalnız
+  `openai_compatible_http`; yapılandırmaya yazılmaz, K4). Yeniden başlatmadan sonra mevcut oturumun
+  keşfedilmiş modeli tur başında yeniden kaydedilir; yeni oturum/model değişimi için katalog önce
+  okunmalıdır (`GET /api/models`), aksi 422 `unknown_model`.
+- **Sağlık eşlemesi:** devre `closed` → `ok`, `half_open` → `degraded`, `open` → `open`; CLI ikilisi yok ya
+  da yerel sunucu yanıtsız → `offline`; bağdaştırıcı yok → `unknown`. `stream`: bkz. P1-F N3.
+- **Eleştiri/Promote:** `chat` oturumunda da açıldı (defter gerektirir; defter ancak pencere taşınca
+  oluşur → öncesinde 422 `no_ledger`/`empty_spec`).
+- **Depo göçü (sessions.db v3):** `mode`/`kind` CHECK kısıtları `chat`'i içerecek şekilde `sessions` ve
+  `session_calls` tabloları SQLite'ın tablo yeniden kurma prosedürüyle (foreign_keys kapalı, tek işlem,
+  `foreign_key_check`) yeniden kuruldu; `task_run_ids_json` sütunu ve `session_tasks` tablosu eklendi.
+  Eski satırlar aynen taşınır; hata olursa işlem geri alınır.
