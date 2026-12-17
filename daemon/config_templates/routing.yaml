@@ -43,8 +43,11 @@ profiles:
   # ASK / DESIGN sessions (ADR-008). If not defined, in-code defaults are used
   # (ask_default/design_default → claude sonnet, ledger_compressor → triage chain, design_critic →
   # antigravity_cli/pro → claude_cli/sonnet, filtered by the active family; the user picks the session model,
-  # the critic is always a different family).
+  # the critic is always a different family). Chat sessions (ADR-012): chat_default is the model of
+  # a new chat when the UI sends none (falls back to design_default, then claude sonnet).
   # Example (uncomment):
+  #   chat_default:
+  #     primary: { provider: "claude_cli", model: "sonnet" }
   #   ask_default:
   #     primary: { provider: "claude_cli", model: "sonnet" }
   #   design_default:

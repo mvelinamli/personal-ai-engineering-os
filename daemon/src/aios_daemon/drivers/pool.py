@@ -32,6 +32,7 @@ from typing import Any
 from aios_daemon.contracts.config import ModelRef, Profile, ProviderConfig
 from aios_daemon.contracts.drivers import (
     PROMPT_TOO_LARGE_PREFIX,
+    AdapterCapabilities,
     ErrorKind,
     InvokeRequest,
     InvokeResult,
@@ -111,6 +112,9 @@ class ProviderPool:
         # Sağlayıcı başına son bildirilen yazma hatası metni: aynı hata her invoke'ta yeniden
         # olay/uyarı üretmesin; başarılı yazma kaydı siler (bir sonraki hata yine bildirilir).
         self._persist_errors: dict[str, str] = {}
+        # ADR-012 D2: yerel sunucuda keşfedilen, yapılandırmada takma adı olmayan model kimlikleri
+        # (takma ad = kimlik). Yalnız ``openai_compatible_http`` sürücülerine eklenebilir; bellekte.
+        self._runtime_models: dict[str, dict[str, str]] = {}
 
     # --- saat ve olaylar ----------------------------------------------------------------------
 
@@ -236,10 +240,33 @@ class ProviderPool:
         adapter = self._adapters.get(provider)
         return adapter is not None and adapter.capabilities.supports_readonly_sandbox
 
+    def capabilities(self, provider: str) -> AdapterCapabilities | None:
+        """Sağlayıcı bağdaştırıcısının yetenekleri; tanımlı değilse None (model kataloğu)."""
+        adapter = self._adapters.get(provider)
+        return adapter.capabilities if adapter is not None else None
+
+    def allow_runtime_model(self, provider: str, model_id: str) -> bool:
+        """Yerel (``openai_compatible_http``) sağlayıcıya keşfedilen modeli takma adı = kimlik
+        olarak ekler (ADR-012 D2; yapılandırmaya yazılmaz, K4). Diğer sürücülerde False."""
+        cfg = self._configs.get(provider)
+        if cfg is None or cfg.driver != "openai_compatible_http" or not model_id:
+            return False
+        if model_id not in cfg.models:
+            self._runtime_models.setdefault(provider, {})[model_id] = model_id
+        return True
+
+    def _resolve_alias(self, provider: str, alias: str) -> str | None:
+        cfg = self._configs.get(provider)
+        if cfg is None:
+            return None
+        found = cfg.models.get(alias)
+        if found is not None:
+            return found
+        return self._runtime_models.get(provider, {}).get(alias)
+
     def model_id(self, ref: ModelRef) -> str | None:
         """Takma adın somut model kimliği (InvokeResult.model ile eşleştirmek için)."""
-        cfg = self._configs.get(ref.provider)
-        return cfg.models.get(ref.model) if cfg is not None else None
+        return self._resolve_alias(ref.provider, ref.model)
 
     def reset(self, provider: str) -> ProviderHealth:
         """Devreyi elle kapatır (auth düzeltildikten sonra); depoya ``await flush()`` yazar."""
@@ -405,7 +432,7 @@ class ProviderPool:
         cfg = self._configs.get(ref.provider)
         if adapter is None or cfg is None:
             return "provider not defined"
-        if ref.model not in cfg.models:
+        if self._resolve_alias(ref.provider, ref.model) is None:
             return f"unknown model alias '{ref.model}'"
         if lane == "shadow" and not self._sems[ref.provider].admits(SHADOW):
             return SHADOW_NO_SLOT
@@ -482,7 +509,6 @@ class ProviderPool:
                     lane,
                 )
                 continue
-            cfg = self._configs[ref.provider]
             adapter = self._adapters[ref.provider]
             refusal = adapter.workspace_refusal(req.workdir)
             if refusal is not None:
@@ -501,7 +527,7 @@ class ProviderPool:
                     lane,
                 )
                 continue
-            call = req.model_copy(update={"model": cfg.models[ref.model]})
+            call = req.model_copy(update={"model": self._resolve_alias(ref.provider, ref.model)})
             async with self._sems[ref.provider].slot(priority):
                 # Semafor beklerken başka çağrı devreyi açmış ya da denemeyi almış olabilir.
                 reason = self._circuit_skip(ref.provider, on_event, lane)

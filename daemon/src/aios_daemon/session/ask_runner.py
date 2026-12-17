@@ -8,7 +8,7 @@ düşmez: ``AskResult.error_kind == "workspace_refusal"``.
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -142,12 +142,20 @@ async def run_ask(
     timeout_sec: int = DEFAULT_ASK_TIMEOUT_SEC,
     on_pool_event: PoolEventCallback | None = None,
     on_adapter_event: EventCallback | None = None,
+    system_prompt: str = ASK_SYSTEM_PROMPT,
+    compose: Callable[[str], str] | None = None,
+    file_tools: bool | None = None,
 ) -> AskResult:
-    """Tek ASK turu. ``neutral_dir`` yalnız ``ask_tools=False`` iken çalışma dizinidir.
+    """Tek ASK turu. ``neutral_dir`` dosya araçları kapalıyken çalışma dizinidir.
 
-    Çağrı ``lane="primary"``; yedek zincir yok (oturumun seçili modeli; kota → ``error_kind``)."""
-    if session.mode != "ask" or session.project_id != project.project_id:
-        raise AskInputError("session is not an ASK session of this project")
+    Çağrı ``lane="primary"``; yedek zincir yok (oturumun seçili modeli; kota → ``error_kind``).
+
+    CHAT (ADR-012 D3) aynı akışı kullanır: ``system_prompt`` sohbet istemi, ``compose`` render
+    edilmiş AST diliminden kullanıcı istemini kurar (varsayılan ``compose_prompt``), ``file_tools``
+    sürücü salt okunur dosya aracı sunmuyorsa False (yalnız dilim, ``text_only`` + nötr dizin).
+    ``None`` → ``session.ask_tools``."""
+    if session.mode not in ("ask", "chat") or session.project_id != project.project_id:
+        raise AskInputError("session is not an ASK/CHAT session of this project")
     root = Path(project.path)
     if not root.is_dir():
         raise AskInputError(f"project directory missing: {project.path}")
@@ -174,12 +182,15 @@ async def run_ask(
         sliced, hints = None, []
 
     rendered = sliced.rendered if sliced is not None else ""
-    prompt = compose_prompt(
-        question,
-        rendered,
-        [(t.role, t.content) for t in history if t.status == "complete"],
-    )
-    tools = session.ask_tools
+    if compose is not None:
+        prompt = compose(rendered)
+    else:
+        prompt = compose_prompt(
+            question,
+            rendered,
+            [(t.role, t.content) for t in history if t.status == "complete"],
+        )
+    tools = session.ask_tools if file_tools is None else file_tools
     mode: InvokeMode
     if tools:
         workdir, mode = root, "read_only"
@@ -190,7 +201,7 @@ async def run_ask(
         deny = ()
     req = InvokeRequest(
         prompt=prompt,
-        system_prompt=ASK_SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         workdir=workdir,
         mode=mode,
         timeout_sec=timeout_sec,

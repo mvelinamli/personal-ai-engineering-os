@@ -111,4 +111,43 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
 - **P3 — kapanış:** tüm kalite kapıları, README kısayol/özellik notu, bu ADR'nin durumu "KABUL — uygulandı".
 
 ## Uygulama durumu
-- P1: başladı.
+- P1 (daemon, 2026-12-17): uygulandı — D1–D4 + R2/R3/R6/R7/R9 daemon tarafı, testler, şema üretimi
+  (`dump_event_schema`: `TaskProposal`, `TaskStarted`), `test_import_rules` (`chat_prompt.py`,
+  `task_proposal.py` saf). UI'da yalnız üretilen tipler + `SessionCommands.tsx` en küçük uyum
+  (`chat` oturumu P2'ye dek DESIGN görünümünde açılır).
+
+### P1 notları (ADR ile kod tabanı arasındaki dar kararlar)
+- **Olay adları:** mevcut `session.*` ön ekiyle `session.task_proposed` / `session.task_started` (kalıcı,
+  `seq`'li). `task_started` yükü D4'tekinden geniş: `{proposal_id, turn_id?, source: "model"|"manual",
+  run_id, project_id, title}`. Elle başlatılan görev de bir `proposal_id` alır (tek tablo `session_tasks`).
+- **`StartTaskRequest`:** `proposal_id`, `turn_id`, `request` alanlarından **tam olarak biri** (aksi 422
+  `invalid_task_request`). `turn_id` yalnız kullanıcı turu (422 `not_user_turn`); aynı tur iki kez
+  görev olamaz (409). Yanıt 201 `{run_id, proposal_id, title}`. RunStarter hatası 502
+  `build_start_failed` (ayrıntı iletisi sızdırılmaz); başlatıcı yoksa 503 `tasks_unavailable`.
+- **Öneri yalnız proje bağlı chat'te:** görev projesiz başlatılamadığı (409) için `aios-task` protokolü
+  sistem istemine yalnız proje bağlıyken eklenir ve öneri yalnız orada ayrıştırılır. `ask` oturumu da
+  projeye bağlı olduğundan elle görev ucu onda da çalışır; `design` (projesiz) 409 döner.
+- **Sıkıştırma tetiği (chat):** DESIGN'ın "her N turda" tetiği yerine, defterin kapsamadığı kullanıcı
+  turu sayısı `chat_window_turns`'ü **aştığında** (bir tur pencereden düşecekken; token tasarrufu).
+  Aile değişiminde de aynı kural geçerlidir: yeni model pencereyi tam metin gördüğü için ayrıca
+  sıkıştırılmaz (R3'teki "aile değişiminde sıkıştırma" yalnız pencere taşmışsa çalışır).
+- **Bütçe:** chat geçmiş bütçesi mevcut `design_prompt_chars`; depo dilimi bütçeye sayılmaz (kendi sınırı
+  `ask_context_chars`). Yeni ayar yalnız `SessionLimits.chat_window_turns=12`.
+- **Okuma kipi (D3):** proje + `ask_tools` + dosya araçlı sürücü (`claude/codex/gemini/antigravity`) →
+  `read_only`, proje kökü, gizli deny kuralları, AST dilimi; proje + `ask_tools` + `local_http` → AST
+  dilimi + `text_only` + taslak dizini; aksi `text_only` + taslak dizini. `ask_runner.run_ask` chat için
+  genelleştirildi (`system_prompt`, `compose`, `file_tools` parametreleri).
+- **Keşfedilen yerel modeller (D2):** `api/model_catalog.ModelCatalogService` süreç boyunca görülen
+  kimlikleri hatırlar (`session/ports.ModelDiscovery`); oturum doğrulaması bunları kabul eder ve
+  `ProviderPool.allow_runtime_model` ile takma ad = kimlik olarak havuza ekler (yalnız
+  `openai_compatible_http`; yapılandırmaya yazılmaz, K4). Yeniden başlatmadan sonra mevcut oturumun
+  keşfedilmiş modeli tur başında yeniden kaydedilir; yeni oturum/model değişimi için katalog önce
+  okunmalıdır (`GET /api/models`), aksi 422 `unknown_model`.
+- **Sağlık eşlemesi:** devre `closed` → `ok`, `half_open` → `degraded`, `open` → `open`; CLI ikilisi yok ya
+  da yerel sunucu yanıtsız → `offline`; bağdaştırıcı yok → `unknown`. `stream` bağdaştırıcı varsa true.
+- **Eleştiri/Promote:** `chat` oturumunda da açıldı (defter gerektirir; defter ancak pencere taşınca
+  oluşur → öncesinde 422 `no_ledger`/`empty_spec`).
+- **Depo göçü (sessions.db v3):** `mode`/`kind` CHECK kısıtları `chat`'i içerecek şekilde `sessions` ve
+  `session_calls` tabloları SQLite'ın tablo yeniden kurma prosedürüyle (foreign_keys kapalı, tek işlem,
+  `foreign_key_check`) yeniden kuruldu; `task_run_ids_json` sütunu ve `session_tasks` tablosu eklendi.
+  Eski satırlar aynen taşınır; hata olursa işlem geri alınır.

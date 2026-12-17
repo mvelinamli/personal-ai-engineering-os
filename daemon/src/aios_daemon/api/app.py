@@ -27,6 +27,7 @@ from aios_daemon.api import (
     projects,
     routes_fs,
     routes_lab,
+    routes_models,
     routes_providers,
     routes_runs,
     routes_sessions,
@@ -41,6 +42,11 @@ from aios_daemon.api.deps import DaemonState
 from aios_daemon.api.errors import install_error_handlers
 from aios_daemon.api.hub import OrchestratorHub
 from aios_daemon.api.logging_redact import install_log_redaction, register_secret
+from aios_daemon.api.model_catalog import (
+    HttpLocalModelLister,
+    LocalModelLister,
+    ModelCatalogService,
+)
 from aios_daemon.api.projects import ProjectRegistry
 from aios_daemon.api.security import (
     LocalGuardMiddleware,
@@ -297,6 +303,7 @@ def create_app(
     token: str | None = None,
     doctor_factory: routes_system.DoctorFactory | None = None,
     probe_factory: Callable[[], Awaitable[Probe]] | None = None,
+    model_lister: LocalModelLister | None = None,
 ) -> FastAPI:
     """Daemon uygulaması. Loopback olmayan host ya da joker origin → `ValueError` (açılış reddi).
 
@@ -314,7 +321,8 @@ def create_app(
     `token`: verilirse (kurulum modundan süreç içi geçiş, ADR-009 D8) yeni üretilmez; UI'ın
     okuduğu token geçişte değişmez. `doctor_factory`: `GET /api/system/doctor` (testte sahte).
     `pool_factory`/`env_factory`/`health_checks_factory`/`now` testlerde MockAdapter havuzu, sabit
-    env, sahte `--version` denetimi ve sahte duvar saati için enjekte edilir.
+    env, sahte `--version` denetimi ve sahte duvar saati için enjekte edilir. `model_lister`:
+    yerel (`local_http`) sunucuların `/models` listesi (ADR-012 D1; testte sahte, ağ yok).
     """
     ensure_loopback(settings.host)
     bad = [o for o in settings.allowed_origins if o in ("*", "null") or not o.strip()]
@@ -439,6 +447,15 @@ def create_app(
             # Oturumlar (ADR-008): portların gerçekleri burada bağlanır (session/ ile core/ kardeş).
             session_store = SessionStore(Path(settings.sessions_db_path))
             clock = WallClock(now_fn)
+            # Model kataloğu (ADR-012 D1): oturum doğrulaması keşfedilen yerel modelleri bundan
+            # öğrenir (``ModelDiscovery`` portu); varsayılan model oturum servisinden gelir.
+            models = ModelCatalogService(
+                providers=app_cfg.providers,
+                pool=pool,
+                lister=model_lister or HttpLocalModelLister(),
+                now=now_fn,
+                default_model=lambda: sessions.default_chat_model() if sessions else ("", ""),
+            )
             sessions = SessionService(
                 session_store,
                 pool,
@@ -457,6 +474,8 @@ def create_app(
                     lookup=RegistryLookup(registry),
                 ),
                 context_cache_dir=default_cache_dir(str(aios_home)),
+                run_starter=HubRunStarter(hub),  # ADR-012 D4: sohbetten görev
+                discovery=models,
             )
             await sessions.startup()  # yarım kalan 'streaming' turlar → interrupted (D15)
             await hub.reconcile_all()
@@ -474,6 +493,7 @@ def create_app(
                 now=now_fn,
                 policy_manager=policy_manager,
                 sessions=sessions,
+                models=models,
             )
             yield
         finally:
@@ -544,5 +564,6 @@ def create_app(
     app.include_router(ws.router)
     app.include_router(ws_events.router)
     app.include_router(routes_sessions.router)
+    app.include_router(routes_models.router)
     app.include_router(ws_sessions.router)
     return app

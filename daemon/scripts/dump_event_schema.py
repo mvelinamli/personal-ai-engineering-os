@@ -9,7 +9,13 @@ import json
 from pydantic.json_schema import models_json_schema
 
 from aios_daemon.contracts.events import OSEvent, StreamHello, StreamPing
-from aios_daemon.contracts.session import SessionEvent, SessionHello, SessionPing
+from aios_daemon.contracts.session import (
+    SessionEvent,
+    SessionHello,
+    SessionPing,
+    TaskProposal,
+    TaskStarted,
+)
 
 
 def main() -> None:
@@ -22,6 +28,9 @@ def main() -> None:
             (SessionEvent, "serialization"),
             (SessionHello, "serialization"),
             (SessionPing, "serialization"),
+            # ADR-012 D4: session.task_proposed / session.task_started olay yükleri
+            (TaskProposal, "serialization"),
+            (TaskStarted, "serialization"),
         ],
         ref_template="#/components/schemas/{model}",
     )

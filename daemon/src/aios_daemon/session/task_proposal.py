@@ -1,0 +1,107 @@
+"""Sohbetten görev (ADR-012 D4): ``aios-task`` bloğu ayrıştırma ve elle görev metni; 0 token, saf.
+
+Saf ve deterministik modül: I/O, saat, rastgelelik, asyncio yok. Asistan yanıtındaki SON
+```` ```aios-task ```` çitli blok okunur: ilk boş olmayan satır başlık, kalan satırlar görev
+tanımıdır. Blok yoksa, kapanmamışsa, başlık ya da tanım boşsa veya tanım
+``TASK_REQUEST_MAX_CHARS``'ı aşarsa öneri YOKTUR (sessizce; LLM'e yeniden sorulmaz).
+"""
+
+import re
+from dataclasses import dataclass
+
+from aios_daemon.contracts.session import (
+    TASK_REQUEST_MAX_CHARS,
+    TASK_TITLE_MAX_CHARS,
+    clamp_text,
+)
+
+TASK_FENCE_LANG = "aios-task"
+MANUAL_TITLE_MAX_CHARS = 120
+SPEC_HEADER = "\n\n## Tasarım spec'i (Karar Defteri)\n"
+
+# Açılış: satır başında (en çok 3 boşluk) 3+ backtick + dil etiketi ``aios-task`` (büyük/küçük harf
+# duyarsız) ve satır sonu. Kapanış: aynı ya da daha uzun backtick dizisi tek başına.
+_OPEN_RE = re.compile(r"^ {0,3}(`{3,})[ \t]*aios-task[ \t]*$", re.IGNORECASE)
+_CLOSE_RE = re.compile(r"^ {0,3}(`{3,})[ \t]*$")
+_HEADING_RE = re.compile(r"^\s{0,3}(?:#{1,6}\s*|(?:başlık|title)\s*:\s*)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ParsedTask:
+    title: str
+    request: str
+
+
+def _blocks(text: str) -> list[list[str]]:
+    """Kapanmış ``aios-task`` bloklarının iç satırları (sırayla)."""
+    out: list[list[str]] = []
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        m = _OPEN_RE.match(lines[i])
+        if m is None:
+            i += 1
+            continue
+        fence = len(m.group(1))
+        body: list[str] = []
+        j = i + 1
+        closed = False
+        while j < len(lines):
+            c = _CLOSE_RE.match(lines[j])
+            if c is not None and len(c.group(1)) >= fence:
+                closed = True
+                break
+            body.append(lines[j])
+            j += 1
+        if not closed:
+            break  # kapanmamış blok: bozuk, öneri yok
+        out.append(body)
+        i = j + 1
+    return out
+
+
+def parse_task_block(text: str) -> ParsedTask | None:
+    """Yanıttaki son geçerli ``aios-task`` bloğu → ``ParsedTask``; yoksa/bozuksa ``None``."""
+    blocks = _blocks(text)
+    if not blocks:
+        return None
+    body = blocks[-1]
+    k = 0
+    while k < len(body) and not body[k].strip():
+        k += 1
+    if k >= len(body):
+        return None
+    title = _HEADING_RE.sub("", body[k]).strip()
+    request = "\n".join(body[k + 1 :]).strip()
+    if not title or not request or len(request) > TASK_REQUEST_MAX_CHARS:
+        return None
+    return ParsedTask(title=clamp_text(title, TASK_TITLE_MAX_CHARS), request=request)
+
+
+def title_from_text(text: str, limit: int = MANUAL_TITLE_MAX_CHARS) -> str:
+    """Elle görev başlığı: ilk boş olmayan satır (Markdown başlık işareti atılır), kırpılır."""
+    for line in text.splitlines():
+        t = _HEADING_RE.sub("", line).strip()
+        if t:
+            return clamp_text(t, limit)
+    return "Task"
+
+
+def manual_task_request(message: str, spec_markdown: str = "") -> str:
+    """Kullanıcı mesajı (+ varsa Karar Defteri spec'i) → BUILD isteği, ``TASK_REQUEST_MAX_CHARS``
+    içinde. Mesaj önceliklidir; spec kalan paya kırpılır."""
+    msg = clamp_text(message.strip(), TASK_REQUEST_MAX_CHARS)
+    spec = spec_markdown.strip()
+    room = TASK_REQUEST_MAX_CHARS - len(msg) - len(SPEC_HEADER)
+    if not spec or room <= 0:
+        return msg
+    return msg + SPEC_HEADER + clamp_text(spec, room)
+
+
+__all__ = [
+    "TASK_FENCE_LANG",
+    "ParsedTask",
+    "manual_task_request",
+    "parse_task_block",
+    "title_from_text",
+]
