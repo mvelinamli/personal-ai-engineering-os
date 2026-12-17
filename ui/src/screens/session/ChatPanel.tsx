@@ -1,13 +1,19 @@
-// Oturum akışı (Faz 8 C2): kronolojik mesajlar, canlı akış metni, hata ipuçları, uyarı bantları ve
-// altta Build ile aynı giriş kutusu. Akış içi kartlar (`children`) mesajların altında, giriş kutusunun
-// üstünde belirir. Renk yalnız sinyal: kehribar = uyarı, kırmızı = hata; model/saat nötr gri.
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { ChatTurn, ProviderHealthView, Session } from "../../api/types";
+// Oturum akışı (Faz 8 C2; ADR-012 D5): kronolojik mesajlar (Markdown + kopyalanabilir kod blokları),
+// canlı akış metni, görev kartları, hata ipuçları, uyarı bantları ve altta giriş kutusu (model seçici +
+// proje çipi). Akış içi kartlar (`children`) mesajların altında, giriş kutusunun üstünde belirir.
+// Renk yalnız sinyal: kehribar = uyarı, kırmızı = hata; model/saat nötr gri.
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type {
+  ChatTurn,
+  ModelCatalog,
+  Session,
+  SessionTask,
+  StartTaskRequest,
+} from "../../api/types";
 import type { SessionViewState } from "../../api/sessionWs";
 import { hintsFor } from "../../api/sessionWs";
 import type { StreamStatus } from "../../api/ws";
-import { Composer } from "./Composer";
-import { Button, inputCls } from "../../components/ui";
+import { Button } from "../../components/ui";
 import { useT } from "../../i18n";
 import {
   fmtTime,
@@ -15,6 +21,21 @@ import {
   SESSION_WARNING_LABEL,
   sessionErrorKindLabel,
 } from "../../lib/labels";
+import { parseMarkdown } from "../../lib/markdown";
+import { findProvider, readDismissed, setDismissed, writeLastModel } from "./chatPrefs";
+import { Composer } from "./Composer";
+import { CopyButton, Markdown } from "./Markdown";
+import { ModelPicker } from "./ModelPicker";
+import { ProjectChip } from "./ProjectChip";
+import { TaskCard, taskErrorText } from "./TaskCard";
+import type { RunStateView } from "./useRunStates";
+
+export interface CatalogState {
+  data: ModelCatalog | null;
+  loading: boolean;
+  error: string | null;
+  refresh?: () => void;
+}
 
 export interface ChatPanelProps {
   session: Session;
@@ -22,19 +43,29 @@ export interface ChatPanelProps {
   status: StreamStatus;
   busy: boolean;
   actionError: string | null;
-  providers: ProviderHealthView[];
   onSend: (content: string) => Promise<boolean>;
   onCancel: () => void;
   onChangeModel: (provider: string, model: string) => Promise<boolean>;
   onToggleAskTools: (on: boolean) => void;
   onDismissWarning: (code: string) => void;
-  /** Model formu (etiket tıklaması ya da Cmd+K) açık mı; üst bileşen yönetir. */
+  /** Model seçici açık mı (ipucu düğmesi ya da Cmd+K "Modeli değiştir"); üst bileşen yönetir. */
   modelFormOpen: boolean;
   onModelFormOpen: (open: boolean) => void;
   /** Mesajların altındaki akış içi kartlar (eleştiri, defter özeti, aktarma). */
   children?: ReactNode;
   /** Tahmini token sınırı aşıldıysa yeni tur için onay (D13); test için değiştirilebilir. */
   confirmFn?: (msg: string) => boolean;
+  /** Model kataloğu (`GET /api/models`); yoksa seçici ham takma adı gösterir. */
+  catalog?: CatalogState;
+  /** Bağlı projenin adı (yoksa null). */
+  projectName?: string | null;
+  /** Sohbetten görev (ADR-012 D4); hata fırlatır. */
+  onStartTask?: (body: StartTaskRequest) => Promise<unknown>;
+  onOpenRun?: (runId: string) => void;
+  runStates?: Record<string, RunStateView>;
+  /** Yeni sohbetten taşınan (gönderilemeyen) metin. */
+  initialDraft?: string;
+  inputRef?: Ref<HTMLTextAreaElement>;
 }
 
 const STATUS_KEY = {
@@ -47,31 +78,41 @@ const STATUS_KEY = {
 export function ChatPanel(p: ChatPanelProps) {
   const { session, state } = p;
   const t = useT();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(p.initialDraft ?? "");
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   // Token sınırı onayı (D13): banner kapatılsa da ihtiyaç kalır; onaydan sonra oturum boyunca sorulmaz.
   // Sayfa yenilenince sıfırlanır (snapshot uyarı taşımaz; sunucu sonraki turda uyarıyı yeniden yayar).
   const [needTokenOk, setNeedTokenOk] = useState(false);
   const [tokenOk, setTokenOk] = useState(false);
+  const [dismissed, setDismissedState] = useState<string[]>(() => readDismissed());
+  const [turnTaskBusy, setTurnTaskBusy] = useState<string | null>(null);
+  const [turnTaskErr, setTurnTaskErr] = useState<{ turnId: string; text: string } | null>(null);
+  const [sendingTask, setSendingTask] = useState(false);
+  const [taskSendErr, setTaskSendErr] = useState<string | null>(null);
   const hasTokenWarning = state.warnings.some((w) => w.code === "session_est_tokens");
   useEffect(() => {
     if (hasTokenWarning) setNeedTokenOk(true);
   }, [hasTokenWarning]);
   const streaming = state.inFlight !== null;
   const archived = session.status === "archived";
+  const isChat = session.mode === "chat";
+  const catalog = p.catalog?.data ?? null;
+
+  // Yanıt akarken model seçici açık kalmaz (P2-F m4; açılış da engellenir).
+  const { modelFormOpen, onModelFormOpen } = p;
+  useEffect(() => {
+    if (streaming && modelFormOpen) onModelFormOpen(false);
+  }, [streaming, modelFormOpen, onModelFormOpen]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [state.turns.length, state.inFlight?.text]);
 
-  const submit = async () => {
-    const content = text.trim();
+  const submitContent = async (content: string, clear: boolean) => {
     if (!content || sending || streaming || archived) return;
     if (!tokenOk && (needTokenOk || hasTokenWarning)) {
-      const ok = (p.confirmFn ?? ((m) => window.confirm(m)))(
-        t("session.chat.tokenConfirm"),
-      );
+      const ok = (p.confirmFn ?? ((m) => window.confirm(m)))(t("session.chat.tokenConfirm"));
       if (!ok) return;
       setTokenOk(true);
     }
@@ -79,8 +120,9 @@ export function ChatPanel(p: ChatPanelProps) {
     try {
       // Gönderim başarısızsa onay geri alınır: kullanıcı kabul ettiği turun gitmediğini görür, yeniden
       // denemede sınır uyarısı tekrar sorulur (sessizce onaylı sayılmaz).
-      if (await p.onSend(content)) setText("");
-      else setTokenOk(false);
+      if (await p.onSend(content)) {
+        if (clear) setText("");
+      } else setTokenOk(false);
     } finally {
       setSending(false);
     }
@@ -89,6 +131,93 @@ export function ChatPanel(p: ChatPanelProps) {
   const lastIdx = state.turns.length ? state.turns[state.turns.length - 1]!.idx : -1;
   const failure = state.failure;
   const hints = failure ? failure.hints : [];
+  // Başarısız turun yeniden denenmesi: ondan önceki son kullanıcı mesajı yeniden gönderilir.
+  const failedTurn = failure ? state.turns.find((x) => x.turn_id === failure.turnId) : undefined;
+  const retryContent = useMemo(() => {
+    if (!failure) return null;
+    const before = failedTurn ? state.turns.filter((x) => x.idx < failedTurn.idx) : state.turns;
+    return [...before].reverse().find((x) => x.role === "user")?.content ?? null;
+  }, [failure, failedTurn, state.turns]);
+
+  // Görevler: model önerisi asistan turuna, elle görev kullanıcı turuna bağlanır; bağlanamayanlar sonda.
+  const { byTurn, orphans } = useMemo(() => {
+    const ids = new Set(state.turns.map((x) => x.turn_id));
+    const m = new Map<string, SessionTask[]>();
+    const rest: SessionTask[] = [];
+    for (const task of state.tasks) {
+      if (task.turn_id && ids.has(task.turn_id)) m.set(task.turn_id, [...(m.get(task.turn_id) ?? []), task]);
+      else rest.push(task);
+    }
+    return { byTurn: m, orphans: rest };
+  }, [state.tasks, state.turns]);
+
+  const canStartTask = !!session.project_id && !archived && !!p.onStartTask;
+  const blockedReason = !session.project_id
+    ? t("session.task.needProject")
+    : archived
+      ? t("session.task.archived")
+      : null;
+
+  const renderCard = (task: SessionTask | null, fallbackTitle?: string, pending = false, key?: string) => (
+    <TaskCard
+      key={key ?? task?.proposal_id ?? fallbackTitle ?? "pending"}
+      task={task}
+      {...(fallbackTitle !== undefined ? { fallbackTitle } : {})}
+      pending={pending}
+      runState={task?.run_id ? p.runStates?.[task.run_id] : undefined}
+      canStart={canStartTask}
+      blockedReason={blockedReason}
+      dismissed={!!task && dismissed.includes(task.proposal_id)}
+      onStart={async (x) => {
+        await p.onStartTask?.({ proposal_id: x.proposal_id });
+      }}
+      onDismiss={(x) => setDismissedState(setDismissed(x.proposal_id, true))}
+      onRestore={(x) => setDismissedState(setDismissed(x.proposal_id, false))}
+      onOpenRun={(runId) => p.onOpenRun?.(runId)}
+    />
+  );
+
+  const startTurnTask = async (turn: ChatTurn) => {
+    if (!p.onStartTask || turnTaskBusy) return;
+    setTurnTaskBusy(turn.turn_id);
+    setTurnTaskErr(null);
+    try {
+      await p.onStartTask({ turn_id: turn.turn_id });
+    } catch (e) {
+      setTurnTaskErr({ turnId: turn.turn_id, text: taskErrorText(e, t) });
+    } finally {
+      setTurnTaskBusy(null);
+    }
+  };
+
+  // "Görev olarak gönder" (P2-F M2): yazılan metin doğrudan BUILD görevi olur; model turu açılmaz (0 token).
+  // Başarıda metin temizlenir ve kart akışta (taskStarted / session.task_started) görünür; hatada metin kalır.
+  const sendAsTask = async () => {
+    const content = text.trim();
+    if (!content || !p.onStartTask || !canStartTask || sendingTask || sending) return;
+    setSendingTask(true);
+    setTaskSendErr(null);
+    try {
+      await p.onStartTask({ request: content });
+      setText("");
+    } catch (e) {
+      setTaskSendErr(taskErrorText(e, t));
+    } finally {
+      setSendingTask(false);
+    }
+  };
+
+  const changeModel = async (provider: string, model: string) => {
+    if (provider === session.active_provider && model === session.active_model) return;
+    // Hata: oturumun modeli değişmez (seçim geri alınmış olur), ileti giriş kutusunun üstünde görünür.
+    if (await p.onChangeModel(provider, model)) writeLastModel({ provider, model });
+  };
+
+  const family = findProvider(catalog, session.active_provider)?.family ?? session.active_family ?? null;
+  // Aile bilinmiyorsa temkinli taraf: uyarı gösterilir (gizli dosya süzgeci yalnız Claude'da tam).
+  const nonClaude = family !== "anthropic";
+  const truncated = state.warnings.find((w) => w.code === "context_truncated");
+  const banners = state.warnings.filter((w) => w.code !== "context_truncated");
 
   return (
     <div className="space-y-4">
@@ -97,7 +226,7 @@ export function ChatPanel(p: ChatPanelProps) {
           {t(STATUS_KEY[p.status])}
         </p>
       )}
-      {state.warnings.map((w) => (
+      {banners.map((w) => (
         <div
           key={w.code}
           role="status"
@@ -123,12 +252,55 @@ export function ChatPanel(p: ChatPanelProps) {
       <div className="space-y-3" data-testid="turns">
         {state.turns.length === 0 && !streaming && (
           <p className="text-sm text-ink-3">
-            {session.mode === "ask" ? t("session.chat.emptyAsk") : t("session.chat.emptyDesign")}
+            {isChat
+              ? t("session.chat.emptyChat")
+              : session.mode === "ask"
+                ? t("session.chat.emptyAsk")
+                : t("session.chat.emptyDesign")}
           </p>
         )}
-        {state.turns.map((turn) => (
-          <TurnBubble key={turn.turn_id} turn={turn} hidden={streaming && state.inFlight?.turnId === turn.turn_id} />
-        ))}
+        {truncated && (
+          <p className="text-xs text-ink-3" role="status" data-testid="context-truncated">
+            {t("session.chat.contextTruncated", {
+              n: Number(truncated.extra.dropped_turns ?? 0),
+              w: Number(truncated.extra.window_turns ?? 0),
+            })}
+          </p>
+        )}
+        {state.turns.map((turn) => {
+          if (streaming && state.inFlight?.turnId === turn.turn_id) return null;
+          const tasks = byTurn.get(turn.turn_id) ?? [];
+          const mine = turn.role === "user";
+          const hasManual = mine && tasks.length > 0;
+          return (
+            <div key={turn.turn_id} className="space-y-2">
+              <TurnBubble
+                turn={turn}
+                tasks={mine ? [] : tasks}
+                renderCard={renderCard}
+                actions={
+                  <>
+                    {turn.content && <CopyButton text={turn.content} label={t("session.msg.copyMessage")} />}
+                    {mine && p.onStartTask && !hasManual && (
+                      <StartAsTaskButton
+                        disabled={!canStartTask || turnTaskBusy !== null}
+                        busy={turnTaskBusy === turn.turn_id}
+                        reason={blockedReason}
+                        onClick={() => void startTurnTask(turn)}
+                      />
+                    )}
+                  </>
+                }
+              />
+              {turnTaskErr?.turnId === turn.turn_id && (
+                <p role="alert" className="text-xs text-signal-red" data-testid="turn-task-error">
+                  {turnTaskErr.text}
+                </p>
+              )}
+              {mine && tasks.map((x) => renderCard(x))}
+            </div>
+          );
+        })}
         {state.inFlight && (
           <div className="text-sm" data-testid="in-flight">
             <div className="mb-1 text-xs text-ink-3">
@@ -139,11 +311,12 @@ export function ChatPanel(p: ChatPanelProps) {
                 </span>
               )}
             </div>
-            <div aria-live="polite" aria-atomic="false" className="whitespace-pre-wrap break-words text-ink">
-              {state.inFlight.text}
+            <div aria-live="polite" aria-atomic="false" className="text-ink">
+              <Markdown text={state.inFlight.text} renderTask={(b, i) => renderCard(null, b.title, true, `if-${i}`)} />
             </div>
           </div>
         )}
+        {orphans.map((x) => renderCard(x))}
         <div ref={endRef} />
       </div>
 
@@ -168,48 +341,75 @@ export function ChatPanel(p: ChatPanelProps) {
               )}
             </p>
           ))}
+          {retryContent && !archived && (
+            <button
+              type="button"
+              className="text-xs underline disabled:opacity-40"
+              disabled={sending || p.busy}
+              onClick={() => void submitContent(retryContent, false)}
+            >
+              {t("session.msg.retry")}
+            </button>
+          )}
         </div>
       )}
 
       {p.children}
 
-      {p.modelFormOpen && (
-        <ModelForm
-          session={session}
-          providers={p.providers}
-          disabled={streaming || p.busy}
-          onToggleAskTools={p.onToggleAskTools}
-          onChange={async (prov, model) => {
-            if (await p.onChangeModel(prov, model)) p.onModelFormOpen(false);
-          }}
-        />
-      )}
-
       <Composer
         value={text}
-        onChange={setText}
-        onSubmit={() => void submit()}
-        placeholder={session.mode === "ask" ? t("session.chat.placeholderAsk") : t("session.chat.placeholderDesign")}
+        onChange={(v) => {
+          setText(v);
+          if (taskSendErr) setTaskSendErr(null);
+        }}
+        onSubmit={() => void submitContent(text.trim(), true)}
+        placeholder={
+          isChat
+            ? t("session.chat.placeholderChat")
+            : session.mode === "ask"
+              ? t("session.chat.placeholderAsk")
+              : t("session.chat.placeholderDesign")
+        }
         ariaLabel={t("session.chat.message")}
         submitLabel={t("session.chat.send")}
         canSubmit={!!text.trim() && !sending && !streaming && !archived}
         disabled={archived}
-        error={p.actionError}
+        error={taskSendErr ?? p.actionError}
+        readOnly={sending || sendingTask}
+        {...(p.inputRef ? { inputRef: p.inputRef } : {})}
+        {...(p.onStartTask
+          ? {
+              alt: {
+                label: sendingTask ? t("session.task.starting") : t("session.chat.sendAsTask"),
+                hint: t("session.chat.sendAsTaskHint"),
+                onRun: () => void sendAsTask(),
+                disabled: !canStartTask || !text.trim() || sendingTask || sending,
+                reason: blockedReason,
+              },
+            }
+          : {})}
         leading={
           <>
-            <button
-              type="button"
-              className="truncate text-xs text-ink-3 hover:text-ink"
-              onClick={() => p.onModelFormOpen(!p.modelFormOpen)}
-              aria-expanded={p.modelFormOpen}
-              title={t("session.chat.changeModel")}
-            >
-              {session.active_model}
-            </button>
-            {session.mode === "ask" && session.ask_tools && (
-              <span className="shrink-0 text-xs text-ink-3" data-testid="ask-tools-tag">
-                {t("session.chat.toolsOn")}
-              </span>
+            <ModelPicker
+              catalog={catalog}
+              loading={p.catalog?.loading ?? false}
+              error={p.catalog?.error ?? null}
+              {...(p.catalog?.refresh ? { onRefresh: p.catalog.refresh } : {})}
+              value={{ provider: session.active_provider, model: session.active_model }}
+              fallbackLabel={session.active_model}
+              disabled={streaming || p.busy || archived}
+              open={p.modelFormOpen}
+              onOpenChange={p.onModelFormOpen}
+              onSelect={(c) => void changeModel(c.provider, c.model)}
+            />
+            {session.mode !== "design" && (
+              <ProjectChip
+                projectName={session.project_id ? (p.projectName ?? session.project_id) : null}
+                readOn={session.ask_tools}
+                disabled={streaming || p.busy || archived}
+                nonClaude={nonClaude}
+                onToggle={() => p.onToggleAskTools(!session.ask_tools)}
+              />
             )}
           </>
         }
@@ -225,19 +425,64 @@ export function ChatPanel(p: ChatPanelProps) {
   );
 }
 
-function TurnBubble({ turn, hidden }: { turn: ChatTurn; hidden: boolean }) {
+function StartAsTaskButton({
+  disabled,
+  busy,
+  reason,
+  onClick,
+}: {
+  disabled: boolean;
+  busy: boolean;
+  reason: string | null;
+  onClick: () => void;
+}) {
   const t = useT();
-  if (hidden) return null;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={disabled && reason ? reason : t("session.msg.startAsTaskHint")}
+      onClick={onClick}
+      className="text-xs text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {busy ? t("session.task.starting") : t("session.msg.startAsTask")}
+      {disabled && reason && <span className="sr-only"> ({reason})</span>}
+    </button>
+  );
+}
+
+function TurnBubble({
+  turn,
+  tasks,
+  renderCard,
+  actions,
+}: {
+  turn: ChatTurn;
+  /** Bu asistan turuna bağlı model önerileri (sonuncusu metindeki son görev bloğunun yerine çizilir). */
+  tasks: SessionTask[];
+  renderCard: (task: SessionTask | null, fallbackTitle?: string, pending?: boolean, key?: string) => ReactNode;
+  actions: ReactNode;
+}) {
+  const t = useT();
   const mine = turn.role === "user";
   const bad = turn.status === "failed" || turn.status === "interrupted";
+  // Tek ayrıştırma: aynı bloklar hem çizime hem "görev bloğu var mı" sorusuna gider (P2-F M1).
+  const blocks = useMemo(() => (mine || !turn.content ? null : parseMarkdown(turn.content)), [mine, turn.content]);
+  // Son görev bloğu (daemon sonuncuyu okur) ilk öneriyle eşlenir; bloğu olmayan öneri metnin altına çizilir.
+  const placed = !mine && tasks.length > 0 && !!blocks?.some((b) => b.kind === "task");
   return (
-    <div data-testid={`turn-${turn.idx}`} className={mine ? "ml-12 rounded bg-elevated p-3 text-sm text-ink" : "text-sm text-ink"}>
+    <div
+      data-testid={`turn-${turn.idx}`}
+      className={mine ? "group ml-12 rounded bg-elevated p-3 text-sm text-ink" : "group text-sm text-ink"}
+    >
       <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-        <span>{mine
+        <span>
+          {mine
             ? t("session.chat.you")
             : turn.role === "critique"
               ? t("session.chat.critique")
-              : (turn.model_name ?? t("session.chat.assistant"))}</span>
+              : (turn.model_name ?? t("session.chat.assistant"))}
+        </span>
         <span>{fmtTime(turn.created_at)}</span>
         {bad && (
           <span className="text-signal-red">
@@ -246,82 +491,32 @@ function TurnBubble({ turn, hidden }: { turn: ChatTurn; hidden: boolean }) {
           </span>
         )}
       </div>
-      <div className="whitespace-pre-wrap break-words">{turn.content || (bad ? t("session.chat.noReply") : "")}</div>
+      {mine ? (
+        <div className="whitespace-pre-wrap break-words">{turn.content}</div>
+      ) : turn.content ? (
+        <Markdown
+          text={turn.content}
+          {...(blocks ? { blocks } : {})}
+          renderTask={(b, i, last) => {
+            if (last && tasks[0]) return renderCard(tasks[0], b.title);
+            return renderCard(null, b.title, !b.closed, `${turn.turn_id}-b${i}`);
+          }}
+        />
+      ) : (
+        <div>{bad ? t("session.chat.noReply") : ""}</div>
+      )}
+      {/* Metinde bloğu bulunmayan öneriler (ör. çit biçimi farklı) yine kart olarak gösterilir. */}
+      {tasks.slice(placed ? 1 : 0).map((x) => (
+        <div key={x.proposal_id} className="mt-2">
+          {renderCard(x)}
+        </div>
+      ))}
       {!mine && (turn.referenced_files?.length ?? 0) > 0 && (
         <p className="mt-1 break-words text-xs text-ink-3">{t("session.chat.files", { list: turn.referenced_files!.join(", ") })}</p>
       )}
-    </div>
-  );
-}
-
-function ModelForm({
-  session,
-  providers,
-  disabled,
-  onChange,
-  onToggleAskTools,
-}: {
-  session: Session;
-  providers: ProviderHealthView[];
-  disabled: boolean;
-  onChange: (provider: string, model: string) => Promise<void>;
-  onToggleAskTools: (on: boolean) => void;
-}) {
-  const t = useT();
-  const [provider, setProvider] = useState(session.active_provider);
-  const [model, setModel] = useState(session.active_model);
-  const names = Array.from(new Set([session.active_provider, ...providers.map((p) => p.provider)]));
-  const health = providers.find((p) => p.provider === provider);
-  return (
-    <div className="space-y-2 rounded-lg border border-line bg-surface p-3" data-testid="model-form">
-      <div className="flex flex-wrap gap-2">
-        <select
-          aria-label={t("session.new.provider")}
-          className={`${inputCls} w-auto`}
-          value={provider}
-          onChange={(e) => setProvider(e.target.value)}
-        >
-          {names.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-        <input
-          aria-label={t("session.new.model")}
-          className={`${inputCls} w-48`}
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder={t("session.new.modelName")}
-        />
-        <Button
-          disabled={disabled || !provider || !model.trim()}
-          onClick={() => void onChange(provider, model.trim())}
-        >
-          {t("session.chat.change")}
-        </Button>
+      <div className="mt-1 flex flex-wrap items-center gap-3" data-testid={`turn-actions-${turn.idx}`}>
+        {actions}
       </div>
-      {health && health.state !== "closed" && (
-        <p className="text-xs text-signal-amber">
-          {t(health.state === "open" ? "session.chat.circuitOpen" : "session.chat.circuitHalf", {
-            reason: health.reason ?? "",
-          })}
-        </p>
-      )}
-      {session.mode === "ask" && (
-        <label className="flex items-center gap-2 text-xs text-ink-2">
-          <input
-            type="checkbox"
-            checked={session.ask_tools}
-            disabled={disabled}
-            onChange={(e) => onToggleAskTools(e.target.checked)}
-          />
-          {t("session.new.askTools")}
-        </label>
-      )}
-      <p className="text-xs text-ink-3">
-        {t("session.chat.modelNote")}
-      </p>
     </div>
   );
 }

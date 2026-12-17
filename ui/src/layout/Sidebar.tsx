@@ -58,7 +58,7 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
       <button
         type="button"
         data-closes-overlay=""
-        onClick={() => dispatch({ type: "openSession", mode: "design", id: null })}
+        onClick={() => dispatch({ type: "newChat" })}
         className="rounded border border-line bg-elevated px-2 py-1.5 text-left text-sm text-ink hover:bg-white/10"
       >
         {t("shell.nav.new")}
@@ -98,9 +98,9 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
             key={s.session_id}
             type="button"
             data-closes-overlay=""
-            aria-current={state.selectedSession.design === s.session_id ? "true" : undefined}
-            onClick={() => dispatch({ type: "openSession", mode: "design", id: s.session_id })}
-            className={navCls(state.mode === "design" && state.selectedSession.design === s.session_id)}
+            aria-current={state.selectedSession === s.session_id ? "true" : undefined}
+            onClick={() => dispatch({ type: "openSession", id: s.session_id })}
+            className={navCls(state.selectedSession === s.session_id)}
           >
             {s.title}
           </button>
@@ -149,7 +149,6 @@ function ProjectRow({ project: p }: { project: ProjectInfo }) {
         aria-current={active ? "true" : undefined}
         onClick={() => {
           dispatch({ type: "setProject", projectId: p.id });
-          dispatch({ type: "setMode", mode: "build" });
           dispatch({ type: "setView", view: "workspace" });
           dispatch({ type: "openTab", tab: projectTab(p) });
         }}

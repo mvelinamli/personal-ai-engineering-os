@@ -31,9 +31,8 @@ export function SessionCommands() {
           SESSION_MODE_LABEL[s.mode] ?? s.mode,
           ...(isArchived ? [t("session.cmd.archiveKeyword")] : []),
         ],
-        // ADR-012 P1 uyum: "chat" oturumları P2'deki birleşik panele dek DESIGN görünümünde açılır.
-        run: ({ dispatch }) =>
-          dispatch({ type: "openSession", mode: s.mode === "chat" ? "design" : s.mode, id: s.session_id }),
+        // ADR-012 D5: tüm oturumlar (chat ve eski ask/design) aynı birleşik panelde açılır.
+        run: ({ dispatch }) => dispatch({ type: "openSession", id: s.session_id }),
       });
       return [...(activeList ?? []).map((s) => mk(s, false)), ...(archivedList ?? []).map((s) => mk(s, true))];
     }, [activeList, archivedList, t]),

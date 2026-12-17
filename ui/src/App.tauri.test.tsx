@@ -169,7 +169,7 @@ describe("App (Tauri)", () => {
 });
 
 describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
-  it("Ask modu açılır; oturum listesi ve snapshot token ile çekilir; WS URL'i token taşır", async () => {
+  it("eski Ask oturumu açılır; oturum listesi ve snapshot token ile çekilir; WS URL'i token taşır", async () => {
     const sess = {
       session_id: "s1",
       mode: "ask",
@@ -218,11 +218,11 @@ describe("App (Tauri) — Ask/Design oturum ekranı (ADR-008 DoD 11)", () => {
     tauriWith(st("ready"), ["GIZLI_T1"]);
     render(<App />);
     await demoInMain();
-    act(() => screen.getByRole("button", { name: "Sor" }).click());
-    expect(screen.getByRole("button", { name: "Sor" })).toHaveAttribute("aria-pressed", "true");
+    // ADR-012: mod seçici yok; ajan paneli doğrudan sohbet panelidir. Eski Ask oturumu listede etiketli.
+    expect(screen.queryByRole("button", { name: "Sor" })).toBeNull();
     // Oturum seçici (akışın üstünde): listede kayıtlı oturum seçilir.
     const picker = await screen.findByRole("combobox", { name: "Oturum" });
-    await waitFor(() => expect(within(picker).getAllByRole("option", { name: /Soru oturumu/ }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(picker).getAllByRole("option", { name: /\[Ask \(eski\)\] Soru oturumu/ }).length).toBeGreaterThan(0));
     expect(seen.find((r) => r.url.includes("/api/sessions?"))?.auth).toBe("Bearer GIZLI_T1");
     fireEvent.change(picker, { target: { value: "s1" } });
     await waitFor(() => expect(sockets).toHaveLength(1));

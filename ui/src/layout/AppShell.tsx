@@ -106,7 +106,7 @@ export function AppShell({
   // refreshSeq yalnız yeniden doğrulatır (revalidateKey): liste yenilenirken eski veri görünür kalır.
   const projects = useLoader(() => api.listProjects(), [api], refreshSeq);
   const drafts = useLoader(
-    () => api.listSessions({ mode: "design", drafts_only: true, status: "active", limit: 20 }),
+    () => api.listSessions({ drafts_only: true, status: "active", limit: 20 }),
     [api],
     refreshSeq,
   );
@@ -293,7 +293,7 @@ export function AppShell({
           break;
         case "KeyN":
           e.preventDefault();
-          dispatch({ type: "openSession", mode: st.mode === "ask" ? "ask" : "design", id: null });
+          dispatch({ type: "newChat" });
           break;
         case "KeyI": {
           e.preventDefault();

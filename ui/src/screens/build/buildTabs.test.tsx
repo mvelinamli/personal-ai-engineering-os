@@ -166,9 +166,8 @@ describe("ProjectOverview", () => {
     wrap(client(), { activeProjectId: "P" }, <ProjectOverview project={PROJECT} />);
     expect(screen.getByRole("heading", { name: "demo" })).toBeInTheDocument();
     expect(screen.getByText("/tmp/demo")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "İstek panelini aç" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ajan panelini aç" }));
     expect(st.agentOpen).toBe(true);
-    expect(st.mode).toBe("build");
     fireEvent.click(await screen.findByRole("button", { name: "A" }));
     expect(st.activeTabId).toBe("run:A");
     fireEvent.click(screen.getByRole("button", { name: "Kaydı sil" }));

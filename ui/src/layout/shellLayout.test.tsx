@@ -392,15 +392,15 @@ describe("kısayollar (ADR-010 D9)", () => {
     expect(st.activity).toBe("explorer");
   });
 
-  it("⌘N ajan panelinde yeni oturum açar (kapalı paneli açar); Ask modunda Ask", () => {
-    setup({ agentOpen: false });
+  it("⌘N ajan panelinde yeni sohbet açar (kapalı paneli açar, seçimi temizler; mod yok)", () => {
+    setup({ agentOpen: false, selectedSession: "s1" });
     key("KeyN");
     expect(st.agentOpen).toBe(true);
-    expect(st.mode).toBe("design");
-    expect(st.selectedSession.design).toBeNull();
-    act(() => send({ type: "setMode", mode: "ask" }));
+    expect(st.selectedSession).toBeNull();
+    expect(st.newChatSeq).toBe(1);
+    expect("mode" in st).toBe(false);
     key("KeyN");
-    expect(st.mode).toBe("ask");
+    expect(st.newChatSeq).toBe(2);
   });
 
   it("⌘W bilinçli olarak bağlı değildir: hiçbir durum değişmez ve olay engellenmez", () => {

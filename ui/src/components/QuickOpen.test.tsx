@@ -28,7 +28,7 @@ function setup(projectId: string | null, files: (q: string) => Response = () => 
   const onClose = vi.fn();
   render(
     <ApiContext.Provider value={api}>
-      <ShellProvider initial={{ activeProjectId: projectId, mode: "ask" }}>
+      <ShellProvider initial={{ activeProjectId: projectId, view: "lab" }}>
         <QuickOpen onClose={onClose} />
         <Probe />
       </ShellProvider>
@@ -51,7 +51,7 @@ describe("QuickOpen", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     expect(st.tabs.map((t) => t.id)).toEqual(["file:p1:src/lib/util.ts"]);
     expect(st.tabs[0]?.preview).toBe(false);
-    expect(st.mode).toBe("build");
+    expect(st.view).toBe("workspace");
     expect(onClose).toHaveBeenCalled();
   });
 

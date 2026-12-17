@@ -38,39 +38,48 @@ describe("App smoke", () => {
   });
 });
 
-describe("çalışma modu (Ask | Design | Build)", () => {
-  it("varsayılan Build; Ask/Design oturum listesini gösterir, Build'e dönünce Workspace gelir", async () => {
+describe("birleşik sohbet paneli (ADR-012 D5)", () => {
+  it("mod seçici ve BUILD istek kutusu yok; oturum listesi tüm modları (mode süzgeçsiz) getirir; eski Design oturumu etiketli açılır", async () => {
     const urls: string[] = [];
+    const legacy = {
+      session_id: "d1", mode: "design", title: "Eski tasarım", project_id: null, active_provider: "claude", active_model: "opus",
+      model_source: "config", active_family: "anthropic", ask_tools: true, status: "active", ledger_rev: 0, promoted_run_id: null,
+      promoted_project_id: null, created_at: "2026-12-15T10:00:00Z", updated_at: "2026-12-15T10:00:00Z",
+    };
     const fetchFn = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
       urls.push(u);
       if (u.endsWith("/api/projects"))
         return json([{ id: "p1", name: "demo", path: "/tmp/demo", added_at: "2026-12-13T10:00:00Z" }]);
+      if (u.includes("/api/sessions?") && u.includes("status=active") && !u.includes("drafts_only")) return json([legacy]);
+      if (u.includes("/api/sessions/d1/snapshot"))
+        return json({ session: legacy, turns: [], ledger: null, last_seq: 0, in_flight: null, critiques: [], tasks: [] });
       return json([]);
     });
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        onopen = null;
+        onmessage = null;
+        onclose = null;
+        onerror = null;
+        close() {}
+      },
+    );
     render(<App client={client} />);
-    const group = await screen.findByRole("group", { name: "Çalışma modu" });
-    expect(group.querySelector("[aria-pressed=true]")).toHaveTextContent("İnşa");
-    const main = within(screen.getByRole("main"));
-    const agent = within(screen.getByRole("complementary", { name: "Ajan paneli" }));
-    // BUILD isteği ajan panelindedir (ADR-010 P3); orta alanda istek kutusu yok.
-    expect(await agent.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
-    expect(main.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
-    expect(screen.getAllByRole("group", { name: "Çalışma modu" })).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Tasarla" }));
-    expect(await screen.findByText("Yeni Design oturumu")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Oturum" })).toBeInTheDocument();
-    expect(agent.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
-    await waitFor(() => expect(urls.some((u) => u.includes("/api/sessions?") && u.includes("mode=design"))).toBe(true));
-
-    fireEvent.click(screen.getByRole("button", { name: "Sor" }));
-    expect(await screen.findByText("Yeni Ask oturumu")).toBeInTheDocument();
-    await waitFor(() => expect(urls.some((u) => u.includes("mode=ask"))).toBe(true));
-
-    fireEvent.click(screen.getByRole("button", { name: "İnşa" }));
-    expect(await agent.findByRole("textbox", { name: "Yeni istek" })).toBeInTheDocument();
+    const agent = within(await screen.findByRole("complementary", { name: "Ajan paneli" }));
+    expect(await agent.findByTestId("new-chat")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Çalışma modu" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
+    const picker = agent.getByRole("combobox", { name: "Oturum" });
+    await waitFor(() => expect(within(picker).getByRole("option", { name: /\[Design \(eski\)\] Eski tasarım/ })).toBeInTheDocument());
+    expect(urls.filter((u) => u.includes("/api/sessions?")).every((u) => !u.includes("mode="))).toBe(true);
+    fireEvent.change(picker, { target: { value: "d1" } });
+    expect(await agent.findByTestId("legacy-tag")).toHaveTextContent("Design (eski)");
+    // Eski oturumda da yazma alanı çalışır (R9).
+    expect(agent.getByLabelText("Mesaj")).toBeEnabled();
+    vi.unstubAllGlobals();
   });
 });
 

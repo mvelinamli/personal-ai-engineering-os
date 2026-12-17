@@ -1,5 +1,5 @@
 // Kabuk durumu (Faz 8 B1; ADR-010): etkinlik, sekmeler, bölge açık/kapalı + boyutlar, aktif proje,
-// mod, komut paleti. Router yok; sonraki paketler bu bağlama (`useShell`) bağlanır.
+// ajan panelinde seçili sohbet, komut paleti (ADR-012 D5: mod alanı yok). Router yok; sonraki paketler bu bağlama (`useShell`) bağlanır.
 import {
   createContext,
   createElement,
@@ -94,7 +94,6 @@ export type LabSection = "general" | "stats" | "shadow" | "advisor";
 export const LAB_SECTIONS: readonly LabSection[] = ["general", "stats", "shadow", "advisor"];
 export type SettingsSection = "health" | "providers" | "setup" | "language";
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["health", "providers", "setup", "language"];
-export type ShellMode = "ask" | "design" | "build";
 
 export interface ShellState {
   /** Türetilmiş uyumluluk alanı (`activityToView`). Aşama 2+ `activity` kullanır. */
@@ -108,11 +107,12 @@ export interface ShellState {
   agentOpen: boolean;
   sizes: PanelSizes;
   activeProjectId: string | null;
-  mode: ShellMode;
   sidebarOpen: boolean;
   paletteOpen: boolean;
-  /** Mod başına seçili ASK/DESIGN oturumu (mod değişince kaybolmaz). */
-  selectedSession: { ask: string | null; design: string | null };
+  /** Ajan panelinde seçili oturum (ADR-012 D5); null: yeni sohbet (ilk mesajda oluşturulur). */
+  selectedSession: string | null;
+  /** "Yeni sohbet" (⌘N) isteği sayacı: ajan paneli yazma alanına odaklanır. */
+  newChatSeq: number;
   /** Aktif BUILD koşusu; proje değişince sıfırlanır. */
   activeRunId: string | null;
   /** Cmd+K "Projeyi sil" isteği: Build ekranı bu projeyi onay kutusuyla açar. */
@@ -158,10 +158,11 @@ export type ShellAction =
   /** Kenar çubuğu proje/taslak listelerini yeniden yükletir. */
   | { type: "refreshSidebar" }
   | { type: "requestDeleteProject"; projectId: string | null }
-  | { type: "setMode"; mode: ShellMode }
-  | { type: "selectSession"; mode: "ask" | "design"; id: string | null }
-  /** Oturumu ajan panelinde aç: panel açılır, mod oturumun modu, seçim ayarlanır. */
-  | { type: "openSession"; mode: "ask" | "design"; id: string | null }
+  | { type: "selectSession"; id: string | null }
+  /** Oturumu ajan panelinde aç: panel açılır, seçim ayarlanır. */
+  | { type: "openSession"; id: string | null }
+  /** Yeni sohbet (⌘N): panel açılır, seçim temizlenir, yazma alanı odak alır (ADR-012 D5). */
+  | { type: "newChat" }
   | { type: "toggleSidebar" }
   | { type: "setSidebar"; open: boolean }
   | { type: "setPalette"; open: boolean }
@@ -297,10 +298,10 @@ export function initialShellState(
     agentOpen: pref?.agentOpen ?? true,
     sizes: pref?.sizes ?? { ...DEFAULT_SIZES },
     activeProjectId: null,
-    mode: "build",
     sidebarOpen: pref?.sidebarOpen ?? readSidebarPref(),
     paletteOpen: false,
-    selectedSession: { ask: null, design: null },
+    selectedSession: null,
+    newChatSeq: 0,
     activeRunId: null,
     deleteProjectRequest: null,
     refreshSeq: 0,
@@ -314,10 +315,10 @@ export function initialShellState(
   };
 }
 
-/** Build ekranından çıkılınca (başka görünüm ya da Ask/Design) bekleyen "Projeyi sil" isteği düşer:
- *  aksi halde Build'e dönüşte onay kutusu kullanıcı istemeden yeniden açılırdı. */
+/** Çalışma alanından çıkılınca (Lab/Ayarlar) bekleyen "Projeyi sil" isteği düşer:
+ *  aksi halde çalışma alanına dönüşte onay kutusu kullanıcı istemeden yeniden açılırdı. */
 function leaveBuildGuard(s: ShellState): ShellState {
-  const inBuild = s.view === "workspace" && s.mode === "build";
+  const inBuild = s.view === "workspace";
   return inBuild || s.deleteProjectRequest === null
     ? s
     : { ...s, deleteProjectRequest: null };
@@ -449,25 +450,12 @@ export function shellReducer(s: ShellState, a: ShellAction): ShellState {
       return { ...s, deleteProjectRequest: a.projectId };
     case "refreshSidebar":
       return { ...s, refreshSeq: s.refreshSeq + 1 };
-    case "setMode":
-      // Ask/Design oturumları ajan panelinde yaşar: moda geçmek paneli de açar.
-      return leaveBuildGuard({
-        ...s,
-        mode: a.mode,
-        agentOpen: a.mode === "build" ? s.agentOpen : true,
-      });
     case "selectSession":
-      return {
-        ...s,
-        selectedSession: { ...s.selectedSession, [a.mode]: a.id },
-      };
+      return s.selectedSession === a.id ? s : { ...s, selectedSession: a.id };
     case "openSession":
-      return leaveBuildGuard({
-        ...s,
-        agentOpen: true,
-        mode: a.mode,
-        selectedSession: { ...s.selectedSession, [a.mode]: a.id },
-      });
+      return { ...s, agentOpen: true, selectedSession: a.id };
+    case "newChat":
+      return { ...s, agentOpen: true, selectedSession: null, newChatSeq: s.newChatSeq + 1 };
     case "toggleSidebar":
       return { ...s, sidebarOpen: !s.sidebarOpen };
     case "setSidebar":

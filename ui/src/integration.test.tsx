@@ -51,7 +51,7 @@ function Probe() {
 function setup(initial: Partial<ShellState>) {
   return render(
     <ApiContext.Provider value={client()}>
-      <ShellProvider initial={{ view: "workspace", mode: "build", activeProjectId: "P", ...initial }}>
+      <ShellProvider initial={{ view: "workspace", activeProjectId: "P", ...initial }}>
         <Probe />
         <Shell gen={0} />
       </ShellProvider>
@@ -66,21 +66,27 @@ function setWidth(w: number) {
 }
 
 describe("P3+P4 entegrasyonu", () => {
-  it("BUILD modunda ajan paneli BuildRequestPanel'dir; orta alanda istek kutusu yoktur", async () => {
+  it("ajan paneli birleşik sohbet panelidir (ADR-012): mod seçici ve BUILD istek kutusu yoktur", async () => {
     setup({ tabs: [projectTab(PROJECT)], activeTabId: "project:P" });
     const agent = within(screen.getByRole("complementary", { name: "Ajan paneli" }));
-    expect(await agent.findByTestId("build-request-panel")).toBeInTheDocument();
-    expect(within(screen.getByRole("main")).queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
+    expect(await agent.findByTestId("new-chat")).toBeInTheDocument();
+    expect(agent.getByRole("textbox", { name: "Mesaj" })).toBeInTheDocument();
+    expect(agent.getByRole("button", { name: /^Model:/ })).toHaveAttribute("aria-haspopup", "listbox");
+    expect(screen.queryByRole("group", { name: "Çalışma modu" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "İnşa" })).toBeNull();
+    expect(screen.queryByTestId("build-request-panel")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
     expect(screen.getByTestId("project-overview")).toBeInTheDocument();
+    // Etkin proje çipte görünür (proje sohbete otomatik bağlanır).
+    expect(await agent.findByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
   });
 
-  it("proje sekmesindeki 'İstek panelini aç' kapalı ajan panelini BUILD modunda açar", async () => {
-    setup({ tabs: [projectTab(PROJECT)], activeTabId: "project:P", agentOpen: false, mode: "ask" });
+  it("proje sekmesindeki 'Ajan panelini aç' kapalı ajan panelini açar (sohbet korunur)", async () => {
+    setup({ tabs: [projectTab(PROJECT)], activeTabId: "project:P", agentOpen: false });
     expect(screen.queryByRole("complementary", { name: "Ajan paneli" })).toBeNull();
-    fireEvent.click(within(await screen.findByTestId("project-overview")).getByRole("button", { name: "İstek panelini aç" }));
+    fireEvent.click(within(await screen.findByTestId("project-overview")).getByRole("button", { name: "Ajan panelini aç" }));
     expect(st.agentOpen).toBe(true);
-    expect(st.mode).toBe("build");
-    expect(await screen.findByTestId("build-request-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("new-chat")).toBeInTheDocument();
   });
 
   it("spec sekmesi etkinken proje/koşu/merge yönlendirmesinden önceliklidir", async () => {
@@ -101,15 +107,15 @@ describe("P3+P4 entegrasyonu", () => {
   it("ajan paneli kapalıyken ve etkin koşu yokken orta alan paneli açma ipucu gösterir", async () => {
     setup({ tabs: [], activeTabId: null, agentOpen: false });
     const hint = await screen.findByTestId("open-agent-hint");
-    fireEvent.click(within(hint).getByRole("button", { name: "İstek panelini aç" }));
+    fireEvent.click(within(hint).getByRole("button", { name: "Ajan panelini aç" }));
     expect(st.agentOpen).toBe(true);
-    expect(await screen.findByTestId("build-request-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("new-chat")).toBeInTheDocument();
     expect(screen.queryByTestId("open-agent-hint")).toBeNull();
   });
 
   it("dar pencerede centerFirst ajan panelini söker değil gizler (DOM'da kalır, inert)", async () => {
     setup({ tabs: [runTab("P", "A")], activeTabId: "run:A", activeRunId: "A" });
-    const panel = await screen.findByTestId("build-request-panel");
+    const panel = await screen.findByTestId("new-chat");
     const box = panel.querySelector("textarea") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "yarım" } });
     setWidth(850);
@@ -119,7 +125,7 @@ describe("P3+P4 entegrasyonu", () => {
     expect(aside).toHaveAttribute("hidden");
     expect(aside).toHaveAttribute("inert");
     setWidth(1440);
-    expect((screen.getByTestId("build-request-panel").querySelector("textarea") as HTMLTextAreaElement).value).toBe("yarım");
+    expect((screen.getByTestId("new-chat").querySelector("textarea") as HTMLTextAreaElement).value).toBe("yarım");
     expect(screen.getByRole("complementary", { name: "Ajan paneli" })).toBe(aside);
   });
 });

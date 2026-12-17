@@ -9,6 +9,10 @@ import type {
   ApiError,
   ApplyFindingResponse,
   ChangeModelRequest,
+  ModelCatalog,
+  SessionTask,
+  StartTaskRequest,
+  StartTaskResponse,
   CreateSessionRequest,
   DecisionLedger,
   LedgerRevisionInfo,
@@ -531,6 +535,12 @@ export class ApiClient {
   cancelTurn = (id: string) => this.request<Session>("POST", `/api/sessions/${enc(id)}/turns/cancel`);
   changeModel = (id: string, body: ChangeModelRequest) =>
     this.request<Session>("PATCH", `/api/sessions/${enc(id)}/model`, body);
+  /** `GET /api/models` (ADR-012 D1): sağlayıcı × model kataloğu; yerel modeller canlı keşfedilir. */
+  models = () => this.request<ModelCatalog>("GET", "/api/models");
+  sessionTasks = (id: string) => this.request<SessionTask[]>("GET", `/api/sessions/${enc(id)}/tasks`);
+  /** `POST /api/sessions/{id}/tasks` (ADR-012 D4): `proposal_id`, `turn_id` ya da `request` (tam biri). */
+  startSessionTask = (id: string, body: StartTaskRequest) =>
+    this.request<StartTaskResponse>("POST", `/api/sessions/${enc(id)}/tasks`, body);
   /** Defter yoksa `null` döner. */
   sessionLedger = (id: string) =>
     this.request<DecisionLedger | null>("GET", `/api/sessions/${enc(id)}/ledger`);

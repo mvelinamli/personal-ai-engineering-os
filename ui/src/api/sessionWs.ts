@@ -27,6 +27,7 @@ import type {
   Session,
   SessionEvent,
   SessionSnapshot,
+  SessionTask,
   TurnAccepted,
 } from "./types";
 
@@ -115,6 +116,8 @@ export interface SessionViewState {
   resyncAttempts: number;
   /** Son model değişikliği bildirimi (görüntü). */
   modelNotice: string | null;
+  /** Görev önerileri / başlatılmış görevler (ADR-012 D4): snapshot `tasks` + `task_*` olayları. */
+  tasks: SessionTask[];
 }
 
 export const INITIAL_SESSION_STATE: SessionViewState = {
@@ -134,6 +137,7 @@ export const INITIAL_SESSION_STATE: SessionViewState = {
   missingUserIdx: null,
   resyncAttempts: 0,
   modelNotice: null,
+  tasks: [],
 };
 
 /** Bayat snapshot'ın ardından en fazla bu kadar yeniden çekme istenir (sonsuz döngü yok). */
@@ -148,7 +152,9 @@ export type SessionAction =
   | { kind: "critiqueStarted" }
   | { kind: "critiqueFailed" }
   | { kind: "resyncDone" }
-  | { kind: "dismissWarning"; code: string };
+  | { kind: "dismissWarning"; code: string }
+  /** `POST /tasks` yanıtı (olay gecikse de kart hemen koşuya bağlanır). */
+  | { kind: "taskStarted"; task: Pick<SessionTask, "proposal_id" | "run_id" | "title"> & Partial<SessionTask>; now: string };
 
 const MAX_CLOSED = 100;
 
@@ -166,6 +172,25 @@ function num(v: unknown, d = 0): number {
 }
 function strList(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+/** Görevi `proposal_id` ile birleştirir; başlatılmış (run_id dolu) kayıt başlatılmamışla ezilmez. */
+export function upsertTask(tasks: SessionTask[], t: SessionTask): SessionTask[] {
+  const i = tasks.findIndex((x) => x.proposal_id === t.proposal_id);
+  if (i < 0) return [...tasks, t];
+  const cur = tasks[i]!;
+  const merged: SessionTask = {
+    ...cur,
+    ...t,
+    run_id: t.run_id ?? cur.run_id ?? null,
+    started_at: t.started_at ?? cur.started_at ?? null,
+    turn_id: t.turn_id ?? cur.turn_id ?? null,
+  };
+  return tasks.map((x, k) => (k === i ? merged : x));
+}
+
+function mergeTasks(base: SessionTask[], add: readonly SessionTask[]): SessionTask[] {
+  return add.reduce((acc, t) => upsertTask(acc, t), base);
 }
 
 function close(state: SessionViewState, turnId: string): string[] {
@@ -319,6 +344,48 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         failure: null,
       };
     }
+    case "session.task_proposed": {
+      const proposalId = str(p.proposal_id);
+      if (!proposalId) return state;
+      const task: SessionTask = {
+        proposal_id: proposalId,
+        session_id: ev.session_id,
+        turn_id: typeof p.turn_id === "string" ? p.turn_id : null,
+        source: "model",
+        title: str(p.title),
+        request: str(p.request),
+        run_id: null,
+        created_at: ev.ts,
+        started_at: null,
+      };
+      return { ...state, tasks: upsertTask(state.tasks, task) };
+    }
+    case "session.task_started": {
+      const proposalId = str(p.proposal_id);
+      const runId = str(p.run_id);
+      if (!proposalId || !runId) return state;
+      const prev = state.tasks.find((x) => x.proposal_id === proposalId);
+      const task: SessionTask = {
+        proposal_id: proposalId,
+        session_id: ev.session_id,
+        turn_id: typeof p.turn_id === "string" ? p.turn_id : (prev?.turn_id ?? null),
+        source: p.source === "manual" ? "manual" : "model",
+        title: str(p.title, prev?.title ?? ""),
+        request: prev?.request ?? "",
+        run_id: runId,
+        created_at: prev?.created_at ?? ev.ts,
+        started_at: ev.ts,
+      };
+      const runs = state.session?.task_run_ids ?? [];
+      return {
+        ...state,
+        tasks: upsertTask(state.tasks, task),
+        session:
+          state.session && !runs.includes(runId)
+            ? { ...state.session, task_run_ids: [...runs, runId] }
+            : state.session,
+      };
+    }
     case "session.limit_warning": {
       const code = str(p.code, "unknown");
       const { code: _c, message, ...extra } = p;
@@ -372,7 +439,11 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         const needResync = inFlight?.stale === true || missingUserIdx !== null;
         const retry = needResync && state.resyncAttempts < MAX_RESYNC_ATTEMPTS;
         const attempts = needResync ? state.resyncAttempts + (retry ? 1 : 0) : 0;
+        const tasks = (s.tasks ?? []).some((x) => !state.tasks.some((y) => y.proposal_id === x.proposal_id && (y.run_id || !x.run_id)))
+          ? mergeTasks(state.tasks, s.tasks ?? [])
+          : state.tasks;
         if (
+          tasks === state.tasks &&
           turns === state.turns &&
           inFlight === state.inFlight &&
           missingUserIdx === state.missingUserIdx &&
@@ -383,6 +454,7 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         return {
           ...state,
           turns,
+          tasks,
           inFlight,
           missingUserIdx,
           resyncAttempts: attempts,
@@ -429,6 +501,8 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         turns: s.turns.slice().sort((a, b) => a.idx - b.idx),
         ledger: s.ledger ?? null,
         critiques: s.critiques ?? [],
+        // Snapshot görev listesi esastır; yerelde (POST yanıtı/olay) bilinen başlatma bilgisi korunur.
+        tasks: mergeTasks(s.tasks ?? [], base.tasks.filter((x) => x.run_id)),
         lastSeq: Math.max(base.lastSeq, snapSeq),
         inFlight,
         failure: base.failure && base.failure.turnId === failure?.turnId ? base.failure : failure,
@@ -469,6 +543,20 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
       return { ...state, resync: false };
     case "dismissWarning":
       return { ...state, warnings: state.warnings.filter((w) => w.code !== action.code) };
+    case "taskStarted": {
+      const prev = state.tasks.find((x) => x.proposal_id === action.task.proposal_id);
+      const task: SessionTask = {
+        session_id: state.session?.session_id ?? "",
+        source: "manual",
+        request: "",
+        turn_id: null,
+        created_at: action.now,
+        ...prev,
+        ...action.task,
+        started_at: prev?.started_at ?? action.task.started_at ?? action.now,
+      };
+      return { ...state, tasks: upsertTask(state.tasks, task) };
+    }
   }
 }
 

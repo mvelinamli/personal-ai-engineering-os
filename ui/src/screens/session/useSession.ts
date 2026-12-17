@@ -8,7 +8,7 @@ import {
   sessionReducer,
   type SessionViewState,
 } from "../../api/sessionWs";
-import type { LedgerRevisionInfo, SessionSnapshot } from "../../api/types";
+import type { LedgerRevisionInfo, SessionSnapshot, StartTaskRequest, StartTaskResponse } from "../../api/types";
 import type { ProbeResult, StreamStatus, WsLike } from "../../api/ws";
 import { errRefText, errText, useApi, type ErrRef } from "../../hooks";
 import { useT } from "../../i18n";
@@ -32,6 +32,8 @@ export interface SessionApi {
   startCritique: () => Promise<void>;
   applyFinding: (critiqueId: string, index: number) => Promise<{ added: boolean; message: string } | null>;
   revert: (revision: number) => Promise<void>;
+  /** Sohbetten görev (ADR-012 D4). Hata fırlatır (çağıran koda göre iletiyi eşler). */
+  startTask: (body: StartTaskRequest) => Promise<StartTaskResponse>;
   dismissWarning: (code: string) => void;
   reload: () => void;
 }
@@ -138,7 +140,8 @@ export function useSession(
     [sessionId],
   );
   useEffect(() => {
-    if (mode !== "design") return;
+    // Karar Defteri DESIGN ve CHAT oturumlarında tutulur (ADR-012 D3); ASK'ta yoktur.
+    if (mode !== "design" && mode !== "chat") return;
     let live = true;
     // Geri alma işareti yalnız bir kez işlenir; sonraki tazelemelerde gereksiz defter çekimi olmaz.
     const reverted = revertTick !== handledRevertTick.current;
@@ -240,6 +243,20 @@ export function useSession(
     [api, sessionId, run],
   );
 
+  const startTask = useCallback(
+    async (body: StartTaskRequest) => {
+      const r = await api.startSessionTask(sessionId, body);
+      if (alive.current)
+        dispatch({
+          kind: "taskStarted",
+          task: { proposal_id: r.proposal_id, run_id: r.run_id, title: r.title, ...(body.turn_id ? { turn_id: body.turn_id } : {}) },
+          now: new Date().toISOString(),
+        });
+      return r;
+    },
+    [api, sessionId],
+  );
+
   return {
     state,
     loading,
@@ -256,6 +273,7 @@ export function useSession(
     startCritique,
     applyFinding,
     revert,
+    startTask,
     dismissWarning: (code) => dispatch({ kind: "dismissWarning", code }),
     reload: () => setTick((n) => n + 1),
   };

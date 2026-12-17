@@ -7,7 +7,6 @@ import type {
   ActivityView,
   RunSubTab,
   ShellAction,
-  ShellMode,
   ShellState,
 } from "../layout/shellState";
 
@@ -106,12 +105,6 @@ export function filterCommands(
 const folderName = (path: string) =>
   path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-const MODE_LABEL: Record<ShellMode, string> = {
-  ask: "Ask",
-  design: "Design",
-  build: "Build",
-};
-
 const ACTIVITY_COMMANDS: readonly Exclude<ActivityView, "lab" | "settings">[] =
   ["explorer", "search", "changes", "runs"];
 
@@ -142,7 +135,6 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     run: ({ dispatch }) => {
       dispatch({ type: "setProject", projectId: p.id });
       dispatch({ type: "setView", view: "workspace" });
-      dispatch({ type: "setMode", mode: "build" });
       dispatch({ type: "requestDeleteProject", projectId: p.id });
     },
   })),
@@ -154,31 +146,12 @@ export const builtinCommands: CommandProvider = ({ shell, projects }) => [
     run: ({ dispatch }) => dispatch({ type: "setQuickOpen", open: true }),
   },
   {
-    id: "draft.new",
-    title: t("shell.cmd.newDraft"),
+    id: "session.new",
+    title: t("shell.cmd.newChat"),
     group: t("shell.cmd.group.session"),
-    keywords: ["design", "taslak", "draft", "fikir"],
-    run: ({ dispatch }) =>
-      dispatch({ type: "openSession", mode: "design", id: null }),
+    keywords: ["chat", "sohbet", "oturum", "yeni", "session", "new", "ask", "design", "taslak", "draft"],
+    run: ({ dispatch }) => dispatch({ type: "newChat" }),
   },
-  {
-    id: "session.new.ask",
-    title: t("shell.cmd.newAsk"),
-    group: t("shell.cmd.group.session"),
-    keywords: ["ask", "soru", "oturum", "yeni", "session"],
-    run: ({ dispatch }) =>
-      dispatch({ type: "openSession", mode: "ask", id: null }),
-  },
-  ...(Object.keys(MODE_LABEL) as ShellMode[]).map<Command>((m) => ({
-    id: `mode.${m}`,
-    title: t("shell.cmd.switchMode", { mode: MODE_LABEL[m] }),
-    group: t("shell.cmd.group.mode"),
-    keywords: ["mod", "mode"],
-    run: ({ dispatch }) => {
-      dispatch({ type: "setMode", mode: m });
-      dispatch({ type: "setView", view: "workspace" });
-    },
-  })),
   {
     id: "view.lab",
     title: t("shell.cmd.openLab"),

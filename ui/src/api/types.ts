@@ -187,6 +187,16 @@ export type PromotePrepareRequest = S["PromotePrepareRequest"];
 export type PromotePlan = Filled<S["PromotePlan"], "warnings" | "summary_markdown">;
 export type PromoteConfirmRequest = S["PromoteConfirmRequest"];
 export type PromoteResponse = S["PromoteResponse"];
+// ADR-012: model kataloğu ve sohbetten görev.
+export type ModelCatalog = S["ModelCatalog"];
+export type ProviderModels = S["ProviderModels"];
+export type ModelOption = S["ModelOption"];
+export type ProviderModelHealth = ProviderModels["health"];
+export type SessionTask = S["SessionTask"];
+export type StartTaskRequest = S["StartTaskRequest"];
+export type StartTaskResponse = S["StartTaskResponse"];
+export type TaskProposal = E["TaskProposal"];
+export type TaskStarted = E["TaskStarted"];
 
 /** Oturum WS olay zarfı (events.gen.ts). `payload` türe göre `sessionWs.ts`'te okunur. */
 export type SessionEvent = Omit<E["SessionEvent"], "payload" | "seq"> & {

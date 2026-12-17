@@ -76,6 +76,9 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
   `task_proposed` olayı (`TaskProposal{proposal_id, turn_id, title, request}`) yayılır; blok yanıt metninde kalır, UI onu kart
   olarak çizer.
 - **Elle görev:** kullanıcı kendi mesajında "Görev olarak başlat" der → aynı uç, `request` = mesaj metni (+ varsa defter spec'i).
+- **Görev olarak gönder (P2-F):** yazma alanındaki metin, model turu açılmadan (0 token) doğrudan
+  `POST /api/sessions/{id}/tasks {request: metin}` ile görev olur; yeni sohbette önce oturum açılır.
+  Mod değil, tek seferlik eylem (bkz. D5).
 - **Uç:** `POST /api/sessions/{id}/tasks` `StartTaskRequest{proposal_id? , turn_id?, request?}` → oturumun `project_id`'si zorunlu
   (yoksa 409 `project_required`); `RunStarter` portu (ADR-008 D12) ile `start_run`; yanıt `{run_id}`; kalıcı `task_started`
   olayı (`{proposal_id?, run_id, title}`). `Session.task_run_ids` listesi tutulur. Aynı öneri iki kez başlatılamaz (409).
@@ -91,6 +94,9 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
 - `NewSessionForm` sadeleşir: ⌘N doğrudan yeni `chat` oturumu açar (etkin proje + son model); ayrı form yok.
 - `TaskCard` (yeni): öneri → "Görevi başlat" / "Yoksay"; başlatılınca koşu durumu + "Koşuyu aç".
 - Mesaj eylemleri: kopyala, (kullanıcı mesajında) "Görev olarak başlat", başarısız turda "Yeniden dene".
+- Yazma alanında gönder düğmesinin yanında ikincil eylem **"Görev olarak gönder"** (Shift+Cmd/Ctrl+Enter;
+  P2-F): proje yoksa devre dışı ve nedeni görünür; başarıda metin temizlenir ve görev kartı akışta belirir,
+  hatada metin korunur (hata kodu → i18n).
 - Eleştiri / Promote / Karar Defteri: sohbet başlığındaki "⋯" menüsünde.
 - Tüm metinler i18n (en+tr); satır içi stil yok.
 
@@ -140,6 +146,60 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
   - **N3:** `capabilities.stream` sürücünün gerçek delta davranışını yansıtır (`contracts/models.streams_text`):
     claude, `local_http` → true; gemini yalnız `parser_mode="stream_json"` iken true; codex (`--json`
     tam öğe, ADR-008 U9) ve antigravity → false.
+- P2 (UI, 2026-12-17): uygulandı — D5 ve R1, R3–R9 UI tarafı. `ModeSelector`, `BuildRequestPanel`,
+  `NewSessionForm` ve kabuk durumundaki `mode` kaldırıldı (BUILD ekranı/koşular etkinlik çubuğundan);
+  ⌘N / "+ Yeni sohbet" formsuz `chat` sohbeti açar (etkin proje + `aios.chat.lastModel`). Composer alt
+  satırında `ModelPicker` (arama, abonelik/yerel başlıkları altında sağlayıcı grupları, sağlık noktası,
+  "projeyi okur"/"akış" rozetleri, çevrimdışı grup + hata, ↑/↓/Enter/Esc, dış tık); sohbet varken
+  `PATCH /model` (hata → görünür uyarı, seçim geri alınır). Proje çipi (`ask_tools` PATCH) + Claude dışı
+  ailede gizli dosya uyarısı; `TaskCard` (Görevi başlat / Yoksay, canlı koşu durumu, "Koşuyu aç", hata
+  kodu → i18n); mesaj eylemleri (kopyala, "Görev olarak başlat", başarısız turda "Yeniden dene");
+  bağımlılıksız küçük Markdown ayrıştırıcı (`ui/src/lib/markdown.ts`, kod bloğu kopyalama); "⋯" menüsü
+  (Eleştiri / Promote / Karar Defteri / arşivle / sil); `context_truncated` ince bilgi satırı; eski
+  ask/design oturumları listede "(eski)" etiketiyle açılır ve çalışır.
+
+- P2-F (FixPacket, 2026-12-17): P2-D bulguları düzeltildi.
+  - **M1 (Markdown ReDoS):** `ui/src/lib/markdown.ts` satır içi ayrıştırma doğrusal tarayıcıya geçti
+    (backtick koşusu tam uzunlukla açar, aynı uzunluktaki ilk koşu kapatır; `**`/`__`/`*`/`[..](..)` için
+    artan konumlu önbellekli arama; derinlik ≤ 4). Başlık sonu, yatay çizgi ve çit bilgi dizgesi kodla
+    doğrulanır; kalan desenler çapalı ve geri izlemesiz. 20 000 karakteri aşan satır düz metin
+    paragrafıdır. Asistan turu tek kez ayrıştırılır (bloklar `Markdown`'a verilir). Süre sınırlı testler.
+  - **M2 (Ana Ajan kararı, kullanıcı isteğine dayanarak — EKLE):** "Görev olarak gönder" (D4/D5 notları).
+  - **m1:** yeni sohbetten taşınan metin/hata görünüme alınınca bırakılır (geri dönüşte yinelenmez); ilk
+    başarılı gönderim hata notunu temizler.
+  - **m2:** yeni sohbette seçim yoksa seçici katalogdaki `default` modeli gösterir ve aile ondan çözülür;
+    aile bilinmiyorsa (katalog yok/yükleniyor) okuma açıkken gizli dosya uyarısı gösterilir (temkinli taraf).
+  - **m3:** koşu durumu: görünüm başına tek `/ws/events` akışı (yeni koşu akışı yeniden açmaz, süzgeç
+    güncellenir); anlık görüntü her bağlantının `hello`'sundan sonra alınır (yeniden bağlanmada izlenen
+    koşular tazelenir; istek sürerken gelen olay bayat yanıtı geçersiz kılar). Anlık görüntü alınamazsa
+    "bilinmiyor". Bu, P2 notundaki "ayrı boşluk koruması yok" maddesinin yerini alır.
+  - **m4:** yanıt akarken model seçici (palet/ipucu dahil) açılmaz; "Modeli değiştir" komutu gizlenir.
+  - **m5:** `DELETE` 409 `task_starting` → "Bir görev başlatılıyor; birkaç saniye sonra yeniden deneyin."
+  - **m6 (Ana Ajan kararı, kullanıcı isteğine dayanarak — EKLE):** "⋯" menüsünde ve komut paletinde
+    "Yeniden adlandır" (`ConfirmDialog` deseninde küçük iletişim kutusu, `PATCH /api/sessions/{id} {title}`
+    ≤ 200; Enter kaydeder, Esc iptal; hata kutuda görünür; oturum listesi tazelenir).
+  - **m7 (daemon):** `session/task_proposal.py` üst düzey sıradan (aios-task olmayan) çitlerin içini atlar
+    (örnek bloktaki `aios-task` öneri değildir; kapanmamış sıradan çit kalanı kod yapar). UI aynı kuralı
+    izler (girintili çit listeyi keser); parite testleri iki tarafta aynı sabit girdi listesiyle
+    (`PARITY_CASES`).
+  - **Nit'ler:** `ModelPicker` seçenek/grup kimlikleri sıra numarasıyla (çakışmasız); `SessionMenu` neden
+    kimlikleri `useId`; menü eyleminden sonra odak tetik düğmesine döner; yeni sohbette gönderim sürerken
+    yazma alanı salt okunur.
+
+### P2 notları (ADR'den dar sapmalar)
+- **Tembel sohbet oluşturma:** "Yeni sohbet" boş composer gösterir; oturum ilk mesajda
+  `POST /api/sessions {mode: "chat"}` ile oluşur (boş oturum birikmez). Başlık, ilk mesajın ilk satırından
+  (≤ 60 karakter) UI'da verilir; daemon otomatik başlık üretmez.
+- **Seçici:** yalnız `offline` sağlayıcının modelleri seçilemez; `open`/`degraded` seçilebilir (noktada
+  gösterilir). Gizli dosya uyarısı, okuma açıkken Anthropic dışındaki **her** ailede gösterilir.
+- **Promote (chat):** menüde/komut paletinde yalnız Karar Defteri varken etkindir (aksi daemon 422);
+  devre dışı öğe nedenini gösterir.
+- **"Yoksay"** yalnız UI'dadır (`aios.chat.dismissedTasks`, localStorage); daemon'a yazılmaz.
+- **Koşu durumu:** kart, `GET /api/runs/{id}` anlık görüntüsü + `/ws/events` `run.state_changed`
+  ile güncellenir; anlık görüntü ile WS `hello` arasındaki dar aralıkta kaçan olay bir sonraki geçişte
+  düzelir (ayrı boşluk koruması yok).
+- `openSession` artık bekleyen proje silme isteğini temizlemez (BUILD görünümünden ayrılma koruması
+  yalnız `view === "workspace"` iken çalışır).
 
 ### P1 notları (ADR ile kod tabanı arasındaki dar kararlar)
 - **Olay adları:** mevcut `session.*` ön ekiyle `session.task_proposed` / `session.task_started` (kalıcı,

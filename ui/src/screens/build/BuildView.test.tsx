@@ -572,16 +572,14 @@ describe("komutlar (Cmd+K) ve giriş kutusu", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
-  it("Build'den çıkınca (mod ya da görünüm değişince) bekleyen silme isteği düşer; dönünce diyalog açılmaz", () => {
+  it("çalışma alanından çıkınca (görünüm değişince) bekleyen silme isteği düşer; dönünce diyalog açılmaz", () => {
     const { ui, runCommand } = setup();
     render(ui(mkView(null)));
     runCommand("project.delete.P");
     expect(screen.getByRole("dialog", { name: "Projeyi sil" })).toBeInTheDocument();
-    act(() => ctxRef.dispatch({ type: "setMode", mode: "ask" }));
-    expect(shellRef.deleteProjectRequest).toBeNull();
-    act(() => ctxRef.dispatch({ type: "setMode", mode: "build" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    runCommand("project.delete.P");
+    // Yeni sohbet açmak (ajan paneli) çalışma alanından çıkmak değildir: istek korunur.
+    act(() => ctxRef.dispatch({ type: "newChat" }));
+    expect(shellRef.deleteProjectRequest).toBe("P");
     act(() => ctxRef.dispatch({ type: "setView", view: "lab" }));
     expect(shellRef.deleteProjectRequest).toBeNull();
     act(() => ctxRef.dispatch({ type: "setView", view: "workspace" }));

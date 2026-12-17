@@ -3,7 +3,7 @@ import type { shellEn } from "./shell.en";
 
 export const shellTr: Record<keyof typeof shellEn, string> = {
   "shell.nav.main": "Ana gezinme",
-  "shell.nav.new": "+ Yeni",
+  "shell.nav.new": "+ Yeni sohbet",
   "shell.nav.projects": "Projeler",
   "shell.nav.addProject": "Yeni proje ekle",
   "shell.nav.addProjectBtn": "+ Proje",
@@ -43,15 +43,11 @@ export const shellTr: Record<keyof typeof shellEn, string> = {
   "shell.daemon.retry": "Tekrar dene",
   "shell.cmd.group.project": "Proje",
   "shell.cmd.group.session": "Oturum",
-  "shell.cmd.group.mode": "Mod",
   "shell.cmd.group.view": "Görünüm",
   "shell.cmd.group.system": "Sistem",
   "shell.cmd.group.language": "Dil",
   "shell.cmd.switchProject": "Proje değiştir: {name}",
   "shell.cmd.deleteProject": "Projeyi sil: {name}",
-  "shell.cmd.newDraft": "Yeni fikir taslağı",
-  "shell.cmd.newAsk": "Yeni Ask oturumu",
-  "shell.cmd.switchMode": "Mod değiştir: {mode}",
   "shell.cmd.openLab": "AI Lab'a geç",
   "shell.cmd.doctor": "Sistem Sağlığı (Doctor) çalıştır",
   "shell.cmd.newProject": "Yeni proje ekle",
@@ -179,4 +175,5 @@ export const shellTr: Record<keyof typeof shellEn, string> = {
   "shell.search.err.not_found": "Klasör bulunamadı.",
   "shell.search.err.generic": "Arama başarısız: {detail}",
   "shell.file.showMore": "Daha fazla satır göster ({n} kaldı)",
+  "shell.cmd.newChat": "Yeni sohbet",
 };
