@@ -1,6 +1,6 @@
 # ADR-012: Birleşik sohbet paneli — model seçici, tek sohbet modu, sohbetten görev
 
-- **Durum:** ÖNERİLDİ — uygulanıyor (2026-12-17). K1–K6 varsayılanlarla açıldı; kullanıcı itiraz ederse ilgili karar güncellenir.
+- **Durum:** KABUL — uygulandı (2026-12-17; P1, P1-D/F, P2, P2-D/F, P3 tamam). K1–K6 varsayılanlarla açıldı; kullanıcı itiraz ederse ilgili karar güncellenir.
 - **Kapsam:** `contracts/session.py`, `contracts/models.py` (yeni), `session/` (yeni saf modüller `chat_prompt.py`, `task_proposal.py`;
   `service.py`), `api/routes_models.py` (yeni), `api/routes_sessions.py`, `api/session_wiring.py`, `api/app.py`,
   `config_templates/routing.yaml`, `test_import_rules.py`; `ui/src/screens/session/*`, `ui/src/layout/shellState.ts`,
@@ -237,3 +237,7 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
   `session_calls` tabloları SQLite'ın tablo yeniden kurma prosedürüyle (foreign_keys kapalı, tek işlem,
   `foreign_key_check`) yeniden kuruldu; `task_run_ids_json` sütunu ve `session_tasks` tablosu eklendi.
   Eski satırlar aynen taşınır; hata olursa işlem geri alınır.
+- P3 (kapanış, 2026-12-17): birleşik `main` üzerinde tüm kalite kapıları çalıştırıldı — daemon ruff/format/pyright temiz,
+  pytest 2890 geçti / 1 atlandı / 2 kaldı (`test_project_search.py` `non_git` testleri; P1 öncesi `main`'de de kalıyor, ortam kaynaklı);
+  UI typecheck, 56 dosya / 812 test, build, `gen:types:check` yeşil; Rust fmt/clippy/test yeşil, ardından `cargo clean`.
+  Not: bir pytest koşusu >14 dk takıldı ve durduruldu; aynı koşu yeniden 4 dk 27 sn'de tamamlandı (tekrarlanmadı, kaynak bulunamadı).
