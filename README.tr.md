@@ -41,8 +41,9 @@ yalnızca kendi bağlam dilimini okuyup karar ya da kod üretir.
   lint/tip/test kapısı, ardından deterministik log sıkıştırma (yerel model yalnızca ayrıştırıcıların
   okuyamadığı loglar için).
 - **Çapraz aile doğrulaması**: sonucu farklı bir model ailesi, salt okunur kipte denetler.
-- **Ask, Design, Build**: salt okunur kod soru-cevabı, tasarım atölyesi ve kabul ya da reddettiğiniz
-  bir merge kartıyla biten, worktree ile yalıtılmış tam Build koşuları.
+- **Tek sohbet, sonra Build**: model seçicili (abonelikler ve yerel modeller), isteğe bağlı salt okunur
+  proje erişimli tek sohbet paneli; sohbetten başlattığınız görevler, kabul ya da reddettiğiniz bir
+  merge kartıyla biten, worktree ile yalıtılmış tam Build koşularıdır.
 - **Yerleşik AI Lab**: yerel bir SQLite dosyasında (`~/.aios/lab.db`) telemetri, isteğe bağlı gölge A/B
   deneyleri, deterministik istatistik danışmanı ve yalnızca sizin onayladığınız diff olarak yazılan
   `routing_policy.yaml` değişiklikleri.
@@ -232,9 +233,11 @@ süzülür (`core/agents.py` `verifier_exclusions`); etkin zincir codex sonra an
 
 ## Kullanım
 
-- **Ask**: kayıtlı bir proje hakkında salt okunur sorular (AST bağlamıyla kod soru-cevabı, düzenleme yok).
-- **Design**: depodan bağımsız tasarım atölyesi; farklı bir model ailesi tasarımı eleştirir, sonucu
-  Build koşusuna yükseltebilirsiniz.
+- **Sohbet** (ajan paneli): mesaj kutusunun altındaki seçiciden herhangi bir modeli seçin; proje bağlı
+  ve okuma açıkken model depoyu salt okunur okur (AST bağlamı, düzenleme yok). Model bir görev önerirse
+  kartta "Görevi başlat" çıkar; kendi mesajlarınızı da görev olarak başlatabilirsiniz. "⋯" menüsünde
+  Eleştiri, Build'e aktar ve Karar Defteri vardır. Eski Ask/Design oturumları listede "(eski)"
+  etiketiyle görünür ve çalışmaya devam eder.
 - **Build**: görevi tarif edin; planı inceleyip onaylayın; alt ajanlar yalıtılmış worktree'lerde
   çalışır; farklı bir model denetler; kabul ya da reddetmeniz için bir **merge kartı** gelir.
 - Kısayollar: [Klavye kısayolları](#klavye-kısayolları) bölümüne bakın; `Cmd+Enter` ya da `Ctrl+Enter` her platformda gönderir.
@@ -254,7 +257,8 @@ Arayüz beş bölgeli bir IDE düzenidir (ADR-010):
   tasarım spec'i.
 - **Alt panel** (`Olaylar` ve `Sorunlar`): etkin koşunun canlı olay akışı; kapı hataları, bulgular ve
   yükseltme nedenleri. Gömülü terminal bilerek yoktur.
-- **Ajan paneli** (sağ, kalıcı): Ask / Design / Build kipleri, oturum seçici ve geçmiş. Ekran ya da proje
+- **Ajan paneli** (sağ, kalıcı): model seçicili tek sohbet, proje çipi, oturum seçici ve geçmiş (kip
+  seçimi yok; Build koşuları Koşular görünümünden ya da görev kartından açılır). Ekran ya da proje
   değişince oturumu, mesajları ve yazılmakta olan metni korur. Etkin sekme yalnızca bağlam olarak
   *önerilir* (kesikli çip); token tasarrufu için kendiliğinden eklenmez.
 - **Durum çubuğu**: daemon, etkin projenin dalı/temiz durumu ve kapı durumu.
@@ -281,7 +285,7 @@ yazarken yok sayılır.
 | `Cmd/Ctrl+B` | Sol paneli aç/kapat |
 | `Cmd/Ctrl+J` | Alt paneli aç/kapat |
 | `Cmd/Ctrl+L` | Ajan panelini aç/kapat |
-| `Cmd/Ctrl+N` | Yeni oturum |
+| `Cmd/Ctrl+N` | Yeni sohbet |
 | `Cmd/Ctrl+I` | Etkin koşunun Değişiklikler alt sekmesini aç |
 | `Shift+Cmd/Ctrl+E` | Gezgin |
 | `Shift+Cmd/Ctrl+F` | Ara (arama kutusuna odaklanır) |

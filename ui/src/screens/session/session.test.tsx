@@ -6,6 +6,7 @@ import { INITIAL_SESSION_STATE, sessionReducer, type SessionViewState } from "..
 import type {
   CritiqueCard,
   DecisionLedger,
+  ModelCatalog,
   ProjectInfo,
   PromotePlan,
   Session,
@@ -49,6 +50,38 @@ const session = (over: Partial<Session> = {}): Session => ({
   ...over,
 });
 
+const CATALOG: ModelCatalog = {
+  providers: [
+    {
+      provider: "claude", driver: "claude_code_cli", family: "anthropic", kind: "subscription", health: "ok",
+      capabilities: { read_project: true, stream: true, json_schema: true },
+      models: [
+        { alias: "opus", model_id: "claude-opus-4", label: "Opus 4", source: "config", default: true },
+        { alias: "sonnet", model_id: "claude-sonnet-4", label: "Sonnet 4", source: "config", default: false },
+      ],
+      error: null,
+    },
+    {
+      provider: "codex", driver: "openai_codex_cli", family: "openai", kind: "subscription", health: "degraded",
+      capabilities: { read_project: true, stream: false, json_schema: true },
+      models: [{ alias: "gpt5", model_id: "gpt-5", label: "GPT-5", source: "config", default: true }],
+      error: null,
+    },
+    {
+      provider: "ollama", driver: "openai_compatible_http", family: "local", kind: "local", health: "ok",
+      capabilities: { read_project: false, stream: true, json_schema: false },
+      models: [{ alias: "qwen3:8b", model_id: "qwen3:8b", label: "qwen3:8b", source: "discovered", default: false }],
+      error: null,
+    },
+    {
+      provider: "lmstudio", driver: "openai_compatible_http", family: "local", kind: "local", health: "offline",
+      capabilities: { read_project: false, stream: true, json_schema: false },
+      models: [{ alias: "mistral", model_id: "mistral-7b", label: "Mistral", source: "config", default: false }],
+      error: "connection refused",
+    },
+  ],
+};
+
 const ledger = (over: Partial<DecisionLedger> = {}): DecisionLedger => ({
   revision: 2,
   updated_at: "2026-12-15T10:00:00Z",
@@ -80,12 +113,12 @@ function chatProps(over: Partial<ChatProps> = {}): ChatProps {
     status: "open",
     busy: false,
     actionError: null,
-    providers: [],
     onSend: vi.fn(async () => true),
     onCancel: vi.fn(),
     onChangeModel: vi.fn(async () => true),
     onToggleAskTools: vi.fn(),
     onDismissWarning: vi.fn(),
+    catalog: { data: CATALOG, loading: false, error: null },
     ...over,
   };
 }
@@ -145,7 +178,7 @@ describe("ChatPanel", () => {
     expect(box).toHaveTextContent("kullanılamıyor");
     expect(screen.getByTestId("hint-change_model")).toHaveTextContent("modelini değiştirmeyi");
     fireEvent.click(within(box).getByRole("button", { name: "Modeli değiştir" }));
-    expect(screen.getByTestId("model-form")).toBeInTheDocument();
+    expect(screen.getByTestId("model-picker")).toBeInTheDocument();
   });
 
   it("limit uyarı bantlarını gösterir ve kapatır", () => {
@@ -235,13 +268,13 @@ describe("ChatPanel", () => {
     expect(screen.getByTestId("in-flight-stale")).toBeInTheDocument();
   });
 
-  it("model değiştirme formu sağlayıcı ve model gönderir", async () => {
+  it("model seçici: listeden seçim sağlayıcı ve takma ad (alias) ile model değişimi ister", async () => {
     const onChangeModel = vi.fn(async () => true);
     render(<ChatHarness {...chatProps({ onChangeModel })} />);
-    fireEvent.click(screen.getByTitle("Modeli değiştir"));
-    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "sonnet" } });
-    fireEvent.click(screen.getByRole("button", { name: "Değiştir" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Sonnet 4/ }));
     await waitFor(() => expect(onChangeModel).toHaveBeenCalledWith("claude", "sonnet"));
+    expect(screen.queryByTestId("model-picker")).toBeNull();
   });
 });
 
@@ -539,7 +572,7 @@ function Env({
     <ApiContext.Provider value={client}>
       <CommandRegistryContext.Provider value={reg}>
         <ProjectsContext.Provider value={{ projects, loaded: true, error: null }}>
-          <ShellProvider initial={{ selectedSession: { ask: "s1", design: "s1" } }}>
+          <ShellProvider initial={{ selectedSession: "s1" }}>
             <ShellCapture />
             <TopBarSlotContext.Provider value={slot}>
               {children}
@@ -580,7 +613,6 @@ describe("SessionScreen (snapshot + WS)", () => {
     render(
       <Env client={client}>
         <SessionScreen
-          mode="design"
           selected="s1"
           onSelect={() => {}}
           onOpenRun={() => {}}
@@ -636,45 +668,82 @@ describe("SessionScreen (snapshot + WS)", () => {
     const create = vi.fn();
     render(
       <Env client={client}>
-        <SessionScreen mode="ask" selected="zz" onSelect={() => {}} onOpenRun={() => {}} createSocket={create as never} />
+        <SessionScreen selected="zz" onSelect={() => {}} onOpenRun={() => {}} createSocket={create as never} />
       </Env>,
     );
     expect(await screen.findByText(/Oturum bulunamadı/)).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("yeni oturum formu: ASK için proje zorunlu; oluşturunca seçer", async () => {
+  it("yeni sohbet: form yok; ilk iletide etkin proje + son model ile chat oturumu açılır, ileti gönderilir, seçilir", async () => {
+    localStorage.setItem("aios.chat.lastModel", JSON.stringify({ provider: "codex", model: "gpt5" }));
     const onSelect = vi.fn();
-    const created = session({ session_id: "new1", mode: "ask", project_id: "p1" });
+    const calls: { method: string; url: string; body: unknown }[] = [];
+    const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      calls.push({ method, url: u, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (u.endsWith("/api/sessions") && method === "POST") return json(201, session({ session_id: "new1", mode: "chat", project_id: "p1" }));
+      if (u.endsWith("/api/sessions/new1/turns") && method === "POST")
+        return json(202, { session_id: "new1", user_turn_id: "u1", user_idx: 0, assistant_turn_id: "a1" });
+      if (u.endsWith("/api/models")) return json(200, CATALOG);
+      return json(200, []);
+    });
+    const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
+    render(
+      <ApiContext.Provider value={client}>
+        <CommandRegistryContext.Provider value={new CommandRegistry()}>
+          <ProjectsContext.Provider value={{ projects: [{ id: "p1", name: "demo", path: "/d", added_at: "x" } as ProjectInfo], loaded: true, error: null }}>
+            <ShellProvider initial={{ activeProjectId: "p1" }}>
+              <SessionScreen selected={null} onSelect={onSelect} onOpenRun={() => {}} />
+            </ShellProvider>
+          </ProjectsContext.Provider>
+        </CommandRegistryContext.Provider>
+      </ApiContext.Provider>,
+    );
+    const panel = await screen.findByTestId("new-chat");
+    expect(screen.queryByRole("button", { name: "Oluştur" })).toBeNull();
+    expect(within(panel).getByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
+    // Son model (localStorage) seçicide görünür; Claude dışı + okuma açık → gizli dosya uyarısı.
+    expect(await within(panel).findByRole("button", { name: "Model: GPT-5" })).toBeInTheDocument();
+    expect(within(panel).getByTestId("secret-warning")).toHaveTextContent("yalnız Claude'da tam");
+    fireEvent.change(within(panel).getByLabelText("Mesaj"), { target: { value: "Merhaba\nikinci satır" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("new1"));
+    const create = calls.find((c) => c.method === "POST" && c.url.endsWith("/api/sessions"))!;
+    expect(create.body).toEqual({ mode: "chat", title: "Merhaba", project_id: "p1", provider: "codex", model: "gpt5", ask_tools: true });
+    expect(calls.find((c) => c.url.endsWith("/new1/turns"))!.body).toEqual({ content: "Merhaba\nikinci satır" });
+    localStorage.removeItem("aios.chat.lastModel");
+  });
+
+  it("yeni sohbet: proje yoksa düz sohbet; proje çipi 'Proje yok', okuma alanı gönderilmez; varsayılan model", async () => {
+    const onSelect = vi.fn();
     const bodies: unknown[] = [];
     const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       if (u.endsWith("/api/sessions") && init?.method === "POST") {
         bodies.push(JSON.parse(String(init.body)));
-        return json(201, created);
+        return json(201, session({ session_id: "n2", mode: "chat" }));
       }
-      if (u.endsWith("/api/projects")) return json(200, [{ id: "p1", name: "demo", path: "/d", added_at: "x" }]);
-      if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [{ provider: "claude", state: "closed" }] });
+      if (u.endsWith("/turns") && init?.method === "POST") return json(500, { code: "x", message: "kapalı" });
       return json(200, []);
     });
     const client = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as typeof fetch });
     render(
-      <Env client={client} projects={[{ id: "p1", name: "demo", path: "/d", added_at: "x" }]}>
-        <SessionScreen mode="ask" selected={null} onSelect={onSelect} onOpenRun={() => {}} />
+      <Env client={client}>
+        <SessionScreen selected={null} onSelect={onSelect} onOpenRun={() => {}} />
       </Env>,
     );
-    // Seçili oturum yokken yeni oturum formu doğrudan akışta belirir.
-    const create = screen.getByRole("button", { name: "Oluştur" });
-    expect(create).toBeDisabled();
-    await screen.findByRole("option", { name: "demo", selected: false });
-    fireEvent.change(screen.getByRole("combobox", { name: "Proje" }), { target: { value: "p1" } });
-    expect(create).toBeEnabled();
-    fireEvent.click(create);
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("new1"));
-    expect(bodies[0]).toMatchObject({ mode: "ask", project_id: "p1", ask_tools: true });
+    const panel = await screen.findByTestId("new-chat");
+    expect(within(panel).getByTestId("project-chip-none")).toHaveTextContent("Proje yok");
+    expect(within(panel).getByRole("button", { name: "Model: Varsayılan model" })).toBeInTheDocument();
+    fireEvent.change(within(panel).getByLabelText("Mesaj"), { target: { value: "selam" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Gönder" }));
+    // İleti gitmese de oturum açıldı: seçilir (metin ve hata oturum görünümüne taşınır).
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("n2"));
+    expect(bodies[0]).toEqual({ mode: "chat", title: "selam" });
   });
 });
-
 
 describe("useSession yaşam döngüsü", () => {
   function setupScreen() {
@@ -697,7 +766,6 @@ describe("useSession yaşam döngüsü", () => {
     const view = render(
       <Env client={client}>
         <SessionScreen
-          mode="ask"
           selected="s1"
           onSelect={() => {}}
           onOpenRun={() => {}}
@@ -769,7 +837,7 @@ interface ScreenOpts {
 
 function screenSetup(opts: ScreenOpts = {}) {
   const mode = opts.mode ?? "design";
-  const sess = opts.session ?? session({ mode });
+  const sess = opts.session ?? session({ mode, ...(mode === "ask" ? { project_id: "p1" } : {}) });
   const calls: { method: string; url: string; body: unknown }[] = [];
   const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
@@ -787,6 +855,11 @@ function screenSetup(opts: ScreenOpts = {}) {
     if (u.endsWith("/ledger")) return json(200, opts.ledger ?? ledger());
     if (u.endsWith("/ledger/revisions")) return json(200, []);
     if (u.endsWith("/critique") && method === "POST") return json(202, {});
+    if (u.endsWith("/api/models")) return json(200, CATALOG);
+    if (method === "PATCH" && u.endsWith("/model")) {
+      const b = JSON.parse(String(init?.body)) as { provider: string; model: string };
+      return json(200, { ...sess, active_provider: b.provider, active_model: b.model });
+    }
     if (method === "PATCH") return json(200, { ...sess, ...(JSON.parse(String(init?.body)) as object) });
     if (method === "DELETE") return new Response(null, { status: 204 });
     if (u.endsWith("/providers/health")) return json(200, { server_time: "x", providers: [] });
@@ -801,9 +874,8 @@ function screenSetup(opts: ScreenOpts = {}) {
   const onOpenRun = vi.fn();
   const onListChanged = vi.fn();
   const view = render(
-    <Env client={client} registry={registry} slot={slot}>
+    <Env client={client} registry={registry} slot={slot} projects={[{ id: "p1", name: "demo", path: "/d", added_at: "x" } as ProjectInfo]}>
       <SessionScreen
-        mode={mode}
         selected="s1"
         onSelect={onSelect}
         onOpenRun={onOpenRun}
@@ -913,11 +985,82 @@ describe("Design: üst çubuktaki tekil bağlamsal eylem", () => {
     expect(shellSnapshot.tabs[0]!.ref).toEqual({ sessionId: "s1", view: "ledger" });
   });
 
-  it("oturum ekranında mod seçici giriş kutusunun yanında 3'lü (Ask · Design · Build)", async () => {
+  it("mod seçici yoktur (ADR-012 R4): yazma alanında model seçici ve '⋯' menüsü vardır", async () => {
     screenSetup();
-    const group = await screen.findByRole("group", { name: "Çalışma modu" });
-    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Sor", "Tasarla", "İnşa"]);
-    expect(group.closest("form")).toContainElement(screen.getByLabelText("Mesaj"));
+    const box = await screen.findByLabelText("Mesaj");
+    expect(screen.queryByRole("group", { name: "Çalışma modu" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sor" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "İnşa" })).toBeNull();
+    const picker = screen.getByRole("button", { name: /^Model:/ });
+    expect(picker).toHaveAttribute("aria-haspopup", "listbox");
+    expect(picker.closest("form")).toContainElement(box);
+    expect(screen.getByRole("button", { name: "Diğer eylemler" })).toHaveAttribute("aria-haspopup", "menu");
+  });
+});
+
+describe("'⋯' menüsü (ADR-012 R8)", () => {
+  const chatSession = (over: Partial<Session> = {}) => session({ mode: "chat", project_id: "p1", ...over });
+
+  it("chat'te defter yokken Eleştiri/Promote/Karar Defteri devre dışı ve nedeni görünür", async () => {
+    const t = screenSetup({ session: chatSession(), ledger: null });
+    const btn = await screen.findByRole("button", { name: "Diğer eylemler" });
+    fireEvent.click(btn);
+    const menu = screen.getByRole("menu");
+    for (const name of [/Eleştiri al/, /Build'e aktar/, /^Karar Defteri/]) {
+      const item = within(menu).getByRole("menuitem", { name });
+      expect(item).toBeDisabled();
+      expect(item).toHaveTextContent("Karar Defteri henüz yok");
+    }
+    expect(within(menu).getByRole("menuitem", { name: "Oturumu arşivle" })).toBeEnabled();
+    // Komut paletinde de Promote yalnız defter varken.
+    expect(t.titles()).not.toContain("Build'e aktar");
+    // Esc kapatır, odak düğmeye döner.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(btn);
+    // Eski Design oturumu değil: üst çubukta tekil eylem yok.
+    expect(t.slotButtons()).toEqual([]);
+  });
+
+  it("chat'te defter varken: Karar Defteri orta alan sekmesini açar, Promote kartı açar, Eleştiri POST eder", async () => {
+    const t = screenSetup({ session: chatSession(), ledger: ledger() });
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Diğer eylemler" }));
+      return screen.getByRole("menu");
+    };
+    await screen.findByTestId("ledger-line");
+    fireEvent.click(within(await open()).getByRole("menuitem", { name: "Karar Defteri" }));
+    expect(shellSnapshot.tabs.map((x) => x.id)).toContain("ledger:s1");
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(within(await open()).getByRole("menuitem", { name: "Build'e aktar" }));
+    expect(await screen.findByTestId("promote-card")).toBeInTheDocument();
+    fireEvent.click(within(await open()).getByRole("menuitem", { name: /Eleştiri al/ }));
+    await waitFor(() => expect(t.calls.some((c) => c.method === "POST" && c.url.endsWith("/critique"))).toBe(true));
+  });
+
+  it("menü ↓/↑ ile gezinir; dış tık kapatır; Sil onay kutusunu açar", async () => {
+    screenSetup({ session: chatSession(), ledger: ledger() });
+    fireEvent.click(await screen.findByRole("button", { name: "Diğer eylemler" }));
+    const menu = screen.getByRole("menu");
+    const items = within(menu).getAllByRole("menuitem").filter((x) => !(x as HTMLButtonElement).disabled);
+    await waitFor(() => expect(document.activeElement).toBe(items[0]));
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer eylemler" }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Oturumu sil" }));
+    expect(await screen.findByRole("dialog", { name: "Oturumu sil" })).toBeInTheDocument();
+  });
+
+  it("eski Ask oturumunda menüde yalnız arşivle/sil vardır; başlıkta eski etiketi", async () => {
+    screenSetup({ mode: "ask" });
+    fireEvent.click(await screen.findByRole("button", { name: "Diğer eylemler" }));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((x) => x.textContent)).toEqual(["Oturumu arşivle", "Oturumu sil"]);
+    expect(screen.getByTestId("legacy-tag")).toHaveTextContent("Ask (eski)");
   });
 });
 
@@ -958,35 +1101,30 @@ describe("Oturum komutları (Cmd+K)", () => {
     expect(t.onListChanged).toHaveBeenCalled();
   });
 
-  it("Ask: 'Dosya araçlarını kapat' ask_tools=false PATCH eder; model formundaki kutu da aynı davranışı verir", async () => {
+  it("Ask: 'Dosya araçlarını kapat' ask_tools=false PATCH eder; proje çipi de aynı davranışı verir", async () => {
     const t = screenSetup({ mode: "ask" });
     await waitFor(() => expect(t.titles()).toContain("Dosya araçlarını kapat"));
     t.run("Dosya araçlarını kapat");
     await waitFor(() => expect(t.calls.find((c) => c.method === "PATCH")?.body).toEqual({ ask_tools: false }));
-    // Model formu: salt okunur dosya araçları kutusu (eski davranış korunur).
-    fireEvent.click(await screen.findByTitle("Modeli değiştir"));
-    const box = within(screen.getByTestId("model-form")).getByLabelText(/Dosya araçları/);
-    fireEvent.click(box);
+    fireEvent.click(await screen.findByTestId("project-chip"));
     await waitFor(() => expect(t.calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
   });
 
-  it("Design'da model formunda dosya araçları kutusu yoktur", async () => {
+  it("Design'da (projesiz eski oturum) proje çipi ve okuma anahtarı yoktur", async () => {
     const t = screenSetup();
     await waitFor(() => expect(t.titles()).toContain("Modeli değiştir"));
-    t.run("Modeli değiştir");
-    const form = await screen.findByTestId("model-form");
-    expect(within(form).queryByLabelText(/Dosya araçları/)).toBeNull();
+    expect(screen.queryByTestId("project-chip")).toBeNull();
+    expect(t.titles().some((x) => x.startsWith("Dosya araçlarını"))).toBe(false);
   });
 
-  it("'Modeli değiştir' komutu model formunu açar; 'Değiştir' changeModel çağrısı yapar", async () => {
+  it("'Modeli değiştir' komutu model seçiciyi açar; seçim PATCH /model gönderir", async () => {
     const t = screenSetup({ mode: "ask" });
     await waitFor(() => expect(t.titles()).toContain("Modeli değiştir"));
     t.run("Modeli değiştir");
-    const form = await screen.findByTestId("model-form");
-    fireEvent.change(within(form).getByLabelText("Model"), { target: { value: "sonnet" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Değiştir" }));
+    const picker = await screen.findByTestId("model-picker");
+    fireEvent.click(await within(picker).findByRole("option", { name: /Sonnet 4/ }));
     await waitFor(() => expect(t.calls.some((c) => c.url.endsWith("/model"))).toBe(true));
-    expect(t.calls.find((c) => c.url.endsWith("/model"))!.body).toMatchObject({ model: "sonnet" });
+    expect(t.calls.find((c) => c.url.endsWith("/model"))!.body).toEqual({ provider: "claude", model: "sonnet" });
   });
 
   it("'Eleştiri al' ve 'Build'e aktar' komutları yalnız Design + defter varken sunulur ve çalışır", async () => {
@@ -1013,7 +1151,7 @@ describe("Oturum seçici ve oturum açma komutları", () => {
     const onSelect = vi.fn();
     render(
       <Env client={client}>
-        <SessionScreen mode="design" selected={null} onSelect={onSelect} onOpenRun={() => {}} />
+        <SessionScreen selected={null} onSelect={onSelect} onOpenRun={() => {}} />
       </Env>,
     );
     const select = await screen.findByRole("combobox", { name: "Oturum" });
@@ -1024,7 +1162,7 @@ describe("Oturum seçici ve oturum açma komutları", () => {
     expect(onSelect).toHaveBeenCalledWith("old");
   });
 
-  it("SessionCommands: 'Oturum aç: <ad>' ve 'Arşivden oturum aç' komutları oturumu modunda açar", async () => {
+  it("SessionCommands: 'Oturum aç: <ad>' ve 'Arşivden oturum aç' komutları oturumu birleşik panelde açar", async () => {
     const fetchFn = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
       if (u.includes("status=archived")) return json(200, [session({ session_id: "old", title: "Eski", mode: "design" })]);
@@ -1042,20 +1180,20 @@ describe("Oturum seçici ve oturum açma komutları", () => {
     const ctx = { shell: initialShellState(), dispatch, projects: [] };
     await waitFor(() => expect(registry.list(ctx).map((c) => c.title)).toEqual(["Oturum aç: Soru", "Arşivden oturum aç: Eski"]));
     act(() => registry.list(ctx)[0]!.run(ctx));
-    expect(dispatch).toHaveBeenCalledWith({ type: "openSession", mode: "ask", id: "a1" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "openSession", id: "a1" });
     act(() => registry.list(ctx)[1]!.run(ctx));
-    expect(dispatch).toHaveBeenCalledWith({ type: "openSession", mode: "design", id: "old" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "openSession", id: "old" });
   });
 
-  it("yerleşik komutlar 'Yeni Ask oturumu' ve 'Yeni fikir taslağı' boş oturumla açar", () => {
+  it("yerleşik 'Yeni sohbet' komutu newChat gönderir; mod komutları (Ask/Design/Build) yoktur", () => {
     const registry = new CommandRegistry();
     registry.register(builtinCommands);
     const dispatch = vi.fn();
     const ctx = { shell: initialShellState(), dispatch, projects: [] };
-    act(() => registry.list(ctx).find((c) => c.title === "Yeni Ask oturumu")!.run(ctx));
-    expect(dispatch).toHaveBeenLastCalledWith({ type: "openSession", mode: "ask", id: null });
-    act(() => registry.list(ctx).find((c) => c.title === "Yeni fikir taslağı")!.run(ctx));
-    expect(dispatch).toHaveBeenLastCalledWith({ type: "openSession", mode: "design", id: null });
+    act(() => registry.list(ctx).find((c) => c.title === "Yeni sohbet")!.run(ctx));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "newChat" });
+    const titles = registry.list(ctx).map((c) => c.title);
+    expect(titles.some((x) => /Mod değiştir|Yeni Ask oturumu|Yeni fikir taslağı/.test(x))).toBe(false);
   });
 });
 
@@ -1097,21 +1235,18 @@ describe("Faz 8 C2-F düzeltmeleri", () => {
     );
   });
 
-  it("Ask'ta 'dosya araçları açık' etiketi yalnız ask_tools açıkken görünür", async () => {
+  it("Ask'ta proje çipi okuma durumunu gösterir (açık/kapalı)", async () => {
     const on = screenSetup({
       mode: "ask",
-      session: session({ mode: "ask", ask_tools: true }),
+      session: session({ mode: "ask", project_id: "p1", ask_tools: true }),
     });
-    expect(await screen.findByTestId("ask-tools-tag")).toHaveTextContent(
-      "dosya araçları açık",
-    );
+    expect(await screen.findByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
     on.unmount();
     screenSetup({
       mode: "ask",
-      session: session({ mode: "ask", ask_tools: false }),
+      session: session({ mode: "ask", project_id: "p1", ask_tools: false }),
     });
-    await screen.findByLabelText("Mesaj");
-    expect(screen.queryByTestId("ask-tools-tag")).toBeNull();
+    expect(await screen.findByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma kapalı");
   });
 
   it("arşivli ve aktarılmış Design oturumunda üst çubukta 'Koşuyu aç'; promoted-line da tıklanabilir", async () => {
@@ -1233,7 +1368,6 @@ describe("Faz 8 C2-F düzeltmeleri", () => {
     render(
       <Env client={client} registry={registry} projects={[{ id: "p1", name: "demo" } as ProjectInfo]}>
         <SessionScreen
-          mode="design"
           selected={null}
           onSelect={() => {}}
           onOpenRun={() => {}}
@@ -1306,7 +1440,7 @@ describe("Faz 8 C2-F düzeltmeleri", () => {
     const registry = new CommandRegistry();
     render(
       <Env client={client} registry={registry}>
-        <SessionScreen mode="design" selected="s1" onSelect={() => {}} onOpenRun={() => {}} createSocket={(url) => new FakeSocket(url)} />
+        <SessionScreen selected="s1" onSelect={() => {}} onOpenRun={() => {}} createSocket={(url) => new FakeSocket(url)} />
       </Env>,
     );
     const select = (await screen.findByRole("combobox", { name: "Oturum" })) as HTMLSelectElement;

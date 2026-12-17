@@ -1,7 +1,7 @@
 // shell ad alanı: İngilizce sözlük (kaynak).
 export const shellEn = {
   "shell.nav.main": "Main navigation",
-  "shell.nav.new": "+ New",
+  "shell.nav.new": "+ New chat",
   "shell.nav.projects": "Projects",
   "shell.nav.addProject": "Add project",
   "shell.nav.addProjectBtn": "+ Project",
@@ -41,15 +41,11 @@ export const shellEn = {
   "shell.daemon.retry": "Try again",
   "shell.cmd.group.project": "Project",
   "shell.cmd.group.session": "Session",
-  "shell.cmd.group.mode": "Mode",
   "shell.cmd.group.view": "View",
   "shell.cmd.group.system": "System",
   "shell.cmd.group.language": "Language",
   "shell.cmd.switchProject": "Switch project: {name}",
   "shell.cmd.deleteProject": "Delete project: {name}",
-  "shell.cmd.newDraft": "New idea draft",
-  "shell.cmd.newAsk": "New Ask session",
-  "shell.cmd.switchMode": "Switch mode: {mode}",
   "shell.cmd.openLab": "Go to AI Lab",
   "shell.cmd.doctor": "Run system health check (Doctor)",
   "shell.cmd.newProject": "Add project",
@@ -177,4 +173,5 @@ export const shellEn = {
   "shell.search.err.not_found": "The folder was not found.",
   "shell.search.err.generic": "Search failed: {detail}",
   "shell.file.showMore": "Show more lines ({n} left)",
+  "shell.cmd.newChat": "New chat",
 } as const;

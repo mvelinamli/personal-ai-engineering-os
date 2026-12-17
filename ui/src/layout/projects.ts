@@ -20,6 +20,5 @@ export function useProjects(): ProjectsCtx {
 export function requestRemoveProject(dispatch: (a: ShellAction) => void, projectId: string): void {
   dispatch({ type: "setProject", projectId });
   dispatch({ type: "setView", view: "workspace" });
-  dispatch({ type: "setMode", mode: "build" });
   dispatch({ type: "requestDeleteProject", projectId });
 }

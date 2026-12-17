@@ -1,10 +1,9 @@
-// Ajan paneli giriş kutusu (Faz 8; ADR-010 P3): Ask/Design/Build aynı çerçeveyi kullanır. Altta yapışık form:
-// bağlam önerisi çipi + yazı alanı + mod seçici (+ nötr ek öğe) + gönder düğmesi. 320–640px panele sığar
-// (öğeler sarılır, uzun metin taşmaz).
-import type { KeyboardEvent, ReactNode } from "react";
+// Ajan paneli giriş kutusu (Faz 8; ADR-010 P3; ADR-012 D5): altta yapışık form: bağlam önerisi çipi +
+// yazı alanı + alt satır (model seçici, proje çipi) + gönder düğmesi. Mod seçici yoktur (ADR-012 R4).
+// 320–640px panele sığar (öğeler sarılır, uzun metin taşmaz).
+import type { KeyboardEvent, ReactNode, Ref } from "react";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { ContextChip } from "./ContextChip";
-import { ModeSelector } from "./ModeSelector";
 
 export function Composer({
   value,
@@ -20,6 +19,7 @@ export function Composer({
   banner,
   leading,
   trailing,
+  inputRef,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -34,10 +34,11 @@ export function Composer({
   error?: string | null;
   /** Yazı alanının üstünde (hata notundan sonra) yer alan içerik. */
   banner?: ReactNode;
-  /** Mod seçicinin yanında nötr ek öğe (ör. model etiketi). */
+  /** Alt satırın solundaki öğeler (model seçici, proje çipi). */
   leading?: ReactNode;
   /** Gönder düğmesinin solunda ek öğe (ör. iptal). */
   trailing?: ReactNode;
+  inputRef?: Ref<HTMLTextAreaElement>;
 }) {
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
@@ -57,6 +58,7 @@ export function Composer({
       {banner}
       <ContextChip text={value} onInsert={(ins) => onChange(value.trim() ? `${value.trimEnd()} ${ins} ` : `${ins} `)} />
       <textarea
+        ref={inputRef}
         className={`${inputCls} min-h-16`}
         placeholder={placeholder}
         value={value}
@@ -68,7 +70,6 @@ export function Composer({
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <ModeSelector />
           {leading}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">

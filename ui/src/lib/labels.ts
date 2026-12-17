@@ -62,7 +62,7 @@ export const SESSION_WARNING_LABEL: Record<string, string> = labelTable("session
   "ledger_degraded", "ledger_update_rejected", "prompt_over_budget", "critique_failed", "session_est_tokens", "daily_calls",
 ]);
 
-export const SESSION_MODE_LABEL: Record<string, string> = { ask: "Ask", design: "Design" };
+export const SESSION_MODE_LABEL: Record<string, string> = { ask: "Ask", design: "Design", chat: "Chat" };
 
 export const CRITIQUE_SEVERITY_LABEL: Record<string, string> = labelTable("critiqueSeverity", [
   "critical", "tradeoff", "simplification",

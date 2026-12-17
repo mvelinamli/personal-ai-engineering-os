@@ -189,10 +189,7 @@ export function BuildView({ view }: { view: RunView }) {
           <div className="space-y-2" data-testid="open-agent-hint">
             <Empty>{tx("build.view.openAgentHint")}</Empty>
             <Button
-              onClick={() => {
-                dispatch({ type: "setMode", mode: "build" });
-                dispatch({ type: "setAgent", open: true });
-              }}
+              onClick={() => dispatch({ type: "setAgent", open: true })}
             >
               {tx("build.view.openAgent")}
             </Button>

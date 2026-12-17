@@ -60,10 +60,7 @@ export function ProjectOverview({
         <h3 className="text-sm font-medium text-ink">{t("build.project.requestTitle")}</h3>
         <p className="text-xs text-ink-3">{t("build.project.requestHint")}</p>
         <Button
-          onClick={() => {
-            dispatch({ type: "setMode", mode: "build" });
-            dispatch({ type: "setAgent", open: true });
-          }}
+          onClick={() => dispatch({ type: "setAgent", open: true })}
         >
           {t("build.project.openAgent")}
         </Button>

@@ -140,6 +140,32 @@ UI son seçimi `localStorage`'da (`aios.chat.lastModel`) tutar ve yeni sohbette 
   - **N3:** `capabilities.stream` sürücünün gerçek delta davranışını yansıtır (`contracts/models.streams_text`):
     claude, `local_http` → true; gemini yalnız `parser_mode="stream_json"` iken true; codex (`--json`
     tam öğe, ADR-008 U9) ve antigravity → false.
+- P2 (UI, 2026-12-17): uygulandı — D5 ve R1, R3–R9 UI tarafı. `ModeSelector`, `BuildRequestPanel`,
+  `NewSessionForm` ve kabuk durumundaki `mode` kaldırıldı (BUILD ekranı/koşular etkinlik çubuğundan);
+  ⌘N / "+ Yeni sohbet" formsuz `chat` sohbeti açar (etkin proje + `aios.chat.lastModel`). Composer alt
+  satırında `ModelPicker` (arama, abonelik/yerel başlıkları altında sağlayıcı grupları, sağlık noktası,
+  "projeyi okur"/"akış" rozetleri, çevrimdışı grup + hata, ↑/↓/Enter/Esc, dış tık); sohbet varken
+  `PATCH /model` (hata → görünür uyarı, seçim geri alınır). Proje çipi (`ask_tools` PATCH) + Claude dışı
+  ailede gizli dosya uyarısı; `TaskCard` (Görevi başlat / Yoksay, canlı koşu durumu, "Koşuyu aç", hata
+  kodu → i18n); mesaj eylemleri (kopyala, "Görev olarak başlat", başarısız turda "Yeniden dene");
+  bağımlılıksız küçük Markdown ayrıştırıcı (`ui/src/lib/markdown.ts`, kod bloğu kopyalama); "⋯" menüsü
+  (Eleştiri / Promote / Karar Defteri / arşivle / sil); `context_truncated` ince bilgi satırı; eski
+  ask/design oturumları listede "(eski)" etiketiyle açılır ve çalışır.
+
+### P2 notları (ADR'den dar sapmalar)
+- **Tembel sohbet oluşturma:** "Yeni sohbet" boş composer gösterir; oturum ilk mesajda
+  `POST /api/sessions {mode: "chat"}` ile oluşur (boş oturum birikmez). Başlık, ilk mesajın ilk satırından
+  (≤ 60 karakter) UI'da verilir; daemon otomatik başlık üretmez.
+- **Seçici:** yalnız `offline` sağlayıcının modelleri seçilemez; `open`/`degraded` seçilebilir (noktada
+  gösterilir). Gizli dosya uyarısı, okuma açıkken Anthropic dışındaki **her** ailede gösterilir.
+- **Promote (chat):** menüde/komut paletinde yalnız Karar Defteri varken etkindir (aksi daemon 422);
+  devre dışı öğe nedenini gösterir.
+- **"Yoksay"** yalnız UI'dadır (`aios.chat.dismissedTasks`, localStorage); daemon'a yazılmaz.
+- **Koşu durumu:** kart, `GET /api/runs/{id}` anlık görüntüsü + `/ws/events` `run.state_changed`
+  ile güncellenir; anlık görüntü ile WS `hello` arasındaki dar aralıkta kaçan olay bir sonraki geçişte
+  düzelir (ayrı boşluk koruması yok).
+- `openSession` artık bekleyen proje silme isteğini temizlemez (BUILD görünümünden ayrılma koruması
+  yalnız `view === "workspace"` iken çalışır).
 
 ### P1 notları (ADR ile kod tabanı arasındaki dar kararlar)
 - **Olay adları:** mevcut `session.*` ön ekiyle `session.task_proposed` / `session.task_started` (kalıcı,

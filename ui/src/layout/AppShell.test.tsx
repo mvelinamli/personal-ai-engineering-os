@@ -33,7 +33,7 @@ function Probe() {
   const s = useShellState();
   return (
     <p data-testid="probe">
-      {s.view}|{s.mode}|{s.activeProjectId ?? "-"}|{s.panelOpen ? "panel" : "nopanel"}
+      {s.view}|{s.selectedSession ?? "new"}|{s.activeProjectId ?? "-"}|{s.panelOpen ? "panel" : "nopanel"}
     </p>
   );
 }
@@ -78,17 +78,17 @@ describe("AppShell", () => {
     expect(await within(nav).findByRole("button", { name: "Fikir A" })).toBeInTheDocument();
     const bar = screen.getByRole("navigation", { name: "Etkinlik çubuğu" });
     fireEvent.click(within(bar).getByRole("button", { name: "AI Lab" }));
-    expect(screen.getByTestId("probe")).toHaveTextContent("lab|build");
+    expect(screen.getByTestId("probe")).toHaveTextContent("lab|new");
     fireEvent.click(within(bar).getByRole("button", { name: "Ayarlar" }));
     expect(screen.getByTestId("probe")).toHaveTextContent("settings|");
     // Lab/Ayarlar açıkken sol panel bölüm listesini gösterir; projeler Gezgin'e dönünce erişilir.
     fireEvent.click(within(bar).getByRole("button", { name: "Gezgin" }));
     fireEvent.click(within(nav).getByRole("button", { name: "demo" }));
-    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|build|p1");
+    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|new|p1");
     fireEvent.click(within(nav).getByRole("button", { name: "Fikir A" }));
-    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|design|p1");
-    fireEvent.click(within(nav).getByRole("button", { name: "+ Yeni" }));
-    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|design");
+    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|d1|p1");
+    fireEvent.click(within(nav).getByRole("button", { name: "+ Yeni sohbet" }));
+    expect(screen.getByTestId("probe")).toHaveTextContent("workspace|new|p1");
     expect(screen.getByRole("complementary", { name: "Ajan paneli" })).toBeInTheDocument();
   });
 

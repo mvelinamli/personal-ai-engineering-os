@@ -40,8 +40,9 @@ produce decisions or code.
 - **Deterministic gate before any cloud review**: precheck, autofix, fail-fast lint/type/test gate,
   then deterministic log compression (a local model only for logs the parsers cannot read).
 - **Cross-family verification**: a different model family reviews the result, in read-only mode.
-- **Ask, Design, Build**: read-only code Q&A, a design workshop, and full worktree-isolated builds
-  that end in a merge card you accept or reject.
+- **One chat, then Build**: a single chat panel with a model picker (subscriptions and local models),
+  optional read-only project access, and tasks you start from the chat as full worktree-isolated
+  Build runs that end in a merge card you accept or reject.
 - **Built-in AI Lab**: telemetry in a local SQLite file (`~/.aios/lab.db`), optional shadow A/B
   experiments, a deterministic statistics advisor, and `routing_policy.yaml` changes that are
   written only as diffs you approve.
@@ -231,9 +232,11 @@ codex then antigravity; the shipped default is `false` (claude is a last resort)
 
 ## Usage
 
-- **Ask**: read-only questions about a registered project (code Q&A with AST context, no edits).
-- **Design**: a repository-independent design workshop; a different model family critiques the
-  design, and you can promote the result to a Build run.
+- **Chat** (agent panel): pick any model from the picker under the message box; with a project
+  attached and reading on, the model reads the repository read-only (AST context, no edits). When the
+  model proposes a task, a card offers "Start task"; any of your messages can also be started as a task.
+  The "⋯" menu holds Critique, Promote to Build and the Decision Ledger. Older Ask/Design sessions are
+  still listed (marked "legacy") and keep working.
 - **Build**: describe a task; review and approve the plan; sub-agents work in isolated worktrees;
   a different model verifies; you get a **merge card** to accept or reject.
 - Shortcuts: see [Keyboard shortcuts](#keyboard-shortcuts); `Cmd+Enter` or `Ctrl+Enter` sends on every platform.
@@ -252,7 +255,8 @@ The UI is a five-region IDE layout (ADR-010):
   and Decision Ledger sub-tabs), a merge view, a project overview, a read-only file, or a design spec.
 - **Bottom panel** (`Events` and `Problems`): the live event stream of the active run, and gate failures,
   findings and escalation reasons. There is intentionally no embedded terminal.
-- **Agent panel** (right, persistent): Ask / Design / Build modes, session picker and history. It keeps its
+- **Agent panel** (right, persistent): one chat with a model picker, a project chip, session picker and
+  history (no mode switch; Build runs open from the Runs view or a task card). It keeps its
   session, messages and draft text when you switch screens or projects. The active tab is only *suggested*
   as context (a dashed chip) and is never attached automatically, to save tokens.
 - **Status bar**: daemon, branch/clean state and gate status of the active project.
@@ -279,7 +283,7 @@ typing in a text field.
 | `Cmd/Ctrl+B` | Toggle side panel |
 | `Cmd/Ctrl+J` | Toggle bottom panel |
 | `Cmd/Ctrl+L` | Toggle agent panel |
-| `Cmd/Ctrl+N` | New session |
+| `Cmd/Ctrl+N` | New chat |
 | `Cmd/Ctrl+I` | Open the active run's Changes sub-tab |
 | `Shift+Cmd/Ctrl+E` | Explorer |
 | `Shift+Cmd/Ctrl+F` | Search (focuses the search box) |

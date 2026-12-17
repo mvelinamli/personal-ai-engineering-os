@@ -56,7 +56,6 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
 
   const open = (path: string) => {
     if (!projectId) return;
-    dispatch({ type: "setMode", mode: "build" });
     dispatch({ type: "setView", view: "workspace" });
     dispatch({ type: "openTab", tab: fileTab(projectId, path) });
     onClose();

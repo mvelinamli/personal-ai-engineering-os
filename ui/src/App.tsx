@@ -21,19 +21,15 @@ import { ApiContext, errRefText, useRunView, type ErrRef, type RunView } from ".
 import { Notifier } from "./notify/Notifier";
 import { Lab } from "./screens/Lab";
 import { BuildView } from "./screens/build/BuildView";
-import { BuildRequestPanel } from "./screens/session/BuildRequestPanel";
 import { SessionDocTab } from "./screens/session/SessionDocTab";
 import { SessionCommands } from "./screens/session/SessionCommands";
 import { SettingsScreen } from "./screens/system/SettingsScreen";
 import { SetupGate } from "./screens/system/SetupGate";
 import { SessionScreen } from "./screens/session/SessionScreen";
 import { AppShell } from "./layout/AppShell";
-import { ShellProvider, useShell, type ShellMode } from "./layout/shellState";
+import { ShellProvider, useShell } from "./layout/shellState";
 import { runTab } from "./layout/tabs";
 import { RunViewContext } from "./layout/runViewContext";
-
-/** Çalışma Alanı modu (ADR-008 D14): ASK/DESIGN oturumları ya da mevcut BUILD ekranı. */
-export type WorkMode = ShellMode;
 
 /** Tauri'de token yokken gösterilen durum (TokenGate yerine). `source: "status"`: açılışta
  * `daemon_status` okunamadı (tekrar dene → banner yeniden kurulur); `"token"`: token edinilemedi. */
@@ -229,7 +225,7 @@ function needsAttention(state: string | undefined): boolean {
 export function Shell({ gen }: { gen: number }) {
   useT(); // dil değişince yeniden çiz
   const { state, dispatch } = useShell();
-  const { view: tab, mode } = state;
+  const { view: tab } = state;
   const runId = state.activeRunId;
   const setRunId = useCallback((id: string | null) => dispatch({ type: "setRun", runId: id }), [dispatch]);
   const rv = useRunView(runId);
@@ -248,30 +244,26 @@ export function Shell({ gen }: { gen: number }) {
     }
   }, [gen, dispatch]);
 
-  // Ajan paneli (sağ): BUILD'de istek kutusu; ASK/DESIGN'da oturum. Panel kapanınca da bağlı kalır
+  // Ajan paneli (sağ; ADR-012 D5): tek sohbet paneli (mod yok). Panel kapanınca da bağlı kalır
   // (AppShell gizler); bu yüzden ekran/görünüm değişiminde sohbet, yazılan metin ve WebSocket korunur.
-  const agentPane =
-    mode === "build" ? (
-      <BuildRequestPanel />
-    ) : (
-      <SessionScreen
-        key={`${mode}-${gen}`}
-        mode={mode}
-        selected={state.selectedSession[mode]}
-        onSelect={(id) => dispatch({ type: "selectSession", mode, id })}
-        onListChanged={() => dispatch({ type: "refreshSidebar" })}
-        onOpenRun={(rid, pid) => {
-          // Promote sonrası: BUILD ekranında koşuyu aç (koşu sekmesi `ref.projectId` taşır).
-          if (pid) {
-            dispatch({ type: "setProject", projectId: pid });
-            dispatch({ type: "openTab", tab: runTab(pid, rid) });
-          }
-          setRunId(rid);
-          dispatch({ type: "setMode", mode: "build" });
-          dispatch({ type: "setView", view: "workspace" });
-        }}
-      />
-    );
+  const agentPane = (
+    <SessionScreen
+      key={`agent-${gen}`}
+      selected={state.selectedSession}
+      onSelect={(id) => dispatch({ type: "selectSession", id })}
+      newChatSeq={state.newChatSeq}
+      onListChanged={() => dispatch({ type: "refreshSidebar" })}
+      onOpenRun={(rid, pid) => {
+        // Promote / sohbetten görev sonrası: koşu sekmesini aç (koşu sekmesi `ref.projectId` taşır).
+        if (pid) {
+          dispatch({ type: "setProject", projectId: pid });
+          dispatch({ type: "openTab", tab: runTab(pid, rid) });
+        }
+        setRunId(rid);
+        dispatch({ type: "setView", view: "workspace" });
+      }}
+    />
+  );
 
   // Orta alan: Karar Defteri/spec sekmesi etkinse o; aksi halde mevcut ekran (Aşama 4'te sekme türüne göre).
   const activeTab = state.tabs.find((x) => x.id === state.activeTabId) ?? null;
@@ -279,7 +271,7 @@ export function Shell({ gen }: { gen: number }) {
 
   return (
     <RunViewContext.Provider value={view}>
-    <AppShell agent={agentPane} centerFirst={mode === "build" && tab === "workspace" && needsAttention(view.snapshot?.state)}>
+    <AppShell agent={agentPane} centerFirst={tab === "workspace" && needsAttention(view.snapshot?.state)}>
       <SessionCommands />
       <div key={gen}>
         {docTab && <SessionDocTab key={docTab.id} tab={docTab} />}

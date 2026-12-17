@@ -81,7 +81,6 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         const hit = findNewProject(list, p, r.project_name);
         if (hit) {
           dispatch({ type: "setProject", projectId: hit.id });
-          dispatch({ type: "setMode", mode: "build" });
           dispatch({ type: "setView", view: "workspace" });
         }
       } catch {

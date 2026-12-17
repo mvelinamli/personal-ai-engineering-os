@@ -1,56 +1,102 @@
-// ASK/DESIGN oturum ekranı (ADR-008 D14; ADR-010 P3): sağ ajan panelinde. Üstte oturum seçici
-// (SessionPicker); akışta mesajlar + yalnız karar anında beliren kartlar (eleştiri, defter özeti,
-// aktarma); altta Composer (bağlam önerisi + mod seçici). Karar Defteri/spec orta alanda sekmedir.
+// Birleşik sohbet paneli (ADR-012 D5; ADR-010 D3): sağ ajan panelinde. Üstte oturum seçici + "yeni sohbet";
+// akışta mesajlar, görev kartları ve yalnız karar anında beliren kartlar (eleştiri, defter özeti, aktarma);
+// altta Composer (model seçici + proje çipi). Mod seçici yoktur: yeni oturumlar `chat` modundadır; eski
+// `ask`/`design` oturumları açılır ve aynı yazma alanıyla sürer (R9).
 //
-// Eylem yoğunluğu: Design'da üst çubukta TEK birincil eylem aşamaya göre değişir —
-//   defter var, güncel eleştiri yok → "Eleştiri Al"; eleştiri güncel → "Build'e Aktar";
-//   aktarılmış → "Koşuyu aç". Gerekçe: tasarım akışı doğrusaldır (konuş → defter → eleştiri →
-//   aktar); her aşamada tek doğru sonraki adım vardır. Karar Defteri, akıştaki sessiz özet satırından
-//   orta alan sekmesi olarak açılır; diğer her şey Cmd+K'dedir (arşivle, sil, model, dosya araçları,
-//   eleştiri/aktarma kısayolları).
-import { useCallback, useState } from "react";
-import type { Session, SessionMode } from "../../api/types";
+// Yeni sohbet: seçili oturum yokken panel boş bir yazma alanı gösterir; ilk ileti gönderilince `chat`
+// oturumu (etkin proje + son seçilen model) oluşturulur ve ileti gönderilir (form yok; boş oturum birikmez).
+//
+// Eleştiri / Promote / Karar Defteri başlıktaki "⋯" menüsündedir (R8). Eski DESIGN oturumlarında üst
+// çubuktaki tekil bağlamsal eylem (Eleştiri Al → Build'e Aktar → Koşuyu aç) korunur.
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import type { Session } from "../../api/types";
 import type { WsLike } from "../../api/ws";
 import { useRegisterCommands, type Command } from "../../commands/registry";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ModeSelector } from "./ModeSelector";
 import { FoldedLine } from "../../components/InlineCards";
 import { Button, Empty, ErrorNote } from "../../components/ui";
-import { errText, useApi, useLoader } from "../../hooks";
+import { errText, useApi } from "../../hooks";
 import { useT, useTn } from "../../i18n";
-import { useShell } from "../../layout/shellState";
+import { useProjects } from "../../layout/projects";
+import { useOptionalShell, useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
-import { ChatPanel } from "./ChatPanel";
+import { ChatPanel, type CatalogState } from "./ChatPanel";
+import { findProvider, readLastModel, titleFromMessage, writeLastModel, type ModelChoice } from "./chatPrefs";
+import { Composer } from "./Composer";
 import { CritiqueCardView } from "./CritiqueCard";
-import { NewSessionForm } from "./NewSessionForm";
-import { PromoteCard } from "./PromoteCard";
 import { ledgerTab, specTab } from "./docTabs";
+import { ModelPicker, useModelCatalog } from "./ModelPicker";
+import { PromoteCard } from "./PromoteCard";
+import { ProjectChip } from "./ProjectChip";
+import { SessionMenu, type MenuItem } from "./SessionMenu";
 import { SessionPicker } from "./SessionPicker";
+import { useRunStates } from "./useRunStates";
 import { useSession } from "./useSession";
 
 type WsLikeFactory = (url: string) => WsLike;
 
 interface Props {
-  mode: SessionMode;
   selected: string | null;
   onSelect: (id: string | null) => void;
-  /** Promote sonrası ya da aktarılmış oturumdan BUILD koşu ekranına geçiş. */
+  /** Promote / sohbetten görev sonrası koşu sekmesine geçiş. */
   onOpenRun: (runId: string, projectId: string | null) => void;
   createSocket?: WsLikeFactory;
+  /** `/ws/events` soketi (görev koşu durumu); test için değiştirilebilir. */
+  createEventsSocket?: WsLikeFactory;
   /** Oturum yaratıldı/arşivlendi/silindi: kabuk kenar çubuğu taslak listesini yeniler. */
   onListChanged?: () => void;
+  /** Kabuğun "yeni sohbet" (⌘N) sayacı: değişince yazma alanı odak alır. */
+  newChatSeq?: number;
 }
 
-export function SessionScreen({ mode, selected, onSelect, onOpenRun, createSocket, onListChanged }: Props) {
+interface Carry {
+  id: string;
+  text: string;
+  error: string;
+}
+
+export function SessionScreen({
+  selected,
+  onSelect,
+  onOpenRun,
+  createSocket,
+  createEventsSocket,
+  onListChanged,
+  newChatSeq = 0,
+}: Props) {
   const [refreshKey, setRefreshKey] = useState(0);
+  const [carry, setCarry] = useState<Carry | null>(null);
+  const catalog = useModelCatalog();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [focusSeq, setFocusSeq] = useState(0);
+  useEffect(() => {
+    if (newChatSeq > 0 || focusSeq > 0) inputRef.current?.focus();
+  }, [newChatSeq, focusSeq]);
+  const catalogState: CatalogState = {
+    data: catalog.data,
+    loading: catalog.loading,
+    error: catalog.error,
+    refresh: catalog.refresh,
+  };
   return (
     <div className="min-w-0 space-y-4">
-      <SessionPicker mode={mode} selected={selected} onSelect={onSelect} refreshKey={refreshKey} />
+      <SessionPicker
+        selected={selected}
+        onSelect={onSelect}
+        refreshKey={refreshKey}
+        onNew={() => {
+          onSelect(null);
+          setFocusSeq((n) => n + 1);
+        }}
+      />
       {selected ? (
         <SessionView
           key={selected}
           sessionId={selected}
           onOpenRun={onOpenRun}
+          catalog={catalogState}
+          inputRef={inputRef}
+          {...(carry?.id === selected ? { carry } : {})}
           onGone={() => {
             onSelect(null);
             setRefreshKey((k) => k + 1);
@@ -61,23 +107,115 @@ export function SessionScreen({ mode, selected, onSelect, onOpenRun, createSocke
             onListChanged?.();
           }}
           {...(createSocket ? { createSocket } : {})}
+          {...(createEventsSocket ? { createEventsSocket } : {})}
         />
       ) : (
-        <>
-          <NewSessionForm
-            mode={mode}
-            onCreated={(s) => {
-              setRefreshKey((k) => k + 1);
-              onListChanged?.();
-              onSelect(s.session_id);
-            }}
-          />
-          {/* Oturum yokken de mod seçici giriş kutusuyla aynı yerde (alt sol) durur: düzen bozulmaz. */}
-          <div className="sticky bottom-0 -mx-1 bg-canvas px-1 pb-1 pt-3">
-            <ModeSelector />
-          </div>
-        </>
+        <NewChat
+          catalog={catalogState}
+          inputRef={inputRef}
+          onCreated={(s, c) => {
+            setCarry(c ? { id: s.session_id, ...c } : null);
+            setRefreshKey((k) => k + 1);
+            onListChanged?.();
+            onSelect(s.session_id);
+          }}
+        />
       )}
+    </div>
+  );
+}
+
+/** Seçili oturum yokken: boş yazma alanı; ilk iletide `chat` oturumu açılır (ADR-012 D5). */
+function NewChat({
+  catalog,
+  inputRef,
+  onCreated,
+}: {
+  catalog: CatalogState;
+  inputRef: Ref<HTMLTextAreaElement>;
+  onCreated: (s: Session, carry: { text: string; error: string } | null) => void;
+}) {
+  const api = useApi();
+  const t = useT();
+  const shell = useOptionalShell();
+  const projects = useProjects().projects;
+  const projectId = shell?.state.activeProjectId ?? null;
+  const project = projects.find((p) => p.id === projectId) ?? null;
+  const [choice, setChoice] = useState<ModelChoice | null>(() => readLastModel());
+  const [readOn, setReadOn] = useState(true);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const family = choice ? (findProvider(catalog.data, choice.provider)?.family ?? null) : null;
+
+  const submit = async () => {
+    const content = text.trim();
+    if (!content || busy) return;
+    setBusy(true);
+    setErr(null);
+    let s: Session;
+    try {
+      s = await api.createSession({
+        mode: "chat",
+        title: titleFromMessage(content),
+        project_id: project?.id ?? null,
+        provider: choice?.provider ?? null,
+        model: choice?.model ?? null,
+        ...(project ? { ask_tools: readOn } : {}),
+      });
+    } catch (e) {
+      setErr(errText(e));
+      setBusy(false);
+      return;
+    }
+    try {
+      await api.sendTurn(s.session_id, content);
+      onCreated(s, null);
+    } catch (e) {
+      // Oturum açıldı ama ileti gitmedi: oturuma geçilir, metin ve hata yazma alanında kalır.
+      onCreated(s, { text: content, error: errText(e) });
+    }
+  };
+
+  return (
+    <div className="min-w-0 space-y-4" data-testid="new-chat">
+      <p className="text-sm text-ink-3">
+        {project ? t("session.newChat.hintProject", { name: project.name }) : t("session.newChat.hint")}
+      </p>
+      <Composer
+        value={text}
+        onChange={setText}
+        onSubmit={() => void submit()}
+        placeholder={t("session.chat.placeholderChat")}
+        ariaLabel={t("session.chat.message")}
+        submitLabel={t("session.chat.send")}
+        canSubmit={!!text.trim() && !busy}
+        error={err}
+        inputRef={inputRef}
+        leading={
+          <>
+            <ModelPicker
+              catalog={catalog.data}
+              loading={catalog.loading}
+              error={catalog.error}
+              {...(catalog.refresh ? { onRefresh: catalog.refresh } : {})}
+              value={choice}
+              disabled={busy}
+              onSelect={(c) => {
+                setChoice(c);
+                writeLastModel(c);
+              }}
+            />
+            <ProjectChip
+              projectName={project?.name ?? null}
+              readOn={readOn}
+              disabled={busy}
+              nonClaude={family !== null && family !== "anthropic"}
+              onToggle={() => setReadOn((v) => !v)}
+            />
+          </>
+        }
+      />
     </div>
   );
 }
@@ -88,31 +226,44 @@ export function SessionView({
   onGone,
   onChanged,
   createSocket,
+  createEventsSocket,
+  catalog,
+  inputRef,
+  carry,
 }: {
   sessionId: string;
   onOpenRun: Props["onOpenRun"];
   onGone: () => void;
   onChanged?: () => void;
   createSocket?: WsLikeFactory;
+  createEventsSocket?: WsLikeFactory;
+  catalog?: CatalogState;
+  inputRef?: Ref<HTMLTextAreaElement>;
+  carry?: Carry;
 }) {
   const api = useApi();
   const t = useT();
   const tn = useTn();
   const s = useSession(sessionId, createSocket ? { createSocket } : {});
-  const health = useLoader(() => api.providersHealth(), [api]);
-  const [opErr, setOpErr] = useState<string | null>(null);
+  const projects = useProjects();
+  const [opErr, setOpErr] = useState<string | null>(carry?.error ?? null);
   const [modelFormOpen, setModelFormOpen] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const session: Session | null = s.state.session;
   const design = session?.mode === "design";
+  const chat = session?.mode === "chat";
+  const ledgerCapable = design || chat;
   const ledger = s.state.ledger;
   const critiques = s.state.critiques;
   const lastCritique = critiques[critiques.length - 1];
   const critiqueFresh = !!lastCritique && !!ledger && lastCritique.based_on_ledger_rev >= ledger.revision;
-  const canCritique = design && !!ledger && !s.busy && !s.state.critiquePending && s.state.inFlight === null;
+  const idle = !s.busy && !s.state.critiquePending && s.state.inFlight === null;
+  const canCritique = ledgerCapable && !!ledger && idle;
   const promotedRunId = session?.promoted_run_id ?? null;
   const promotedProject = session ? (session.promoted_project_id ?? session.project_id ?? null) : null;
+  const runIds = s.state.tasks.flatMap((x) => (x.run_id ? [x.run_id] : []));
+  const runStates = useRunStates(runIds, createEventsSocket);
 
   const lastChange = s.state.lastLedgerChange;
   // Karar Defteri ve spec orta alanda editör sekmesi olarak açılır (ön izleme sekmesi; ADR-010 P3).
@@ -166,8 +317,8 @@ export function SessionView({
         },
         { id: "session.delete", title: t("session.cmd.delete"), group: t("session.cmd.group"), keywords: ["sil", "delete", "kaldır"], run: () => setConfirmDelete(true) },
       ];
-      // Yanıt sürerken ask_tools değiştirilemez (model formundaki kutu da kilitlidir).
-      if (session.mode === "ask" && !askToolsLocked) {
+      // Yanıt sürerken ask_tools değiştirilemez (proje çipi de kilitlidir).
+      if (session.mode !== "design" && session.project_id && !askToolsLocked) {
         out.push({
           id: "session.asktools",
           title: session.ask_tools ? t("session.cmd.toolsOff") : t("session.cmd.toolsOn"),
@@ -176,21 +327,22 @@ export function SessionView({
           run: () => void setAskTools(!session.ask_tools),
         });
       }
-      if (session.mode === "design") {
+      if (session.mode === "design" || session.mode === "chat") {
         if (canCritique && active)
           out.push({ id: "session.critique", title: t("session.cmd.critique"), group: t("session.cmd.group"), keywords: ["eleştiri", "critique", "review"], run: () => void startCritique() });
-        // Defter yoksa sunucu reddeder ve PromoteCard hatayı gösterir; bu yüzden defter koşulu aranmaz.
-        if (active)
+        // DESIGN'da defter yoksa sunucu reddeder ve PromoteCard hatayı gösterir; CHAT'te defter
+        // ancak pencere taşınca oluştuğu için komut yalnız defter varken sunulur.
+        if (active && (session.mode === "design" || ledger))
           out.push({ id: "session.promote", title: t("session.promote.title"), group: t("session.cmd.group"), keywords: ["promote", "aktar", "build", "spec"], run: () => setPromoteOpen(true) });
       }
       return out;
-    }, [session, archive, setAskTools, startCritique, canCritique, askToolsLocked, active, t]),
+    }, [session, archive, setAskTools, startCritique, canCritique, askToolsLocked, active, ledger, t]),
   );
 
   if (s.error && !session) return <ErrorNote text={s.error} />;
   if (!session) return <Empty>{s.loading ? t("session.view.loading") : t("session.view.none")}</Empty>;
 
-  // Tek birincil eylem (Design): aşamaya göre.
+  // Tek birincil eylem (eski Design oturumları): aşamaya göre.
   let action: { label: string; disabled: boolean; run: () => void } | null = null;
   if (design && promotedRunId && !promoteOpen) {
     // Aktarılmış oturumda koşuya geçiş durumdan bağımsızdır (arşivde de).
@@ -199,6 +351,48 @@ export function SessionView({
     if (ledger && !critiqueFresh) action = { label: t("session.view.getCritique"), disabled: !canCritique, run: () => void startCritique() };
     else if (ledger) action = { label: t("session.view.promote"), disabled: false, run: () => setPromoteOpen(true) };
   }
+
+  const needLedger = t("session.menu.needLedger");
+  const menu: MenuItem[] = [];
+  if (ledgerCapable) {
+    menu.push(
+      {
+        id: "critique",
+        label: t("session.menu.critique"),
+        run: () => void startCritique(),
+        disabled: !canCritique || !active,
+        reason: !ledger ? needLedger : !active ? t("session.menu.archived") : !idle ? t("session.menu.busy") : null,
+      },
+      {
+        id: "promote",
+        label: t("session.promote.title"),
+        run: () => setPromoteOpen(true),
+        disabled: !ledger || !active,
+        reason: !ledger ? needLedger : !active ? t("session.menu.archived") : null,
+      },
+      {
+        id: "ledger",
+        label: t("session.menu.ledger"),
+        run: () => openDoc(ledgerTab(session)),
+        disabled: !ledger,
+        reason: !ledger ? needLedger : null,
+      },
+    );
+  }
+  menu.push(
+    {
+      id: "archive",
+      label: session.status === "active" ? t("session.cmd.archive") : t("session.cmd.activate"),
+      run: () => void archive(),
+    },
+    { id: "delete", label: t("session.cmd.delete"), run: () => setConfirmDelete(true), tone: "danger" },
+  );
+
+  const projectName = session.project_id
+    ? (projects.projects.find((p) => p.id === session.project_id)?.name ??
+      (projects.loaded ? t("projects.removedLabel") : session.project_id))
+    : null;
+  const legacy = session.mode === "ask" || session.mode === "design";
 
   return (
     <div className="min-w-0 space-y-4">
@@ -209,9 +403,17 @@ export function SessionView({
           </Button>
         </TopBarAction>
       )}
-      <p className="truncate text-xs text-ink-3" data-testid="session-header" title={`${session.title || t("session.untitled")}`}>
-        {session.title || t("session.untitled")} · {session.active_provider}/{session.active_model}
-      </p>
+      <div className="flex min-w-0 items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-xs text-ink-3" data-testid="session-header" title={`${session.title || t("session.untitled")}`}>
+          {session.title || t("session.untitled")} · {session.active_provider}/{session.active_model}
+        </p>
+        {legacy && (
+          <span className="shrink-0 rounded border border-line px-1 text-[10px] uppercase leading-4 text-ink-3" data-testid="legacy-tag">
+            {t(session.mode === "ask" ? "session.legacy.ask" : "session.legacy.design")}
+          </span>
+        )}
+        <SessionMenu items={menu} />
+      </div>
       <ErrorNote text={opErr ?? s.error} />
       <ChatPanel
         session={session}
@@ -219,7 +421,6 @@ export function SessionView({
         status={s.status}
         busy={s.busy}
         actionError={s.actionError}
-        providers={health.data?.providers ?? []}
         onSend={s.send}
         onCancel={() => void s.cancel()}
         onChangeModel={s.changeModel}
@@ -227,8 +428,15 @@ export function SessionView({
         onDismissWarning={s.dismissWarning}
         modelFormOpen={modelFormOpen}
         onModelFormOpen={setModelFormOpen}
+        projectName={projectName}
+        onStartTask={s.startTask}
+        onOpenRun={(runId) => onOpenRun(runId, session.project_id ?? null)}
+        runStates={runStates}
+        {...(catalog ? { catalog } : {})}
+        {...(inputRef ? { inputRef } : {})}
+        {...(carry ? { initialDraft: carry.text } : {})}
       >
-        {design && (
+        {ledgerCapable && (
           <>
             {critiques.map((c) => (
               <CritiqueCardView key={c.critique_id} card={c} busy={s.busy} onApply={s.applyFinding} />

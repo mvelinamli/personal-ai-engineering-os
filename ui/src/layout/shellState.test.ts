@@ -12,10 +12,10 @@ const apply = (s: ShellState, ...actions: ShellAction[]) =>
   actions.reduce(shellReducer, s);
 
 describe("shellReducer: bekleyen proje silme isteği", () => {
-  it("Build ekranındayken istek korunur (aynı görünüm/mod yeniden ayarlansa da)", () => {
+  it("çalışma alanındayken istek korunur (aynı görünüm yeniden ayarlansa da)", () => {
     const s = withRequest();
     expect(
-      apply(s, { type: "setMode", mode: "build" }).deleteProjectRequest,
+      apply(s, { type: "newChat" }).deleteProjectRequest,
     ).toBe("P");
     expect(
       apply(s, { type: "setView", view: "workspace" }).deleteProjectRequest,
@@ -29,27 +29,21 @@ describe("shellReducer: bekleyen proje silme isteği", () => {
       ).toBeNull();
   });
 
-  it("Ask/Design moduna geçince düşer", () => {
-    expect(
-      apply(withRequest(), { type: "setMode", mode: "ask" })
-        .deleteProjectRequest,
-    ).toBeNull();
-    expect(
-      apply(withRequest(), { type: "setMode", mode: "design" })
-        .deleteProjectRequest,
-    ).toBeNull();
+  it("ADR-012: mod alanı ve setMode eylemi yoktur", () => {
+    const s = initialShellState() as unknown as Record<string, unknown>;
+    expect("mode" in s).toBe(false);
+    expect(s.selectedSession).toBeNull();
   });
 
-  it("oturum açınca düşer; Cmd+K sırası (görünüm → mod → istek) isteği korur", () => {
+  it("ajan panelinde oturum açmak isteği düşürmez; Cmd+K sırası (görünüm → istek) isteği korur", () => {
     expect(
-      apply(withRequest(), { type: "openSession", mode: "design", id: "d1" })
+      apply(withRequest(), { type: "openSession", id: "d1" })
         .deleteProjectRequest,
-    ).toBeNull();
+    ).toBe("P");
     const s = apply(
-      initialShellState({ view: "lab", mode: "design" }),
+      initialShellState({ view: "lab" }),
       { type: "setProject", projectId: "P" },
       { type: "setView", view: "workspace" },
-      { type: "setMode", mode: "build" },
       { type: "requestDeleteProject", projectId: "P" },
     );
     expect(s.deleteProjectRequest).toBe("P");
@@ -236,17 +230,18 @@ describe("shellReducer: view ↔ activity uyumluluğu", () => {
       { type: "setView", view: "workspace" },
     );
     expect(s.activity).toBe("changes");
-    s = apply(s, { type: "openSession", mode: "ask", id: null });
+    s = apply(s, { type: "openSession", id: null });
     // Oturumlar ajan panelinde: görünüm/etkinlik değişmez, panel açılır.
     expect([s.view, s.activity]).toEqual(["workspace", "changes"]);
-    expect([s.mode, s.agentOpen]).toEqual(["ask", true]);
+    expect([s.selectedSession, s.agentOpen]).toEqual([null, true]);
   });
 
-  it("openSession/setMode(ask|design) kapalı ajan panelini açar; setMode(build) açmaz", () => {
+  it("openSession ve newChat kapalı ajan panelini açar; selectSession açmaz", () => {
     const closed = initialShellState({ agentOpen: false });
-    expect(apply(closed, { type: "setMode", mode: "build" }).agentOpen).toBe(false);
-    expect(apply(closed, { type: "setMode", mode: "design" }).agentOpen).toBe(true);
-    expect(apply(closed, { type: "openSession", mode: "ask", id: "s" }).agentOpen).toBe(true);
+    expect(apply(closed, { type: "selectSession", id: "s" })).toMatchObject({ agentOpen: false, selectedSession: "s" });
+    expect(apply(closed, { type: "openSession", id: "s" })).toMatchObject({ agentOpen: true, selectedSession: "s" });
+    const n = apply(initialShellState({ agentOpen: false, selectedSession: "s" }), { type: "newChat" });
+    expect(n).toMatchObject({ agentOpen: true, selectedSession: null, newChatSeq: 1 });
   });
 
   it("setActivity de bekleyen silme isteğini Build dışında düşürür", () => {

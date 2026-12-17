@@ -1,6 +1,7 @@
-// Oturum seçici (açılır liste) + süzgeç: ajan panelinin üstünde (K-05: oturum listesi solda değil sağ panelde).
+// Oturum seçici (açılır liste) + süzgeç + "yeni sohbet": ajan panelinin üstünde (K-05: oturum listesi solda
+// değil sağ panelde). ADR-012: tüm modlar tek listede; eski ask/design oturumları küçük etiketle (R9).
 import { useCallback, useState } from "react";
-import type { Session, SessionMode } from "../../api/types";
+import type { Session } from "../../api/types";
 import { useRegisterCommands, type Command } from "../../commands/registry";
 import { ErrorNote } from "../../components/ui";
 import { useApi, useLoader } from "../../hooks";
@@ -10,34 +11,34 @@ import { fmtTime } from "../../lib/labels";
 
 /** Akışın üstünde kompakt oturum seçici (Build'deki koşu seçicisi gibi): aktifler, sonra arşiv. */
 export function SessionPicker({
-  mode,
   selected,
   onSelect,
   refreshKey,
+  onNew,
 }: {
-  mode: SessionMode;
   selected: string | null;
   onSelect: (id: string | null) => void;
   refreshKey: number;
+  /** "Yeni sohbet" düğmesi (seçimi temizler, yazma alanına odaklanır). */
+  onNew?: () => void;
 }) {
   const api = useApi();
   const t = useT();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [draftsOnly, setDraftsOnly] = useState(false);
-  const drafts = mode === "design" && draftsOnly;
+  const drafts = draftsOnly;
   const filter = {
-    mode,
     limit: 100,
     ...(projectId ? { project_id: projectId } : {}),
     ...(drafts ? { drafts_only: true } : {}),
   };
   const active = useLoader(
     () => api.listSessions({ ...filter, status: "active" }),
-    [api, mode, refreshKey, projectId, drafts],
+    [api, refreshKey, projectId, drafts],
   );
   const archived = useLoader(
     () => api.listSessions({ ...filter, status: "archived" }),
-    [api, mode, refreshKey, projectId, drafts],
+    [api, refreshKey, projectId, drafts],
   );
   // Kabuğun paylaştığı proje listesi (çift istek yok, bayat liste yok).
   const projectsCtx = useProjects();
@@ -51,7 +52,8 @@ export function SessionPicker({
     !selected || activeList.some((s) => s.session_id === selected) || archivedList.some((s) => s.session_id === selected);
   const label = (s: Session) => {
     const proj = projectName(s.project_id);
-    return `${s.title || t("session.untitled")}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? ` · ${t("session.picker.promoted")}` : ""}`;
+    const legacy = s.mode === "ask" ? t("session.legacy.ask") : s.mode === "design" ? t("session.legacy.design") : null;
+    return `${legacy ? `[${legacy}] ` : ""}${s.title || t("session.untitled")}${proj ? ` — ${proj}` : ""} · ${fmtTime(s.updated_at)}${s.promoted_run_id ? ` · ${t("session.picker.promoted")}` : ""}`;
   };
   const clearFilter = () => {
     setProjectId(null);
@@ -74,8 +76,7 @@ export function SessionPicker({
           keywords: ["süz", "filtre", "temizle", "clear"],
           run: clearFilter,
         });
-      if (mode === "design")
-        out.push({
+      out.push({
           id: "session.filter.drafts",
           title: draftsOnly ? t("session.picker.draftsOff") : t("session.picker.draftsOn"),
           group: t("session.cmd.group"),
@@ -85,12 +86,22 @@ export function SessionPicker({
       return out;
       // clearFilter yalnız kararlı set* çağırır
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectList, projectId, drafts, draftsOnly, mode, t]),
+    }, [projectList, projectId, drafts, draftsOnly, t]),
   );
   return (
     <header className="space-y-1">
       <div className="flex items-center gap-3">
-        <h2 className="text-sm font-medium text-ink">{t(mode === "ask" ? "session.mode.ask" : "session.mode.design")}</h2>
+        <h2 className="text-sm font-medium text-ink">{t("session.picker.title")}</h2>
+        {onNew && (
+          <button
+            type="button"
+            onClick={onNew}
+            title={t("session.picker.newChatHint")}
+            className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-ink-2 hover:bg-white/10 hover:text-ink"
+          >
+            {t("session.picker.newChat")}
+          </button>
+        )}
       <select
         aria-label={t("session.picker.session")}
         value={selected ?? ""}
