@@ -34,7 +34,7 @@ from aios_daemon.contracts.drivers import (
     ModelFamily,
     NormalizedEvent,
 )
-from aios_daemon.contracts.models import LOCAL_HTTP_DRIVER, has_file_tools
+from aios_daemon.contracts.models import LOCAL_HTTP_DRIVER, ModelSource, has_file_tools
 from aios_daemon.contracts.session import (
     TASK_REQUEST_MAX_CHARS,
     ChatTurn,
@@ -287,7 +287,8 @@ class SessionService:
         self._cache_dir = context_cache_dir
         self._run_starter = run_starter  # ADR-012 D4: sohbetten görev
         self._discovery = discovery  # ADR-012 D2: keşfedilen yerel modeller
-        self._starting: set[str] = set()  # başlatılmakta olan görev anahtarları (çift başlatma)
+        # başlatılmakta olan görevler: (oturum, anahtar) — çift başlatma ve silme yarışı (409)
+        self._starting: set[tuple[str, str]] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._active: dict[str, _InFlight] = {}
         self._busy: set[str] = set()  # model değişimi gibi tek seferde bir işlem
@@ -492,15 +493,20 @@ class SessionService:
         """Model kataloğunun ``default`` işareti için (ADR-012 D1)."""
         return self._default_model("chat")
 
-    def _is_runtime_local(self, provider: str, model: str) -> bool:
-        """Yapılandırmada takma adı olmayan yerel (``local_http``) model kimliği mi?"""
-        cfg = self._providers.get(provider)
-        return cfg is not None and cfg.driver == LOCAL_HTTP_DRIVER and model not in cfg.models
-
-    def _ensure_runtime_model(self, provider: str, model: str) -> None:
-        """Keşfedilmiş yerel modeli havuza kaydeder (yeniden başlatma sonrası da çalışsın)."""
-        if self._is_runtime_local(provider, model):
-            self.pool.allow_runtime_model(provider, model)
+    def _ensure_runtime_model(self, session: Session) -> None:
+        """Keşfedilmiş yerel modeli havuza yeniden kaydeder (yeniden başlatma sonrası da çalışsın;
+        ADR-012 D2). Yalnız ``model_source="discovered"`` oturumlar: yapılandırmadan kaldırılmış
+        bir takma ad ham model kimliği olarak gönderilmez (ADR-008 D5) — havuz bilinmeyen modeli
+        reddeder ve tur ``turn_failed`` olur."""
+        if session.model_source != "discovered":
+            return
+        cfg = self._providers.get(session.active_provider)
+        if (
+            cfg is not None
+            and cfg.driver == LOCAL_HTTP_DRIVER
+            and session.active_model not in cfg.models
+        ):
+            self.pool.allow_runtime_model(session.active_provider, session.active_model)
 
     def _read_access(self, session: Session, project: ProjectRef | None) -> ReadAccess:
         """CHAT okuma kipi (ADR-012 D3): proje + ``ask_tools`` + sürücü dosya aracı → tools;
@@ -516,9 +522,10 @@ class SessionService:
             return "tools"
         return "slice"
 
-    def _validate_model(self, provider: str, model: str) -> None:
+    def _validate_model(self, provider: str, model: str) -> ModelSource:
         """ADR-008 D5 + ADR-012 D2: model ya takma ad ya da (yalnız ``local_http``) katalogda
-        keşfedilmiş somut kimlik olmalı; sessizce başka modele/aileye düşülmez."""
+        keşfedilmiş somut kimlik olmalı; sessizce başka modele/aileye düşülmez. Kaynağı döner."""
+        source: ModelSource = "config"
         cfg = self._providers.get(provider)
         if cfg is None:
             raise SessionError(422, "unknown_provider", f"unknown provider: {provider}")
@@ -531,12 +538,14 @@ class SessionService:
             if not discovered:
                 raise SessionError(422, "unknown_model", f"unknown model for {provider}: {model}")
             self.pool.allow_runtime_model(provider, model)
+            source = "discovered"
         if not self.pool.supports_readonly_sandbox(provider):
             raise SessionError(
                 422,
                 "provider_unsupported",
                 f"{provider} does not support read-only/text-only mode",
             )
+        return source
 
     def create_session(
         self,
@@ -557,7 +566,7 @@ class SessionService:
         mod = model or (d_model if provider is None else None)
         if mod is None:
             raise SessionError(422, "model_required", "model is required when provider is given")
-        self._validate_model(prov, mod)
+        source = self._validate_model(prov, mod)
         now = self._now()
         s = Session(
             session_id=uuid.uuid4().hex[:12],
@@ -566,6 +575,7 @@ class SessionService:
             project_id=project_id,
             active_provider=prov,
             active_model=mod,
+            model_source=source,
             ask_tools=self._limits().ask_tools_default if ask_tools is None else ask_tools,
             created_at=now,
             updated_at=now,
@@ -639,10 +649,14 @@ class SessionService:
 
     async def delete_session(self, session_id: str) -> list[str]:
         """Uçuştaki turu iptal eder, satırları ve taslak dizinini siler. Taslakta beklenmeyen
-        dosya kaldıysa adlarını döner (dizine dokunulmaz). Proje/koşu etkilenmez."""
+        dosya kaldıysa adlarını döner (dizine dokunulmaz). Proje/koşu etkilenmez. Oturumda
+        başlatılmakta olan görev varsa 409 ``task_starting`` (beklenmez; koşu sahipsiz kalmasın —
+        başlatma bitince silme yeniden denenir)."""
         self._require(session_id)
         if session_id in self._deleting:
             raise SessionError(409, "session_deleting", "oturum siliniyor")
+        if any(sid == session_id for sid, _ in self._starting):
+            raise SessionError(409, "task_starting", "a task is being started in this session")
         self._deleting.add(session_id)
         try:
             fl = self._active.get(session_id)
@@ -764,7 +778,7 @@ class SessionService:
             status="streaming",
             created_at=now,
         )
-        self._ensure_runtime_model(session.active_provider, session.active_model)
+        self._ensure_runtime_model(session)
         self.store.add_turn(user)
         self.store.add_turn(asst)
         fl = _InFlight(
@@ -1001,6 +1015,15 @@ class SessionService:
         return Path(project.path).name or project.project_id
 
     def _chat_budget_warning(self, session_id: str, dp: Any, limits: SessionLimits) -> None:
+        if dp.uncovered_dropped > 0:
+            # P1-F F4: defter (henüz) kapsamadığı turlar pencereden/bütçeden düştü → uyarı
+            self._warn(
+                session_id,
+                "context_truncated",
+                "older chat turns are not in the prompt and not yet summarised in the ledger",
+                dropped_turns=dp.uncovered_dropped,
+                window_turns=limits.chat_window_turns,
+            )
         if dp.over_budget:
             self._warn(
                 session_id,
@@ -1283,7 +1306,7 @@ class SessionService:
             raise SessionError(
                 409, "turn_in_progress", "model cannot change while a turn is in flight"
             )
-        self._validate_model(provider, model)
+        source = self._validate_model(provider, model)
         if (provider, model) == (s.active_provider, s.active_model):
             return self._with_family(s)
         old_fam = self._family(s.active_provider, s.active_model)
@@ -1323,7 +1346,11 @@ class SessionService:
                     logger.debug("compression error detail (%s)", session_id, exc_info=True)
                     raise SessionError(500, "internal_error", "compression failed") from None
             self.store.update_session(
-                session_id, self._now(), active_provider=provider, active_model=model
+                session_id,
+                self._now(),
+                active_provider=provider,
+                active_model=model,
+                model_source=source,
             )
             self._emit(
                 session_id,
@@ -1751,6 +1778,7 @@ class SessionService:
         """Onaylanan görevi BUILD hattında başlatır (``RunStarter``; ADR-012 D4). Hatalar:
         404 session_not_found/proposal_not_found/turn_not_found/project_not_found,
         409 project_required/task_already_started/session_deleting, 413 task_too_large,
+        (silme ucu bu sırada 409 task_starting döner),
         422 invalid_task_request/not_user_turn/empty_task, 502 build_start_failed,
         503 tasks_unavailable/shutting_down. Onaysız koşu başlamaz (yalnız bu uç başlatır)."""
         if self._closing:
@@ -1769,9 +1797,10 @@ class SessionService:
         key, existing, title, text, src_turn = self._task_source(
             session_id, proposal_id, turn_id, request
         )
-        if key in self._starting:
+        slot = (session_id, key)
+        if slot in self._starting:
             raise SessionError(409, "task_already_started", "task is already being started")
-        self._starting.add(key)
+        self._starting.add(slot)
         try:
             try:
                 run_id = await self._run_starter.start(session.project_id, text)
@@ -1815,7 +1844,7 @@ class SessionService:
             )
             self._emit(session_id, "session.task_started", payload.model_dump(mode="json"))
         finally:
-            self._starting.discard(key)
+            self._starting.discard(slot)
         return TaskStartResult(
             run_id=run_id, proposal_id=existing.proposal_id, title=existing.title
         )

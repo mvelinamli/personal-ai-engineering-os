@@ -50,7 +50,9 @@ class FakeLister:
         self.ids = ["qwen2.5-coder:7b", "llama3:8b"]
         self.fail = False
 
-    async def list_models(self, base_url: str, *, timeout: float) -> list[str]:
+    async def list_models(
+        self, base_url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+    ) -> list[str]:
         assert base_url == LOCAL_URL
         if self.fail:
             raise LocalModelListError("unreachable (ConnectError)")
@@ -418,7 +420,7 @@ def test_task_errors(cd: ChatDaemon) -> None:
         ({"proposal_id": "yok"}, 404, "proposal_not_found"),
         ({"turn_id": "yok"}, 404, "turn_not_found"),
         ({"request": "   "}, 422, "empty_task"),
-        ({"request": "x" * 20_001}, 422, "validation_error"),
+        ({"request": "x" * 20_001}, 413, "task_too_large"),  # N1: tek davranış
     ]
     for body, status, code in cases:
         r = cd.task(sid, **body)
@@ -479,3 +481,140 @@ def test_legacy_ask_and_design_sessions_still_work(cd: ChatDaemon) -> None:
     ] == [chat["session_id"]]
     r = cd.task(a["session_id"], request="x")
     assert r.status_code == 201  # ask oturumu da projeye bağlı: elle görev başlatılabilir
+
+
+# --- P1-F (FixPacket) --------------------------------------------------------------------
+
+
+def test_nested_code_fence_in_three_backtick_task_block_is_kept_whole(cd: ChatDaemon) -> None:
+    """F1: ``aios-task`` içindeki ```python bloğu görevi kesmez."""
+    pid = cd.project()
+    sid = cd.chat(project_id=pid)["session_id"]
+    cd.rec.replies.append(
+        "Tamam.\n\n```aios-task\nBaşlık\nAmaç: f ekle\n```python\ndef f(): pass\n```\n"
+        "Kabul ölçütleri: test geçer\n```\n"
+    )
+    cd.say(sid, "f ekle")
+    cd.settle(sid)
+    props = [e["payload"] for e in cd.events(sid) if e["type"] == "session.task_proposed"]
+    assert len(props) == 1 and props[0]["request"].endswith("Kabul ölçütleri: test geçer")
+    assert "````aios-task" in cd.rec.requests[-1].system_prompt  # protokol 4'lü çit ister
+
+
+def test_delete_while_task_starting_is_409_then_succeeds(cd: ChatDaemon) -> None:
+    """F2: başlatma sürerken silme 409 ``task_starting``; başlatma bitince silme başarılı."""
+    import threading
+
+    pid = cd.project()
+    sid = cd.chat(project_id=pid)["session_id"]
+    entered, release = threading.Event(), threading.Event()
+
+    class SlowStarter:
+        async def start(self, project_id: str, request: str) -> str:
+            import asyncio
+
+            entered.set()
+            while not release.is_set():
+                await asyncio.sleep(0.01)
+            return "run-slow"
+
+    cd.state.sessions._run_starter = SlowStarter()  # pyright: ignore[reportPrivateUsage]
+    result: dict[str, Any] = {}
+
+    def _start() -> None:
+        r = cd.task(sid, request="uzun görev")
+        result["status"] = r.status_code
+
+    t = threading.Thread(target=_start)
+    t.start()
+    try:
+        assert entered.wait(5)
+        r = cd.client.delete(f"/api/sessions/{sid}", headers=cd.auth)
+        assert (r.status_code, r.json()["code"]) == (409, "task_starting")
+    finally:
+        release.set()
+        t.join(5)
+    assert result["status"] == 201
+    r = cd.client.delete(f"/api/sessions/{sid}", headers=cd.auth)
+    assert r.status_code == 204, r.text
+
+
+def test_removed_config_alias_is_not_sent_as_raw_model_id(cd: ChatDaemon) -> None:
+    """F3: yapılandırmadan kaldırılan takma ad (``coder``) yeniden başlatmadan sonra ham kimlik
+    olarak kaydedilmez; tur ``failed`` olur. Keşfedilmiş kimlik ise yeniden kaydedilir."""
+    c, h = cd.client, cd.auth
+    s = cd.chat(provider="ollama", model="coder")
+    assert s["model_source"] == "config"
+    c.get("/api/models", headers=h)
+    d = cd.chat(provider="ollama", model="llama3:8b")
+    assert d["model_source"] == "discovered"
+    svc = cd.state.sessions
+    pool = svc.pool
+    # "yeniden başlatma": çalışma zamanı kayıtları ve keşif belleği boş; takma ad config'den gitti
+    del svc._providers["ollama"].models["coder"]  # pyright: ignore[reportPrivateUsage]
+    pool._runtime_models.clear()  # pyright: ignore[reportPrivateUsage]
+    cd.state.models._seen.clear()  # pyright: ignore[reportPrivateUsage]
+    before = len(cd.rec.requests)
+    cd.say(s["session_id"], "selam")
+    snap = cd.settle(s["session_id"])
+    assert snap["turns"][-1]["status"] == "failed"
+    assert len(cd.rec.requests) == before  # hiçbir modele gönderilmedi
+    assert "coder" not in pool._runtime_models.get("ollama", {})  # pyright: ignore[reportPrivateUsage]
+    cd.say(d["session_id"], "selam")
+    snap = cd.settle(d["session_id"])
+    assert snap["turns"][-1]["status"] == "complete"
+    assert cd.rec.requests[-1].model == "llama3:8b"
+    # model değişimi kaynağı günceller
+    r = c.patch(
+        f"/api/sessions/{d['session_id']}/model",
+        json={"provider": "claude", "model": "m"},
+        headers=h,
+    )
+    assert r.status_code == 200 and r.json()["model_source"] == "config"
+
+
+def test_window_overflow_without_ledger_warns_context_truncated(tmp_path: Path) -> None:
+    """F4: defterin kapsamadığı tur pencereden düşerse ``limit_warning(context_truncated)``."""
+    gen = _daemon(tmp_path, chat_window_turns=2, ledger_mode="window")
+    d = next(gen)
+    try:
+        sid = d.chat()["session_id"]
+        for i in range(3):
+            d.say(sid, f"soru {i}")
+            d.settle(sid)
+        warns = [
+            e["payload"]
+            for e in d.events(sid)
+            if e["type"] == "session.limit_warning" and e["payload"]["code"] == "context_truncated"
+        ]
+        assert warns == []  # pencere henüz taşmadı
+        d.say(sid, "soru 3")
+        d.settle(sid)
+        warns = [
+            e["payload"]
+            for e in d.events(sid)
+            if e["type"] == "session.limit_warning" and e["payload"]["code"] == "context_truncated"
+        ]
+        assert len(warns) == 1 and warns[0]["dropped_turns"] == 1
+        assert "soru 0" not in d.rec.requests[-1].prompt
+    finally:
+        gen.close()
+
+
+def test_ledger_covered_window_drop_does_not_warn(tmp_path: Path) -> None:
+    """F4: defter düşen turu kapsıyorsa uyarı yok (normal sıkıştırma yolu)."""
+    gen = _daemon(tmp_path, chat_window_turns=2)
+    d = next(gen)
+    try:
+        sid = d.chat()["session_id"]
+        for i in range(4):
+            d.say(sid, f"soru {i}")
+            d.settle(sid)
+        assert d.rec.compress_calls >= 1
+        assert not [
+            e
+            for e in d.events(sid)
+            if e["type"] == "session.limit_warning" and e["payload"]["code"] == "context_truncated"
+        ]
+    finally:
+        gen.close()

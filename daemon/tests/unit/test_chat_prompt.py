@@ -77,3 +77,8 @@ def test_should_compress_chat_only_when_window_overflows() -> None:
     assert should_compress_chat(convo(4), None, L)
     assert not should_compress_chat(convo(4), ledger([], based_on=1), L)
     assert not should_compress_chat(convo(9), None, SessionLimits(ledger_mode="window"))
+
+
+def test_task_protocol_asks_four_backtick_fence() -> None:
+    assert "````aios-task" in TASK_PROTOCOL
+    assert "DÖRT backtick" in TASK_PROTOCOL

@@ -34,6 +34,21 @@ FILE_TOOL_DRIVERS: frozenset[str] = frozenset(
 )
 
 
+# Gerçek metin akışı (token/parça ``message_delta``) veren sürücüler (ADR-008 U9/D10). codex
+# ``--json`` tam öğe verir, antigravity (``agy``) tam mesaj verir → tek "delta" (degrade): akış yok.
+# gemini yalnız ``parser_mode="stream_json"`` iken delta alır. ``mock`` testlerde delta üretir.
+_STREAMING_DRIVERS: frozenset[str] = frozenset(
+    {"claude_code_cli", "openai_compatible_http", "mock"}
+)
+
+
+def streams_text(driver: str, parser_mode: str = "stream_json") -> bool:
+    """Katalog ``capabilities.stream``: sürücü yanıtı gerçekten parça parça akıtıyor mu?"""
+    if driver == "google_gemini_cli":
+        return parser_mode == "stream_json"
+    return driver in _STREAMING_DRIVERS
+
+
 def provider_kind(driver: str) -> ProviderKind:
     """``local_http`` → ``local``; diğer (CLI) sürücüler → ``subscription``."""
     return "local" if driver == LOCAL_HTTP_DRIVER else "subscription"

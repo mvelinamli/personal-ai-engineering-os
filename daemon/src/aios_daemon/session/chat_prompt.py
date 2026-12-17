@@ -15,7 +15,7 @@ from aios_daemon.contracts.config import SessionLimits
 from aios_daemon.contracts.session import TASK_REQUEST_MAX_CHARS, ChatTurn, DecisionLedger
 from aios_daemon.session.ask_hints import neutralize_fence
 from aios_daemon.session.context_builder import DesignPrompt, build_design_prompt
-from aios_daemon.session.task_proposal import TASK_FENCE_LANG
+from aios_daemon.session.task_proposal import TASK_FENCE, TASK_FENCE_LANG
 
 # none: proje yok ya da okuma kapalı; slice: yalnız AST dilimi (araçsız sürücü, ör. yerel model);
 # tools: AST dilimi + salt okunur dosya araçları (proje kökünde ``read_only``).
@@ -45,9 +45,12 @@ _READ_NOTES: dict[ReadAccess, str] = {
 
 TASK_PROTOCOL = (
     "Kullanıcı koda ya da dosyalara bir DEĞİŞİKLİK uygulanmasını isterse değişikliği kendin "
-    "uygulamaya çalışma. Yanıtının EN SONUNA tek bir ```" + TASK_FENCE_LANG + " çitli blok ekle: "
-    "bloğun ilk satırı kısa bir görev başlığı, sonraki satırlar BUILD ajanının işi tek başına "
-    "yapabileceği eksiksiz görev tanımı (amaç, ilgili dosyalar, kabul ölçütleri; en çok "
+    "uygulamaya çalışma. Yanıtının EN SONUNA tek bir görev bloğu ekle. Blok DÖRT backtick ile "
+    "açılır ve kapanır: açılış satırı tam olarak " + TASK_FENCE + TASK_FENCE_LANG + ", kapanış "
+    "satırı yalnız " + TASK_FENCE + " olur. Böylece görev tanımının içinde üç backtick'li (```) "
+    "kod blokları kullanabilirsin; bunlar bloğu kapatmaz. Bloğun ilk satırı kısa bir görev "
+    "başlığı, sonraki satırlar BUILD ajanının işi tek başına yapabileceği eksiksiz görev tanımı "
+    "(amaç, ilgili dosyalar, kabul ölçütleri; en çok "
     f"{TASK_REQUEST_MAX_CHARS} karakter). Görev ancak kullanıcı onaylarsa ayrı, denetimli bir "
     "BUILD hattında yürütülür. Değişiklik istenmiyorsa bu bloğu ekleme."
 )

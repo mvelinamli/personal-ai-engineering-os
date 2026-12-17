@@ -40,8 +40,12 @@ class FakeLister:
         self.ids = ids if ids is not None else ["qwen2.5-coder:7b", "llama3:8b"]
         self.calls = 0
         self.fail: str | None = None
+        self.headers: list[dict[str, str]] = []
 
-    async def list_models(self, base_url: str, *, timeout: float) -> list[str]:
+    async def list_models(
+        self, base_url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+    ) -> list[str]:
+        self.headers.append(dict(headers or {}))
         assert timeout == 2.0
         assert base_url == "http://127.0.0.1:11434/v1"
         self.calls += 1
@@ -138,7 +142,9 @@ def test_slow_lister_times_out_as_offline(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(mc, "LOCAL_LIST_TIMEOUT_SEC", 0.01)
 
     class Slow(FakeLister):
-        async def list_models(self, base_url: str, *, timeout: float) -> list[str]:
+        async def list_models(
+            self, base_url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+        ) -> list[str]:
             await asyncio.sleep(5)
             return []
 
@@ -199,11 +205,13 @@ class FakeHttp:
     def __init__(self, resp: HttpResponse | Exception) -> None:
         self.resp = resp
         self.urls: list[str] = []
+        self.headers: list[dict[str, str]] = []
 
     async def get(
         self, url: str, *, timeout: float, headers: Mapping[str, str] | None = None
     ) -> HttpResponse:
         self.urls.append(url)
+        self.headers.append(dict(headers or {}))
         if isinstance(self.resp, Exception):
             raise self.resp
         return self.resp
@@ -218,3 +226,96 @@ def test_http_lister_parses_openai_and_ollama_shapes() -> None:
     for bad in (HttpResponse(500, ""), HttpResponse(200, "nope"), ProbeError("ConnectError")):
         with pytest.raises(LocalModelListError):
             _run(HttpLocalModelLister(FakeHttp(bad)).list_models("http://h", timeout=2))
+
+
+# --- P1-F: F5 kimlik başlığı, N2 kimlik süzgeci, N3 akış yeteneği -----------------------------
+
+
+def test_local_lister_gets_driver_auth_header_without_leaking(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from aios_daemon.drivers.local_http import OpenAICompatibleHttpAdapter
+
+    adapters: dict[str, ProviderAdapter] = {
+        "claude": MockAdapter("claude", "anthropic"),
+        "ollama": OpenAICompatibleHttpAdapter(
+            "ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            models={},
+            json_mode=False,
+            api_key="sekret-anahtar",
+        ),
+    }
+    pool = ProviderPool(adapters, dict(PROVIDERS))
+    lister, clock = FakeLister(), Clock()
+    cat = _run(_svc(lister, clock, pool).catalog())
+    assert lister.headers == [{"Authorization": "Bearer sekret-anahtar"}]
+    assert cat.providers[1].health == "ok"
+    # anahtarsız sürücü başlık göndermez
+    lister2 = FakeLister()
+    _run(_svc(lister2, Clock()).catalog())
+    assert lister2.headers == [{}]
+    # gerçek lister başlığı HTTP isteğine iletir; 401 hatası anahtarı sızdırmaz
+    http = FakeHttp(HttpResponse(401, '{"error":"unauthorized"}'))
+    lister3 = HttpLocalModelLister(http)
+    with pytest.raises(LocalModelListError) as exc:
+        _run(
+            lister3.list_models(
+                "http://h/v1", timeout=2, headers={"Authorization": "Bearer sekret-anahtar"}
+            )
+        )
+    assert http.headers == [{"Authorization": "Bearer sekret-anahtar"}]
+    assert "sekret" not in str(exc.value)
+    lister.fail = "HTTP 401"
+    clock.t = T0 + timedelta(seconds=61)
+    with caplog.at_level("DEBUG"):
+        cat = _run(_svc(lister, clock, pool).catalog())
+    assert cat.providers[1].health == "offline"
+    assert "sekret" not in (cat.providers[1].error or "")
+    assert "sekret" not in caplog.text
+    assert "sekret" not in cat.model_dump_json()
+
+
+def test_invalid_discovered_ids_are_dropped() -> None:
+    from aios_daemon.api.model_catalog import valid_model_ids
+
+    ids = ["ok:1b", "-bad", "has space", "x" * 201, "ok:1b", "", "hf.co/u/m:Q4_K_M", "a\nb"]
+    assert valid_model_ids(ids) == ["ok:1b", "hf.co/u/m:Q4_K_M"]
+    lister, clock = FakeLister(ids), Clock()
+    svc = _svc(lister, clock)
+    cat = _run(svc.catalog())
+    assert [m.alias for m in cat.providers[1].models] == ["coder", "ok:1b", "hf.co/u/m:Q4_K_M"]
+    assert not svc.is_discovered("ollama", "-bad")
+    assert svc.is_discovered("ollama", "ok:1b")
+
+
+def test_stream_capability_reflects_real_delta_behaviour() -> None:
+    from aios_daemon.contracts.models import streams_text
+
+    assert streams_text("claude_code_cli") and streams_text("openai_compatible_http")
+    assert not streams_text("openai_codex_cli")  # --json tam öğe verir (ADR-008 U9)
+    assert not streams_text("google_antigravity_cli")
+    assert streams_text("google_gemini_cli", "stream_json")
+    assert not streams_text("google_gemini_cli", "json")
+    providers = {
+        "codex": ProviderConfig(driver="openai_codex_cli", models={"g": "gpt"}),
+        "gemini": ProviderConfig(driver="google_gemini_cli", models={"p": "gemini-2.5-pro"}),
+        "claude": ProviderConfig(driver="claude_code_cli", models={"s": "claude-sonnet"}),
+    }
+    adapters: dict[str, ProviderAdapter] = {
+        "codex": MockAdapter("codex", "openai"),
+        "gemini": MockAdapter("gemini", "google"),
+        "claude": MockAdapter("claude", "anthropic"),
+    }
+    svc = ModelCatalogService(
+        providers=providers,
+        pool=ProviderPool(adapters, dict(providers)),
+        lister=FakeLister(),
+        now=Clock(),
+    )
+    cat = _run(svc.catalog())
+    assert {g.provider: g.capabilities.stream for g in cat.providers} == {
+        "codex": False,
+        "gemini": True,
+        "claude": True,
+    }

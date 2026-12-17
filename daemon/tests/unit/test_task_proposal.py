@@ -80,3 +80,46 @@ def test_title_from_text() -> None:
     assert title_from_text("\n\n# Başlık\nikinci") == "Başlık"
     assert title_from_text("   ") == "Task"
     assert len(title_from_text("x" * 500)) == 120
+
+
+# --- P1-F F1: iç içe kod çitleri ---------------------------------------------------------
+
+
+def test_three_backtick_outer_tracks_inner_info_fence() -> None:
+    text = (
+        "Açıklama.\n\n```aios-task\nBaşlık\nAmaç: f ekle\n```python\ndef f(): pass\n```\n"
+        "Kabul ölçütleri: test geçer\n```\n"
+    )
+    p = parse_task_block(text)
+    assert p is not None and p.title == "Başlık"
+    assert p.request == "Amaç: f ekle\n```python\ndef f(): pass\n```\nKabul ölçütleri: test geçer"
+
+
+def test_four_backtick_outer_with_inner_plain_and_info_blocks() -> None:
+    text = (
+        "````aios-task\nBaşlık\nAmaç\n```\nçıplak kod\n```\n```ts\nconst x = 1\n```\n"
+        "Kabul: bitti\n````\nsonrası\n"
+    )
+    p = parse_task_block(text)
+    assert p is not None
+    assert p.request.startswith("Amaç\n```\nçıplak kod\n```") and p.request.endswith("Kabul: bitti")
+
+
+def test_unbalanced_inner_fence_gives_no_proposal() -> None:
+    cases = [
+        # iç blok kapanır ama dış blok kapanmaz
+        "```aios-task\nBaşlık\nAmaç\n```python\ndef f(): pass\n```\nKabul\n",
+        # iç blok hiç kapanmaz (son çit iç bloğu kapatır, dış açık kalır)
+        "```aios-task\nBaşlık\nAmaç\n```python\ndef f(): pass\n```\n",
+        # 4'lü dış çit 3'lü çitle kapanmaz
+        "````aios-task\nBaşlık\nAmaç\n```\n",
+        # önceki geçerli blok olsa da sonraki bozuk blok → öneri yok
+        "```aios-task\nA\nB\n```\n```aios-task\nC\n```py\nx\n```\n",
+    ]
+    for text in cases:
+        assert parse_task_block(text) is None, text[:50]
+
+
+def test_parser_is_linear_on_pathological_input() -> None:
+    text = "```aios-task\nBaşlık\n" + ("`" * 5000 + " a\n") * 200 + "x" * 1000
+    assert parse_task_block(text) is None

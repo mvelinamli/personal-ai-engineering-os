@@ -189,6 +189,11 @@ _MIGRATIONS: list[str] = [
     );
     CREATE INDEX ix_session_tasks_session ON session_tasks(session_id, created_at);
     """,
+    # v4 (ADR-012 P1-F F3): oturum modelinin kaynağı. Eski satırlar "config" (geriye uyumlu).
+    """
+    ALTER TABLE sessions ADD COLUMN model_source TEXT NOT NULL DEFAULT 'config'
+        CHECK (model_source IN ('config','discovered'));
+    """,
 ]
 # Tablo yeniden kuran (foreign_keys kapalı çalışması gereken) göç sürümleri.
 _REBUILD_VERSIONS = frozenset({3})
@@ -208,6 +213,7 @@ _SESSION_COLUMNS = (
     "created_at",
     "updated_at",
     "task_run_ids_json",
+    "model_source",
 )
 _TURN_COLUMNS = (
     "turn_id",
@@ -230,6 +236,7 @@ _UPDATABLE_SESSION = frozenset(
         "status",
         "active_provider",
         "active_model",
+        "model_source",
         "ask_tools",
         "promoted_run_id",
         "promoted_project_id",
@@ -340,6 +347,7 @@ class SessionStore:
             _iso(s.created_at),
             _iso(s.updated_at),
             json.dumps(s.task_run_ids),
+            s.model_source,
         )
         marks = ",".join("?" * len(_SESSION_COLUMNS))
         with self._lock:

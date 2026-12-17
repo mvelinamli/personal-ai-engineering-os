@@ -27,6 +27,9 @@ class DesignPrompt:
     turn_idxs: tuple[int, ...]  # istemde yer alan ham turlar (eskiden yeniye)
     truncated: bool  # bütçe nedeniyle tur düştü/kırpıldı
     over_budget: bool = False  # sabit kısım (sistem+defter+yeni mesaj) tek başına bütçeyi aşıyor
+    # İstemde OLMAYAN ve defterin de kapsamadığı tamamlanmış kullanıcı turu sayısı (pencere ya da
+    # bütçe nedeniyle düştü; sıkıştırma gecikti/başarısız). >0 → bu turlar model için kayıp.
+    uncovered_dropped: int = 0
 
     @property
     def chars(self) -> int:
@@ -116,6 +119,11 @@ def build_design_prompt(
                 kept.pop(0)
     else:
         kept = []
+    kept_idx = {t.idx for t in kept}
+    covered = ledger.based_on_turn_idx if use_ledger and ledger is not None else -1
+    uncovered_dropped = sum(
+        1 for t in hist if t.role == "user" and t.idx > covered and t.idx not in kept_idx
+    )
     return DesignPrompt(
         system_prompt=system,
         prompt=assemble(kept),
@@ -123,4 +131,5 @@ def build_design_prompt(
         turn_idxs=tuple(t.idx for t in kept),
         truncated=len(kept) < len(tail) or over_budget,
         over_budget=over_budget,
+        uncovered_dropped=uncovered_dropped,
     )

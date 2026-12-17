@@ -14,12 +14,12 @@ görür).
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from aios_daemon.contracts.config import ProviderConfig
+from aios_daemon.contracts.config import GOOGLE_MODEL_ID_RE, ProviderConfig
 from aios_daemon.contracts.drivers import ModelFamily
 from aios_daemon.contracts.health import ProviderHealth
 from aios_daemon.contracts.models import (
@@ -31,6 +31,7 @@ from aios_daemon.contracts.models import (
     ProviderModels,
     has_file_tools,
     provider_kind,
+    streams_text,
 )
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.system.ports import HttpProbe, HttpxProbe, ProbeError
@@ -41,6 +42,7 @@ log = logging.getLogger(__name__)
 LOCAL_LIST_TIMEOUT_SEC = 2.0
 LOCAL_CACHE_TTL = timedelta(seconds=60)
 ERROR_MAX_CHARS = 200
+MODEL_ID_MAX_CHARS = 200
 
 # Havuzda bağdaştırıcısı olmayan sağlayıcı için aile tahmini (routes_providers ile aynı tablo).
 _DRIVER_FAMILY: dict[str, ModelFamily] = {
@@ -53,13 +55,31 @@ _DRIVER_FAMILY: dict[str, ModelFamily] = {
 }
 
 
+def valid_model_ids(ids: Iterable[str]) -> list[str]:
+    """N2: sunucudan gelen kimlikler model kimliği doğrulayıcısından geçer
+    (``GOOGLE_MODEL_ID_RE``: harf/rakamla başlar, ``-`` ile başlamaz, boşluk/denetim karakteri
+    yok; en çok ``MODEL_ID_MAX_CHARS``); geçersizler katalogdan atılır. Sıra korunur, tekrarlar
+    atılır."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for mid in ids:
+        if mid not in seen and len(mid) <= MODEL_ID_MAX_CHARS and GOOGLE_MODEL_ID_RE.fullmatch(mid):
+            seen.add(mid)
+            out.append(mid)
+    return out
+
+
 class LocalModelListError(Exception):
     """Yerel sunucu model listesi okunamadı (bağlantı/HTTP/JSON)."""
 
 
 class LocalModelLister(Protocol):
-    async def list_models(self, base_url: str, *, timeout: float) -> list[str]:
-        """``GET {base_url}/models`` kimlikleri; hata → ``LocalModelListError``."""
+    async def list_models(
+        self, base_url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+    ) -> list[str]:
+        """``GET {base_url}/models`` kimlikleri; hata → ``LocalModelListError``. ``headers``:
+        sürücünün kimlik başlıkları (yalnız yapılandırmadaki ``base_url``'ye; asla günlüğe/
+        hata iletisine yazılmaz)."""
         ...
 
 
@@ -70,10 +90,12 @@ class HttpLocalModelLister:
     def __init__(self, http: HttpProbe | None = None) -> None:
         self._http = http or HttpxProbe()
 
-    async def list_models(self, base_url: str, *, timeout: float) -> list[str]:
+    async def list_models(
+        self, base_url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+    ) -> list[str]:
         url = base_url.rstrip("/") + "/models"
         try:
-            resp = await self._http.get(url, timeout=timeout)
+            resp = await self._http.get(url, timeout=timeout, headers=headers)
         except ProbeError as exc:
             raise LocalModelListError(f"unreachable ({exc})") from exc
         if resp.status != 200:
@@ -136,6 +158,7 @@ class ModelCatalogService:
     # --- keşif ---------------------------------------------------------------------------------
 
     async def _discover(self, provider: str, base_url: str) -> _Cached:
+        """``base_url`` yalnız yapılandırmadandır; sürücünün kimlik başlıkları (F5) ona gider."""
         lock = self._locks.setdefault(provider, asyncio.Lock())
         async with lock:  # aynı sağlayıcıya eşzamanlı ikinci istek önbelleği bekler
             now = self._now()
@@ -143,10 +166,15 @@ class ModelCatalogService:
             if hit is not None and now - hit.at < LOCAL_CACHE_TTL:
                 return hit
             try:
-                ids = await asyncio.wait_for(
-                    self._lister.list_models(base_url, timeout=LOCAL_LIST_TIMEOUT_SEC),
+                raw = await asyncio.wait_for(
+                    self._lister.list_models(
+                        base_url,
+                        timeout=LOCAL_LIST_TIMEOUT_SEC,
+                        headers=self._pool.auth_headers(provider),
+                    ),
                     timeout=LOCAL_LIST_TIMEOUT_SEC + 0.5,
                 )
+                ids = valid_model_ids(raw)
                 entry = _Cached(now, tuple(ids), None)
                 self._seen.setdefault(provider, set()).update(ids)
             except (LocalModelListError, TimeoutError) as exc:
@@ -217,7 +245,7 @@ class ModelCatalogService:
                     health=health,
                     capabilities=ModelCapabilities(
                         read_project=readonly and has_file_tools(cfg.driver),
-                        stream=caps is not None,
+                        stream=caps is not None and streams_text(cfg.driver, cfg.parser_mode),
                         json_schema=caps.supports_json_schema if caps is not None else False,
                     ),
                     models=models,
@@ -232,4 +260,5 @@ __all__ = [
     "LocalModelListError",
     "LocalModelLister",
     "ModelCatalogService",
+    "valid_model_ids",
 ]

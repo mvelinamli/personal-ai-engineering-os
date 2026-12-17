@@ -2571,6 +2571,12 @@ export interface components {
             active_provider: string;
             /** Active Model */
             active_model: string;
+            /**
+             * Model Source
+             * @default config
+             * @enum {string}
+             */
+            model_source: "config" | "discovered";
             /** Active Family */
             active_family?: ("anthropic" | "openai" | "google" | "local") | null;
             /**

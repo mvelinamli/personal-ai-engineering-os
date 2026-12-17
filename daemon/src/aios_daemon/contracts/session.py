@@ -144,6 +144,10 @@ class Session(BaseModel):
     project_id: str | None = None  # kayıtlı proje; serbest yol yok (U5)
     active_provider: str
     active_model: str  # ProviderConfig.models takma adı
+    # ADR-012 D2 (P1-F F3): modelin seçildiği kaynak. "discovered" yalnız ``local_http``'de
+    # yapılandırmada olmayan, katalogda keşfedilmiş somut kimliktir; yeniden başlatmadan sonra
+    # yalnız bu kaynaklı kimlik havuza yeniden kaydedilir (kaldırılan takma ad ham kimlik olmaz).
+    model_source: Literal["config", "discovered"] = "config"
     # Türetilir (pool.family_of); depoda tutulmaz, servis doldurur.
     active_family: ModelFamily | None = None
     # K2: ASK'te dosya araçları (read_only + proje kökü). False → text_only + nötr dizin.
@@ -415,7 +419,9 @@ class StartTaskRequest(BaseModel):
 
     proposal_id: str | None = Field(default=None, max_length=64)
     turn_id: str | None = Field(default=None, max_length=64)
-    request: str | None = Field(default=None, max_length=TASK_REQUEST_MAX_CHARS)
+    # Uzunluk sınırı şemada DEĞİL serviste (P1-F N1): ``TASK_REQUEST_MAX_CHARS`` aşımı tek ve net
+    # hata kodudur — 413 ``task_too_large`` (422 ``validation_error`` değil).
+    request: str | None = None
 
 
 class SessionSnapshot(BaseModel):

@@ -47,6 +47,11 @@ class ProviderAdapter(ABC):
         self, req: InvokeRequest, on_event: EventCallback | None = None
     ) -> InvokeResult: ...
 
+    def auth_headers(self) -> dict[str, str]:
+        """Sağlayıcı sunucusuna giden isteklerin kimlik başlıkları (yalnız HTTP sürücüleri; model
+        kataloğu keşfi aynı kaynağı kullanır — ADR-012 P1-F F5). Asla günlüğe yazılmaz."""
+        return {}
+
     def workspace_refusal(self, workdir: Path) -> str | None:
         """Sağlayıcı bu çalışma dizininde çağrılmamalıysa nedeni; varsayılan ``None``.
 

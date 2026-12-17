@@ -245,6 +245,11 @@ class ProviderPool:
         adapter = self._adapters.get(provider)
         return adapter.capabilities if adapter is not None else None
 
+    def auth_headers(self, provider: str) -> dict[str, str]:
+        """Sağlayıcı bağdaştırıcısının kimlik başlıkları (yoksa boş; ADR-012 P1-F F5)."""
+        adapter = self._adapters.get(provider)
+        return adapter.auth_headers() if adapter is not None else {}
+
     def allow_runtime_model(self, provider: str, model_id: str) -> bool:
         """Yerel (``openai_compatible_http``) sağlayıcıya keşfedilen modeli takma adı = kimlik
         olarak ekler (ADR-012 D2; yapılandırmaya yazılmaz, K4). Diğer sürücülerde False."""
