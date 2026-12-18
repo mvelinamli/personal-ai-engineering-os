@@ -22,7 +22,12 @@ SECRET = "SUPER_SECRET_TOKEN_VALUE"
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *IDENT, *args], cwd=repo, check=True, capture_output=True, text=True
+        ["git", *IDENT, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
 
 
@@ -32,18 +37,18 @@ def repo(tmp_path: Path) -> Path:
     (r / "src").mkdir(parents=True)
     (r / "config").mkdir()
     (r / "src" / "engine.py").write_text(
-        "class Engine:\n    def start(self) -> int:\n        return 1\n"
+        "class Engine:\n    def start(self) -> int:\n        return 1\n", encoding="utf-8"
     )
-    (r / "src" / "util.py").write_text("def helper_fn() -> int:\n    return 2\n")
-    (r / "src" / "secrets.py").write_text(f"TOKEN = '{SECRET}'\n")
-    (r / "config" / "prod.yaml").write_text(f"key: {SECRET}_PROD\n")
-    (r / ".env").write_text(f"API={SECRET}_ENV\n")
-    (r / "deploy.pem").write_text(f"{SECRET}_PEM\n")
-    (r / "ignored.py").write_text(f"IGN = '{SECRET}_IGN'\n")
-    (r / ".gitignore").write_text("ignored.py\n")
-    (r / "README.md").write_text("# demo\n")
+    (r / "src" / "util.py").write_text("def helper_fn() -> int:\n    return 2\n", encoding="utf-8")
+    (r / "src" / "secrets.py").write_text(f"TOKEN = '{SECRET}'\n", encoding="utf-8")
+    (r / "config" / "prod.yaml").write_text(f"key: {SECRET}_PROD\n", encoding="utf-8")
+    (r / ".env").write_text(f"API={SECRET}_ENV\n", encoding="utf-8")
+    (r / "deploy.pem").write_text(f"{SECRET}_PEM\n", encoding="utf-8")
+    (r / "ignored.py").write_text(f"IGN = '{SECRET}_IGN'\n", encoding="utf-8")
+    (r / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    (r / "README.md").write_text("# demo\n", encoding="utf-8")
     (r / ".aios").mkdir()
-    (r / ".aios" / "context.md").write_text("Proje bağlamı notu\n")
+    (r / ".aios" / "context.md").write_text("Proje bağlamı notu\n", encoding="utf-8")
     _git(r, "init", "-q", "-b", "main")
     _git(r, "add", "-A", "-f")  # ignored.py de izlenir: yine de süzülmeli
     _git(r, "commit", "-q", "-m", "init")
@@ -150,7 +155,9 @@ async def _test_ask_tools_false_is_text_only_neutral(repo: Path, tmp_path: Path)
 
 async def _test_slice_budget_not_exceeded(repo: Path, tmp_path: Path) -> None:
     for i in range(30):
-        (repo / "src" / f"mod{i}.py").write_text(f"def f{i}():\n    return {i}\n" * 20)
+        (repo / "src" / f"mod{i}.py").write_text(
+            f"def f{i}():\n    return {i}\n" * 20, encoding="utf-8"
+        )
     ad = MockAdapter("mock", "local", script=[{"ok": 1}])
     limits = SessionLimits(ask_context_chars=1_000)
     res = await _ask(repo, tmp_path, ad, "mod3.py", limits=limits)
@@ -207,8 +214,8 @@ async def _test_input_validation(repo: Path, tmp_path: Path) -> None:
 async def _test_non_git_dir_falls_back_to_discovery(tmp_path: Path) -> None:
     d = tmp_path / "plain"
     d.mkdir()
-    (d / "a.py").write_text("def only_fn():\n    return 1\n")
-    (d / ".env").write_text(SECRET)
+    (d / "a.py").write_text("def only_fn():\n    return 1\n", encoding="utf-8")
+    (d / ".env").write_text(SECRET, encoding="utf-8")
     ad = MockAdapter("mock", "local", script=[{"ok": 1}])
     await run_ask(
         _pool(ad),

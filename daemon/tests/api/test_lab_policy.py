@@ -76,7 +76,8 @@ def lab(tmp_path: Path) -> Iterator[Daemon]:
     Path(settings.routing_policy_path).write_text(
         yaml.safe_dump(  # pyright: ignore[reportUnknownMemberType]
             make_policy().model_dump(mode="json"), sort_keys=False
-        )
+        ),
+        encoding="utf-8",
     )
     app = build_app(tmp_path, settings)
     with TestClient(app, base_url=BASE_URL) as client:
@@ -256,7 +257,7 @@ def test_apply_error_mapping(lab: Daemon) -> None:
 def test_apply_after_manual_edit_conflicts(lab: Daemon) -> None:
     b = base(lab)
     path = Path(lab.state.settings.routing_policy_path)
-    path.write_text(path.read_text() + "\n# elle düzenleme\n")
+    path.write_text(path.read_text(encoding="utf-8") + "\n# elle düzenleme\n", encoding="utf-8")
     r = apply(lab, ["m1"], **b)
     assert r.status_code == 409
 
@@ -339,7 +340,7 @@ def test_concurrent_apply_one_wins_other_409(lab: Daemon) -> None:
 
 def test_broken_disk_policy_422_masks_path(lab: Daemon) -> None:
     path = Path(lab.state.settings.routing_policy_path)
-    path.write_text("policy_revision: [unclosed\n")
+    path.write_text("policy_revision: [unclosed\n", encoding="utf-8")
     for url in ("/api/lab/stats", "/api/lab/policy"):
         r = lab.client.get(url, headers=lab.auth)
         assert r.status_code == 422, (url, r.text)
@@ -351,7 +352,10 @@ def test_policy_live_revision_diverges_after_manual_edit(lab: Daemon) -> None:
     doc = lab.client.get("/api/lab/policy", headers=lab.auth).json()
     assert doc["live_revision"] == doc["revision"] == "e2e"
     path = Path(lab.state.settings.routing_policy_path)
-    path.write_text(path.read_text().replace("policy_revision: e2e", "policy_revision: manual"))
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("policy_revision: e2e", "policy_revision: manual"),
+        encoding="utf-8",
+    )
     doc = lab.client.get("/api/lab/policy", headers=lab.auth).json()
     assert doc["revision"] == "manual" and doc["live_revision"] == "e2e"
     r = lab.client.post(

@@ -44,7 +44,9 @@ APPROVE_PLAN = ResolveRequest(action=ResolveAction.APPROVE_PLAN)
 
 
 def _git(cwd: Path, *a: str) -> str:
-    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *a], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace"
+    ).stdout.strip()
 
 
 async def _scenario(

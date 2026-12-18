@@ -113,7 +113,7 @@ def test_bootstrap_does_not_connect_when_files_exist(tmp_path: Path) -> None:
     assert not (root / "providers.local.yaml").exists()
     live = [
         ln
-        for ln in (root / "routing_policy.yaml").read_text().splitlines()
+        for ln in (root / "routing_policy.yaml").read_text(encoding="utf-8").splitlines()
         if not ln.lstrip().startswith("#")
     ]
     assert not any("antigravity_cli" in ln for ln in live)
@@ -123,7 +123,9 @@ def test_unconfigured_candidate_is_rejected_by_validation(tmp_path: Path) -> Non
     root = tmp_path / ".aios"
     bootstrap(root)
     tpl = read_template("routing_policy.yaml").decode()
-    (root / "routing_policy.yaml").write_text(render_routing_policy(tpl, ["antigravity_cli"]))
+    (root / "routing_policy.yaml").write_text(
+        render_routing_policy(tpl, ["antigravity_cli"]), encoding="utf-8"
+    )
     errors = validate_cross(
         load_app_config(root / "config.yaml"), load_routing_policy(root / "routing_policy.yaml")
     )

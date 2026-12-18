@@ -91,8 +91,10 @@ def _run(tmp_path: Path, triage: dict[str, Any]) -> Result:
     repo = make_repo(tmp_path)
     for rel, body in SECRETS.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-        (repo / rel).write_text(body)
-    (repo / "src" / "util.py").write_text("def helper(x: int) -> int:\n    return x + 1\n")
+        (repo / rel).write_text(body, encoding="utf-8")
+    (repo / "src" / "util.py").write_text(
+        "def helper(x: int) -> int:\n    return x + 1\n", encoding="utf-8"
+    )
     sh_git(repo, "add", "-f", "-A")
     sh_git(repo, "commit", "-q", "-m", "gizli + util")
 

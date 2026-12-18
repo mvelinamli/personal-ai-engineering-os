@@ -72,18 +72,18 @@ def fake_agy(tmp: Path, mode: str = "ok") -> Path:
     d = tmp / "bin"
     d.mkdir(exist_ok=True)
     path = d / "agy"
-    path.write_text(SCRIPT.format(python=sys.executable))
+    path.write_text(SCRIPT.format(python=sys.executable), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
-    (d / "mode.txt").write_text(mode)
+    (d / "mode.txt").write_text(mode, encoding="utf-8")
     return path
 
 
 def set_mode(path: Path, mode: str) -> None:
-    (path.parent / "mode.txt").write_text(mode)
+    (path.parent / "mode.txt").write_text(mode, encoding="utf-8")
 
 
 def seen(path: Path) -> dict[str, object]:
-    return json.loads((path.parent / "argv.json").read_text())
+    return json.loads((path.parent / "argv.json").read_text(encoding="utf-8"))
 
 
 def req(workdir: Path, mode: InvokeMode = "text_only", **kw: object) -> InvokeRequest:
@@ -107,7 +107,7 @@ def adapter(
 
 def repo(path: Path) -> Path:
     path.mkdir()
-    (path / "a.txt").write_text("a")
+    (path / "a.txt").write_text("a", encoding="utf-8")
     for cmd in (
         ["init", "-q", "-b", "main"],
         ["add", "-A"],
@@ -178,7 +178,7 @@ def test_read_only_violation_when_worktree_changes(tmp_path: Path, mode: str) ->
 def test_read_only_refuses_hazard_files(tmp_path: Path) -> None:
     agy = fake_agy(tmp_path)
     project = repo(tmp_path / "proj")
-    (project / ".env").write_text("K=1")
+    (project / ".env").write_text("K=1", encoding="utf-8")
     res = asyncio.run(adapter(agy, "json", tmp_path).invoke(req(project, "read_only")))
     assert res.error_kind == "crash"
     assert "rejected" in res.error_detail
@@ -236,19 +236,19 @@ def test_snapshot_detects_changes_and_ignores_noop(tmp_path: Path) -> None:
     project = repo(tmp_path / "p")
     first = asyncio.run(snapshot_worktree(project))
     assert asyncio.run(snapshot_worktree(project)) == first
-    (project / "new.txt").write_text("n")
+    (project / "new.txt").write_text("n", encoding="utf-8")
     second = asyncio.run(snapshot_worktree(project))
     assert second != first
-    (project / "new.txt").write_text("nn")
+    (project / "new.txt").write_text("nn", encoding="utf-8")
     assert asyncio.run(snapshot_worktree(project)) != second
 
 
 def test_snapshot_non_git_directory(tmp_path: Path) -> None:
     d = tmp_path / "plain"
     d.mkdir()
-    (d / "x").write_text("1")
+    (d / "x").write_text("1", encoding="utf-8")
     before = asyncio.run(snapshot_worktree(d))
-    (d / "y").write_text("1")
+    (d / "y").write_text("1", encoding="utf-8")
     assert asyncio.run(snapshot_worktree(d)) != before
 
 
@@ -283,7 +283,7 @@ def test_environ_strips_gemini_isolation_vars_but_keeps_api_key(
 
 def test_snapshot_sees_top_level_ignored_entries(tmp_path: Path) -> None:
     project = repo(tmp_path / "p")
-    (project / ".gitignore").write_text("build/\n")
+    (project / ".gitignore").write_text("build/\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=project, check=True, capture_output=True)
     subprocess.run(
         ["git", "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q", "-m", "ig"],
@@ -292,9 +292,9 @@ def test_snapshot_sees_top_level_ignored_entries(tmp_path: Path) -> None:
         capture_output=True,
     )
     (project / "build").mkdir()
-    (project / "build" / "o.bin").write_text("1")
+    (project / "build" / "o.bin").write_text("1", encoding="utf-8")
     first = asyncio.run(snapshot_worktree(project))
-    (project / "build" / "o.bin").write_text("12345")
+    (project / "build" / "o.bin").write_text("12345", encoding="utf-8")
     assert asyncio.run(snapshot_worktree(project)) != first
 
 

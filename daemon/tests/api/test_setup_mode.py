@@ -74,7 +74,7 @@ def test_health_reports_setup_mode_and_token_file_is_private(setup: Setup) -> No
     r = setup.client.get("/api/health")
     assert r.json() == {"status": "ok", "mode": "setup"}
     token = setup.aios / "daemon.token"
-    assert token.read_text() == setup.runtime.token
+    assert token.read_text(encoding="utf-8") == setup.runtime.token
     if sys.platform != "win32":  # POSIX kip bitleri (ADR-014)
         assert stat.S_IMODE(token.stat().st_mode) == 0o600
         assert stat.S_IMODE(setup.aios.stat().st_mode) == 0o700
@@ -130,7 +130,7 @@ def test_bootstrap_transitions_in_process_to_normal_mode(setup: Setup) -> None:
     ]
     assert setup.client.get("/api/health").json() == {"status": "ok", "mode": "normal"}
     # token değişmedi: UI'ın okuduğu aynı token tam uygulamada da geçerli
-    assert (setup.aios / "daemon.token").read_text() == setup.runtime.token
+    assert (setup.aios / "daemon.token").read_text(encoding="utf-8") == setup.runtime.token
     assert setup.client.get("/api/projects", headers=setup.auth).json() == []
     assert setup.client.get("/api/projects").status_code == 401
     # ikinci bootstrap: dosyalar atlanır, normal modda kalır
@@ -163,10 +163,10 @@ def test_restart_required_when_loaded_config_differs(setup: Setup) -> None:
     setup.aios.mkdir(mode=0o700, exist_ok=True)
     text = (
         (Path(__file__).parents[2] / "src/aios_daemon/system/templates/config.yaml")
-        .read_text()
+        .read_text(encoding="utf-8")
         .replace("port: 7337", "port: 9911", 1)
     )
-    (setup.aios / "config.yaml").write_text(text)
+    (setup.aios / "config.yaml").write_text(text, encoding="utf-8")
     r = setup.client.post("/api/system/bootstrap", headers=setup.auth)
     body = r.json()
     assert r.status_code == 200
@@ -178,7 +178,7 @@ def test_restart_required_when_loaded_config_differs(setup: Setup) -> None:
 
 def test_transition_failure_stays_in_setup_with_setup_failed(setup: Setup) -> None:
     setup.aios.mkdir(mode=0o700, exist_ok=True)
-    (setup.aios / "config.yaml").write_text("version: 1\nproviders: {broken")
+    (setup.aios / "config.yaml").write_text("version: 1\nproviders: {broken", encoding="utf-8")
     r = setup.client.post("/api/system/bootstrap", headers=setup.auth)
     assert r.status_code == 200
     body = r.json()
@@ -231,7 +231,7 @@ def test_lifespan_startup_failure_in_full_app_is_setup_failed(
         auth = {"Authorization": f"Bearer {runtime.token}"}
         aios = tmp_path / ".aios"
         aios.mkdir(mode=0o700, exist_ok=True)
-        (aios / "routing_policy.yaml").write_text(json.dumps({"not": "a policy"}))
+        (aios / "routing_policy.yaml").write_text(json.dumps({"not": "a policy"}), encoding="utf-8")
         body = client.post("/api/system/bootstrap", headers=auth).json()
         assert body["mode"] == "setup"
         assert client.get("/api/projects", headers=auth).json()["code"] == "setup_failed"
@@ -315,7 +315,7 @@ def test_setup_mode_refuses_start_when_daemon_running(
     fd = acquire_instance_lock(tmp_path / ".aios")  # "çalışan daemon"
     try:
         token = tmp_path / ".aios" / "daemon.token"
-        token.write_text("diger-daemon-tokeni")
+        token.write_text("diger-daemon-tokeni", encoding="utf-8")
         sent: list[dict[str, object]] = []
 
         async def drive() -> None:
@@ -332,7 +332,7 @@ def test_setup_mode_refuses_start_when_daemon_running(
         asyncio.run(drive())
         assert [m["type"] for m in sent] == ["lifespan.startup.failed"]
         assert "already running" in str(sent[0]["message"])
-        assert token.read_text() == "diger-daemon-tokeni"  # ezilmedi
+        assert token.read_text(encoding="utf-8") == "diger-daemon-tokeni"  # ezilmedi
     finally:
         import os
 
@@ -402,10 +402,10 @@ def _runtime(
 def _write_config(aios: Path, *, port: int | None = None) -> None:
     aios.mkdir(mode=0o700, exist_ok=True)
     templates = Path(__file__).parents[2] / "src/aios_daemon/system/templates"
-    text = (templates / "config.yaml").read_text()
+    text = (templates / "config.yaml").read_text(encoding="utf-8")
     if port is not None:
         text = text.replace("port: 7337", f"port: {port}", 1)
-    (aios / "config.yaml").write_text(text)
+    (aios / "config.yaml").write_text(text, encoding="utf-8")
     shutil.copy(templates / "routing_policy.yaml", aios / "routing_policy.yaml")
 
 

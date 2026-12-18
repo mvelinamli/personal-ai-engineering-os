@@ -165,7 +165,12 @@ def _head(repo: Path) -> str:
     import subprocess
 
     return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
 
 
@@ -186,11 +191,11 @@ def _make_dirty(repo: Path, kind: str) -> str:
 
     base = _head(repo)
     if kind == "tracked":
-        (repo / "src" / "a.py").write_text("A = 2\n")
+        (repo / "src" / "a.py").write_text("A = 2\n", encoding="utf-8")
     elif kind == "untracked":
-        (repo / "src" / "new.py").write_text("B = 1\n")
+        (repo / "src" / "new.py").write_text("B = 1\n", encoding="utf-8")
     else:  # head: temiz ama HEAD taban commit'te değil
-        (repo / "src" / "a.py").write_text("A = 3\n")
+        (repo / "src" / "a.py").write_text("A = 3\n", encoding="utf-8")
         for args in (["add", "-A"], ["commit", "-q", "-m", "ileri"]):
             subprocess.run(["git", *_IDENT, *args], cwd=repo, check=True, capture_output=True)
     return base
@@ -218,7 +223,7 @@ def test_baseline_refused_without_tree(tmp_path: Path) -> None:
 
 def test_gitignored_files_do_not_make_tree_dirty(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path / "r")
-    (repo / "build.log").write_text("l")  # gitignore'lu
+    (repo / "build.log").write_text("l", encoding="utf-8")  # gitignore'lu
     assert _run(baseline_tree_problem(repo, _head(repo))) is None
 
 
@@ -234,7 +239,8 @@ def _worktrees(repo: Path) -> list[str]:
         cwd=repo,
         check=True,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return [ln[9:] for ln in out.splitlines() if ln.startswith("worktree ")]
 
@@ -274,7 +280,12 @@ def _branches(repo: Path) -> str:
     import subprocess
 
     return subprocess.run(
-        ["git", "branch", "--list"], cwd=repo, check=True, capture_output=True, text=True
+        ["git", "branch", "--list"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
 
 
@@ -348,7 +359,7 @@ def test_dirty_tree_problem_lists_paths(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path / "r")
     base = _head(repo)
     for i in range(7):
-        (repo / f"junk{i}.txt").write_text("x")
+        (repo / f"junk{i}.txt").write_text("x", encoding="utf-8")
     why = _run(baseline_tree_problem(repo, base))
     assert why is not None and "junk0.txt" in why and "junk4.txt" in why
     assert "junk5.txt" not in why and "+2 more" in why
@@ -360,7 +371,7 @@ def test_dirty_tree_problem_keeps_first_char_of_modified_path(tmp_path: Path) ->
     """Porcelain'in ilk satırı ` M src/a.py` (baştaki boşluk) olsa da yol kesilmez."""
     repo = _git_repo(tmp_path / "r")
     base = _head(repo)
-    (repo / "src" / "a.py").write_text("A = 9\n")
+    (repo / "src" / "a.py").write_text("A = 9\n", encoding="utf-8")
     why = _run(baseline_tree_problem(repo, base))
     assert why is not None and "src/a.py" in why
     assert ": rc/a.py" not in why
@@ -369,7 +380,7 @@ def test_dirty_tree_problem_keeps_first_char_of_modified_path(tmp_path: Path) ->
 def _install_post_checkout_hook(repo: Path) -> None:
     hook = repo / ".git" / "hooks" / "post-checkout"
     hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text("#!/bin/sh\necho kanca > hooked.txt\n")
+    hook.write_text("#!/bin/sh\necho kanca > hooked.txt\n", encoding="utf-8")
     hook.chmod(0o755)
 
 
@@ -445,8 +456,8 @@ def _git_repo(root: Path) -> Path:
     import subprocess
 
     (root / "src").mkdir(parents=True)
-    (root / "src" / "a.py").write_text("A = 1\n")
-    (root / ".gitignore").write_text("*.log\n")
+    (root / "src" / "a.py").write_text("A = 1\n", encoding="utf-8")
+    (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
     for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
         subprocess.run(["git", *_IDENT, *args], cwd=root, check=True, capture_output=True)
     return root
@@ -470,13 +481,15 @@ def _assert_artifacts_gone(repo: Path) -> None:
 
 def test_gate_artifacts_discarded_worker_files_kept(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path / "r")
-    (repo / "src" / "a.py").write_text("A = 2\n")  # işçinin izlenen değişikliği
-    (repo / "src" / "new.py").write_text("B = 1\n")  # işçinin izlenmeyen yeni dosyası
-    (repo / "notes.txt").write_text("n")  # önceden var olan izlenmeyen dosya
+    (repo / "src" / "a.py").write_text("A = 2\n", encoding="utf-8")  # işçinin izlenen değişikliği
+    (repo / "src" / "new.py").write_text(
+        "B = 1\n", encoding="utf-8"
+    )  # işçinin izlenmeyen yeni dosyası
+    (repo / "notes.txt").write_text("n", encoding="utf-8")  # önceden var olan izlenmeyen dosya
     out = _run(run_gates(repo, [_gate("build", _ARTIFACT_CODE), _gate("test", "pass")]))
     assert out.passed
     _assert_artifacts_gone(repo)
-    assert (repo / "src" / "a.py").read_text() == "A = 2\n"
+    assert (repo / "src" / "a.py").read_text(encoding="utf-8") == "A = 2\n"
     assert (repo / "src" / "new.py").exists() and (repo / "notes.txt").exists()
 
 
@@ -508,7 +521,7 @@ def test_autofix_keeps_tracked_edits_discards_new_files(tmp_path: Path) -> None:
     project = ProjectConfig(project_name="p", primary_language="python", autofix=[_cmd(fmt)])
     res = _run(run_autofix(repo, project))
     assert res.changed
-    assert (repo / "src" / "a.py").read_text() == "A = 3\n"
+    assert (repo / "src" / "a.py").read_text(encoding="utf-8") == "A = 3\n"
     _assert_artifacts_gone(repo)
 
 
@@ -586,7 +599,7 @@ def test_non_ascii_artifact_names_discarded(tmp_path: Path) -> None:
     """quotePath kaçışlı (ASCII dışı, boşluk/tırnak içeren) adlar doğru dosyaya çözülür."""
     repo = _git_repo(tmp_path / "r")
     keep = repo / "işçi notu.txt"
-    keep.write_text("k")  # önceden var olan → korunur
+    keep.write_text("k", encoding="utf-8")  # önceden var olan → korunur
     code = (
         "import pathlib; pathlib.Path('çıktı é.txt').write_text('x');"
         "pathlib.Path('q\"uote\\\\s.txt').write_text('x')"
@@ -598,6 +611,9 @@ def test_non_ascii_artifact_names_discarded(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows dosya sistemi UTF-8 dışı bayt adlarını taşımaz"
+)
 def test_non_utf8_artifact_name_discarded(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path / "r")
     raw = os.fsencode(repo) + b"/bad-\xff\xfe.bin"
@@ -612,6 +628,9 @@ def test_non_utf8_artifact_name_discarded(tmp_path: Path) -> None:
     assert not os.path.lexists(raw)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows dosya sistemi UTF-8 dışı bayt adlarını taşımaz"
+)
 def test_unquote_git_path_bytes() -> None:
     from aios_daemon.workspace.worktree import _unquote_git_path  # pyright: ignore[reportPrivateUsage]
 

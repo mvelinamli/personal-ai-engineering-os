@@ -116,7 +116,7 @@ def run[T](coro: Coroutine[Any, Any, T]) -> T:
 
 def make_repo(path: Path) -> None:
     path.mkdir(parents=True)
-    (path / "a.py").write_text("x = 1\n")
+    (path / "a.py").write_text("x = 1\n", encoding="utf-8")
     sh_git(path, "init", "-q", "-b", "main")
     sh_git(path, "add", "-A")
     sh_git(path, "commit", "-q", "-m", "init")
@@ -164,7 +164,7 @@ def test_new_repo_full_flow(env: Env) -> None:
     cfg = load_project_config(target / ".aios" / "project.yaml")
     assert cfg.project_name == "yeni" and cfg.primary_language == "python" and cfg.gates == []
     assert cfg.base_branch == "main"
-    spec = (target / ".aios/specs/tasarim.md").read_text()
+    spec = (target / ".aios/specs/tasarim.md").read_text(encoding="utf-8")
     assert "# Tasarım" in spec and "Karar 1" in spec
     (pid, request) = env.starter.calls[0]
     assert pid == "proj-1" and request.startswith(
@@ -196,7 +196,7 @@ def test_empty_existing_dir_is_initialised(env: Env) -> None:
 def test_existing_dirty_repo_no_commit_no_tracked_change(env: Env) -> None:
     repo = env.work / "repo"
     make_repo(repo)
-    (repo / "a.py").write_text("x = 2  # kirli\n")  # izlenen dosya kirli
+    (repo / "a.py").write_text("x = 2  # kirli\n", encoding="utf-8")  # izlenen dosya kirli
     head = sh_git(repo, "rev-parse", "HEAD")
     diff_before = sh_git(repo, "diff")
     plan = run(env.promoter.prepare(session(), ledger(), req(repo, register_project=True)))
@@ -215,32 +215,32 @@ def test_existing_project_yaml_untouched(env: Env) -> None:
     make_repo(repo)
     (repo / ".aios").mkdir()
     yml = "project_name: benim\nprimary_language: rust\n"
-    (repo / ".aios/project.yaml").write_text(yml)
+    (repo / ".aios/project.yaml").write_text(yml, encoding="utf-8")
     sh_git(repo, "add", "-A")
     sh_git(repo, "commit", "-q", "-m", "yaml")
     plan = run(env.promoter.prepare(session(), ledger(), req(repo, register_project=True)))
     assert not plan.will_write_project_yaml
     run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=plan.plan_id)))
-    assert (repo / ".aios/project.yaml").read_text() == yml
+    assert (repo / ".aios/project.yaml").read_text(encoding="utf-8") == yml
 
 
 def test_tracked_spec_never_modified(env: Env) -> None:
     repo = env.work / "repo"
     make_repo(repo)
     (repo / ".aios/specs").mkdir(parents=True)
-    (repo / ".aios/specs/tasarim.md").write_text("elle yazılmış\n")
+    (repo / ".aios/specs/tasarim.md").write_text("elle yazılmış\n", encoding="utf-8")
     sh_git(repo, "add", "-A")
     sh_git(repo, "commit", "-q", "-m", "spec")
     with pytest.raises(PromoteError) as ei:
         run(env.promoter.prepare(session(), ledger(), req(repo)))
     assert ei.value.code == "spec_tracked"
-    assert (repo / ".aios/specs/tasarim.md").read_text() == "elle yazılmış\n"
+    assert (repo / ".aios/specs/tasarim.md").read_text(encoding="utf-8") == "elle yazılmış\n"
 
 
 def test_nonempty_non_git_dir_rejected_nothing_written(env: Env) -> None:
     target = env.work / "dolu"
     target.mkdir()
-    (target / "notlar.txt").write_text("kullanıcı verisi")
+    (target / "notlar.txt").write_text("kullanıcı verisi", encoding="utf-8")
     before = env.snapshot()
     with pytest.raises(PromoteError) as ei:
         run(env.promoter.prepare(session(), ledger(), req(target, init_git_if_missing=True)))
@@ -283,7 +283,9 @@ def test_revalidates_at_confirm(env: Env) -> None:
     target = env.work / "yeni"
     plan = run(env.promoter.prepare(session(), ledger(), req(target, init_git_if_missing=True)))
     target.mkdir()
-    (target / "araya-giren.txt").write_text("x")  # prepare ile confirm arası değişiklik
+    (target / "araya-giren.txt").write_text(
+        "x", encoding="utf-8"
+    )  # prepare ile confirm arası değişiklik
     with pytest.raises(PromoteError) as ei:
         run(env.promoter.confirm(session(), PromoteConfirmRequest(plan_id=plan.plan_id)))
     assert ei.value.code == "dir_not_empty"
@@ -353,7 +355,7 @@ def test_large_spec_truncated_not_rejected(env: Env) -> None:
     assert res.spec_truncated
     request = env.starter.calls[0][1]
     assert len(request) <= PROMOTE_REQUEST_MAX_CHARS and "kırpıldı" in request
-    full = (repo / ".aios/specs/tasarim.md").read_text()
+    full = (repo / ".aios/specs/tasarim.md").read_text(encoding="utf-8")
     assert len(full) == plan.spec_chars  # dosyada tam metin
 
 
@@ -366,7 +368,7 @@ def test_untracked_spec_does_not_block_later_merge(env: Env, tmp_path: Path) -> 
     base = sh_git(repo, "rev-parse", "HEAD")
     wt = tmp_path / "wt"
     sh_git(repo, "worktree", "add", "-q", "-b", "aios/task", str(wt), base)
-    (wt / "b.py").write_text("y = 1\n")
+    (wt / "b.py").write_text("y = 1\n", encoding="utf-8")
     sh_git(wt, "add", "-A")
     sh_git(wt, "commit", "-q", "-m", "iş")
     new_head = sh_git(wt, "rev-parse", "HEAD")
@@ -385,7 +387,7 @@ def test_untracked_spec_collision_blocks_merge_finding(env: Env, tmp_path: Path)
     wt = tmp_path / "wt"
     sh_git(repo, "worktree", "add", "-q", "-b", "aios/task", str(wt), base)
     (wt / ".aios/specs").mkdir(parents=True)
-    (wt / ".aios/specs/tasarim.md").write_text("ajan kopyası\n")
+    (wt / ".aios/specs/tasarim.md").write_text("ajan kopyası\n", encoding="utf-8")
     sh_git(wt, "add", "-A")
     sh_git(wt, "commit", "-q", "-m", "iş")
     new_head = sh_git(wt, "rev-parse", "HEAD")
@@ -502,7 +504,7 @@ def test_aios_file_instead_of_dir_is_422(env: Env, which: str) -> None:
     p = repo / which
     if which == ".aios/specs":
         (repo / ".aios").mkdir()
-    p.write_text("dosya")
+    p.write_text("dosya", encoding="utf-8")
     with pytest.raises(PromoteError) as ei:
         run(env.promoter.prepare(session(), ledger(), req(repo)))
     assert ei.value.status == 422 and ei.value.code == "invalid_path"
@@ -513,7 +515,7 @@ def test_force_overwrite_restored_on_failure(env: Env) -> None:
     make_repo(repo)
     (repo / ".aios/specs").mkdir(parents=True)
     spec = repo / ".aios/specs/tasarim.md"
-    spec.write_text("ESKİ")
+    spec.write_text("ESKİ", encoding="utf-8")
     pid = _plan(env, repo, register_project=False)
     import aios_daemon.session.promoter as pm
 
@@ -532,7 +534,7 @@ def test_force_overwrite_restored_on_failure(env: Env) -> None:
             )
     finally:
         pm.render_project_yaml = orig
-    assert ei.value.code == "promote_write_failed" and spec.read_text() == "ESKİ"
+    assert ei.value.code == "promote_write_failed" and spec.read_text(encoding="utf-8") == "ESKİ"
     # başarılı force: üzerine yazar
     pid2 = _plan(env, repo, register_project=False)
     run(
@@ -540,7 +542,7 @@ def test_force_overwrite_restored_on_failure(env: Env) -> None:
             session(), PromoteConfirmRequest(plan_id=pid2, force=True, start_build=False)
         )
     )
-    assert "# Tasarım" in spec.read_text()
+    assert "# Tasarım" in spec.read_text(encoding="utf-8")
 
 
 def test_register_and_start_failures_wrapped_files_kept(env: Env) -> None:
@@ -572,12 +574,15 @@ def test_new_repo_ignores_global_hooks_and_excludes(env: Env, tmp_path: Path) ->
     hooks = tmp_path / "hooks"
     hooks.mkdir()
     hook = hooks / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
     ex = tmp_path / "gignore"
-    ex.write_text(".aios\n")
+    ex.write_text(".aios\n", encoding="utf-8")
     cfg = tmp_path / "gitconfig"
-    cfg.write_text(f"[core]\n\thooksPath = {hooks}\n\texcludesFile = {ex}\n")
+    cfg.write_text(
+        f"[core]\n\thooksPath = {hooks.as_posix()}\n\texcludesFile = {ex.as_posix()}\n",
+        encoding="utf-8",
+    )
     import os
 
     old = os.environ.get("GIT_CONFIG_GLOBAL")
@@ -640,7 +645,7 @@ def test_force_backup_preserves_mode_and_restores_atomically(env: Env) -> None:
     make_repo(repo)
     (repo / ".aios/specs").mkdir(parents=True)
     spec = repo / ".aios/specs/tasarim.md"
-    spec.write_text("ESKİ")
+    spec.write_text("ESKİ", encoding="utf-8")
     os.chmod(spec, 0o600)
     pid = _plan(env, repo, register_project=False)
     # project.yaml önce yazılır; spec yazıldıktan sonra hata için yaml'ı spec'ten sonra patlat
@@ -664,7 +669,7 @@ def test_force_backup_preserves_mode_and_restores_atomically(env: Env) -> None:
     finally:
         pm.atomic_write = real_atomic
     assert ei.value.code == "promote_write_failed"
-    assert spec.read_text() == "ESKİ"
+    assert spec.read_text(encoding="utf-8") == "ESKİ"
     assert st.S_IMODE(spec.stat().st_mode) == 0o600  # mod korundu
     assert not [p for p in spec.parent.iterdir() if p.name.startswith(".tasarim")]  # tmp artığı yok
 
@@ -677,7 +682,7 @@ def test_force_overwrite_too_large_backup_refused(env: Env) -> None:
     (repo / ".aios/specs").mkdir(parents=True)
     spec = repo / ".aios/specs/tasarim.md"
     big = "x" * (pm.MAX_BACKUP_BYTES + 1)
-    spec.write_text(big)
+    spec.write_text(big, encoding="utf-8")
     pid = _plan(env, repo, register_project=False)
     with pytest.raises(PromoteError) as ei:
         run(
@@ -686,5 +691,5 @@ def test_force_overwrite_too_large_backup_refused(env: Env) -> None:
             )
         )
     assert ei.value.code == "backup_too_large"
-    assert spec.read_text() == big  # dokunulmadı
+    assert spec.read_text(encoding="utf-8") == big  # dokunulmadı
     assert not (repo / ".aios/project.yaml").exists()  # önce yazılanlar geri alındı

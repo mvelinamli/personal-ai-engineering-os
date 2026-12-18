@@ -45,7 +45,8 @@ def _has_cherry_pick_head(path: str | Path) -> bool:
         ["git", "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"],
         cwd=path,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return res.returncode == 0
 
@@ -57,7 +58,7 @@ async def _task_commit(
     for rel, body in files.items():
         p = Path(wt.path) / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(body)
+        p.write_text(body, encoding="utf-8")
     sha = await mgr.commit_work(wt, f"{task_id}: iş")
     assert sha is not None
     return wt, sha
@@ -67,12 +68,12 @@ def _install_hooks(repo: Path, marks: Path) -> None:
     hooks = repo / ".git" / "hooks"
     for name in HOOKS:
         h = hooks / name
-        h.write_text(f"#!/bin/sh\necho {name} >> '{marks}'\n")
+        h.write_text(f"#!/bin/sh\necho {name} >> '{marks}'\n", encoding="utf-8")
         h.chmod(0o755)
 
 
 def _marks(marks: Path) -> set[str]:
-    return set(marks.read_text().split()) if marks.exists() else set()
+    return set(marks.read_text(encoding="utf-8").split()) if marks.exists() else set()
 
 
 # --- açılış ve listeleme ---------------------------------------------------------------------
@@ -115,7 +116,7 @@ def test_ff_when_staging_head_is_task_base(mgr: WorktreeManager) -> None:
         res = await apply_to_staging(st, base, base, c1)
         assert res.status == "ff" and res.head == c1 and res.conflict_files == []
         assert _head(st.path) == c1
-        assert (Path(st.path) / "src" / "a.py").read_text() == "A = 10\n"
+        assert (Path(st.path) / "src" / "a.py").read_text(encoding="utf-8") == "A = 10\n"
         assert _status(st.path) == ""
 
     asyncio.run(scenario())
@@ -148,8 +149,8 @@ def test_pick_after_staging_advanced(mgr: WorktreeManager) -> None:
         assert _head(st.path) == r2.head
         assert sh_git(Path(st.path), "rev-parse", f"{r2.head}^") == c1
         p = Path(st.path)
-        assert (p / "src" / "a.py").read_text() == "A = 10\n"
-        assert (p / "src" / "c.py").read_text() == "C = 3\n"
+        assert (p / "src" / "a.py").read_text(encoding="utf-8") == "A = 10\n"
+        assert (p / "src" / "c.py").read_text(encoding="utf-8") == "C = 3\n"
         assert _status(st.path) == "" and not _has_cherry_pick_head(st.path)
         # Committer daemon kimliği (commit_work ile aynı), yazar korunur.
         assert sh_git(p, "log", "-1", "--format=%cn <%ce>") == "aios <aios@localhost>"
@@ -171,7 +172,7 @@ def test_conflict_leaves_staging_unchanged_and_clean(mgr: WorktreeManager) -> No
         assert _head(st.path) == c1
         assert not _has_cherry_pick_head(st.path)
         assert _status(st.path) == ""
-        assert (Path(st.path) / "src" / "a.py").read_text() == "A = 10\n"
+        assert (Path(st.path) / "src" / "a.py").read_text(encoding="utf-8") == "A = 10\n"
 
     asyncio.run(scenario())
 
@@ -209,15 +210,15 @@ def test_dirty_staging_cleaned_before_apply_keeps_ignored(mgr: WorktreeManager) 
         _, c1 = await _task_commit(mgr, "r1", "W1", base, {"src/c.py": "C = 3\n"})
         p = Path(st.path)
         # Kapı yan ürünleri: izlenen değişiklik, izlenmeyen dosya/dizin, gitignore'lu bağımlılık.
-        (p / "src" / "a.py").write_text("bozuk(\n")
-        (p / "junk.txt").write_text("x\n")
+        (p / "src" / "a.py").write_text("bozuk(\n", encoding="utf-8")
+        (p / "junk.txt").write_text("x\n", encoding="utf-8")
         (p / "out").mkdir()
-        (p / "out" / "gen.py").write_text("y\n")
+        (p / "out" / "gen.py").write_text("y\n", encoding="utf-8")
         (p / "node_modules").mkdir()
-        (p / "node_modules" / "keep.js").write_text("//\n")
+        (p / "node_modules" / "keep.js").write_text("//\n", encoding="utf-8")
         res = await apply_to_staging(st, base, base, c1)
         assert res.status == "ff"
-        assert (p / "src" / "a.py").read_text() == "def a():\n    return 1\n"
+        assert (p / "src" / "a.py").read_text(encoding="utf-8") == "def a():\n    return 1\n"
         assert not (p / "junk.txt").exists() and not (p / "out").exists()
         assert (p / "node_modules" / "keep.js").exists()  # `-fd`, `-fdx` değil
         assert _status(st.path) == ""
@@ -234,7 +235,7 @@ def test_reset_staging_after_unverified_pick(mgr: WorktreeManager) -> None:
         await apply_to_staging(st, base, base, c1)
         picked = await apply_to_staging(st, c1, base, c2)
         assert picked.status == "picked"
-        (Path(st.path) / "gate.log").write_text("kırmızı\n")
+        (Path(st.path) / "gate.log").write_text("kırmızı\n", encoding="utf-8")
         await reset_staging(st, c1)  # kırmızı kapı → doğrulanmış HEAD'e dönüş
         assert _head(st.path) == c1 and _status(st.path) == ""
 
@@ -277,7 +278,7 @@ def test_remove_daemon_owned_forces_staging(repo: Path, mgr: WorktreeManager) ->
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
         st = await open_staging(mgr, "r1", base)
-        (Path(st.path) / "src" / "a.py").write_text("kirli\n")
+        (Path(st.path) / "src" / "a.py").write_text("kirli\n", encoding="utf-8")
         with pytest.raises(GitError):
             await mgr.remove(st)  # force'suz git reddeder
         await mgr.remove_daemon_owned(st)
@@ -292,10 +293,10 @@ def test_remove_daemon_owned_rejects_task_worktree(mgr: WorktreeManager) -> None
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "W1", base)
-        (Path(wt.path) / "src" / "a.py").write_text("işçi işi\n")
+        (Path(wt.path) / "src" / "a.py").write_text("işçi işi\n", encoding="utf-8")
         with pytest.raises(ValueError, match="daemon-owned"):
             await mgr.remove_daemon_owned(wt)
-        assert (Path(wt.path) / "src" / "a.py").read_text() == "işçi işi\n"
+        assert (Path(wt.path) / "src" / "a.py").read_text(encoding="utf-8") == "işçi işi\n"
         with pytest.raises(GitError):
             await mgr.remove(wt)  # görev worktree'si force'suz → reddedilir, iş korunur
         assert Path(wt.path).exists()
@@ -336,9 +337,9 @@ def test_restore_reverts_gate_changes_keeps_worker_files(mgr: WorktreeManager) -
         p = Path(wt.path)
         head = _head(p)
         # İşçi işi: izlenen değişiklik + yeni (izlenmeyen) dosyalar.
-        (p / "src" / "a.py").write_text("A = 10\n")
-        (p / "src" / "new.py").write_text("N = 1\n")
-        (p / "src" / "keep.py").write_text("K = 1\n")
+        (p / "src" / "a.py").write_text("A = 10\n", encoding="utf-8")
+        (p / "src" / "new.py").write_text("N = 1\n", encoding="utf-8")
+        (p / "src" / "keep.py").write_text("K = 1\n", encoding="utf-8")
         index_before = sh_git(p, "ls-files", "--stage")
         snap = await snapshot_tree(p)
         assert sh_git(p, "ls-files", "--stage") == index_before  # gerçek indeks değişmedi
@@ -346,18 +347,18 @@ def test_restore_reverts_gate_changes_keeps_worker_files(mgr: WorktreeManager) -
 
         # Kapı: izlenen dosyayı biçimler, işçinin yeni dosyasını değiştirir, bir dosya siler,
         # yan ürün bırakır, gitignore'lu önbellek yazar.
-        (p / "src" / "a.py").write_text("A = 10  # biçimlendi\n")
-        (p / "src" / "new.py").write_text("N = 2\n")
+        (p / "src" / "a.py").write_text("A = 10  # biçimlendi\n", encoding="utf-8")
+        (p / "src" / "new.py").write_text("N = 2\n", encoding="utf-8")
         (p / "src" / "b.py").unlink()
-        (p / "gate.out").write_text("z\n")
+        (p / "gate.out").write_text("z\n", encoding="utf-8")
         (p / "node_modules").mkdir()
-        (p / "node_modules" / "cache.js").write_text("//\n")
+        (p / "node_modules" / "cache.js").write_text("//\n", encoding="utf-8")
 
         changed = await restore_tree_if_changed(p, snap)
         assert changed == ["gate.out", "src/a.py", "src/b.py", "src/new.py"]
-        assert (p / "src" / "a.py").read_text() == "A = 10\n"
-        assert (p / "src" / "new.py").read_text() == "N = 1\n"
-        assert (p / "src" / "keep.py").read_text() == "K = 1\n"
+        assert (p / "src" / "a.py").read_text(encoding="utf-8") == "A = 10\n"
+        assert (p / "src" / "new.py").read_text(encoding="utf-8") == "N = 1\n"
+        assert (p / "src" / "keep.py").read_text(encoding="utf-8") == "K = 1\n"
         assert (p / "src" / "b.py").exists()
         assert not (p / "gate.out").exists()
         assert (p / "node_modules" / "cache.js").exists()
@@ -376,14 +377,16 @@ def test_restore_unchanged_returns_empty(mgr: WorktreeManager) -> None:
     async def scenario() -> None:
         wt = await mgr.create("r1", "W1", "main")
         p = Path(wt.path)
-        (p / "src" / "new.py").write_text("N = 1\n")
+        (p / "src" / "new.py").write_text("N = 1\n", encoding="utf-8")
         snap = await snapshot_tree(p)
         (p / "node_modules").mkdir()
-        (p / "node_modules" / "x.js").write_text("//\n")  # gitignore'lu: fark sayılmaz
+        (p / "node_modules" / "x.js").write_text(
+            "//\n", encoding="utf-8"
+        )  # gitignore'lu: fark sayılmaz
         index_before = sh_git(p, "ls-files", "--stage")
         assert await restore_tree_if_changed(p, snap) == []
         assert sh_git(p, "ls-files", "--stage") == index_before
-        assert (p / "src" / "new.py").read_text() == "N = 1\n"
+        assert (p / "src" / "new.py").read_text(encoding="utf-8") == "N = 1\n"
 
     asyncio.run(scenario())
 
@@ -394,7 +397,7 @@ def test_restore_limits_paths(mgr: WorktreeManager) -> None:
         p = Path(wt.path)
         snap = await snapshot_tree(p)
         for i in range(8):
-            (p / f"g{i}.txt").write_text("x\n")
+            (p / f"g{i}.txt").write_text("x\n", encoding="utf-8")
         changed = await restore_tree_if_changed(p, snap)
         assert changed == [f"g{i}.txt" for i in range(5)]
         assert not any((p / f"g{i}.txt").exists() for i in range(8))
@@ -422,7 +425,7 @@ async def _worker_commit(wt: WorktreeInfo, files: dict[str, str], msg: str = "i�
     p = Path(wt.path)
     for rel, body in files.items():
         (p / rel).parent.mkdir(parents=True, exist_ok=True)
-        (p / rel).write_text(body)
+        (p / rel).write_text(body, encoding="utf-8")
     sh_git(p, "add", "-A")
     sh_git(p, "commit", "-q", "-m", msg)
     return _head(p)
@@ -434,7 +437,9 @@ def test_commit_work_squashes_worker_commits_onto_base(mgr: WorktreeManager) -> 
         wt = await mgr.create("r1", "W1", base)
         await _worker_commit(wt, {"src/w1.py": "W1 = 1\n"})
         await _worker_commit(wt, {"src/w2.py": "W2 = 2\n"})
-        (Path(wt.path) / "src" / "a.py").write_text("A = 10\n")  # commit'lenmemiş iş
+        (Path(wt.path) / "src" / "a.py").write_text(
+            "A = 10\n", encoding="utf-8"
+        )  # commit'lenmemiş iş
         sha = await mgr.commit_work(wt, "W1: iş")
         assert sha is not None
         p = Path(wt.path)
@@ -472,11 +477,11 @@ def test_worker_commit_lands_fully_on_ff_and_pick(mgr: WorktreeManager) -> None:
         st = await open_staging(mgr, "r1", base)
         wt1 = await mgr.create("r1", "W1", base)
         await _worker_commit(wt1, {"src/w1.py": "W1 = 1\n"})
-        (Path(wt1.path) / "src" / "a.py").write_text("A = 10\n")
+        (Path(wt1.path) / "src" / "a.py").write_text("A = 10\n", encoding="utf-8")
         c1 = await mgr.commit_work(wt1, "W1")
         wt2 = await mgr.create("r1", "W2", base)
         await _worker_commit(wt2, {"src/w2.py": "W2 = 2\n"})
-        (Path(wt2.path) / "src" / "b.py").write_text("B = 20\n")
+        (Path(wt2.path) / "src" / "b.py").write_text("B = 20\n", encoding="utf-8")
         c2 = await mgr.commit_work(wt2, "W2")
         assert c1 is not None and c2 is not None
         r1 = await apply_to_staging(st, base, base, c1)
@@ -490,7 +495,7 @@ def test_worker_commit_lands_fully_on_ff_and_pick(mgr: WorktreeManager) -> None:
             "src/w2.py": "W2 = 2\n",
             "src/b.py": "B = 20\n",
         }.items():
-            assert (p / rel).read_text() == body, rel
+            assert (p / rel).read_text(encoding="utf-8") == body, rel
         assert _status(p) == ""
 
     asyncio.run(scenario())
@@ -505,11 +510,11 @@ def test_commit_work_rejects_head_off_base(mgr: WorktreeManager) -> None:
         p = Path(wt.path)
         sh_git(p, "reset", "-q", "--hard", base)
         moved = await _worker_commit(wt, {"src/z.py": "Z\n"})
-        (p / "src" / "b.py").write_text("B = 1\n")
+        (p / "src" / "b.py").write_text("B = 1\n", encoding="utf-8")
         with pytest.raises(WorkCommitError, match="descend"):
             await mgr.commit_work(wt, "W2")
         assert _head(p) == moved  # sessiz ezme yok, dal olduğu gibi
-        assert (p / "src" / "b.py").read_text() == "B = 1\n"
+        assert (p / "src" / "b.py").read_text(encoding="utf-8") == "B = 1\n"
         # Ayrık HEAD / başka dal → açık hata.
         wt3 = await mgr.create("r1", "W3", base)
         sh_git(Path(wt3.path), "checkout", "-q", "--detach")
@@ -589,7 +594,7 @@ _ODD = {"my file.txt": "x\n", "ü.txt": "u\n", "del.txt": "d\n"}
 
 def _seed_odd_files(repo: Path) -> None:
     for rel, body in _ODD.items():
-        (repo / rel).write_text(body)
+        (repo / rel).write_text(body, encoding="utf-8")
     (repo / "bin.dat").write_bytes(b"\0\1\2" * 10)
     sh_git(repo, "add", "-A")
     sh_git(repo, "commit", "-q", "-m", "tuhaf adlar")
@@ -605,15 +610,15 @@ def test_conflict_files_spaces_unicode_binary_modify_delete(
         st = await open_staging(mgr, "r1", base)
         wt1 = await mgr.create("r1", "W1", base)
         p1 = Path(wt1.path)
-        (p1 / "my file.txt").write_text("y\n")
-        (p1 / "ü.txt").write_text("v\n")
-        (p1 / "del.txt").write_text("d2\n")
+        (p1 / "my file.txt").write_text("y\n", encoding="utf-8")
+        (p1 / "ü.txt").write_text("v\n", encoding="utf-8")
+        (p1 / "del.txt").write_text("d2\n", encoding="utf-8")
         (p1 / "bin.dat").write_bytes(b"\0\x09")
         c1 = await mgr.commit_work(wt1, "W1")
         wt2 = await mgr.create("r1", "W2", base)
         p2 = Path(wt2.path)
-        (p2 / "my file.txt").write_text("z\n")
-        (p2 / "ü.txt").write_text("w\n")
+        (p2 / "my file.txt").write_text("z\n", encoding="utf-8")
+        (p2 / "ü.txt").write_text("w\n", encoding="utf-8")
         (p2 / "del.txt").unlink()  # modify/delete
         (p2 / "bin.dat").write_bytes(b"\0\7")
         c2 = await mgr.commit_work(wt2, "W2")
@@ -660,7 +665,7 @@ def test_remove_daemon_owned_requires_exact_registration(repo: Path, mgr: Worktr
         # Git'te kayıtlı olmayan ama diskte var olan dizin → reddedilir, dokunulmaz.
         stray = mgr.root / "r9" / "_staging"
         stray.mkdir(parents=True)
-        (stray / "f").write_text("x")
+        (stray / "f").write_text("x", encoding="utf-8")
         info = WorktreeInfo(
             run_id="r9",
             task_id="_staging",
@@ -699,7 +704,7 @@ def test_carry_over_clean_keeps_changes_uncommitted(mgr: WorktreeManager) -> Non
         wt = await mgr.create("r1", "W1b", other)  # yeni taban: başka görev inmiş
         assert await carry_over(wt, c1) == []
         assert _head(wt.path) == other  # HEAD değişmez, commit yok
-        assert Path(wt.path, "src/a.py").read_text() == "a = 9\n"
+        assert Path(wt.path, "src/a.py").read_text(encoding="utf-8") == "a = 9\n"
         assert not _has_cherry_pick_head(wt.path)
         sha = await mgr.commit_work(wt, "W1 yeniden")
         assert sha is not None
@@ -727,7 +732,7 @@ def test_carry_over_restores_tree_when_conflict_listing_fails(
             await carry_over(wt, c1)
         assert _head(wt.path) == other
         assert _status(wt.path) == "" and not _has_cherry_pick_head(wt.path)
-        assert Path(wt.path, "src/a.py").read_text() == "a = 7\n"
+        assert Path(wt.path, "src/a.py").read_text(encoding="utf-8") == "a = 7\n"
 
     asyncio.run(scenario())
 
@@ -766,7 +771,7 @@ def _assert_staging_clean_at(st: WorktreeInfo, head: str) -> None:
     assert _head(st.path) == head
     assert not _has_cherry_pick_head(st.path)
     assert _status(st.path) == ""
-    assert (Path(st.path) / "src" / "a.py").read_text() == "A = 10\n"
+    assert (Path(st.path) / "src" / "a.py").read_text(encoding="utf-8") == "A = 10\n"
 
 
 @pytest.mark.parametrize("target", ["_conflict_files", "_empty_pick_in_progress"])

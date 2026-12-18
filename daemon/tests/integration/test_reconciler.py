@@ -74,7 +74,7 @@ async def _dirty(mgr: WorktreeManager, tmp_path: Path) -> None:
     with RunStore(tmp_path / "runs.db") as store:
         store.create_run(_run("done", RunState.COMPLETED))
         info = await mgr.create("done", "t1", "main")
-        (Path(info.path) / "dirty.txt").write_text("kaydedilmemiş\n")
+        (Path(info.path) / "dirty.txt").write_text("kaydedilmemiş\n", encoding="utf-8")
 
         report = await reconcile_on_startup(store, mgr)
 
@@ -98,8 +98,10 @@ async def _daemon_owned(mgr: WorktreeManager, tmp_path: Path) -> None:
         staging = await mgr.create("done", "_staging", "main")
         baseline = await mgr.create("unknown", "_baseline", "main")
         odd = await mgr.create("Odd", "_staging", "main")  # büyük harf: daemon üretimi değil
-        Path(staging.path, "src", "a.py").write_text("kapı yan ürünü\n")  # izlenen değişiklik
-        Path(baseline.path, "artefakt.txt").write_text("x\n")
+        Path(staging.path, "src", "a.py").write_text(
+            "kapı yan ürünü\n", encoding="utf-8"
+        )  # izlenen değişiklik
+        Path(baseline.path, "artefakt.txt").write_text("x\n", encoding="utf-8")
 
         report = await reconcile_on_startup(store, mgr)
 
@@ -123,7 +125,9 @@ async def _prunes_lab(mgr: WorktreeManager, tmp_path: Path) -> None:
         await mgr.pin_lab_ref("exp1", "main")
         await mgr.pin_lab_ref("exp2", "main")  # ağacı hiç açılmamış (kuyrukta kalmış) deney
         lab = await mgr.create_lab("exp1")
-        (Path(lab.path) / "src" / "a.py").write_text("def a():\n    return 42\n")  # kirli
+        (Path(lab.path) / "src" / "a.py").write_text(
+            "def a():\n    return 42\n", encoding="utf-8"
+        )  # kirli
         bl = await mgr.create("_lab", "exp1-bl", "main", run_hooks=False)  # gölge baseline ağacı
         assert {w.run_id for w in await mgr.list_managed()} == {"r1", "_lab"}
 

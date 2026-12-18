@@ -39,11 +39,11 @@ def test_bootstrap_never_overwrites_and_tightens(tmp_path: Path) -> None:
     home = tmp_path / ".aios"
     home.mkdir()
     home.chmod(0o755)
-    (home / "config.yaml").write_text("mine")
+    (home / "config.yaml").write_text("mine", encoding="utf-8")
     r = bootstrap(home)
     assert [Path(f).name for f in r.created_files] == ["routing_policy.yaml"]
     assert [Path(f).name for f in r.skipped_files] == ["config.yaml"]
-    assert (home / "config.yaml").read_text() == "mine"
+    assert (home / "config.yaml").read_text(encoding="utf-8") == "mine"
     assert mode(home) == 0o700
     again = bootstrap(home)
     assert again.created_files == [] and len(again.skipped_files) == 2
@@ -133,9 +133,9 @@ def test_bootstrap_symlink_root_writes_nothing(tmp_path: Path) -> None:
 
 def test_bootstrap_root_is_file_writes_nothing(tmp_path: Path) -> None:
     f = tmp_path / ".aios"
-    f.write_text("x")
+    f.write_text("x", encoding="utf-8")
     r = bootstrap(f)
-    assert r.hints and r.created_files == [] and f.read_text() == "x"
+    assert r.hints and r.created_files == [] and f.read_text(encoding="utf-8") == "x"
 
 
 @pytest.mark.skipif(
@@ -154,7 +154,7 @@ def test_bootstrap_foreign_owner_writes_nothing(
 
 def test_bootstrap_uncreatable_dir_gives_hint(tmp_path: Path) -> None:
     blocker = tmp_path / "blocker"
-    blocker.write_text("x")
+    blocker.write_text("x", encoding="utf-8")
     r = bootstrap(blocker / "sub" / ".aios")
     assert r.hints and r.created_files == []
 

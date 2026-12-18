@@ -60,7 +60,7 @@ def test_salt_file_created_0600_and_stable(tmp_path: Path) -> None:
     path = tmp_path / ".aios" / "lab_salt"
     if sys.platform != "win32":  # Windows'ta POSIX kip bitleri anlamsız (ADR-014)
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert salts[0] == salts[1] == path.read_text().strip() and len(salts[0]) >= 32
+    assert salts[0] == salts[1] == path.read_text(encoding="utf-8").strip() and len(salts[0]) >= 32
 
 
 def test_circuit_recorder_subscribed_to_pool(tmp_path: Path) -> None:
@@ -102,11 +102,11 @@ def test_load_or_create_salt_atomic_and_no_leftovers(tmp_path: Path) -> None:
 
 def test_load_or_create_salt_regenerates_empty_and_rejects_symlink(tmp_path: Path) -> None:
     p = tmp_path / "salt"
-    p.write_text("")
+    p.write_text("", encoding="utf-8")
     s = load_or_create_salt(p)
-    assert len(s) >= 32 and p.read_text().strip() == s
+    assert len(s) >= 32 and p.read_text(encoding="utf-8").strip() == s
     real = tmp_path / "real"
-    real.write_text("abc\n")
+    real.write_text("abc\n", encoding="utf-8")
     link = tmp_path / "link"
     link.symlink_to(real)
     with pytest.raises(ValueError, match="symlink"):

@@ -37,7 +37,7 @@ def test_runner_timeout_kills_group(tmp_path: Path) -> None:
     code = f"import os,time; open({str(pidfile)!r},'w').write(str(os.getpid())); time.sleep(30)"
     res = _run([sys.executable, "-c", code], timeout=1.0)
     assert res.timed_out and res.returncode is None
-    pid = int(pidfile.read_text())
+    pid = int(pidfile.read_text(encoding="utf-8"))
     import os
 
     with pytest.raises(ProcessLookupError):
@@ -102,7 +102,7 @@ def test_http_errors_become_probe_error() -> None:
 def test_which_uses_given_path(tmp_path: Path) -> None:
     # Windows'ta `which` PATHEXT uzantılı dosya arar (uzantısız dosya çalıştırılabilir sayılmaz).
     exe = tmp_path / ("tool-x.cmd" if sys.platform == "win32" else "tool-x")
-    exe.write_text("#!/bin/sh\n")
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
     exe.chmod(0o755)
     which = ShutilWhich()
     found = which("tool-x", str(tmp_path))

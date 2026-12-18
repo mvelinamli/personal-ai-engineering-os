@@ -70,7 +70,7 @@ def test_relative_or_missing_rejected(daemon: Daemon, raw: str) -> None:
 
 def test_file_rejected(daemon: Daemon) -> None:
     f = daemon.tmp_path / "f.txt"
-    f.write_text("x")
+    f.write_text("x", encoding="utf-8")
     status, body = _add(daemon, f)
     assert (status, body["code"]) == (422, "invalid_project")
 

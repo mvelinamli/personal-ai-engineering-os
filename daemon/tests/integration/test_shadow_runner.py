@@ -73,16 +73,21 @@ BAD = "def a():\n    return 'BUG'\n"
 
 def sh_git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *IDENT, *args], cwd=repo, check=True, capture_output=True, text=True
+        ["git", *IDENT, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
 
 
 def _repo(tmp_path: Path) -> Path:
     r = tmp_path / "repo"
     (r / "src").mkdir(parents=True)
-    (r / "src" / "a.py").write_text("def a():\n    return 1\n")
-    (r / "check.py").write_text(CHECK_PY)
-    (r / ".gitignore").write_text("__pycache__/\n")
+    (r / "src" / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (r / "check.py").write_text(CHECK_PY, encoding="utf-8")
+    (r / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
     sh_git(r, "init", "-q", "-b", "main")
     sh_git(r, "add", "-A")
     sh_git(r, "commit", "-q", "-m", "init")
@@ -96,7 +101,7 @@ def worker(content: str | None = GOOD, *, gate: asyncio.Event | None = None) -> 
         if gate is not None:
             await gate.wait()
         if content is not None:
-            (req.workdir / "src" / "a.py").write_text(content)
+            (req.workdir / "src" / "a.py").write_text(content, encoding="utf-8")
         return {
             "task_id": "T1",
             "attempt": 1,
@@ -766,8 +771,8 @@ async def _preempt_kills_group(tmp_path: Path) -> None:
         await env.runner.offer(env.offer())
         job = asyncio.create_task(env.runner.run_next())
         for _ in range(1500):  # en çok ~30 sn
-            if pidfile.exists() and pidfile.read_text():
-                pid = int(pidfile.read_text())
+            if pidfile.exists() and pidfile.read_text(encoding="utf-8"):
+                pid = int(pidfile.read_text(encoding="utf-8"))
                 break
             await asyncio.sleep(0.02)
         assert pid > 0 and _alive(pid)

@@ -30,12 +30,15 @@ def test_onboarding_mock_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     # 1) aios bootstrap + mock config kopyası (README adımları)
     assert not bootstrap(home / ".aios").blocked
     config_path = home / ".aios" / "config.yaml"
-    config_path.write_text((REPO_ROOT / "examples" / "config.mock.example.yaml").read_text())
+    config_path.write_text(
+        (REPO_ROOT / "examples" / "config.mock.example.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
 
     # 2) Örnek git deposu
     repo = tmp_path / "sample"
     repo.mkdir()
-    (repo / "README.md").write_text("# demo\n")
+    (repo / "README.md").write_text("# demo\n", encoding="utf-8")
     sh_git(repo, "init", "-q", "-b", "main")
     sh_git(repo, "add", "-A")
     sh_git(repo, "commit", "-q", "-m", "init")
@@ -50,7 +53,7 @@ def test_onboarding_mock_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         home=home,
     )
     with TestClient(app, base_url=BASE_URL) as client:
-        token = (home / ".aios" / "daemon.token").read_text().strip()
+        token = (home / ".aios" / "daemon.token").read_text(encoding="utf-8").strip()
         auth = {"Authorization": f"Bearer {token}"}
         assert client.get("/api/health").json() == {"status": "ok", "mode": "normal"}
 

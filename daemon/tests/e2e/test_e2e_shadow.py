@@ -350,19 +350,22 @@ def rest(tmp_path: Path) -> Iterator[tuple[Daemon, Path, dict[str, MockAdapter]]
                 "base_branch": "main",
                 "gates": [{"name": "test", "command": f"{shlex.quote(sys.executable)} check.py"}],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     sh_git(repo, "add", "-A")
     sh_git(repo, "commit", "-q", "-m", "aios project")
-    assert (repo / "check.py").read_text() == CHECK_PY
+    assert (repo / "check.py").read_text(encoding="utf-8") == CHECK_PY
     settings = make_settings(tmp_path)
     cfg_path = tmp_path / ".aios" / "config.yaml"
-    cfg = json.loads(cfg_path.read_text())
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     cfg["providers"]["claude"]["models"] = {"m": "claude-model", "opus": "claude-opus"}
     for prov in cfg["providers"].values():
         prov["max_concurrency"] = 2  # gölge yuvası: max_concurrency-1 ≥ 1 (D3.4)
-    cfg_path.write_text(json.dumps(cfg))
-    Path(settings.routing_policy_path).write_text(json.dumps(_lab_policy().model_dump(mode="json")))
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    Path(settings.routing_policy_path).write_text(
+        json.dumps(_lab_policy().model_dump(mode="json")), encoding="utf-8"
+    )
     adapters = _adapters()
 
     def factory(app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring) -> ProviderPool:

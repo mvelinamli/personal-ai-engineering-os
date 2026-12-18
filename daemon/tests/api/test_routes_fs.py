@@ -23,7 +23,7 @@ def home(daemon: Daemon) -> Path:
     (h / "beta").mkdir()
     (h / "Alpha").mkdir()
     (h / ".hidden").mkdir()
-    (h / "file.txt").write_text("secret")
+    (h / "file.txt").write_text("secret", encoding="utf-8")
     git_repo(h / "repo")
     return h.resolve()
 

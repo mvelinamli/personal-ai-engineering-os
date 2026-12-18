@@ -10,7 +10,12 @@ IDENT = ["-c", "user.name=test", "-c", "user.email=t@t", "-c", "commit.gpgsign=f
 
 def sh_git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *IDENT, *args], cwd=repo, check=True, capture_output=True, text=True
+        ["git", *IDENT, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
 
 
@@ -18,10 +23,10 @@ def sh_git(repo: Path, *args: str) -> str:
 def repo(tmp_path: Path) -> Path:
     r = tmp_path / "repo"
     (r / "src").mkdir(parents=True)
-    (r / "src" / "a.py").write_text("def a():\n    return 1\n")
-    (r / "src" / "b.py").write_text("def b():\n    return 2\n")
-    (r / "README.md").write_text("# demo\n")
-    (r / ".gitignore").write_text("node_modules/\n")
+    (r / "src" / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (r / "src" / "b.py").write_text("def b():\n    return 2\n", encoding="utf-8")
+    (r / "README.md").write_text("# demo\n", encoding="utf-8")
+    (r / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
     sh_git(r, "init", "-q", "-b", "main")
     sh_git(r, "add", "-A")
     sh_git(r, "commit", "-q", "-m", "init")

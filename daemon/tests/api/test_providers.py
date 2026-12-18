@@ -39,9 +39,9 @@ def _fake_gemini(tmp_path: Path, *, ok: bool = True) -> Path:
     b = tmp_path / "bin" / ("gemini.cmd" if sys.platform == "win32" else "gemini")
     b.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":  # shebang yok: .cmd betiği (ADR-014)
-        b.write_text("@echo 0.0.0-fake\r\n" if ok else "@exit /b 3\r\n")
+        b.write_text("@echo 0.0.0-fake\r\n" if ok else "@exit /b 3\r\n", encoding="utf-8")
         return b
-    b.write_text("#!/bin/sh\necho 0.0.0-fake\n" if ok else "#!/bin/sh\nexit 3\n")
+    b.write_text("#!/bin/sh\necho 0.0.0-fake\n" if ok else "#!/bin/sh\nexit 3\n", encoding="utf-8")
     b.chmod(0o755)
     return b
 
@@ -57,7 +57,7 @@ def _write_config(tmp_path: Path, gemini_binary: Path) -> None:
         "models": {"pro": "gemini-2.5-pro"},
     }
     (tmp_path / ".aios" / "config.yaml").write_text(
-        json.dumps({"version": 1, "providers": providers})
+        json.dumps({"version": 1, "providers": providers}), encoding="utf-8"
     )
 
 

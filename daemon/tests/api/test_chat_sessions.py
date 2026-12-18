@@ -84,8 +84,8 @@ class ChatDaemon(SessionDaemon):
 
     def project(self) -> str:
         repo = git_repo(self.tmp_path / "repo")
-        (repo / "app.py").write_text("def giris():\n    return 1\n")
-        (repo / ".env").write_text("SECRET=1\n")
+        (repo / "app.py").write_text("def giris():\n    return 1\n", encoding="utf-8")
+        (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
         r = self.client.post("/api/projects", json={"path": str(repo)}, headers=self.auth)
         assert r.status_code == 201, r.text
         return r.json()["id"]  # type: ignore[no-any-return]
@@ -103,18 +103,18 @@ class ChatDaemon(SessionDaemon):
 def _build(tmp_path: Path, rec: Recorder, lister: FakeLister, **limits: object) -> Any:
     settings = make_settings(tmp_path)
     cfg_path = tmp_path / ".aios" / "config.yaml"
-    cfg = json.loads(cfg_path.read_text())
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     cfg["providers"]["ollama"] = {
         "driver": "openai_compatible_http",
         "base_url": LOCAL_URL,
         "models": {"coder": "qwen2.5-coder:7b"},
     }
-    cfg_path.write_text(json.dumps(cfg))
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
     policy = json.loads(session_policy_json(**limits))
     policy["profiles"]["chat_default"] = Profile(
         primary=ModelRef(provider="claude", model="m")
     ).model_dump(mode="json")
-    Path(settings.routing_policy_path).write_text(json.dumps(policy))
+    Path(settings.routing_policy_path).write_text(json.dumps(policy), encoding="utf-8")
 
     def pool_factory(
         app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring

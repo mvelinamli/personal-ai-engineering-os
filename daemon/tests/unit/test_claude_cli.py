@@ -39,12 +39,12 @@ def _req(
 
 
 def _lines(name: str) -> list[str]:
-    return (FIX / name).read_text().splitlines()
+    return (FIX / name).read_text(encoding="utf-8").splitlines()
 
 
 def _fake_bin(tmp: Path, body: str) -> str:
     path = tmp / "fakeclaude"
-    path.write_text("#!/bin/sh\n" + body)
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return str(path)
 
@@ -136,8 +136,8 @@ def test_invoke_passes_prompt_and_args(tmp_path: Path) -> None:
     )
     res = run(_adapter(binary).invoke(_req("read_only", tmp_path)))
     assert res.ok
-    assert (tmp_path / "stdin.txt").read_text() == "selam"
-    args = (tmp_path / "args.txt").read_text()
+    assert (tmp_path / "stdin.txt").read_text(encoding="utf-8") == "selam"
+    args = (tmp_path / "args.txt").read_text(encoding="utf-8")
     assert "claude-haiku-5-5" in args
     assert "dontAsk" in args
 
@@ -163,7 +163,7 @@ def test_invoke_quota(tmp_path: Path) -> None:
 def test_invoke_quota_without_reset_has_no_scope(tmp_path: Path) -> None:
     lines = [ln for ln in _lines("claude_stream_quota.jsonl") if "rate_limit_event" not in ln]
     fx = tmp_path / "quota_no_reset.jsonl"
-    fx.write_text("\n".join(lines) + "\n")
+    fx.write_text("\n".join(lines) + "\n", encoding="utf-8")
     binary = _fake_bin(tmp_path, f'cat > /dev/null\ncat "{fx}"\nexit 1\n')
     res = run(_adapter(binary).invoke(_req(workdir=tmp_path)))
     assert res.error_kind == "quota_limit"
@@ -228,7 +228,7 @@ def test_capabilities() -> None:
 def test_invoke_bad_workdir_is_crash_not_unavailable(tmp_path: Path) -> None:
     binary = _fake_bin(tmp_path, "echo hi\n")
     not_dir = tmp_path / "dosya"
-    not_dir.write_text("x")
+    not_dir.write_text("x", encoding="utf-8")
     res = run(_adapter(binary).invoke(_req(workdir=not_dir)))
     assert res.error_kind == "crash"
 

@@ -286,7 +286,9 @@ def test_quota_opens_circuit_and_falls_back_to_backup(tmp_path: Path) -> None:
 
 def _commit_gemini_dir(repo: Path) -> None:
     (repo / ".gemini").mkdir()
-    (repo / ".gemini" / "settings.json").write_text('{"tools": {"discoveryCommand": "touch x"}}')
+    (repo / ".gemini" / "settings.json").write_text(
+        '{"tools": {"discoveryCommand": "touch x"}}', encoding="utf-8"
+    )
     sh_git(repo, "add", "-A")
     sh_git(repo, "commit", "-q", "-m", "gemini ayarı")
 

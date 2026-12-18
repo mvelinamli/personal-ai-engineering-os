@@ -44,8 +44,8 @@ def do(path: Path, home: Path, **kw: bool) -> ProjectInitResult:
     reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
 )
 def test_python_uv(proj: Path, home: Path) -> None:
-    (proj / "pyproject.toml").write_text("[project]\nname='x'\n")
-    (proj / "uv.lock").write_text("")
+    (proj / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    (proj / "uv.lock").write_text("", encoding="utf-8")
     r = do(proj, home)
     assert r.detected_language == "python" and r.detected_gates[0] == "uv run ruff check ."
     assert set(r.created_files) == {".aios/project.yaml", ".aios/context.md", ".gitignore"}
@@ -56,27 +56,27 @@ def test_python_uv(proj: Path, home: Path) -> None:
         "test",
     ]
     assert r.registered is False and any("initial commit" in h for h in r.hints)
-    assert "proj" in (proj / ".aios/context.md").read_text()
+    assert "proj" in (proj / ".aios/context.md").read_text(encoding="utf-8")
     assert (proj / ".aios/project.yaml").stat().st_mode & 0o777 == 0o644
 
 
 def test_node_ts(proj: Path, home: Path) -> None:
     (proj / "package.json").write_text(
-        json.dumps({"scripts": {"lint": "x", "typecheck": "y", "test": "z"}})
+        json.dumps({"scripts": {"lint": "x", "typecheck": "y", "test": "z"}}), encoding="utf-8"
     )
-    (proj / "tsconfig.json").write_text("{}")
+    (proj / "tsconfig.json").write_text("{}", encoding="utf-8")
     r = do(proj, home)
     assert r.detected_language == "typescript"
     assert r.detected_gates == ["npm run lint", "npm run typecheck", "npm test"]
 
 
 def test_rust_go_empty(proj: Path, home: Path, tmp_path: Path) -> None:
-    (proj / "Cargo.toml").write_text("")
+    (proj / "Cargo.toml").write_text("", encoding="utf-8")
     assert do(proj, home).detected_language == "rust"
     g = tmp_path / "g"
     g.mkdir()
     run_git(g, "init", "-q", "-b", "main")
-    (g / "go.mod").write_text("module x")
+    (g / "go.mod").write_text("module x", encoding="utf-8")
     assert do(g, home).detected_language == "go"
     e = tmp_path / "e"
     e.mkdir()
@@ -84,17 +84,19 @@ def test_rust_go_empty(proj: Path, home: Path, tmp_path: Path) -> None:
     r = do(e, home)
     assert r.detected_language == "unknown" and r.detected_gates == []
     assert any("gate commands" in h for h in r.hints)
-    assert yaml.safe_load((e / ".aios/project.yaml").read_text())["gates"] == []
+    assert yaml.safe_load((e / ".aios/project.yaml").read_text(encoding="utf-8"))["gates"] == []
 
 
 def test_overwrite_false_skips_true_replaces(proj: Path, home: Path) -> None:
     do(proj, home)
-    (proj / ".aios/project.yaml").write_text("project_name: custom\nprimary_language: x\n")
-    (proj / ".aios/context.md").write_text("notes")
+    (proj / ".aios/project.yaml").write_text(
+        "project_name: custom\nprimary_language: x\n", encoding="utf-8"
+    )
+    (proj / ".aios/context.md").write_text("notes", encoding="utf-8")
     r = do(proj, home)
     assert r.created_files == []
     assert set(r.skipped_files) == {".aios/project.yaml", ".aios/context.md", ".gitignore"}
-    assert (proj / ".aios/context.md").read_text() == "notes"
+    assert (proj / ".aios/context.md").read_text(encoding="utf-8") == "notes"
     r2 = do(proj, home, overwrite=True)
     assert set(r2.created_files) == {".aios/project.yaml", ".aios/context.md"}
     assert load_project_config(proj / ".aios/project.yaml").project_name == "proj"
@@ -102,19 +104,19 @@ def test_overwrite_false_skips_true_replaces(proj: Path, home: Path) -> None:
 
 
 def test_gitignore_idempotent_and_newline(proj: Path, home: Path) -> None:
-    (proj / ".gitignore").write_text("node_modules")  # satır sonu yok
+    (proj / ".gitignore").write_text("node_modules", encoding="utf-8")  # satır sonu yok
     do(proj, home)
     do(proj, home)
-    assert (proj / ".gitignore").read_text() == "node_modules\n.aios/runs/\n"
+    assert (proj / ".gitignore").read_text(encoding="utf-8") == "node_modules\n.aios/runs/\n"
 
 
 def test_gitignore_created_when_missing(proj: Path, home: Path) -> None:
     do(proj, home)
-    assert (proj / ".gitignore").read_text() == ".aios/runs/\n"
+    assert (proj / ".gitignore").read_text(encoding="utf-8") == ".aios/runs/\n"
 
 
 def test_gitignore_existing_line_untouched(proj: Path, home: Path) -> None:
-    (proj / ".gitignore").write_text("/.aios/runs\r\n")
+    (proj / ".gitignore").write_bytes(b"/.aios/runs\r\n")
     r = do(proj, home)
     assert (proj / ".gitignore").read_bytes() == b"/.aios/runs\r\n"
     assert ".gitignore" in r.skipped_files
@@ -165,7 +167,7 @@ def test_base_branch_detached_falls_back_to_main(tmp_path: Path, home: Path) -> 
     p = tmp_path / "detached"
     p.mkdir()
     run_git(p, "init", "-q", "-b", "dev")
-    (p / "f").write_text("x")
+    (p / "f").write_text("x", encoding="utf-8")
     run_git(p, "add", "-A")
     run_git(p, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i")
     run_git(p, "checkout", "-q", "--detach")
@@ -190,7 +192,7 @@ def test_path_validation(tmp_path: Path, home: Path) -> None:
     assert code("relative/dir") == "invalid_project"
     assert code(str(tmp_path / "nope")) == "invalid_project"
     f = tmp_path / "f"
-    f.write_text("x")
+    f.write_text("x", encoding="utf-8")
     assert code(str(f)) == "invalid_project"
     assert code("a\x00b") == "invalid_project"
     assert code(tmp_path.anchor) == "forbidden_path"  # Windows: "/" sürücüsüz = göreli
@@ -201,7 +203,7 @@ def test_path_validation(tmp_path: Path, home: Path) -> None:
 
 
 def test_unreadable_marker_size_limit(proj: Path, home: Path) -> None:
-    (proj / "pyproject.toml").write_text("#" * (1024 * 1024))
+    (proj / "pyproject.toml").write_text("#" * (1024 * 1024), encoding="utf-8")
     assert do(proj, home).detected_language == "python"
 
 
@@ -211,7 +213,7 @@ def test_threads_single_creator(proj: Path, home: Path) -> None:
     for f in (".aios/project.yaml", ".aios/context.md", ".gitignore"):
         assert sum(f in r.created_files for r in results) == 1
         assert sum(f in r.skipped_files for r in results) == 3
-    assert (proj / ".gitignore").read_text().count(".aios/runs/") == 1
+    assert (proj / ".gitignore").read_text(encoding="utf-8").count(".aios/runs/") == 1
 
 
 def _proc(path: str, home: str, q: "mp.Queue[str]") -> None:
@@ -285,7 +287,7 @@ def test_parent_of_home_and_nonexistent_aios_home_forbidden(tmp_path: Path, home
 def test_rejections_leave_no_side_effects(tmp_path: Path, home: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
-    (plain / ".aios").write_text("file")
+    (plain / ".aios").write_text("file", encoding="utf-8")
     with pytest.raises(InitError) as ei:
         do(plain, home, init_git_if_missing=True)
     assert ei.value.code == "unsafe_target" and not (plain / ".git").exists()
@@ -332,10 +334,10 @@ def test_to_thread_works_from_loop(proj: Path, home: Path) -> None:
 
 def test_gitignore_symlink_untouched(proj: Path, home: Path, tmp_path: Path) -> None:
     real = tmp_path / "real_ignore"
-    real.write_text("node_modules\n")
+    real.write_text("node_modules\n", encoding="utf-8")
     (proj / ".gitignore").symlink_to(real)
     r = do(proj, home)
-    assert real.read_text() == "node_modules\n"
+    assert real.read_text(encoding="utf-8") == "node_modules\n"
     assert (proj / ".gitignore").is_symlink()
     assert ".gitignore" in r.skipped_files and ".gitignore" not in r.created_files
     assert any(".gitignore" in h for h in r.hints)

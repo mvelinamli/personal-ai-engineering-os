@@ -161,7 +161,7 @@ def test_init_error_goes_to_stderr_with_exit_2(capsys: pytest.CaptureFixture[str
 def test_init_real_engine_in_tmp_repo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "pyproject.toml").write_text('[project]\nname="r"\n')
+    (repo / "pyproject.toml").write_text('[project]\nname="r"\n', encoding="utf-8")
     sh_git(repo, "init", "-q", "-b", "main")
     assert cli.main(["init", str(repo)]) == 0
     assert (repo / ".aios" / "project.yaml").is_file()

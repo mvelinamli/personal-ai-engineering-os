@@ -90,8 +90,12 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def make_config(home: Path, extra: str = EXTRA) -> Path:
     d = home / ".aios"
     (d / "worktrees").mkdir(parents=True)
-    (d / "config.yaml").write_text((TEMPLATES / "app.yaml").read_text() + extra)
-    (d / "routing_policy.yaml").write_text((TEMPLATES / "routing.yaml").read_text())
+    (d / "config.yaml").write_text(
+        (TEMPLATES / "app.yaml").read_text(encoding="utf-8") + extra, encoding="utf-8"
+    )
+    (d / "routing_policy.yaml").write_text(
+        (TEMPLATES / "routing.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
     return d
 
 
@@ -159,8 +163,10 @@ def test_mock_driver_counts_as_ready_provider(home: Path) -> None:
     d = home / ".aios"
     (d / "worktrees").mkdir(parents=True)
     cfg = TEMPLATES.parent.parent / "examples" / "config.mock.example.yaml"
-    (d / "config.yaml").write_text(cfg.read_text())
-    (d / "routing_policy.yaml").write_text((TEMPLATES / "routing.yaml").read_text())
+    (d / "config.yaml").write_text(cfg.read_text(encoding="utf-8"), encoding="utf-8")
+    (d / "routing_policy.yaml").write_text(
+        (TEMPLATES / "routing.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
     item = by_id(doctor(home))["provider.claude_cli"]
     assert item.status == "pass" and "mock" in item.detail
 
@@ -236,17 +242,21 @@ def test_config_missing_fails_with_bootstrap_hint(home: Path) -> None:
 
 def test_config_invalid_yaml_and_schema(home: Path) -> None:
     d = make_config(home)
-    (d / "config.yaml").write_text("providers: [oops\n")
+    (d / "config.yaml").write_text("providers: [oops\n", encoding="utf-8")
     ids = by_id(doctor(home))
     assert ids["config.app_config"].status == "fail"
-    (d / "config.yaml").write_text("version: 1\nproviders: 5\n")
+    (d / "config.yaml").write_text("version: 1\nproviders: 5\n", encoding="utf-8")
     assert by_id(doctor(home))["config.app_config"].status == "fail"
 
 
 def test_routing_policy_cross_error(home: Path) -> None:
     d = make_config(home)
-    text = (d / "routing_policy.yaml").read_text().replace("claude_cli", "yok_saglayici")
-    (d / "routing_policy.yaml").write_text(text)
+    text = (
+        (d / "routing_policy.yaml")
+        .read_text(encoding="utf-8")
+        .replace("claude_cli", "yok_saglayici")
+    )
+    (d / "routing_policy.yaml").write_text(text, encoding="utf-8")
     item = by_id(doctor(home))["config.routing_policy"]
     assert item.status == "fail" and "yok_saglayici" in item.detail
 
@@ -344,8 +354,8 @@ def test_daemon_down_and_setup_mode(home: Path) -> None:
 
 def test_daemon_url_uses_config_port_and_forces_loopback(home: Path) -> None:
     d = make_config(home)
-    text = (d / "config.yaml").read_text().replace("port: 7337", "port: 9911")
-    (d / "config.yaml").write_text(text)
+    text = (d / "config.yaml").read_text(encoding="utf-8").replace("port: 7337", "port: 9911")
+    (d / "config.yaml").write_text(text, encoding="utf-8")
     http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
     doctor(home, http=http)
     assert "http://127.0.0.1:9911/api/health" in http.urls
@@ -387,7 +397,7 @@ def test_http_exception_not_probe_error_is_caught(home: Path) -> None:
 
 def test_no_secret_leak_in_report(home: Path) -> None:
     d = make_config(home)
-    (d / "config.yaml").write_text(f"providers: {SECRET}\n")
+    (d / "config.yaml").write_text(f"providers: {SECRET}\n", encoding="utf-8")
     env = {"PATH": "/usr/bin", "ANTHROPIC_API_KEY": SECRET, "GH_TOKEN": SECRET}
     rep = doctor(home, env=env)
     dump = rep.model_dump_json()
@@ -404,7 +414,7 @@ def test_runner_gets_merged_path_not_in_output(home: Path) -> None:
 
 
 def _set_host_port(d: Path, host: str, port: int) -> str:
-    text = (d / "config.yaml").read_text()
+    text = (d / "config.yaml").read_text(encoding="utf-8")
     return text.replace('host: "127.0.0.1"', f'host: "{host}"', 1).replace(
         "port: 7337", f"port: {port}", 1
     )
@@ -414,7 +424,7 @@ def _set_host_port(d: Path, host: str, port: int) -> str:
 def test_daemon_non_loopback_host_forced_to_127(home: Path, host: str) -> None:
     d = make_config(home)
     text = _set_host_port(d, host, 9911)
-    (d / "config.yaml").write_text(text)
+    (d / "config.yaml").write_text(text, encoding="utf-8")
     http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
     rep = doctor(home, http=http)
     assert by_id(rep)["config.app_config"].status == "pass"
@@ -424,7 +434,7 @@ def test_daemon_non_loopback_host_forced_to_127(home: Path, host: str) -> None:
 
 def test_daemon_ipv6_loopback_probed_in_brackets(home: Path) -> None:
     d = make_config(home)
-    (d / "config.yaml").write_text(_set_host_port(d, "::1", 9911))
+    (d / "config.yaml").write_text(_set_host_port(d, "::1", 9911), encoding="utf-8")
     http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
     doctor(home, http=http)
     assert [u for u in http.urls if "/api/health" in u] == ["http://[::1]:9911/api/health"]
@@ -433,7 +443,7 @@ def test_daemon_ipv6_loopback_probed_in_brackets(home: Path) -> None:
 def test_daemon_localhost_host_kept(home: Path) -> None:
     d = make_config(home)
     text = _set_host_port(d, "localhost", 9911)
-    (d / "config.yaml").write_text(text)
+    (d / "config.yaml").write_text(text, encoding="utf-8")
     http = FakeHttp(dict[str, HttpResponse | Exception](ROUTES))
     doctor(home, http=http)
     assert [u for u in http.urls if "/api/health" in u] == ["http://localhost:9911/api/health"]
@@ -460,10 +470,10 @@ def test_local_llm_404_without_v1_hints_v1(home: Path) -> None:
     d = make_config(home)
     text = (
         (d / "config.yaml")
-        .read_text()
+        .read_text(encoding="utf-8")
         .replace("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434")
     )
-    (d / "config.yaml").write_text(text)
+    (d / "config.yaml").write_text(text, encoding="utf-8")
     routes = {**ROUTES, "http://127.0.0.1:11434/models": HttpResponse(404, "")}
     item = by_id(doctor(home, http=FakeHttp(dict(routes))))["local_llm.local"]
     assert item.status == "warn" and item.fix_hint and "/v1" in item.fix_hint
@@ -477,8 +487,12 @@ def test_binary_tilde_rejected_by_config_with_clear_detail(home: Path) -> None:
     # Şema '~' içeren binary'yi zaten reddeder; doctor bunu app_config fail'i olarak gösterir
     # (savunmacı ~ açılımı _Ctx.version_of'ta, home'a göre; şema geçildiğinde de güvenli).
     d = make_config(home)
-    text = (d / "config.yaml").read_text().replace('binary: "codex"', 'binary: "~/bin/codex"')
-    (d / "config.yaml").write_text(text)
+    text = (
+        (d / "config.yaml")
+        .read_text(encoding="utf-8")
+        .replace('binary: "codex"', 'binary: "~/bin/codex"')
+    )
+    (d / "config.yaml").write_text(text, encoding="utf-8")
     item = by_id(doctor(home))["config.app_config"]
     assert item.status == "fail" and "~" in item.detail
 

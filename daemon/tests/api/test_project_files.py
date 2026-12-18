@@ -32,14 +32,14 @@ def _file(daemon: Daemon, pid: str, path: str):
 def repo(daemon: Daemon) -> Path:
     r = git_repo(daemon.tmp_path / "repo")
     (r / "src").mkdir()
-    (r / "src" / "b.py").write_text("print('b')\n")
+    (r / "src" / "b.py").write_text("print('b')\n", encoding="utf-8")
     (r / "Zeta").mkdir()
-    (r / "Zeta" / "z.txt").write_text("z")
-    (r / "a.txt").write_text("hello")
-    (r / ".gitignore").write_text("ignored.log\nbuild/\n")
-    (r / "ignored.log").write_text("x")
+    (r / "Zeta" / "z.txt").write_text("z", encoding="utf-8")
+    (r / "a.txt").write_text("hello", encoding="utf-8")
+    (r / ".gitignore").write_text("ignored.log\nbuild/\n", encoding="utf-8")
+    (r / "ignored.log").write_text("x", encoding="utf-8")
     (r / "build").mkdir()
-    (r / "build" / "o").write_text("x")
+    (r / "build" / "o").write_text("x", encoding="utf-8")
     for d in ("node_modules", ".venv", "__pycache__"):
         (r / d).mkdir()
     (r / ".aios" / "worktrees").mkdir()
@@ -174,10 +174,10 @@ def test_url_encoded_traversal_raw(daemon: Daemon, repo: Path) -> None:
 def test_symlinks_rejected(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
     secret = daemon.tmp_path / "secret.txt"
-    secret.write_text("top secret")
+    secret.write_text("top secret", encoding="utf-8")
     outside = daemon.tmp_path / "outside"
     outside.mkdir()
-    (outside / "f").write_text("f")
+    (outside / "f").write_text("f", encoding="utf-8")
     os.symlink(secret, repo / "link.txt")
     os.symlink(outside, repo / "linkdir")
     os.symlink(repo / "a.txt", repo / "inner.txt")  # kök içine işaret etse de reddedilir
@@ -204,13 +204,13 @@ def test_project_info_clean_and_dirty(daemon: Daemon, repo: Path) -> None:
     info = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth).json()
     assert info["branch"] == "main" and info["clean"] is True
     assert info["gates"] == []  # pyproject/package.json yok
-    (repo / "new.txt").write_text("x")
+    (repo / "new.txt").write_text("x", encoding="utf-8")
     listed = daemon.client.get("/api/projects", headers=daemon.auth).json()
     assert listed[0]["clean"] is False and listed[0]["branch"] == "main"
 
 
 def test_project_info_gates_detected(daemon: Daemon, repo: Path) -> None:
-    (repo / "Cargo.toml").write_text("[package]\nname='x'\n")
+    (repo / "Cargo.toml").write_text("[package]\nname='x'\n", encoding="utf-8")
     pid = _project(daemon, repo)
     gates = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth).json()["gates"]
     assert {g["command"] for g in gates} >= {"cargo test"}
@@ -249,10 +249,10 @@ def test_project_info_detection_failure_is_none(
 
 def test_file_hidden_and_ignored_rejected(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
-    (repo / "node_modules" / "pkg.js").write_text("x")
+    (repo / "node_modules" / "pkg.js").write_text("x", encoding="utf-8")
     (repo / "src" / "__pycache__").mkdir()
-    (repo / "src" / "__pycache__" / "m.pyc").write_text("x")
-    (repo / ".aios" / "worktrees" / "w.txt").write_text("x")
+    (repo / "src" / "__pycache__" / "m.pyc").write_text("x", encoding="utf-8")
+    (repo / ".aios" / "worktrees" / "w.txt").write_text("x", encoding="utf-8")
     for p in (
         "node_modules/pkg.js",
         "Node_Modules/pkg.js",
@@ -274,7 +274,7 @@ def test_tree_prefilter_cap(daemon: Daemon, repo: Path, monkeypatch: pytest.Monk
     big = repo / "many"
     big.mkdir()
     for i in range(10):
-        (big / f"f{i:02}.txt").write_text("x")
+        (big / f"f{i:02}.txt").write_text("x", encoding="utf-8")
     monkeypatch.setattr(project_files, "MAX_TREE_ENTRIES", 2)
     monkeypatch.setattr(project_files, "TREE_PREFILTER_FACTOR", 2)  # yalnız ilk 4 aday stat
     calls: list[str] = []
@@ -323,7 +323,7 @@ def test_project_status_uses_no_optional_locks(
 
     monkeypatch.setattr(projects_mod, "git", spy)
     pid = _project(daemon, repo)
-    (repo / "dirty.txt").write_text("x")
+    (repo / "dirty.txt").write_text("x", encoding="utf-8")
     index = repo / ".git" / "index"
     before = index.stat().st_mtime_ns
     info = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth).json()

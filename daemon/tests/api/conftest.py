@@ -50,10 +50,10 @@ def rmtree_force(path: Path) -> None:
 
 def git_repo(path: Path, *, project_yaml: bool = True) -> Path:
     path.mkdir(parents=True, exist_ok=True)
-    (path / "README.md").write_text("# demo\n")
+    (path / "README.md").write_text("# demo\n", encoding="utf-8")
     if project_yaml:
         (path / ".aios").mkdir(exist_ok=True)
-        (path / ".aios" / "project.yaml").write_text(PROJECT_YAML)
+        (path / ".aios" / "project.yaml").write_text(PROJECT_YAML, encoding="utf-8")
     sh_git(path, "init", "-q", "-b", "main")
     sh_git(path, "add", "-A")
     sh_git(path, "commit", "-q", "-m", "init")
@@ -72,9 +72,12 @@ def make_settings(tmp_path: Path, **overrides: object) -> DaemonSettings:
                     for name in ("claude", "codex", "local")
                 },
             }
-        )
+        ),
+        encoding="utf-8",
     )
-    (aios / "routing_policy.yaml").write_text(json.dumps(make_policy().model_dump(mode="json")))
+    (aios / "routing_policy.yaml").write_text(
+        json.dumps(make_policy().model_dump(mode="json")), encoding="utf-8"
+    )
     base: dict[str, object] = {
         "host": "127.0.0.1",
         "port": PORT,

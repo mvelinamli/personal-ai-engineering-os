@@ -80,14 +80,14 @@ def env(tmp_path: Path) -> Iterator[Env]:
 
     settings = make_settings(tmp_path)
     cfg_path = tmp_path / ".aios" / "config.yaml"
-    cfg = json.loads(cfg_path.read_text())
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     cfg["providers"]["claude"]["models"] = {
         "m": "mock",
         "claude-sonnet": "mock-sonnet",
         "claude-opus": "mock-opus",
     }
-    cfg_path.write_text(json.dumps(cfg))
-    Path(settings.routing_policy_path).write_text(_policy_text(docs_to_opus=True))
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    Path(settings.routing_policy_path).write_text(_policy_text(docs_to_opus=True), encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
     app = create_app(
@@ -184,7 +184,7 @@ def test_apply_single_new_revision_backup_runs_db_and_live_snapshot(env: Env) ->
     path = Path(d.state.settings.routing_policy_path)
     assert body["document"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert body["document"]["sha256"] != before_sha
-    assert yaml.safe_load(path.read_text())["policy_revision"] == "lab-v1"
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["policy_revision"] == "lab-v1"
     assert _feature_route(d) == "coder_opus"
     # yedek 0600
     (backup,) = (d.tmp_path / ".aios" / "policy_history").glob("routing_policy.e2e.*.yaml")
@@ -215,7 +215,9 @@ def test_apply_single_new_revision_backup_runs_db_and_live_snapshot(env: Env) ->
 
 def test_group_applies_in_one_request_and_optimistic_lock(tmp_path: Path, env: Env) -> None:
     d = env.d
-    Path(d.state.settings.routing_policy_path).write_text(_policy_text(docs_to_opus=False))
+    Path(d.state.settings.routing_policy_path).write_text(
+        _policy_text(docs_to_opus=False), encoding="utf-8"
+    )
     rep = _analyze(d)
     group = [m for m in rep["mutations"] if m["group_id"] is not None]
     gid = group[0]["group_id"]
@@ -226,7 +228,7 @@ def test_group_applies_in_one_request_and_optimistic_lock(tmp_path: Path, env: E
     stale = _lock(d)
     # eski kilit → 409 (elle düzenleme sonrası)
     path = Path(d.state.settings.routing_policy_path)
-    path.write_text(path.read_text() + "\n# elle\n")
+    path.write_text(path.read_text(encoding="utf-8") + "\n# elle\n", encoding="utf-8")
     r = d.client.post(
         "/api/lab/policy/apply",
         json={"report_id": rep["report_id"], "mutation_ids": ids, "group_id": gid, **stale},

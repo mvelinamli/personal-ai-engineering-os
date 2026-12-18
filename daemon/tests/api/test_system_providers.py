@@ -123,7 +123,7 @@ def test_detect(full: Daemon) -> None:
 )
 def test_list_upsert_check_delete_cycle(full: Daemon) -> None:
     aios = full.tmp_path / ".aios"
-    cfg_before = (aios / "config.yaml").read_text()
+    cfg_before = (aios / "config.yaml").read_text(encoding="utf-8")
     r = full.client.get("/api/system/providers", headers=H(full))
     names = {p["name"]: p for p in r.json()["providers"]}
     assert set(names) == {"claude", "codex", "local"}
@@ -140,7 +140,9 @@ def test_list_upsert_check_delete_cycle(full: Daemon) -> None:
     assert out["routing_snippet"].startswith("#")
     overlay = aios / "providers.local.yaml"
     assert stat.S_IMODE(overlay.stat().st_mode) == 0o600
-    assert (aios / "config.yaml").read_text() == cfg_before  # config.yaml dokunulmaz
+    assert (aios / "config.yaml").read_text(
+        encoding="utf-8"
+    ) == cfg_before  # config.yaml dokunulmaz
 
     r = full.client.get("/api/system/providers", headers=H(full))
     assert r.json()["restart_pending"] is True

@@ -189,7 +189,7 @@ class Env:
         self.repo = tmp / "repo"
         (self.repo / "src").mkdir(parents=True)
         (self.repo / "src" / "engine.py").write_text(
-            "class Engine:\n    def start(self) -> int:\n        return 1\n"
+            "class Engine:\n    def start(self) -> int:\n        return 1\n", encoding="utf-8"
         )
         self.resolver = Resolver(
             {"demo": ProjectRef("demo", str(self.repo), (), ".aios/context.md")}
@@ -773,7 +773,11 @@ def test_compression_on_fourth_user_turn(tmp_path: Path) -> None:
         assert len(ev) == 1 and ev[0]["revision"] == 1 and ev[0]["reason"] == "llm"
         assert env.calls().count(("ledger_compress", "claude_cli", "none")) == 1
         assert env.store.list_ledger_revisions(s.session_id)[0][1] == "llm"
-        assert (tmp_path / "drafts" / s.session_id / "spec.md").read_text().startswith("# Spec")
+        assert (
+            (tmp_path / "drafts" / s.session_id / "spec.md")
+            .read_text(encoding="utf-8")
+            .startswith("# Spec")
+        )
         # sonraki tur defteri istemde taşır (kayan pencere değil defter + son turlar)
         await env.turn(s.session_id, "mesaj 4")
         assert "SQLite kullan" in env.brain.prompts[-1]

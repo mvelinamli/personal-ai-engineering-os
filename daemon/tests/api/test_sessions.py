@@ -427,7 +427,7 @@ def test_promote_error_codes(sdaemon: SessionDaemon) -> None:
     assert (r.status_code, r.json()["code"]) == (422, "validation_error")
     dirty = sdaemon.tmp_path / "dolu"
     dirty.mkdir()
-    (dirty / "a.txt").write_text("x")
+    (dirty / "a.txt").write_text("x", encoding="utf-8")
     r = c.post(
         f"/api/sessions/{sid}/promote/prepare",
         json={**ok_body, "target_project_path": str(dirty), "init_git_if_missing": True},
