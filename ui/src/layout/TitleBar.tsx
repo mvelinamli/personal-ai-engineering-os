@@ -3,6 +3,26 @@ import type { ReactNode } from "react";
 import { useT } from "../i18n";
 import { useShell } from "./shellState";
 
+/** Bölge düğmesi simgesi (VS Code tarzı): çerçeve + dolu şerit; `side` hangi kenarın şeridi olduğunu belirler. */
+function RegionIcon({ side, on }: { side: "left" | "bottom" | "right"; on: boolean }) {
+  const bar =
+    side === "left" ? "M3 5h6v14H3z" : side === "right" ? "M15 5h6v14h-6z" : "M3 14h18v5H3z";
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="5" width="18" height="14" rx="1.5" />
+      <path d={bar} fill={on ? "currentColor" : "none"} />
+    </svg>
+  );
+}
+
 export function TitleBar({
   title,
   isMac,
@@ -23,7 +43,7 @@ export function TitleBar({
   const t = useT();
   const { state, dispatch } = useShell();
   const tog = (on: boolean) =>
-    `rounded px-2 py-1 text-xs ${on ? "bg-white/10 text-ink" : "text-ink-3 hover:bg-white/5 hover:text-ink"}`;
+    `flex size-6 items-center justify-center rounded ${on ? "bg-white/10 text-ink" : "text-ink-3 hover:bg-white/5 hover:text-ink"}`;
   return (
     <header
       aria-label={t("shell.title.bar")}
@@ -51,7 +71,7 @@ export function TitleBar({
           onClick={onToggleSidebar}
           className={tog(sidebarVisible)}
         >
-          {isMac ? "⌘B" : "^B"}
+          <RegionIcon side="left" on={sidebarVisible} />
         </button>
         <button
           type="button"
@@ -61,7 +81,7 @@ export function TitleBar({
           onClick={() => dispatch({ type: "togglePanel" })}
           className={tog(state.panelOpen)}
         >
-          {isMac ? "⌘J" : "^J"}
+          <RegionIcon side="bottom" on={state.panelOpen} />
         </button>
         <button
           type="button"
@@ -71,7 +91,7 @@ export function TitleBar({
           onClick={() => dispatch({ type: "toggleAgent" })}
           className={tog(state.agentOpen)}
         >
-          {isMac ? "⌘L" : "^L"}
+          <RegionIcon side="right" on={state.agentOpen} />
         </button>
       </div>
       <div data-testid="topbar-action" ref={slotRef} className="flex items-center">
