@@ -1,6 +1,7 @@
 # ADR-012: Birleşik sohbet paneli — model seçici, tek sohbet modu, sohbetten görev
 
 - **Durum:** KABUL — uygulandı (2026-12-17; P1, P1-D/F, P2, P2-D/F, P3 tamam). K1–K6 varsayılanlarla açıldı; kullanıcı itiraz ederse ilgili karar güncellenir.
+- **ADR-013 ile değişti (2026-12-18):** K2 (otomatik başlatma artık var), D4 "Görev olarak gönder" ve D5'teki ikincil eylem/kısayol (kalktı), D4 "onaysız koşu başlamaz" (model önerisi onaysız başlar), R6/D5 proje çipi ve `ask_tools` anahtarı (UI'dan kalktı). Ayrıntı: `docs/adr/013-otomatik-gorev-proje-bagi.md`.
 - **Kapsam:** `contracts/session.py`, `contracts/models.py` (yeni), `session/` (yeni saf modüller `chat_prompt.py`, `task_proposal.py`;
   `service.py`), `api/routes_models.py` (yeni), `api/routes_sessions.py`, `api/session_wiring.py`, `api/app.py`,
   `config_templates/routing.yaml`, `test_import_rules.py`; `ui/src/screens/session/*`, `ui/src/layout/shellState.ts`,
