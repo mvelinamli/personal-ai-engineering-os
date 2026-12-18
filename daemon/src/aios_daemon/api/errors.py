@@ -94,6 +94,12 @@ _ABS_PATH = re.compile(
 _WSEG = r"[^\s\\/:'\"),;]+"
 _WSEP = r"[\\/]+"
 _WTAIL = rf"{_WSEG}(?:{_WSEP}{_WSEG})*(?:{_WSEP})?"
+# Tırnaklı Windows yolu (`'C:\a b\c.txt'`, `"\\?\C:\x y"`, `'\\srv\share\a b'`): boşluklu yolların
+# kuyruğu sızmasın diye kapanış tırnağına dek tek yol sayılır; tırnaklar korunur. Doğrusal:
+# kapanış tırnağı yoksa eşleşme yok, kalan metin normal kola düşer.
+_QUOTED_WIN = re.compile(
+    r"""(?P<q>['"])(?P<p>(?:(?:\\\\[?.]\\)?[A-Za-z]:[\\/]|\\\\)[^'"\r\n]*)(?P=q)"""
+)
 _WIN_PATH = re.compile(
     r"(?<![\w./~\\-])(?:"
     rf"(?:\\\\[?.]\\)?[A-Za-z]:(?:\\+{_WTAIL}|/+{_WSEG}{_WSEP}{_WTAIL})"  # sürücü
@@ -133,6 +139,7 @@ def mask_paths(text: str) -> str:
             return raw
         return _file_name(raw)
 
+    text = _QUOTED_WIN.sub(lambda m: f"{m['q']}{_file_name(m['p'])}{m['q']}", text)
     text = _FILE_URL.sub(lambda m: _file_name(m.group(0)), text)
     return _ABS_PATH.sub(repl, _WIN_PATH.sub(lambda m: _file_name(m.group(0)), text))
 

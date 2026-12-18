@@ -111,3 +111,20 @@ def test_windows_regex_is_linear(raw: str) -> None:
     start = time.perf_counter()
     mask_paths(raw)
     assert time.perf_counter() - start < 1.0
+
+
+def test_quoted_windows_paths_with_spaces_do_not_leak_tail() -> None:
+    assert mask_paths(r"'C:\a b\c.txt' yok") == "'…/c.txt' yok"
+    assert mask_paths(r'"C:\Users\x\My Docs\f.py" hata') == '"…/f.py" hata'
+    assert mask_paths(r"'\\?\C:\Program Files\app\x y.log'") == "'…/x y.log'"
+    assert mask_paths(r"'\\srv\share\a b\c d.txt'") == "'…/c d.txt'"
+    out = mask_paths(r"okunamadı: C:\Users\x\My Docs\f.py ve 'D:\p q\r.txt'")
+    assert out.endswith("'…/r.txt'")
+
+
+def test_unterminated_quoted_windows_path_is_linear() -> None:
+    import time
+
+    t = time.perf_counter()
+    mask_paths("'C:\\" + "a b\\" * 20000)
+    assert time.perf_counter() - t < 2.0
