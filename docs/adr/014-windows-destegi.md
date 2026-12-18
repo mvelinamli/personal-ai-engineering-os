@@ -183,3 +183,11 @@ ayarıdır; daemon `git`'i alt süreç olarak çağırır, çıktıyı `\r\n`'e 
   `test_tree_prefilter_cap`, `test_project_search::test_fixed_string_case_insensitive_default`,
   `test_providers::test_reset_closes_and_persists` (düzeltme denendi), `test_lab_policy::...conflicts`
   ve `...masks_path` (maskeleme düzeltmesi sonrası yeniden bakılacak).
+
+## Not (2026-12-18): Windows tam test paketi yeşil ve bağlayıcı
+- Windows daemon tam test paketi (dosya başına ayrı süreç, `scripts/ci_per_file_pytest.sh`) yeşil;
+  `.github/workflows/ci.yml` içindeki `continue-on-error` kaldırıldı, adım artık bağlayıcıdır.
+- Son kalan hata `test_shadow_runner::test_preempted_by_primary_work` sabit 2 sn bekleme yüzündendi
+  (Windows'ta worktree + alt süreç kapıları yavaş); koşula bağlı, 30 sn üst sınırlı beklemeye çevrildi.
+- Windows paketleme için kalanlar: `release.yml` Windows matrisi hâlâ kapalı (Tauri/NSIS paketi,
+  daemon sidecar derlemesi, imzalama); Rust `cargo test` adımı bilgi amaçlı (`continue-on-error`) kalıyor.
