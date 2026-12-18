@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -99,11 +100,13 @@ def test_http_errors_become_probe_error() -> None:
 
 
 def test_which_uses_given_path(tmp_path: Path) -> None:
-    exe = tmp_path / "tool-x"
+    # Windows'ta `which` PATHEXT uzantılı dosya arar (uzantısız dosya çalıştırılabilir sayılmaz).
+    exe = tmp_path / ("tool-x.cmd" if sys.platform == "win32" else "tool-x")
     exe.write_text("#!/bin/sh\n")
     exe.chmod(0o755)
     which = ShutilWhich()
-    assert which("tool-x", str(tmp_path)) == str(exe)
+    found = which("tool-x", str(tmp_path))
+    assert found is not None and os.path.normcase(found) == os.path.normcase(str(exe))
     assert which("tool-x", "/nonexistent-dir") is None
 
 

@@ -137,6 +137,12 @@ _C_ESCAPES = {
 }
 
 
+def _git_path_form(p: str) -> str:
+    """Git'in yazdığı yolu karşılaştırma biçimine getirir. Windows'ta git `C:/Users/x` (ileri
+    eğik çizgi) yazar; ayrım yalnız ayırıcıdadır (büyük/küçük harf duyarlılığı korunur)."""
+    return p.replace("/", "\\") if os.sep == "\\" else p
+
+
 def _unquote_git_path(s: str) -> str:
     """git'in C-tırnaklı yolunu (`"a\\303\\251.txt"`) bayt düzeyinde çözer → `os.fsdecode`.
 
@@ -610,12 +616,12 @@ class WorktreeManager:
         """`git worktree list --porcelain`'de yolu BİREBİR (büyük/küçük harf duyarlı string)
         `path` olan kaydın dalı (`refs/heads/` olmadan); kayıt yoksa None, dalsız kayıtta ""."""
         out = (await git(self.repo, "worktree", "list", "--porcelain", "-z")).stdout
-        want = str(path)
+        want = _git_path_form(str(path))
         current: str | None = None
         branch = ""
         for field in [*out.split("\0"), ""]:
             if field.startswith("worktree "):
-                current, branch = field[9:], ""
+                current, branch = _git_path_form(field[9:]), ""
             elif field.startswith("branch "):
                 branch = field[7:].removeprefix("refs/heads/")
             elif field == "":

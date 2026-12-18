@@ -620,3 +620,9 @@ def test_unquote_git_path_bytes() -> None:
     assert _unquote_git_path('"a\\tb\\n"') == "a\tb\n"
     bad = _unquote_git_path('"bad-\\377.bin"')
     assert os.fsencode(bad) == b"bad-\xff.bin"
+
+
+def test_argv_windows_keeps_backslashes_and_strips_quotes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate_runner.sys, "platform", "win32")
+    argv = gate_runner._argv(r"C:\py\python.exe -c 'print(1)' --x \"a b\"".replace('\\"', '"'))  # pyright: ignore[reportPrivateUsage]
+    assert argv == [r"C:\py\python.exe", "-c", "print(1)", "--x", "a b"]

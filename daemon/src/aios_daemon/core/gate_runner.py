@@ -17,6 +17,7 @@ import hashlib
 import logging
 import os
 import shlex
+import sys
 from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,7 +84,14 @@ class GateOutcome:
 
 
 def _argv(command: str | Sequence[str]) -> list[str]:
-    return shlex.split(command) if isinstance(command, str) else list(command)
+    if not isinstance(command, str):
+        return list(command)
+    if sys.platform != "win32":
+        return shlex.split(command)
+    # Windows: POSIX kipi `C:\\Python\\python.exe` içindeki ters bölüleri yer (ADR-014). Yollar
+    # olduğu gibi kalır; tek/çift tırnaklı belirteçlerin dış tırnağı soyulur.
+    toks = shlex.split(command, posix=False)
+    return [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "'\"" else t for t in toks]
 
 
 def _snapshot(workdir: Path) -> str:

@@ -188,7 +188,7 @@ def test_path_validation(tmp_path: Path, home: Path) -> None:
     f.write_text("x")
     assert code(str(f)) == "invalid_project"
     assert code("a\x00b") == "invalid_project"
-    assert code("/") == "forbidden_path"
+    assert code(tmp_path.anchor) == "forbidden_path"  # Windows: "/" sürücüsüz = göreli
     assert code(str(home)) == "forbidden_path"
     (home / ".aios" / "worktrees").mkdir(parents=True)
     assert code(str(home / ".aios")) == "forbidden_path"

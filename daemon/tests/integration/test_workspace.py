@@ -249,6 +249,10 @@ def test_worktree_root_inside_repo_rejected(repo: Path) -> None:
         WorktreeManager(repo, repo / ".aios" / "worktrees", "demo")
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX `sh -c` + arka plan alt süreci; Windows: Job Object testleri",
+)
 def test_timeout_kills_whole_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "child-alive"
 
