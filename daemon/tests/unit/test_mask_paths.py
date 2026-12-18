@@ -128,3 +128,41 @@ def test_unterminated_quoted_windows_path_is_linear() -> None:
     t = time.perf_counter()
     mask_paths("'C:\\" + "a b\\" * 20000)
     assert time.perf_counter() - t < 2.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (r"open 'C:\Users\O'Brien\f.py' failed", "open '…/f.py' failed"),
+        (r'"C:\Users\O\'Brien\f.py"', '"…/f.py"'),
+        (r'x "C:\Users\O\'Brien\f.py" y', 'x "…/f.py" y'),
+        (r"'C:\a b\c.txt' ve 'D:\p q\r.txt'", "'…/c.txt' ve '…/r.txt'"),
+    ],
+)
+def test_apostrophe_inside_quoted_windows_path(raw: str, expected: str) -> None:
+    assert mask_paths(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["'C:'", '"a:b c"', "'10:30 x\\y'", "'C:' ve 'x'"])
+def test_quoted_non_paths_not_over_masked(raw: str) -> None:
+    assert mask_paths(raw) == raw
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "'C:\\" * 30000,
+        '"C:\\' * 30000,
+        "'C:\\a'b" * 15000,
+        "'C:\\" + "a'b" * 30000,
+        "'\\\\" + "'" * 100_000,
+        '"C:\\' + "'" * 100_000,
+        "'C:\\" + "a b'" * 25000,
+    ],
+)
+def test_quoted_windows_regex_pathological_is_fast(raw: str) -> None:
+    import time
+
+    start = time.perf_counter()
+    mask_paths(raw)
+    assert time.perf_counter() - start < 0.05

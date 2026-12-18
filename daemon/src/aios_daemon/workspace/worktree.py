@@ -91,6 +91,7 @@ def _copy_index(src: Path) -> str | None:
         # Zaman damgaları korunur: git "racy-clean" denetimi indeks mtime'ını girdi mtime'larıyla
         # (saniye çözünürlüğü) karşılaştırır; kopya "şimdi" damgalı olursa aynı saniyedeki aynı
         # boyutlu değişiklikler görünmez olur. Kaynak kopyadan ÖNCE stat'lenir.
+        # Açık os.utime zorunlu: copy2 yalnız kopya SONRASI damgaları taşır; sıralama stat-önce.
         st = os.stat(src)
         shutil.copy2(src, tmp)
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))

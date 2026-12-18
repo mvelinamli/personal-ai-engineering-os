@@ -615,8 +615,11 @@ def test_pathspec_env_vars_do_not_affect_read_only_diff(
 
 
 def test_read_only_diff_sees_same_size_edit_in_fresh_worktree(mgr: WorktreeManager) -> None:
-    """Regresyon: özel indeks kopyası "şimdi" mtime'lı olursa git racy-clean yüzünden aynı
-    saniyedeki aynı boyutlu düzenleme (`return 1` -> `return 7`) görünmez olurdu."""
+    """Regresyon (deterministik): özel indeks kopyası "şimdi" mtime'lı olursa git, girdi
+    mtime'ı kopya mtime'ından eski olduğu için girdiyi güvenir (racy değil) ve aynı boyutlu,
+    mtime'ı girdiyle aynı düzenlemeyi (`return 1` -> `return 7`) kaçırır. Gerçek indeksin mtime'ı
+    girdi mtime'ına eşitlenince girdi racy olur; kopya mtime'ı korunursa git içeriği yeniden okur.
+    ctime/inode karşılaştırması test dışı bırakılır (`core.trustctime=false`)."""
 
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
@@ -625,7 +628,17 @@ def test_read_only_diff_sees_same_size_edit_in_fresh_worktree(mgr: WorktreeManag
         p = root / "src" / "a.py"
         before = p.read_text()
         assert "return 1" in before
-        p.write_text(before.replace("return 1", "return 7"))  # uyku yok
+        t_ns = (os.stat(p).st_mtime_ns // 1_000_000_000) * 1_000_000_000 - 10_000_000_000
+        # Girdinin kayıtlı mtime'ı tam saniye (nsec=0) ve geçmişte olsun: indeksi yeniden yaz.
+        os.utime(p, ns=(t_ns, t_ns))
+        sh_git(root, "config", "core.trustctime", "false")
+        sh_git(root, "update-index", "--refresh")
+        idx = Path(sh_git(root, "rev-parse", "--git-path", "index"))
+        if not idx.is_absolute():
+            idx = root / idx
+        p.write_text(before.replace("return 1", "return 7"))  # aynı boyut
+        os.utime(p, ns=(t_ns, t_ns))  # girdinin kayıtlı mtime'ı ile birebir aynı
+        os.utime(idx, ns=(t_ns, t_ns))  # gerçek indeks mtime'ı = girdi mtime'ı => racy
         ro = await mgr.read_only_diff(wt, 1 << 20)
         assert {f.path: f.added for f in ro.files}.get("src/a.py") == 1
         assert "+    return 7" in ro.text
