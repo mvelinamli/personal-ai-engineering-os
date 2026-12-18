@@ -346,6 +346,34 @@ def test_read_only_diff_does_not_race_with_core_add(mgr: WorktreeManager) -> Non
     asyncio.run(scenario())
 
 
+def test_read_only_diff_never_touches_real_index(mgr: WorktreeManager) -> None:
+    """Kök neden (CI'da aralıklı index.lock hatası): porselen `git diff <commit>`,
+    `--no-optional-locks` ile bile indeksi tazelemek için `<gitdir>/index.lock` alır ve gerçek
+    indeksi yeniden yazar. Stat'ı eskimiş indekste (dosyalara `touch`) diff gerçek indeksin
+    inode'unu/mtime'ını DEĞİŞTİRMEMELİ; çıktı doğru kalmalı. Zamanlamadan bağımsızdır."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        await mgr.checkpoint(wt, attempt=1)  # indeksi yaz
+        idx = Path(
+            (await run(("git", "rev-parse", "--git-path", "index"), cwd=root)).stdout.strip()
+        )
+        idx = idx if idx.is_absolute() else root / idx
+        (root / "src" / "a.py").write_text("def a():\n    return 42\n")
+        for p in root.rglob("*"):  # stat eskit: içerik aynı, mtime farklı
+            if p.is_file() and ".git" not in p.parts:
+                os.utime(p, (time.time() + 5, time.time() + 5))
+        before = (idx.stat().st_ino, idx.stat().st_mtime_ns)
+        ro = await mgr.read_only_diff(wt, 1 << 20)
+        assert "return 42" in ro.text
+        assert (idx.stat().st_ino, idx.stat().st_mtime_ns) == before
+        assert not idx.with_name("index.lock").exists()
+
+    asyncio.run(scenario())
+
+
 def test_read_only_diff_untracked_symlinks(mgr: WorktreeManager) -> None:
     """Dizine giden symlink `--no-index` ile hata verirdi ve yutulurdu: artık git biçiminde
     (mode 120000, içerik = hedef yolu) gösterilir."""

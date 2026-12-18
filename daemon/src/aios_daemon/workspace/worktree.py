@@ -51,6 +51,51 @@ def ro_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in _PATHSPEC_ENV_VARS}
 
 
+@contextlib.asynccontextmanager
+async def private_index_env(cwd: Path) -> AsyncGenerator[dict[str, str], None]:
+    """Salt okunur `git diff` için gerçek indeksin ÖZEL kopyasını gösteren ortam.
+
+    `git diff <commit>` (porselen) `--no-optional-locks`'a rağmen indeksi tazelemek için kısa
+    süre `<gitdir>/index.lock` tutar (builtin/diff.c `refresh_index_quietly`); aynı anda çekirdeğin
+    `git add -A`'sı "Unable to create index.lock" ile düşer. Kopya üzerinde çalışınca kilit
+    geçici kopyanın yanında oluşur, gerçek indekse hiç dokunulmaz. İndeks atomik rename ile
+    yazıldığından kopya her zaman tutarlı bir sürümdür. İndeks yoksa/okunamazsa ortam değişmez."""
+    env = ro_env()
+    tmp: str | None = None
+    try:
+        idx = await run(
+            (*_RO_GIT, "rev-parse", "--git-path", "index"), cwd=cwd, env=env, timeout=30.0
+        )
+        if idx.ok and idx.stdout.strip():
+            src = Path(idx.stdout.strip())
+            if not src.is_absolute():
+                src = cwd / src
+            tmp = await asyncio.to_thread(_copy_index, src)
+    except (OSError, FileNotFoundError):
+        tmp = None
+    if tmp is not None:
+        env["GIT_INDEX_FILE"] = tmp
+    try:
+        yield env
+    finally:
+        if tmp is not None:
+            for suffix in ("", ".lock"):
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp + suffix)
+
+
+def _copy_index(src: Path) -> str | None:
+    fd, tmp = tempfile.mkstemp(prefix="aios-index-")
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        return None
+    return tmp
+
+
 async def untracked_paths(cwd: Path) -> frozenset[str] | None:
     """`cwd` kökündeki izlenmeyen (indekste olmayan, gitignore'a takılmayan) dosyalar.
 
@@ -333,6 +378,7 @@ async def _stream_git(
     ok: set[int],
     *,
     strict_stderr: bool = False,
+    env: dict[str, str] | None = None,
 ) -> None:
     """`strict_stderr`: `diff --no-index` hem "fark var" hem gerçek hata için 1 döner; gerçek
     hata stderr'e `error:`/`fatal:` yazar. O durumda çıkış kodu kabul edilse de hata sayılır
@@ -340,7 +386,7 @@ async def _stream_git(
     if sink.truncated:
         return
     try:
-        res = await run((*_RO_GIT, *args), cwd=cwd, on_stdout_line=sink.feed, env=ro_env())
+        res = await run((*_RO_GIT, *args), cwd=cwd, on_stdout_line=sink.feed, env=env or ro_env())
     except _DiffLimitReached:
         return  # süreç grubu proc.run tarafından öldürüldü
     except ValueError:  # tek satır akış sınırını aştı → kırpılmış say
@@ -864,8 +910,21 @@ class WorktreeManager:
         İzlenen dosyalar `git diff <base>` (çalışma ağacı ↔ base), izlenmeyenler (gitignore hariç)
         tek tek `git diff --no-index /dev/null <f>` ile eklenir.
         Metin akarken `max_bytes`'ta kesilir.
-        Çekirdeğin `add -A` tabanlı ölçümüyle eşzamanlı çalışabilir.
+        Çekirdeğin `add -A` tabanlı ölçümüyle eşzamanlı çalışabilir: `git diff` indeksi tazelerken
+        `index.lock` tuttuğundan (`--no-optional-locks` bunu engellemez) git, indeksin özel
+        kopyası üzerinde çalıştırılır (`private_index_env`).
         """
+        async with private_index_env(Path(wt.path)) as env:
+            return await self._read_only_diff(wt, max_bytes, since, context, env)
+
+    async def _read_only_diff(
+        self,
+        wt: WorktreeInfo,
+        max_bytes: int,
+        since: str | None,
+        context: int,
+        env: dict[str, str],
+    ) -> ReadOnlyDiff:
         cwd = Path(wt.path)
         base = since or wt.base_commit
         sink = _CappedText(max_bytes)
@@ -874,7 +933,6 @@ class WorktreeManager:
         # (diff + numstat); o durumda yalnız o dosyalar dışlanıp bir kez daha denenir ve "okunamadı"
         # olarak işaretlenir. Aksi halde tek dosya yüzünden bütün diff kaybolurdu.
         specs: tuple[str, ...] = ()
-        env = ro_env()
         numstat = await run(
             (*_RO_GIT, "diff", *_RO_DIFF_OPTS, "--numstat", "-z", base, "--"), cwd=cwd, env=env
         )
@@ -941,6 +999,7 @@ class WorktreeManager:
             ("diff", *_RO_DIFF_OPTS, f"-U{context}", base, *diff_tail),
             sink,
             {0},
+            env=env,
         )
         for rel in tracked_unreadable:
             _feed_lines(sink, _unreadable_tracked_diff(rel))
@@ -964,7 +1023,7 @@ class WorktreeManager:
                 _feed_lines(sink, _unreadable_diff(rel))
                 continue
             args = ("diff", "--no-index", *_RO_DIFF_OPTS, f"-U{context}", "--", os.devnull, rel)
-            await _stream_git(cwd, args, sink, {0, 1}, strict_stderr=True)
+            await _stream_git(cwd, args, sink, {0, 1}, strict_stderr=True, env=env)
 
         files.sort(key=lambda f: f.path)
         return ReadOnlyDiff(text=sink.text(), files=files, truncated=sink.truncated)
