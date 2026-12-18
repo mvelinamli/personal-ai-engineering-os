@@ -5,6 +5,7 @@ import contextlib
 import json
 import shutil
 import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -74,8 +75,9 @@ def test_health_reports_setup_mode_and_token_file_is_private(setup: Setup) -> No
     assert r.json() == {"status": "ok", "mode": "setup"}
     token = setup.aios / "daemon.token"
     assert token.read_text() == setup.runtime.token
-    assert stat.S_IMODE(token.stat().st_mode) == 0o600
-    assert stat.S_IMODE(setup.aios.stat().st_mode) == 0o700
+    if sys.platform != "win32":  # POSIX kip bitleri (ADR-014)
+        assert stat.S_IMODE(token.stat().st_mode) == 0o600
+        assert stat.S_IMODE(setup.aios.stat().st_mode) == 0o700
 
 
 def test_other_http_endpoints_503_setup_required(setup: Setup) -> None:

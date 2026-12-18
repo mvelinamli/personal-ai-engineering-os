@@ -86,6 +86,21 @@ def _message(exc: BaseException) -> str:
 _ABS_PATH = re.compile(
     r"(?<![\w./~-])(?:~(?:/[^\s/:'\"),;]+)+/?|/(?:[^\s/:'\"),;]+/)+[^\s/:'\"),;]*)"
 )
+# Windows (ADR-014): sürücü (`C:\x`, isteğe bağlı `\\?\`/`\\.\` cihaz öneki), UNC
+# (`\\sunucu\paylaşım`) ve `~\x` yolları. Ayırıcı `[\\/]+` (JSON/repr kaçışlı çift ters bölü
+# dahil). Her kolda en az bir segment şart (`X:/` düz bölüsünde iki): `~/`, `a:/b`, `\\d+`
+# gibi metinler dokunulmaz.
+# Segmentler ayırıcı içermez, ayırıcılar `+` ile tüketilir: belirsizlik yok, doğrusal zaman.
+_WSEG = r"[^\s\\/:'\"),;]+"
+_WSEP = r"[\\/]+"
+_WTAIL = rf"{_WSEG}(?:{_WSEP}{_WSEG})*(?:{_WSEP})?"
+_WIN_PATH = re.compile(
+    r"(?<![\w./~\\-])(?:"
+    rf"(?:\\\\[?.]\\)?[A-Za-z]:(?:\\+{_WTAIL}|/+{_WSEG}{_WSEP}{_WTAIL})"  # sürücü
+    rf"|\\{{2,}}{_WSEG}{_WSEP}{_WTAIL}"  # UNC: en az sunucu + paylaşım
+    rf"|~{_WSEP}{_WTAIL}"  # ~\x
+    r")"
+)
 _FILE_URL = re.compile(r"file://[^\s'\"),;]*")
 # Rota yolları (`/api/lab/policy`) dosya yolu değildir: aynen kalır. Sınırlar: yalnız `/api`
 # kökü ve ardından `/` ya da metin sonu (`/apix/...`, `/api2/..` rota sayılmaz); yalnız eşleşmenin
@@ -95,7 +110,7 @@ _API_ROUTE = re.compile(r"/api(?:/|$)")
 
 
 def _file_name(path: str) -> str:
-    name = path.rstrip("/").rsplit("/", 1)[-1]
+    name = re.split(r"[\\/]", path.rstrip("\\/"))[-1]
     return f"…/{name}" if name else "…"
 
 
@@ -110,7 +125,7 @@ def mask_paths(text: str) -> str:
         home = ""
     if len(home) > 1:
         # Sınır gözetir: home=/home/u iken /home/user2/a bozulmaz (genel yol kuralı maskeler).
-        text = re.sub(re.escape(home) + r"(?=/|$|\s)", "~", text)
+        text = re.sub(re.escape(home) + r"(?=[\\/]|$|\s)", "~", text)
 
     def repl(m: re.Match[str]) -> str:
         raw = m.group(0)
@@ -118,7 +133,8 @@ def mask_paths(text: str) -> str:
             return raw
         return _file_name(raw)
 
-    return _ABS_PATH.sub(repl, _FILE_URL.sub(lambda m: _file_name(m.group(0)), text))
+    text = _FILE_URL.sub(lambda m: _file_name(m.group(0)), text)
+    return _ABS_PATH.sub(repl, _WIN_PATH.sub(lambda m: _file_name(m.group(0)), text))
 
 
 def _public_message(exc: BaseException, status: int) -> str:

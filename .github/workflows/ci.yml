@@ -113,7 +113,7 @@ jobs:
   daemon-windows:
     name: daemon (windows - ruff, pyright, pytest)
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: daemon
@@ -141,12 +141,15 @@ jobs:
       - name: tüm testler (bilgi amaçlı, POSIX'e bağlı modüller conftest'te atlanır)
         # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
         continue-on-error: true
-        # Teşhis: her test adı canlı yazılır (-v, PYTHONUNBUFFERED), takılan testin yığını
-        # faulthandler_timeout ile dökülür, adımın kendi sınırı işi iptal etmeden log'u korur.
-        timeout-minutes: 25
+        # Her test dosyası AYRI süreçte koşar (scripts/ci_per_file_pytest.sh): pytest-timeout'un
+        # `thread` yöntemi takılmada tüm pytest sürecini `os._exit` ile öldürür, bu yüzden tek
+        # süreçli koşuda takılan test geri kalanı da götürürdü. Dosya başına 90 sn sınırı vardır;
+        # sonda geçen/kırılan/zaman aşımı özeti yazılır ve $GITHUB_STEP_SUMMARY'ye eklenir.
+        timeout-minutes: 45
+        shell: bash
         env:
           PYTHONUNBUFFERED: "1"
-        run: uv run pytest -v -o faulthandler_timeout=120 --durations=30
+        run: bash scripts/ci_per_file_pytest.sh
 
   desktop-windows:
     name: desktop (windows - clippy, cargo test)

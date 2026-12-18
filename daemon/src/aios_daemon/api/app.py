@@ -135,7 +135,7 @@ def acquire_instance_lock(aios_home: Path) -> int:
     with contextlib.suppress(OSError):
         chmod_private(home, 0o700)  # umask'tan ve eski kurulumlardan bağımsız
     path = home / LOCK_NAME
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
     try:
         locked = filelock.try_lock(fd)
     except BaseException:

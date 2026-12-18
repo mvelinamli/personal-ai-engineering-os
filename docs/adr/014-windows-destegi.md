@@ -155,3 +155,31 @@ ayarıdır; daemon `git`'i alt süreç olarak çağırır, çıktıyı `\r\n`'e 
 - CI: Windows işinde pyright adımı katı (`continue-on-error` kaldırıldı); Linux işine ucuz bir
   `pyright --pythonplatform Windows` adımı eklendi. Tam pytest adımı Windows'ta gerçek koşu görülene
   kadar `continue-on-error` kalır.
+
+## Güncelleme: Windows test takımı durumu
+- İlk tam koşu (CI 50275382709): 464 geçti, 39 kırıldı; `test_main_setup_mode_exits_3_when_daemon_running`
+  20 dk asılı kaldı. **Kök neden gerçek bir kilit hatası değil, test düzeneği:** testler `HOME`'u
+  `tmp_path` yapıyordu, ama Windows'ta `Path.expanduser()` `USERPROFILE`'ı okur; ikinci örnek gerçek
+  kullanıcı dizininde (başka bir `daemon.lock`) çalıştı, "daemon çalışıyor" görülmedi ve uvicorn
+  başladı. `msvcrt.locking` (1 bayt, `LOCK_OFFSET`, `LK_NBLCK`) aynı süreçte ayrı fd'ler arasında da
+  çakışır; bu yüzden kilit kodu değişmedi (yalnız `O_BINARY` ile açılır, pid satırı CRLF'e çevrilmez).
+  Düzeltme: `tests/conftest.py` `monkeypatch.setenv("HOME", ...)` çağrısında Windows'ta `USERPROFILE`'ı
+  da ayarlar.
+- Gerçek Windows hatası: `mask_paths` yalnız POSIX yollarını maskeliyordu; Windows yolları (`C:\...`,
+  UNC, `~\...`) hata iletisinde istemciye sızıyordu. Maskeleme genişletildi (birim testli):
+  `\\?\`/`\\.\` cihaz öneki, JSON/repr kaçışlı çift ters bölü, her kolda en az bir segment
+  (`~/`, `a:/b`, `\d+` dokunulmaz; UNC en az sunucu+paylaşım), doğrusal zamanlı (ReDoS testli).
+  **Bilinen sınır:** boşluklu Windows yolları (`C:\Users\x\My Docs\f.py`) yalnız son kısmıyla
+  (`…/My Docs\f.py`) görünür; ev dizini önce `~`e kısaltıldığından kullanıcı adı sızmaz.
+- Test düzeltmeleri: POSIX kip bitleri iddiaları Windows'ta atlanır (içerik/atomiklik iddiaları
+  koşar); `.git` silmede salt okunur nesneler için `rmtree_force`; `/` yerine sürücü kökü; `:` içeren
+  dosya adı atlanır; sahte `gemini` için `.cmd`; UTF-8/LF yazım; zamanlayıcı çözünürlüğüne dayanıklı
+  bekleme.
+- CI: `pytest-timeout` (yalnız dev). `thread` yöntemi takılmada TÜM pytest sürecini `os._exit` ile
+  öldürür; bu yüzden Windows tam test adımı her `test_*.py` dosyasını ayrı süreçte koşturur
+  (`daemon/scripts/ci_per_file_pytest.sh`) ve geçen/kırılan/zaman aşımı özet tablosu yazar.
+  Hâlâ CI ayrıntısı beklenenler: `test_runs::test_reconcile_completes_run_merged_after_grace`,
+  `test_lifecycle` abort testleri (worktree silme/PermissionError şüphesi), `test_project_files`
+  `test_tree_prefilter_cap`, `test_project_search::test_fixed_string_case_insensitive_default`,
+  `test_providers::test_reset_closes_and_persists` (düzeltme denendi), `test_lab_policy::...conflicts`
+  ve `...masks_path` (maskeleme düzeltmesi sonrası yeniden bakılacak).

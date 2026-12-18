@@ -72,7 +72,8 @@ def test_rejects_non_absolute(daemon: Daemon, home: Path, bad: str) -> None:
 
 
 def test_outside_home_refused(daemon: Daemon, home: Path) -> None:
-    for outside in (str(home.parent), "/", "/etc"):
+    outsides = (str(home.parent), Path(home.anchor).as_posix() if sys.platform == "win32" else "/")
+    for outside in (*outsides, *(() if sys.platform == "win32" else ("/etc",))):
         r = _dirs(daemon, outside)
         assert r.status_code == 403 and r.json()["code"] == "path_outside_home", outside
 

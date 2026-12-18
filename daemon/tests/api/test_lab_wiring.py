@@ -1,6 +1,7 @@
 """app.py bağlaması (ADR-007 D adımı): gölge yaşam döngüsü, tuz dosyası, devre kaydedici."""
 
 import stat
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -57,7 +58,8 @@ def test_salt_file_created_0600_and_stable(tmp_path: Path) -> None:
             assert shadow is not None
             salts.append(shadow._salt)  # pyright: ignore[reportPrivateUsage]
     path = tmp_path / ".aios" / "lab_salt"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # Windows'ta POSIX kip bitleri anlamsız (ADR-014)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert salts[0] == salts[1] == path.read_text().strip() and len(salts[0]) >= 32
 
 
@@ -93,7 +95,8 @@ def test_load_or_create_salt_atomic_and_no_leftovers(tmp_path: Path) -> None:
     p = tmp_path / "d" / "salt"
     s1 = load_or_create_salt(p)
     assert load_or_create_salt(p) == s1
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # Windows'ta POSIX kip bitleri anlamsız (ADR-014)
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
     assert [x.name for x in p.parent.iterdir()] == ["salt"]  # geçici dosya kalmaz
 
 
@@ -271,6 +274,9 @@ def test_startup_cleanup_survives_unsubscribe_failure(
     assert any("circuit subscription" in r.message and r.exc_info for r in caplog.records)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="os.fchmod Windows'ta yok; fchmod_private no-op"
+)
 def test_load_or_create_salt_closes_tmp_fd_when_fchmod_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -5,6 +5,7 @@ yazılır (kural motoru `test_advisor`'da sınanır) — burada uçlar, hata eş
 """
 
 import hashlib
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -189,8 +190,8 @@ def test_apply_single_activates_for_new_runs_only(lab: Daemon) -> None:
     body = r.json()
     assert body["revision"]["revision"] == "lab-v1"
     assert body["revision"]["source"] == "advisor" and body["revision"]["report_id"] == "rep1"
-    text = Path(lab.state.settings.routing_policy_path).read_text()
-    assert body["document"]["sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    raw = Path(lab.state.settings.routing_policy_path).read_bytes()  # CRLF çevirisi olmadan
+    assert body["document"]["sha256"] == hashlib.sha256(raw).hexdigest()
     assert hub.policy.policy_revision == "lab-v1"
     assert hub.policy.routing_rules.by_category["docs"] == "coder_standard"
     assert orch.policy is hub.policy
@@ -201,7 +202,8 @@ def test_apply_single_activates_for_new_runs_only(lab: Daemon) -> None:
     assert [x["revision"] for x in revs] == ["lab-v1"]
     # yedek 0600
     (backup,) = (lab.tmp_path / ".aios" / "policy_history").glob("routing_policy.e2e.*.yaml")
-    assert backup.stat().st_mode & 0o777 == 0o600
+    if sys.platform != "win32":  # POSIX kip bitleri (ADR-014)
+        assert backup.stat().st_mode & 0o777 == 0o600
 
 
 def test_running_run_keeps_policy_snapshot(lab: Daemon) -> None:

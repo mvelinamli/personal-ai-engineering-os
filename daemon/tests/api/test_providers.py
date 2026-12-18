@@ -4,6 +4,7 @@ D7, D9). Sahte duvar saati; gerçek CLI'ye istem gönderilmez (`--version` sahte
 import asyncio
 import json
 import sqlite3
+import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -35,8 +36,11 @@ class Clock:
 
 def _fake_gemini(tmp_path: Path, *, ok: bool = True) -> Path:
     """Yalnız `--version`'a yanıt veren sahte ikili (ağ yok, istem yok)."""
-    b = tmp_path / "bin" / "gemini"
+    b = tmp_path / "bin" / ("gemini.cmd" if sys.platform == "win32" else "gemini")
     b.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":  # shebang yok: .cmd betiği (ADR-014)
+        b.write_text("@echo 0.0.0-fake\r\n" if ok else "@exit /b 3\r\n")
+        return b
     b.write_text("#!/bin/sh\necho 0.0.0-fake\n" if ok else "#!/bin/sh\nexit 3\n")
     b.chmod(0o755)
     return b
@@ -319,8 +323,15 @@ def test_binary_cache_ttl_and_background_refresh() -> None:
         check.result = False
         assert await cache.snapshot() == {"g": True}  # eski değer hemen döner
         assert await cache.snapshot() == {"g": True}  # tur sürerken ikinci tur başlamaz
-        await asyncio.sleep(0.01)
+        for _ in range(200):  # Windows zamanlayıcı çözünürlüğü (~15 ms): sabit uyku yerine yokla
+            if check.calls >= 2:
+                break
+            await asyncio.sleep(0.01)
         assert check.calls == 2
+        for _ in range(200):
+            if await cache.snapshot() == {"g": False}:
+                break
+            await asyncio.sleep(0.01)
         assert await cache.snapshot() == {"g": False}
         await cache.aclose()
 

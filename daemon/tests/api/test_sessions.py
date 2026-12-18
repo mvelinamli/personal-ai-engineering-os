@@ -3,6 +3,7 @@ güvenlik ve yaşam döngüsü. Gerçek LLM yok (mock sürücüler)."""
 
 import re
 import stat
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -473,10 +474,14 @@ def test_promote_real_registrar_registers_project(sdaemon: SessionDaemon) -> Non
 
 def test_stores_live_under_settings_paths_with_private_mode(sdaemon: SessionDaemon) -> None:
     db = sdaemon.tmp_path / ".aios" / "sessions.db"
-    assert db.is_file() and stat.S_IMODE(db.stat().st_mode) == 0o600
+    assert db.is_file()
+    if sys.platform != "win32":  # POSIX kip bitleri (ADR-014)
+        assert stat.S_IMODE(db.stat().st_mode) == 0o600
     sid = sdaemon.mk()["session_id"]
     draft = sdaemon.tmp_path / ".aios" / "drafts" / sid
-    assert stat.S_IMODE(draft.stat().st_mode) == 0o700
+    assert draft.is_dir()
+    if sys.platform != "win32":
+        assert stat.S_IMODE(draft.stat().st_mode) == 0o700
 
 
 def test_startup_interrupts_stale_streaming_turns(tmp_path: Path) -> None:

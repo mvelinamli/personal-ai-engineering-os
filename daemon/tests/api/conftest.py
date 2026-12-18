@@ -35,6 +35,19 @@ base_branch: main
 """
 
 
+def rmtree_force(path: Path) -> None:
+    """Windows salt okunur Git nesnelerini (PermissionError) yazılabilir yapıp siler."""
+    import os
+    import shutil
+    import stat
+
+    def _onexc(func: Any, p: str, _exc: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    shutil.rmtree(path, onexc=_onexc)
+
+
 def git_repo(path: Path, *, project_yaml: bool = True) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / "README.md").write_text("# demo\n")

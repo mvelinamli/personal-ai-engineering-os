@@ -1,14 +1,15 @@
 """ADR-010 P6b: `GET /api/projects/{id}/search`."""
 
+import contextlib
 import os
-import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from aios_daemon.api import project_search
-from tests.api.conftest import Daemon, git_repo
+from tests.api.conftest import Daemon, git_repo, rmtree_force
 from tests.e2e.helpers import sh_git
 
 
@@ -28,21 +29,25 @@ def _search(daemon: Daemon, pid: str, q: str, **params: str | int):
 def repo(daemon: Daemon) -> Path:
     r = git_repo(daemon.tmp_path / "repo")
     (r / "src").mkdir()
-    (r / "src" / "a.py").write_text("Hello World\nhello again\nnothing\n")
-    (r / "src" / "b.py").write_text("x = 'quote' --foo -e \"dq\" a.b (paren\n")
-    (r / "top.txt").write_text("HELLO top\n")
-    (r / "caf.txt").write_text("ünï café needle\n")
-    (r / ".gitignore").write_text("secret.env\nbuild/\n")
-    (r / "secret.env").write_text("hello secret\n")
+    (r / "src" / "a.py").write_text(
+        "Hello World\nhello again\nnothing\n", encoding="utf-8", newline="\n"
+    )
+    (r / "src" / "b.py").write_text(
+        "x = 'quote' --foo -e \"dq\" a.b (paren\n", encoding="utf-8", newline="\n"
+    )
+    (r / "top.txt").write_text("HELLO top\n", encoding="utf-8", newline="\n")
+    (r / "caf.txt").write_text("ünï café needle\n", encoding="utf-8", newline="\n")
+    (r / ".gitignore").write_text("secret.env\nbuild/\n", encoding="utf-8", newline="\n")
+    (r / "secret.env").write_text("hello secret\n", encoding="utf-8", newline="\n")
     (r / "build").mkdir()
-    (r / "build" / "o.txt").write_text("hello build\n")
+    (r / "build" / "o.txt").write_text("hello build\n", encoding="utf-8", newline="\n")
     (r / "node_modules").mkdir()
-    (r / "node_modules" / "m.js").write_text("hello nm\n")
+    (r / "node_modules" / "m.js").write_text("hello nm\n", encoding="utf-8", newline="\n")
     (r / "bin.dat").write_bytes(b"hello\x00\x01")
     sh_git(r, "add", "-A", "-f", "node_modules")
     sh_git(r, "add", "-A")
     sh_git(r, "commit", "-q", "-m", "s")
-    (r / "untracked.txt").write_text("hello untracked\n")
+    (r / "untracked.txt").write_text("hello untracked\n", encoding="utf-8", newline="\n")
     return r
 
 
@@ -167,9 +172,10 @@ def test_requires_token(daemon: Daemon, repo: Path) -> None:
 
 def test_non_git_fallback(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
-    shutil.rmtree(repo / ".git")
+    rmtree_force(repo / ".git")
     (repo / "big.txt").write_text("hello " + "y" * (1024 * 1024 + 10))
-    os.symlink(repo / "top.txt", repo / "lnk.txt")
+    with contextlib.suppress(OSError):  # Windows'ta ayrıcalık gerekir; yoksa yalnız simge atlanır
+        os.symlink(repo / "top.txt", repo / "lnk.txt")
     body = _search(daemon, pid, "hello", limit=1000).json()
     assert body["engine"] == "walk"
     paths = {p for p, _ in _paths(body)}
@@ -190,7 +196,7 @@ def test_timeout_returns_partial_truncated(
     daemon: Daemon, repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pid = _project(daemon, repo)
-    shutil.rmtree(repo / ".git")
+    rmtree_force(repo / ".git")
     monkeypatch.setattr(project_search, "SEARCH_TIMEOUT", -1.0)
     body = _search(daemon, pid, "hello").json()
     assert body["truncated"] is True and body["matches"] == []
@@ -198,7 +204,7 @@ def test_timeout_returns_partial_truncated(
 
 def test_non_git_fixed_string_column(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
-    shutil.rmtree(repo / ".git")
+    rmtree_force(repo / ".git")
     body = _search(daemon, pid, "NEEDLE").json()
     assert body["engine"] == "walk"
     assert [(m["path"], m["column"]) for m in body["matches"]] == [("caf.txt", 10)]
@@ -258,6 +264,7 @@ def test_pathspec_magic_named_dir_is_literal(daemon: Daemon, repo: Path) -> None
     assert _paths(body) == [("[a]/x.txt", 1)]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows dosya adında ':' kullanılamaz")
 def test_filename_with_colon(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
     (repo / "we:ird.txt").write_text("colon needle\n")
