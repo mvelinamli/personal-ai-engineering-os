@@ -219,7 +219,8 @@ def test_parse_rel_rejects_drive_and_trailing_dot_on_windows(win_files: None) ->
 
 def test_path_walk_lists_and_reads_without_dir_fd(win_files: None, tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "b.py").write_text("print(1)\n")
+    # bayt kipi: metin kipi Windows'ta \n -> \r\n çevirir
+    (tmp_path / "src" / "b.py").write_bytes(b"print(1)\n")
     (tmp_path / "a.txt").write_text("hi")
     ref = project_files.open_path(tmp_path, ("src",), "dir")
     assert isinstance(ref, str)  # Windows'ta dizin tanıtıcısı = yol
