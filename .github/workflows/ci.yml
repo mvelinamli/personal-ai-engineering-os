@@ -141,7 +141,12 @@ jobs:
       - name: tüm testler (bilgi amaçlı, POSIX'e bağlı modüller conftest'te atlanır)
         # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
         continue-on-error: true
-        run: uv run pytest -q
+        # Teşhis: her test adı canlı yazılır (-v, PYTHONUNBUFFERED), takılan testin yığını
+        # faulthandler_timeout ile dökülür, adımın kendi sınırı işi iptal etmeden log'u korur.
+        timeout-minutes: 25
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: uv run pytest -v -o faulthandler_timeout=120 --durations=30
 
   desktop-windows:
     name: desktop (windows - clippy, cargo test)

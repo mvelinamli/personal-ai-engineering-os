@@ -27,6 +27,10 @@ def test_runner_separates_streams_and_rc() -> None:
     assert res.stderr.strip() == "err"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="os.kill(pid, 0) Windows'ta CTRL_C_EVENT gönderir (ADR-014 D8)",
+)
 def test_runner_timeout_kills_group(tmp_path: Path) -> None:
     pidfile = tmp_path / "pid"
     code = f"import os,time; open({str(pidfile)!r},'w').write(str(os.getpid())); time.sleep(30)"
