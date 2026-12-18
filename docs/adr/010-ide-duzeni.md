@@ -108,3 +108,8 @@ Kapanış: **uygulandı (2026-12-15)**. Aşamalar:
 - Spec dosyası içeriği için okuma ucu yok; spec sekmesi defterin `active_spec_markdown` ön izlemesini gösterir.
 - README ekran görüntüleri yeni düzeni göstermiyor (`<!-- TODO: yeni IDE düzeni ekran görüntüleri -->`).
 - Terminal sekmesi bilerek yoktur (D8, K-11).
+
+## Ek (2026-12-18): panel düğmeleri ve proje altında dosya ağacı
+
+- **Panel düğmeleri:** Başlık çubuğunun sağındaki ⌘B/⌘J/⌘L metin rozetleri, VS Code tarzı üç simge düğmesiyle değiştirildi (sol panel, alt panel, ajan paneli; çerçeve içinde ilgili kenarın şeridi, açıkken dolu). Düğmeler kısayollarla aynı eylemleri (`toggleSidebar`/`togglePanel`/`toggleAgent`) ve aynı durumu kullanır; `aria-pressed` durumu yansıtır, tooltip'te ad + kısayol yazar. Kapalı panel her zaman düğmeyle geri açılır. Kalıcılık D6'daki gibi (`localStorage`).
+- **Proje altında dosya ağacı:** Sol gezgindeki ayrı "Dosyalar" bölümü kalktı. Her proje satırı bir düğümdür: chevron yalnız aç/kapa yapar (`aria-expanded`/`aria-controls`); proje adına tıklamak projeyi etkin yapar, proje sekmesini açar ve düğümü açar. Açılan düğmenin altında girintili `FileTree` (tembel yükleme, `role="tree"`, ←/→/↑/↓ klavye, dosya tıklaması orta alanda sekme açar) görünür. Açık düğümler `localStorage` (`aios.shell.expandedProjects`) ile kalıcıdır; birden çok proje aynı anda açık olabilir. "Taslaklar" yerinde kalır. Daemon/API değişikliği yok.

@@ -279,3 +279,39 @@ bir köprü ya da `tauri-plugin-http` değerlendirilecekti; karar Ana Ajan'a bı
 - Rust yüzeyi küçük ve denetlenebilir; iş kuralı değişikliği Rust'a dokunmaz.
 - Tarayıcı erişimi aynen çalışır (`isTauri()` false → masaüstü bileşenleri hiçbir şey yapmaz).
 - Daemon paketlenmediği için uygulama yalnız repo kurulu makinede çalışır (v0.3: sidecar).
+
+## Ek (2026-12-18): yerel klasör seçici — `tauri-plugin-dialog`
+- **Neden:** Uygulamanın kendi `FolderPicker` modali (daemon üzerinden dizin listeleme) kullanıcıya kötü
+  geldi; masaüstünde macOS'un yerel `NSOpenPanel` penceresi ("Aç" düğmeli Finder penceresi) isteniyor.
+  Eklenti yalnız kayıtlıdır (`lib.rs`: `.plugin(tauri_plugin_dialog::init())`); Rust'a iş mantığı eklenmedi.
+- **Sürümler (tam sabit):** Rust `tauri-plugin-dialog =2.9.0`, UI `@tauri-apps/plugin-dialog 2.9.0`.
+- **İzin:** `capabilities/default.json` içine yalnız `dialog:allow-open` (yalnız `main` penceresi);
+  kaydetme/mesaj/onay izinleri verilmedi.
+- **UI:** `ui/src/components/useFolderPicker.tsx` ortak kancası Tauri içinde (`isTauri()`) `open({ directory: true,
+  multiple: false, defaultPath })` çağırır; iptal → değişiklik yok. Seçimden sonra `GET /api/fs/dirs` ile
+  git/kayıt bilgisi alınır. Bilgi alınamazsa (ör. ev dizini dışı seçimde 400/403, ağ hatası) değer "bilinmiyor"
+  (`null`) taşınır ve arayüz git satırını hiç göstermez; "git deposu değil" yalnız bilgi alındıysa yazılır.
+  Asıl doğrulama proje ekleme API'sindedir. Yol yardımcıları (`pathUtils.ts`) Windows (`C:\...`) yollarını da tanır.
+- **Tarayıcı yedeği:** Tauri dışında (`npm run dev`) ve yerel pencere açılamazsa eski `FolderPicker` modali
+  açılır; davranışı değişmedi.
+- **Platform:** Eklenti çapraz platformdur (Windows'ta Gezgin klasör seçicisi açılır); ancak masaüstü uygulaması
+  bugün yalnız macOS için derlenmektedir.
+
+## Ek (2026-12-18): CI sürüm paketleri — release derlemesi, Linux, indirilen paket sınırı
+`.github/workflows/release.yml` `v*` etiketinde macOS arm64 (`.app` zip + `.dmg`) ve Linux x86_64
+(`.AppImage` + `.deb`, ubuntu-22.04) paketlerini derleyip GitHub Release'e ekler. Windows girişi
+matriste yorum satırıdır (ADR-014 sonrası açılır). Etiket `vX.Y.Z`, `tauri.conf.json`,
+`desktop/package.json` ve `Cargo.toml` sürümleriyle eşleşmezse iş başarısız olur.
+
+- **Karar — CI'da release derlemesi:** §1'deki "yalnız `--debug`" kuralı **yerel** geliştirme
+  derlemesi (`npm run build:app`, değişmedi) için geçerli kalır. Dağıtılan paketler için
+  `npm run build:release` (`tauri build`, `--bundles` CI'dan verilir) kullanılır. Gerekçe: debug
+  derleme ~10x büyük ve yavaştır, kullanıcıya dağıtılacak ikili için uygun değildir; release
+  derlemesi `cargo clean` disk kaygısını (yerel makine) ilgilendirmez, çünkü CI runner'ı atılır.
+  Kod yolları aynıdır (Rust'ta `cfg(debug_assertions)` dalı yok).
+- **Kapsam:** macOS arm64 + Linux x86_64 imzasız; macOS'ta Gatekeeper için kullanıcı
+  `xattr -dr com.apple.quarantine` uygular (README).
+- **Sınır (bilinen):** Daemon hâlâ paketlenmez ve `DEFAULT_DAEMON_DIR` derleme anında runner yoluna
+  gömülür; indirilen pakette bu yol geçersizdir. Kullanıcı repoyu klonlayıp `uv` kurar ve
+  `AIOS_DAEMON_DIR=<klon>/daemon` verir (§4). **Gelecek iş:** daemon'u (sidecar/gömülü) paketlemek.
+

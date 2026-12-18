@@ -288,6 +288,7 @@ describe("kaplama kapanışı", () => {
   });
 
   function overlayShell(activity: "search" | "explorer" | "runs" | "changes") {
+    localStorage.setItem("aios.shell.expandedProjects", JSON.stringify(["p1"])); // dosya ağacı proje altında
     const f = vi.fn(async (u: string | URL | Request) => {
       const url = String(u);
       if (url.includes("/search")) return json(SEARCH());
@@ -308,6 +309,8 @@ describe("kaplama kapanışı", () => {
         return json([
           { run_id: "A", project_id: "p1", state: "COMPLETED", request: "ilk istek", task_count: 1, created_at: "2026-12-13T10:00:00Z", updated_at: "2026-12-13T10:00:00Z" },
         ]);
+      if (url.endsWith("/api/projects"))
+        return json([{ id: "p1", name: "demo", path: "/tmp/demo", added_at: "2026-12-13T10:00:00Z" }]);
       if (url.includes("/tree"))
         return json({ path: "", entries: [{ name: "a.ts", path: "a.ts", kind: "file" }], truncated: false });
       return json([]);

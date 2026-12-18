@@ -1,4 +1,4 @@
-// Sol panel (260px, ⌘B): etkinliğe göre içerik. Gezgin: projeler + taslaklar; Koşular: etkin projenin koşuları;
+// Sol panel (260px, ⌘B): etkinliğe göre içerik. Gezgin: projeler (altlarında dosya ağacı) + taslaklar; Koşular: etkin projenin koşuları;
 // Ara/Değişiklikler: sonraki aşamada (yer tutucu). Lab/Ayarlar açıkken bölüm listesi görünür (P5).
 import { useEffect, useRef, useState } from "react";
 import type { ProjectInfo } from "../api/types";
@@ -50,9 +50,38 @@ const navCls = (active: boolean) =>
     active ? "bg-white/10 text-ink" : "text-ink-2 hover:bg-white/5 hover:text-ink"
   }`;
 
+const EXPANDED_KEY = "aios.shell.expandedProjects";
+
+/** Açık proje düğümleri (kalıcı, `localStorage`; okunamazsa hepsi kapalı). */
+function useExpandedProjects(): [ReadonlySet<string>, (id: string, open: boolean) => void] {
+  const [set, setSet] = useState<ReadonlySet<string>>(() => {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]");
+      return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const setOf = (id: string, open: boolean) =>
+    setSet((prev) => {
+      if (prev.has(id) === open) return prev;
+      const n = new Set(prev);
+      if (open) n.add(id);
+      else n.delete(id);
+      try {
+        localStorage.setItem(EXPANDED_KEY, JSON.stringify([...n]));
+      } catch {
+        /* kalıcılık en iyi çaba */
+      }
+      return n;
+    });
+  return [set, setOf];
+}
+
 function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; drafts: readonly Draft[] }) {
   const t = useT();
   const { state, dispatch } = useShell();
+  const [expanded, setExpandedOf] = useExpandedProjects();
   return (
     <>
       <button
@@ -79,16 +108,8 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
         </div>
         {projects.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.nav.noProjects")}</p>}
         {projects.map((p) => (
-          <ProjectRow key={p.id} project={p} />
+          <ProjectRow key={p.id} project={p} expanded={expanded.has(p.id)} onExpand={setExpandedOf} />
         ))}
-      </section>
-      <section aria-label={t("shell.tree.title")} className="min-h-0 space-y-1">
-        <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.tree.title")}</h2>
-        {state.activeProjectId ? (
-          <FileTree key={state.activeProjectId} projectId={state.activeProjectId} />
-        ) : (
-          <p className="px-2 text-xs text-ink-3">{t("shell.tree.pickProject")}</p>
-        )}
       </section>
       <section aria-label={t("shell.nav.drafts")} className="min-h-0 space-y-1">
         <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-ink-3">{t("shell.nav.drafts")}</h2>
@@ -111,7 +132,15 @@ function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; draf
 }
 
 /** Proje satırı: tıklayınca açar; üzerine gelince/odakta "×" ve sağ tık menüsüyle çalışma ortamından kaldırır. */
-function ProjectRow({ project: p }: { project: ProjectInfo }) {
+function ProjectRow({
+  project: p,
+  expanded,
+  onExpand,
+}: {
+  project: ProjectInfo;
+  expanded: boolean;
+  onExpand: (id: string, open: boolean) => void;
+}) {
   const t = useT();
   const { state, dispatch } = useShell();
   const [menu, setMenu] = useState(false);
@@ -132,7 +161,9 @@ function ProjectRow({ project: p }: { project: ProjectInfo }) {
     requestRemoveProject(dispatch, p.id);
   };
   const active = state.activeProjectId === p.id;
+  const treeId = `project-files-${p.id}`;
   return (
+    <div data-testid={`project-node-${p.id}`}>
     <div
       ref={rowRef}
       data-testid={`project-row-${p.id}`}
@@ -144,6 +175,16 @@ function ProjectRow({ project: p }: { project: ProjectInfo }) {
     >
       <button
         type="button"
+        aria-label={t(expanded ? "shell.nav.collapse" : "shell.nav.expand", { name: p.name })}
+        aria-expanded={expanded}
+        aria-controls={treeId}
+        onClick={() => onExpand(p.id, !expanded)}
+        className="absolute left-0 z-10 flex size-6 items-center justify-center rounded text-ink-3 hover:bg-white/10 hover:text-ink"
+      >
+        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+      </button>
+      <button
+        type="button"
         data-closes-overlay=""
         title={p.path}
         aria-current={active ? "true" : undefined}
@@ -151,8 +192,9 @@ function ProjectRow({ project: p }: { project: ProjectInfo }) {
           dispatch({ type: "setProject", projectId: p.id });
           dispatch({ type: "setView", view: "workspace" });
           dispatch({ type: "openTab", tab: projectTab(p) });
+          onExpand(p.id, true);
         }}
-        className={`${navCls(active)} pr-7`}
+        className={`${navCls(active)} pl-6 pr-7`}
       >
         {p.name}
       </button>
@@ -184,6 +226,12 @@ function ProjectRow({ project: p }: { project: ProjectInfo }) {
           </button>
         </div>
       )}
+    </div>
+    {expanded && (
+      <div id={treeId} className="pl-3">
+        <FileTree projectId={p.id} />
+      </div>
+    )}
     </div>
   );
 }

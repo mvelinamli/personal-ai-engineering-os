@@ -1,7 +1,8 @@
 // "Yeni Proje Ekle" (ADR-009 D6/D9): `.aios/project.yaml` yazar ve projeyi kaydeder; hiçbir şey commit etmez.
 import { useEffect, useId, useRef, useState } from "react";
 import type { ProjectInitResult } from "../../api/types";
-import { FolderPicker, type PickedFolder } from "../../components/FolderPicker";
+import type { PickedFolder } from "../../components/FolderPicker";
+import { useFolderPicker } from "../../components/useFolderPicker";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { useApi } from "../../hooks";
 import { useT } from "../../i18n";
@@ -56,8 +57,12 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProjectInitResult | null>(null);
   const lock = useRef(false);
-  const [browsing, setBrowsing] = useState(false);
   const [picked, setPicked] = useState<PickedFolder | null>(null);
+  const folderPicker = useFolderPicker((f) => {
+    setPath(f.path);
+    setPicked(f);
+  });
+  const browsing = folderPicker.modal !== null;
   const known = useProjects();
 
   useEffect(() => pathRef.current?.focus(), []);
@@ -147,13 +152,13 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
                   className={inputCls}
                   spellCheck={false}
                 />
-                <Button onClick={() => setBrowsing(true)} disabled={busy}>
+                <Button onClick={() => folderPicker.browse(path.trim())} disabled={busy}>
                   {t("folderPicker.browse")}
                 </Button>
               </div>
               <span className="block text-xs text-ink-3">{t("system.newProject.nameHelp")}</span>
             </label>
-            {picked && picked.path === path && (
+            {picked && picked.path === path && picked.isGitRepo !== null && (
               <p role="status" data-testid="picked-info" className="text-xs text-ink-2">
                 {picked.isGitRepo ? t("folderPicker.pickedGit") : t("folderPicker.pickedNotGit")}
                 {picked.isRegistered ? ` ${t("folderPicker.pickedKnown")}` : ""}
@@ -207,17 +212,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </form>
         )}
       </div>
-      {browsing && (
-        <FolderPicker
-          initialPath={path.trim()}
-          onCancel={() => setBrowsing(false)}
-          onSelect={(f) => {
-            setPath(f.path);
-            setPicked(f);
-            setBrowsing(false);
-          }}
-        />
-      )}
+      {folderPicker.modal}
     </div>
   );
 }
