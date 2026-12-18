@@ -4,6 +4,7 @@ Python ve TypeScript küçük test repolarında 0/1/2 halka, bütçe + ölçüle
 ayrıştırma hatası, .gitignore/ikili/büyük dosya atlama ve determinizm.
 """
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -289,6 +290,10 @@ def test_cache_hit_only_changed_file_reparsed(tmp_path: Path) -> None:
     assert "extra" in {sig.name for sig in s3.signature_map["app/util.py"]}
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_cache_dir_private_and_corrupt_entry_is_miss(tmp_path: Path) -> None:
     cache = IndexCache(tmp_path / "cache")
     idx = parse_source("a.py", "def f() -> None:\n    pass\n", "python")

@@ -530,4 +530,8 @@ def test_antigravity_provider_is_checked_with_install_hint(home: Path) -> None:
     make_config_missing = by_id(doctor(home, which=which_all(frozenset({"agy"}))))
     item = make_config_missing["provider.antigravity_cli"]
     assert item.status == "warn"
-    assert item.fix_hint is not None and "antigravity.google/cli/install.sh" in item.fix_hint
+    assert item.fix_hint is not None
+    expected = (
+        "antigravity.google/cli" if sys.platform == "win32" else "antigravity.google/cli/install.sh"
+    )
+    assert expected in item.fix_hint

@@ -234,6 +234,10 @@ def test_cache_concurrent_put_get_threads(tmp_path: Path) -> None:
     assert not list((tmp_path / "cache").rglob("*.tmp"))
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_cache_permissions_tightened_on_existing_dirs(tmp_path: Path) -> None:
     root = tmp_path / "cache"
     root.mkdir(mode=0o755)

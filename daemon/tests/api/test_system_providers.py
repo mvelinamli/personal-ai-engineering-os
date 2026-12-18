@@ -2,6 +2,7 @@
 
 import json
 import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -116,6 +117,10 @@ def test_detect(full: Daemon) -> None:
     assert any(s["id"].startswith("custom") for s in body["local_servers"])
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_list_upsert_check_delete_cycle(full: Daemon) -> None:
     aios = full.tmp_path / ".aios"
     cfg_before = (aios / "config.yaml").read_text()

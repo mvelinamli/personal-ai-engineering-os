@@ -2,6 +2,7 @@
 
 import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,10 @@ def test_merge_config_wins_and_config_is_untouched(tmp_path: Path) -> None:
     assert set(load_app_config(conf, with_overlay=False).providers) == {"claude_cli"}
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_write_is_private_atomic_and_roundtrips(tmp_path: Path) -> None:
     path = tmp_path / OVERLAY_NAME
     local = cfg("openai_compatible_http", base_url="http://127.0.0.1:1234/v1")

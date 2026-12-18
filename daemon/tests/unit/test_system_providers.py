@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -113,7 +114,12 @@ def test_detect_clis_and_local_servers(tmp_path: Path) -> None:
         "gemini-4-neon-low",
     ]
     assert "agy login" in agy.login_hint
-    assert "curl -fsSL https://antigravity.google/cli/install.sh" in agy.install_hint
+    expected = (
+        "https://antigravity.google/cli, then: agy login"
+        if sys.platform == "win32"
+        else "curl -fsSL https://antigravity.google/cli/install.sh"
+    )
+    assert expected in agy.install_hint
     assert not clis["gemini"].installed
     assert clis["gemini"].note and "agy" in clis["gemini"].note
     servers = {s.id: s for s in det.local_servers}

@@ -3,6 +3,7 @@ import json
 import multiprocessing as mp
 import os
 import subprocess
+import sys
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,6 +39,10 @@ def do(path: Path, home: Path, **kw: bool) -> ProjectInitResult:
     return init_project(ProjectInitRequest(project_path=str(path), **kw), home=home)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_python_uv(proj: Path, home: Path) -> None:
     (proj / "pyproject.toml").write_text("[project]\nname='x'\n")
     (proj / "uv.lock").write_text("")

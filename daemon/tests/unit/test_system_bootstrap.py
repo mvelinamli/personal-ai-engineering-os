@@ -16,6 +16,10 @@ def mode(p: Path) -> int:
     return stat.S_IMODE(p.stat().st_mode)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_bootstrap_creates_structure_with_modes(tmp_path: Path) -> None:
     home = tmp_path / ".aios"
     r = bootstrap(home)
@@ -27,6 +31,10 @@ def test_bootstrap_creates_structure_with_modes(tmp_path: Path) -> None:
     load_app_config(home / "config.yaml")
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_bootstrap_never_overwrites_and_tightens(tmp_path: Path) -> None:
     home = tmp_path / ".aios"
     home.mkdir()
@@ -130,6 +138,10 @@ def test_bootstrap_root_is_file_writes_nothing(tmp_path: Path) -> None:
     assert r.hints and r.created_files == [] and f.read_text() == "x"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_bootstrap_foreign_owner_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -158,6 +170,10 @@ def test_bootstrap_write_oserror_becomes_hint(
     assert r.created_files == [] and len(r.hints) == 2
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_bootstrap_unreadable_root_gives_hint_not_exception(tmp_path: Path) -> None:
     import os
 
@@ -175,6 +191,10 @@ def test_bootstrap_unreadable_root_gives_hint_not_exception(tmp_path: Path) -> N
     assert not (locked / ".aios").exists()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_bootstrap_foreign_owner_hint_mentions_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -23,6 +23,7 @@ JSONDecodeError dahil) gerçek bir hatadır, 500 döner ve `logger.exception` il
 
 import logging
 import re
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -125,7 +126,13 @@ def mask_paths(text: str) -> str:
         home = ""
     if len(home) > 1:
         # Sınır gözetir: home=/home/u iken /home/user2/a bozulmaz (genel yol kuralı maskeler).
-        text = re.sub(re.escape(home) + r"(?=[\\/]|$|\s)", "~", text)
+        # Ayırıcıdan bağımsız (Windows'ta Path.home() ters bölülü, metin eğik çizgili olabilir);
+        # Windows'ta büyük/küçük harf duyarsız.
+        parts = [p for p in re.split(r"[\\/]+", home) if p]
+        lead = r"[\\/]" if home[0] in "\\/" else ""  # tek ayırıcı: ardışık \\ üzerinde doğrusal
+        home_re = lead + r"[\\/]+".join(re.escape(p) for p in parts)
+        flags = re.IGNORECASE if sys.platform == "win32" else 0
+        text = re.sub(home_re + r"(?=[\\/]|$|\s)", "~", text, flags=flags)
 
     def repl(m: re.Match[str]) -> str:
         raw = m.group(0)
