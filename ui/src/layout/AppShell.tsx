@@ -328,6 +328,8 @@ export function AppShell({
             slotRef={setSlotEl}
             action={topBarAction}
             sidebarVisible={sidebarVisible}
+            agentVisible={showAgent}
+            narrow={narrowCenter}
             onToggleSidebar={toggleSidebar}
           />
           <div className="relative flex min-h-0 flex-1">

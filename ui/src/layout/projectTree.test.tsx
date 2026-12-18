@@ -55,10 +55,12 @@ describe("proje altında dosya ağacı", () => {
     expect(screen.queryByText("Select a project to see its files.")).toBeNull();
     const chevron = screen.getByRole("button", { name: "Expand demo" });
     expect(chevron).toHaveAttribute("aria-expanded", "false");
+    expect(chevron).not.toHaveAttribute("aria-controls"); // hedef yalnız açıkken DOM'da
     expect(screen.queryByRole("tree")).toBeNull();
     fireEvent.click(chevron);
     const node = screen.getByTestId("project-node-p1");
-    expect(await within(node).findByRole("tree", { name: "Project files" })).toBeInTheDocument();
+    expect(await within(node).findByRole("tree", { name: "Files of demo" })).toBeInTheDocument();
+    expect(within(node).getByRole("button", { name: "Collapse demo" })).toHaveAttribute("aria-controls", "project-files-p1");
     expect(within(node).getByText("a.ts")).toBeInTheDocument();
     expect(within(node).getByRole("button", { name: "Collapse demo" })).toHaveAttribute("aria-expanded", "true");
     expect(st.activeProjectId).toBeNull(); // chevron yalnız aç/kapa yapar
@@ -79,6 +81,31 @@ describe("proje altında dosya ağacı", () => {
     expect(await screen.findByText("z.ts")).toBeInTheDocument();
   });
 
+  it("her proje ağacının adı proje adını içerir", async () => {
+    setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Expand demo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand other" }));
+    expect(await screen.findByRole("tree", { name: "Files of demo" })).toBeInTheDocument();
+    expect(await screen.findByRole("tree", { name: "Files of other" })).toBeInTheDocument();
+  });
+
+  it("artık olmayan proje kimlikleri projeler yüklenince budanır", async () => {
+    localStorage.setItem("aios.shell.expandedProjects", JSON.stringify(["p2", "gone"]));
+    setup();
+    expect(await screen.findByText("z.ts")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("aios.shell.expandedProjects") ?? "[]")).toEqual(["p2"]),
+    );
+  });
+
+  it("bozuk kalıcı JSON'da tüm projeler kapalı başlar", async () => {
+    localStorage.setItem("aios.shell.expandedProjects", "{not json");
+    setup();
+    await screen.findByText("demo");
+    expect(screen.queryByRole("tree")).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand demo" })).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("dosyaya tıklamak orta alanda sekme açar", async () => {
     setup();
     fireEvent.click(await screen.findByRole("button", { name: "Expand demo" }));
@@ -89,6 +116,21 @@ describe("proje altında dosya ağacı", () => {
 
 describe("başlık çubuğu panel düğmeleri", () => {
   const btn = (n: string) => screen.getByRole("button", { name: n });
+
+  it("çok dar pencerede sol/ajan düğmeleri etkisiz (disabled) ve aria-pressed gerçek görünürlüğü yansıtır", () => {
+    const prev = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 600 });
+    try {
+      setup();
+      expect(btn("Toggle sidebar")).toBeDisabled();
+      expect(btn("Toggle sidebar")).toHaveAttribute("aria-pressed", "false");
+      expect(btn("Toggle agent panel")).toBeDisabled();
+      expect(btn("Toggle agent panel")).toHaveAttribute("aria-pressed", "true"); // ajan paneli görünür (centerFirst=false)
+      expect(btn("Toggle bottom panel")).not.toBeDisabled();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prev });
+    }
+  });
 
   it("her düğme kendi paneli açıp kapatır; aria-pressed ve tooltip kısayolu gösterir", () => {
     setup();
