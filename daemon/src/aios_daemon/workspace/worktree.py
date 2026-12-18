@@ -137,10 +137,18 @@ _C_ESCAPES = {
 }
 
 
-def _git_path_form(p: str) -> str:
+def _git_path_form(p: str, *, windows: bool | None = None) -> str:
     """Git'in yazdığı yolu karşılaştırma biçimine getirir. Windows'ta git `C:/Users/x` (ileri
-    eğik çizgi) yazar; ayrım yalnız ayırıcıdadır (büyük/küçük harf duyarlılığı korunur)."""
-    return p.replace("/", "\\") if os.sep == "\\" else p
+    eğik çizgi) yazar; `\\\\?\\` öneki atılır, ayırıcı birleştirilir ve büyük/küçük harf
+    normalize edilir (daemon'a ait yollar yalnız harf büyüklüğüyle ayrışamaz). realpath yok."""
+    if windows is None:
+        windows = os.sep == "\\"
+    if not windows:
+        return p
+    p = p.replace("/", "\\")
+    if p.startswith("\\\\?\\") and not p.startswith("\\\\?\\UNC\\"):
+        p = p[4:]
+    return p.lower()
 
 
 def _unquote_git_path(s: str) -> str:
