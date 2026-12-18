@@ -158,6 +158,8 @@ class ConfiguredProvider(BaseModel):
     source: ProviderSource
     binary: str | None = None
     base_url: str | None = None
+    thinking: bool | None = Field(default=None, strict=True)
+    max_tokens: int | None = Field(default=None, strict=True, ge=1)
     models: dict[str, str] = Field(default_factory=dict[str, str])
     removable: bool  # yalnız katman (overlay) girdileri silinebilir
 
@@ -183,6 +185,8 @@ class ProviderUpsert(BaseModel):
     # google_gemini_cli; local: openai_compatible_http (varsayılan)
     binary: str | None = None
     base_url: str | None = None
+    thinking: bool | None = Field(default=None, strict=True)
+    max_tokens: int | None = Field(default=None, strict=True, ge=1)
     models: dict[str, str] | None = None  # takma ad → model id; None → sürücü varsayılanı (cli)
     # Yalnız kimlikler: sunucu okunur takma adları üretir (arayüzdeki onay kutuları için).
     model_ids: list[str] | None = None

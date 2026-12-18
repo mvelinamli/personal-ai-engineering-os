@@ -65,6 +65,7 @@ def test_success_json_and_request_shape() -> None:
     assert res.model == "llama3"
     assert len(events) == 1 and events[0].kind == "message"
     body = seen[0]
+    assert "reasoning_effort" not in body and "max_tokens" not in body
     assert body["stream"] is False
     assert body["messages"][0] == {"role": "system", "content": "sys"}
     assert body["response_format"]["type"] == "json_schema"
@@ -268,3 +269,25 @@ def test_lines_after_done_are_ignored() -> None:
     )
     assert res.ok and res.raw_output == "ab"
     assert [e.summary for e in seen if e.kind == "message_delta"] == ["ab"]
+
+
+def test_generation_settings() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(r.content))
+        return _ok("{}")(r)
+
+    for thinking in (False, True):
+        adapter = OpenAICompatibleHttpAdapter(
+            "ollama",
+            base_url="http://localhost:11434/v1",
+            models={},
+            json_mode=True,
+            thinking=thinking,
+            max_tokens=256,
+            transport=httpx.MockTransport(handler),
+        )
+        assert asyncio.run(adapter.invoke(_req())).ok
+    assert [body["reasoning_effort"] for body in seen] == ["none", "medium"]
+    assert all(body["max_tokens"] == 256 for body in seen)

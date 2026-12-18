@@ -74,6 +74,8 @@ providers:
   # local_ollama:
   #   driver: "openai_compatible_http"
   #   base_url: "http://127.0.0.1:11434/v1"
+  #   thinking: false  # reasoning_effort: none (true: medium). Omit for server default.
+  #   max_tokens: 256  # positive output budget including reasoning. Omit for server default.
   #   max_concurrency: 1
   #   models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }
   # Optional: LM Studio (default port 1234) or llama.cpp server (default port 8080).

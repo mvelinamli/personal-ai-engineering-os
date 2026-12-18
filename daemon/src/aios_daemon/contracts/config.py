@@ -292,6 +292,8 @@ class ProviderConfig(BaseModel):
     driver: DriverName
     binary: str | None = None  # CLI sürücüleri
     base_url: str | None = None  # HTTP sürücüleri
+    thinking: bool | None = Field(default=None, strict=True)
+    max_tokens: int | None = Field(default=None, strict=True, ge=1)
     json_mode: Literal["json_schema", "json_object", "none"] = "json_schema"
     max_concurrency: int = Field(default=1, ge=1)
     cooldown_on_quota_sec: int = 900
@@ -315,6 +317,10 @@ class ProviderConfig(BaseModel):
     @model_validator(mode="after")
     def _check_driver_options(self) -> Self:
         errors: list[str] = []
+        if self.driver != "openai_compatible_http" and (
+            self.thinking is not None or self.max_tokens is not None
+        ):
+            errors.append("thinking and max_tokens require openai_compatible_http")
         if self.binary is not None:
             errors += binary_errors(self.binary)
         if self.driver not in TEMPLATED_DRIVERS:

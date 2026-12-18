@@ -1,5 +1,11 @@
 // connections ad alanı: İngilizce sözlük (kaynak). Anahtarlar `connections.` önekiyle başlar (ADR-011).
 export const connectionsEn = {
+  "connections.local.thinking": "Thinking mode",
+  "connections.local.default": "Server default",
+  "connections.local.on": "On",
+  "connections.local.off": "Off",
+  "connections.local.tokens": "Maximum output tokens",
+  "connections.local.save": "Save",
   "connections.title": "Connections",
   "connections.aria": "Connections",
   "connections.intro": "Connect the AI subscriptions and local models you already have. Nothing is called to check: this only looks for installed tools and running servers.",

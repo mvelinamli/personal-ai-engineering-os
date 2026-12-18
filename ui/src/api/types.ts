@@ -5,6 +5,9 @@ import type { components as EventComponents } from "./events.gen";
 import type { components } from "./schema.gen";
 
 type S = components["schemas"];
+export type BenchmarkRequest = S["BenchmarkRequest"];
+export type BenchmarkRun = S["BenchmarkRun"];
+export type BenchmarkPage = S["BenchmarkPage"];
 /** Pydantic varsayılanlı alanlar OpenAPI'de isteğe bağlı görünür; yanıtta her zaman bulunurlar. */
 type Filled<T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>;
 

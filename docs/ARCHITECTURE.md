@@ -465,6 +465,12 @@ providers:
     models: { fast: "qwen2.5-coder:7b", balanced: "qwen2.5-coder:14b" }
 ```
 
+Yerel HTTP sağlayıcılarında isteğe bağlı `thinking: false` isteğe `reasoning_effort: none`,
+`thinking: true` ise `reasoning_effort: medium` ekler. Sunucu ve model bu seçeneği desteklemelidir.
+`max_tokens: 256` gibi pozitif bir tam sayı, düşünme dahil çıktı bütçesini sınırlar. Bütçe
+dolarsa JSON yarım kalabilir. Belirtilmeyen ayarlar için sunucunun varsayılanları geçerlidir.
+Sağlayıcı güncellenirken gönderilmeyen değerler korunur, açık `null` değeri ayarı kaldırır.
+
 ### B. `~/.aios/routing_policy.yaml` (Yönlendirme Politikası — AI Lab diff önerebilir)
 ```yaml
 version: 1
@@ -664,3 +670,19 @@ Implementasyona başlarken reponun kökündeki `CLAUDE.md` dosyasına şu kurall
 * Tüm `git worktree` dizinleri mutlaka hedef reponun dışına (`~/.aios/worktrees/`) açılır.
 * Alt süreçlerde `stdout` ve `stderr` asla birleştirilmez; her alt süreç `start_new_session=True` ile açılır.
 * Yeni bir faz başlatılmadan önce mevcut fazın `ruff`, `pyright` ve `pytest` kapıları yeşil olmalıdır.
+### AI Lab yerel model karşılaştırması (v1)
+
+`GET /api/lab/benchmarks` yapılandırılmış yerel Ollama etiketlerini, çalışma durumunu ve son
+20 tamamlanmış karşılaştırmayı döndürür. `POST /api/lab/benchmarks` gövdesi örneğin
+`{"models":["qwen3.5:4b","qwen3.5:9b"]}` olabilir. Yalnızca yerel 11434 portundaki
+bir veya iki kayıtlı modeli kabul eder. Aynı anda tek karşılaştırma yapılır. Seçili
+modeller önceden yüklüyse boşaltılır. Başka model yüklüyse 409 döner. Bu sırada
+aynı sunucuda başka iş başlatılmamalıdır.
+
+Yükleme süresi ayrı tutulur. Her model sırayla belleğe alınır, üç sabit soruyu yanıtlar
+ve bellekten çıkarılır. AIOS yerel HTTP sürücüsü, JSON şeması, düşünme kapalı, en çok
+256 çıktı tokenı ve soru başına 120 saniye zaman aşımı kullanılır. Bağlam uzunluğu ve
+örnekleme ayarları Ollama varsayılanlarına bağlıdır. Hatalı yanıt ile çağrı hatası
+ayrı gösterilir. Her soru bir kez sorulduğundan bu ölçümler genel doğruluk tahmini
+değildir. Sonuçlar lab.db yanında `benchmarks-v1.json` dosyasına atomik yazılır.
+Yönlendirme, danışman ve gölge A/B istatistiklerine katılmaz.

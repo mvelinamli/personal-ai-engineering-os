@@ -90,8 +90,8 @@ export function clampSize(
   return Math.round(Math.min(hi, Math.max(l.min, value)));
 }
 /** Lab ve Ayarlar bölümleri (sol panelde listelenir, orta alanda gösterilir; ADR-010 D2/P5). */
-export type LabSection = "general" | "stats" | "shadow" | "advisor";
-export const LAB_SECTIONS: readonly LabSection[] = ["general", "stats", "shadow", "advisor"];
+export type LabSection = "general" | "stats" | "shadow" | "benchmark" | "advisor";
+export const LAB_SECTIONS: readonly LabSection[] = ["general", "stats", "shadow", "benchmark", "advisor"];
 export type SettingsSection = "health" | "providers" | "setup" | "language";
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["health", "providers", "setup", "language"];
 

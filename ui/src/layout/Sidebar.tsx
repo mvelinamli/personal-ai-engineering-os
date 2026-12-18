@@ -272,12 +272,14 @@ const LAB_LABEL = {
   general: "lab.tab.general",
   stats: "lab.tab.stats",
   shadow: "lab.tab.shadow",
+  benchmark: "lab.tab.benchmark",
   advisor: "lab.tab.advisor",
 } as const satisfies Record<LabSection, MessageKey>;
 const LAB_HINT = {
   general: "lab.section.general.hint",
   stats: "lab.section.stats.hint",
   shadow: "lab.section.shadow.hint",
+  benchmark: "lab.section.benchmark.hint",
   advisor: "lab.section.advisor.hint",
 } as const satisfies Record<LabSection, MessageKey>;
 const SETTINGS_LABEL = {

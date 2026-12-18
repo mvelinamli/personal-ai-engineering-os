@@ -3,8 +3,9 @@
 Durum lifespan'da `app.state.aios` (`DaemonState`) içine konur.
 """
 
+import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, cast
 
@@ -39,6 +40,7 @@ class DaemonState:
     policy_manager: PolicyManager  # routing_policy.yaml'ın tek yazıcısı (ADR-007 D10)
     sessions: SessionService  # ASK/DESIGN oturumları (ADR-008)
     models: ModelCatalogService  # model kataloğu + yerel keşif (ADR-012 D1)
+    benchmark_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
     def policy(self) -> RoutingPolicy:

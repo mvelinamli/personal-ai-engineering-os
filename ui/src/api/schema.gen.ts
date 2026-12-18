@@ -655,6 +655,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lab/benchmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Benchmarks */
+        get: operations["benchmarks_api_lab_benchmarks_get"];
+        put?: never;
+        /** Compare */
+        post: operations["compare_api_lab_benchmarks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/providers/health": {
         parameters: {
             query?: never;
@@ -1068,6 +1086,55 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** BenchmarkPage */
+        BenchmarkPage: {
+            /** Models */
+            models: string[];
+            /** Running */
+            running: boolean;
+            /** Runs */
+            runs: components["schemas"]["BenchmarkRun"][];
+        };
+        /** BenchmarkRequest */
+        BenchmarkRequest: {
+            /** Models */
+            models: string[];
+        };
+        /** BenchmarkResult */
+        BenchmarkResult: {
+            /** Model */
+            model: string;
+            /** Task */
+            task: string;
+            /** Expected */
+            expected: string;
+            /** Answer */
+            answer: string;
+            /** Correct */
+            correct: boolean;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Tokens In */
+            tokens_in: number | null;
+            /** Tokens Out */
+            tokens_out: number | null;
+            /** Error */
+            error: string | null;
+        };
+        /** BenchmarkRun */
+        BenchmarkRun: {
+            /** Load Ms */
+            load_ms?: {
+                [key: string]: number;
+            };
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Results */
+            results: components["schemas"]["BenchmarkResult"][];
+        };
         /** BootstrapResult */
         BootstrapResult: {
             /** Created Files */
@@ -1196,6 +1263,10 @@ export interface components {
             binary?: string | null;
             /** Base Url */
             base_url?: string | null;
+            /** Thinking */
+            thinking?: boolean | null;
+            /** Max Tokens */
+            max_tokens?: number | null;
             /** Models */
             models?: {
                 [key: string]: string;
@@ -2392,6 +2463,10 @@ export interface components {
             binary?: string | null;
             /** Base Url */
             base_url?: string | null;
+            /** Thinking */
+            thinking?: boolean | null;
+            /** Max Tokens */
+            max_tokens?: number | null;
             /** Models */
             models?: {
                 [key: string]: string;
@@ -4565,6 +4640,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    benchmarks_api_lab_benchmarks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkPage"];
+                };
+            };
+        };
+    };
+    compare_api_lab_benchmarks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BenchmarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

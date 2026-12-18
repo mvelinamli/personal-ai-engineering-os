@@ -312,6 +312,15 @@ async def providers_upsert(body: ProviderUpsert, request: Request) -> ProviderMu
         detected = await detected_binary_paths(await _probe(ctx))
     try:
         cfg = build_provider_config(expand_models(body), detected)
+        previous = merged.configs.get(body.name)
+        if body.kind == "local" and previous and previous.driver == cfg.driver:
+            # Preserve advanced options. Explicit null resets a setting, omission keeps it.
+            changes: dict[str, object] = {"base_url": cfg.base_url, "models": cfg.models}
+            if "thinking" in body.model_fields_set:
+                changes["thinking"] = cfg.thinking
+            if "max_tokens" in body.model_fields_set:
+                changes["max_tokens"] = cfg.max_tokens
+            cfg = previous.model_copy(update=changes)
         await asyncio.to_thread(save_overlay_provider, merged.overlay_path, body.name, cfg)
     except ProviderConfigError as exc:
         raise ApiException(

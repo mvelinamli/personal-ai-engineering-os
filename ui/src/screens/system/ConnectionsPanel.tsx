@@ -83,6 +83,50 @@ const CLI_NOTE: Partial<Record<DetectedCli["id"], MessageKey>> = {
   gemini: "connections.note.gemini",
 };
 
+type GenerationOptions = { thinking?: boolean | null; max_tokens?: number | null };
+
+function LocalOptions({ provider, disabled, children, onSave }: {
+  provider?: ConfiguredProvider;
+  disabled: boolean;
+  children: React.ReactNode;
+  onSave: (options: GenerationOptions) => void;
+}) {
+  const t = useT();
+  const fallback = t("connections.local.default");
+  const field = "mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-ink";
+  return (
+    <form className="space-y-2" onSubmit={(event) => {
+      event.preventDefault();
+      if (disabled) return;
+      const data = new FormData(event.currentTarget);
+      const thinking = data.get("thinking");
+      const tokens = data.get("tokens");
+      const reset = provider ? null : undefined;
+      onSave({
+        thinking: thinking ? thinking === "true" : reset,
+        max_tokens: tokens ? Number(tokens) : reset,
+      });
+    }}>
+      <fieldset disabled={disabled} className="flex flex-wrap gap-3 text-xs text-ink-2">
+        <label>
+          {t("connections.local.thinking")}
+          <select className={field} name="thinking" defaultValue={String(provider?.thinking ?? "")}>
+            <option value="">{fallback}</option>
+            <option value="true">{t("connections.local.on")}</option>
+            <option value="false">{t("connections.local.off")}</option>
+          </select>
+        </label>
+        <label>
+          {t("connections.local.tokens")}
+          <input className={field} type="number" name="tokens" min={1} max={Number.MAX_SAFE_INTEGER}
+            step={1} placeholder={fallback} defaultValue={provider?.max_tokens ?? ""} />
+        </label>
+      </fieldset>
+      {children}
+    </form>
+  );
+}
+
 export function ConnectionsPanel() {
   const api = useApi();
   const t = useT();
@@ -158,12 +202,12 @@ export function ConnectionsPanel() {
     );
   }
 
-  function connectLocal(s: DetectedLocalServer) {
+  function connectLocal(s: DetectedLocalServer, options: GenerationOptions) {
     const ids = selected[s.id] ?? [];
     if (ids.length === 0) return;
     const name = uniqueName(`local_${s.id.replace(/\W/g, "")}`, new Set(providers.map((p) => p.name)));
     void mutate(`local:${s.id}`, () =>
-      api.systemProviderUpsert({ name, kind: "local", base_url: s.base_url, model_ids: ids }),
+      api.systemProviderUpsert({ name, kind: "local", base_url: s.base_url, model_ids: ids, ...options }),
     );
   }
 
@@ -316,19 +360,21 @@ export function ConnectionsPanel() {
                         ))}
                       </fieldset>
                     )}
-                    <div className="flex items-center gap-2">
-                      <Button
-                        tone="primary"
-                        aria-label={t("connections.connectAria", { name: s.label })}
-                        disabled={chosen.length === 0 || busy !== null}
-                        onClick={() => connectLocal(s)}
-                      >
-                        {busy === `local:${s.id}` ? t("connections.connecting") : t("connections.connect")}
-                      </Button>
-                      {chosen.length === 0 && models.length > 0 && (
-                        <span className="text-xs text-ink-3">{t("connections.selectModels")}</span>
-                      )}
-                    </div>
+                    <LocalOptions disabled={busy !== null} onSave={(options) => connectLocal(s, options)}>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          tone="primary"
+                          aria-label={t("connections.connectAria", { name: s.label })}
+                          disabled={chosen.length === 0 || busy !== null}
+                          type="submit"
+                        >
+                          {busy === `local:${s.id}` ? t("connections.connecting") : t("connections.connect")}
+                        </Button>
+                        {chosen.length === 0 && models.length > 0 && (
+                          <span className="text-xs text-ink-3">{t("connections.selectModels")}</span>
+                        )}
+                      </div>
+                    </LocalOptions>
                   </div>
                 )}
               </li>
@@ -390,6 +436,22 @@ export function ConnectionsPanel() {
                       </Button>
                     )}
                   </div>
+                  {p.kind === "local" && (
+                    <LocalOptions
+                      key={JSON.stringify([p.thinking, p.max_tokens])}
+                      provider={p}
+                      disabled={!p.removable || busy !== null}
+                      onSave={(options) => void mutate(`save:${p.name}`, () =>
+                        api.systemProviderUpsert({
+                          name: p.name, kind: "local", base_url: p.base_url, models: p.models, ...options,
+                        }),
+                      )}
+                    >
+                      {p.removable && (
+                        <Button type="submit" disabled={busy !== null}>{t("connections.local.save")}</Button>
+                      )}
+                    </LocalOptions>
+                  )}
                   {!p.removable && <p className="text-xs text-ink-3">{t("connections.readOnly")}</p>}
                   {res && res !== "pending" && (
                     <p role="status" className="text-xs text-ink-2">

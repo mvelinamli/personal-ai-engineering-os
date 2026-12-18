@@ -25,6 +25,7 @@ from aios_daemon.api import (
     project_files,
     project_search,
     projects,
+    routes_benchmarks,
     routes_fs,
     routes_lab,
     routes_models,
@@ -560,6 +561,7 @@ def create_app(
     app.include_router(project_search.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_lab.router)
+    app.include_router(routes_benchmarks.router)
     app.include_router(routes_providers.router)
     app.include_router(ws.router)
     app.include_router(ws_events.router)

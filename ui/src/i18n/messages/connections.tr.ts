@@ -2,6 +2,12 @@
 import type { connectionsEn } from "./connections.en";
 
 export const connectionsTr: Record<keyof typeof connectionsEn, string> = {
+  "connections.local.thinking": "Düşünme modu",
+  "connections.local.default": "Sunucu varsayılanı",
+  "connections.local.on": "Açık",
+  "connections.local.off": "Kapalı",
+  "connections.local.tokens": "Maksimum çıktı tokenı",
+  "connections.local.save": "Kaydet",
   "connections.title": "Bağlantılar",
   "connections.aria": "Bağlantılar",
   "connections.intro": "Elinizdeki yapay zekâ aboneliklerini ve yerel modelleri bağlayın. Denetim için hiçbir model çağrılmaz: yalnızca kurulu araçlara ve çalışan sunuculara bakılır.",

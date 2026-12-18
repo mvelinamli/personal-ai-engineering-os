@@ -76,6 +76,8 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         base_url: str,
         models: dict[str, str],
         json_mode: bool,
+        thinking: bool | None = None,
+        max_tokens: int | None = None,
         api_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -83,6 +85,8 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
         self._base_url = base_url.rstrip("/")
         self._models = models
         self._json_mode = json_mode
+        self._thinking = thinking
+        self._max_tokens = max_tokens
         self._api_key = api_key
         self._transport = transport
         self.capabilities = AdapterCapabilities(
@@ -151,6 +155,10 @@ class OpenAICompatibleHttpAdapter(ProviderAdapter):
             messages.append({"role": "system", "content": req.system_prompt})
         messages.append({"role": "user", "content": req.prompt})
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": req.stream_text}
+        if self._thinking is not None:
+            payload["reasoning_effort"] = "medium" if self._thinking else "none"
+        if self._max_tokens is not None:
+            payload["max_tokens"] = self._max_tokens
         if req.stream_text:
             payload["stream_options"] = {"include_usage": True}
         if self._json_mode:

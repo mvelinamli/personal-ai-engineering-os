@@ -584,6 +584,7 @@ def build_provider_config(
             data["binary"] = body.binary
         if spec.parser_mode is not None:
             data["parser_mode"] = spec.parser_mode
+    data.update(thinking=body.thinking, max_tokens=body.max_tokens)
     try:
         return ProviderConfig.model_validate(data)
     except ValueError as exc:  # pydantic ValidationError ValueError alt sınıfıdır
@@ -616,6 +617,8 @@ def to_view(name: str, cfg: ProviderConfig, source: str, *, removable: bool) -> 
         source="overlay" if source == "overlay" else "config",
         binary=cfg.binary,
         base_url=cfg.base_url,
+        thinking=cfg.thinking,
+        max_tokens=cfg.max_tokens,
         models=dict(cfg.models),
         removable=removable,
     )

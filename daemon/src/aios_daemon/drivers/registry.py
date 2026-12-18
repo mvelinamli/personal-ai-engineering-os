@@ -87,6 +87,8 @@ def _http(
         name,
         base_url=cfg.base_url,
         models=cfg.models,
+        thinking=cfg.thinking,
+        max_tokens=cfg.max_tokens,
         json_mode=cfg.json_mode != "none",
     )
 

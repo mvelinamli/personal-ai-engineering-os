@@ -33,6 +33,9 @@ import type {
   LabModelsResponse,
   AdvisorAnalyzeRequest,
   AdvisorReport,
+  BenchmarkPage,
+  BenchmarkRun,
+  BenchmarkRequest,
   LabStatsSnapshot,
   PolicyApplyRequest,
   PolicyApplyResponse,
@@ -500,6 +503,9 @@ export class ApiClient {
     this.request<LabExecutionsResponse>("GET", `/api/lab/executions${qs(q)}`);
 
   // --- lab: istatistik / gölge / danışman / politika (ADR-007 D8-D11) ---
+  labBenchmarks = () => this.request<BenchmarkPage>("GET", "/api/lab/benchmarks");
+  labBenchmarkRun = (body: BenchmarkRequest) =>
+    this.request<BenchmarkRun>("POST", "/api/lab/benchmarks", body);
   labStats = (q: LabFilter) => this.request<LabStatsSnapshot>("GET", `/api/lab/stats${qs(q)}`);
   labShadowStatus = () => this.request<ShadowStatusResponse>("GET", "/api/lab/shadow/status");
   labShadow = (q: LabFilter & { limit?: number; offset?: number }) =>

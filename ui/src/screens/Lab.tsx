@@ -11,6 +11,7 @@ import { useOptionalShell, type LabSection } from "../layout/shellState";
 import { fmtMs, fmtPct, fmtTime } from "../lib/labels";
 import { AdvisorTab } from "./lab/AdvisorTab";
 import { ShadowTab } from "./lab/ShadowTab";
+import { BenchmarkTab } from "./lab/BenchmarkTab";
 import { StatsTab } from "./lab/StatsTab";
 import { DAY_OPTIONS, DEFAULT_FILTER, FilterBar } from "./lab/shared";
 
@@ -24,10 +25,11 @@ function yesNo(v: boolean | null | undefined): string {
 }
 
 type LabTab = LabSection;
-const LAB_TABS: { id: LabTab; labelKey: "lab.tab.general" | "lab.tab.stats" | "lab.tab.shadow" | "lab.tab.advisor" }[] = [
+const LAB_TABS: { id: LabTab; labelKey: "lab.tab.general" | "lab.tab.stats" | "lab.tab.shadow" | "lab.tab.benchmark" | "lab.tab.advisor" }[] = [
   { id: "general", labelKey: "lab.tab.general" },
   { id: "stats", labelKey: "lab.tab.stats" },
   { id: "shadow", labelKey: "lab.tab.shadow" },
+  { id: "benchmark", labelKey: "lab.tab.benchmark" },
   { id: "advisor", labelKey: "lab.tab.advisor" },
 ];
 
@@ -101,7 +103,7 @@ export function Lab() {
         <kbd className="rounded border border-line px-1">Cmd+K</kbd>
         {t("lab.intro").split("{kbd}")[1]}
       </p>
-      <div role="tablist" aria-label={t("lab.tablist")} className="flex gap-1 border-b border-line">
+      <div role="tablist" aria-label={t("lab.tablist")} className="flex flex-wrap gap-1 border-b border-line">
         {LAB_TABS.map((x, i) => (
           <button
             key={x.id}
@@ -133,7 +135,8 @@ export function Lab() {
         ))}
       </div>
       <div role="tabpanel" id={`lab-panel-${tab}`} aria-labelledby={`lab-tab-${tab}`} tabIndex={0} className="space-y-4">
-        {tab !== "general" && <FilterBar key={JSON.stringify(filter)} value={filter} onApply={setFilter} />}
+        {tab === "benchmark" && <BenchmarkTab refresh={refresh} />}
+        {tab !== "general" && tab !== "benchmark" && <FilterBar key={JSON.stringify(filter)} value={filter} onApply={setFilter} />}
         {tab === "general" && <LabGeneral refresh={refresh} />}
         {tab === "stats" && <StatsTab filter={filter} refresh={refresh} />}
         {tab === "shadow" && <ShadowTab filter={filter} refresh={refresh} />}

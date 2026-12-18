@@ -277,3 +277,19 @@ def test_setup_mode_still_guarded(setup: tuple[TestClient, AppRuntime]) -> None:
     client, _ = setup
     assert client.get("/api/system/providers").status_code == 401
     assert isinstance(HttpResponse(200, ""), HttpResponse)
+
+
+def test_local_generation_settings(full: Daemon) -> None:
+    path = "/api/system/providers"
+    for invalid in (0, -1, True, 1.5):
+        assert (
+            full.client.post(path, headers=H(full), json={**LM, "max_tokens": invalid}).status_code
+            == 422
+        )
+    for patch in ({"thinking": False, "max_tokens": 256}, {}):
+        response = full.client.post(path, headers=H(full), json={**LM, **patch})
+        provider = response.json()["provider"]
+        assert provider["thinking"] is False and provider["max_tokens"] == 256
+    response = full.client.post(path, headers=H(full), json={**LM, "thinking": None})
+    provider = response.json()["provider"]
+    assert provider["thinking"] is None and provider["max_tokens"] == 256

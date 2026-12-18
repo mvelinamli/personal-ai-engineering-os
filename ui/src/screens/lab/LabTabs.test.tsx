@@ -672,3 +672,53 @@ describe("gölge neden etiketleri", () => {
     expect(shadowReasonLabel(null)).toBe("—");
   });
 });
+
+describe("AI Lab benchmark", () => {
+  const models = ["qwen3.5:4b", "qwen3.5:9b"];
+  const snapshot = {
+    started_at: "2026-12-18T09:01:00Z",
+    load_ms: { "qwen3.5:4b": 3200 },
+    results: models.map((model, i) => ({
+      model, task: "logic", expected: "Ece,Can", answer: i ? "Can,Ece" : "Ece,Can",
+      correct: i === 0, duration_ms: i ? 1245 : 610, tokens_in: 34, tokens_out: 8, error: null,
+    })),
+  };
+
+  it("iki farklı modeli çalıştırır, geçmişi ve yanlış yanıtı gösterir", async () => {
+    let ran = false;
+    const calls = setup({
+      "GET /api/lab/benchmarks": () => ({ body: { models, running: false, runs: ran ? [snapshot] : [] } }),
+      "POST /api/lab/benchmarks": () => { ran = true; return { body: snapshot }; },
+    });
+    openTab("Benchmark");
+    const second = await screen.findByLabelText("Model B");
+    expect(second).toHaveValue(models[1]);
+    expect(within(second).queryByRole("option", { name: models[0] })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Testi başlat" }));
+    expect(await screen.findByText("Beklenen · Ece,Can")).toBeInTheDocument();
+    expect(screen.getByText("3200 ms")).toBeInTheDocument();
+    expect(screen.getByLabelText("Test geçmişi")).toHaveValue(snapshot.started_at);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([
+      { method: "POST", url: "/api/lab/benchmarks", body: { models } },
+    ]);
+  });
+
+  it("mevcut test sırasında ikinci bir test başlatmaz", async () => {
+    setup({ "GET /api/lab/benchmarks": { body: { models, running: true, runs: [] } } });
+    openTab("Benchmark");
+    expect(await screen.findByText("Test sürüyor…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Testi başlat" })).toBeDisabled();
+  });
+
+  it("tek model ve istek hatasını destekler", async () => {
+    const calls = setup({
+      "GET /api/lab/benchmarks": { body: { models, running: false, runs: [] } },
+      "POST /api/lab/benchmarks": err(500, "internal", "test başarısız"),
+    });
+    openTab("Benchmark");
+    fireEvent.change(await screen.findByLabelText("Model B"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Testi başlat" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("test başarısız");
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ models: [models[0]] });
+  });
+});

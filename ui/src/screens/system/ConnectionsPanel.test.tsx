@@ -50,7 +50,7 @@ const DETECTION = {
 const LIST = {
   providers: [
     { name: "claude_cli", driver: "claude_code_cli", kind: "cli", source: "config", models: { sonnet: "x" }, removable: false },
-    { name: "local_old", driver: "openai_compatible_http", kind: "local", source: "overlay", base_url: "http://127.0.0.1:1/v1", models: { a: "a" }, removable: true },
+    { name: "local_old", driver: "openai_compatible_http", kind: "local", source: "overlay", base_url: "http://127.0.0.1:1/v1", models: { a: "a" }, thinking: false, max_tokens: 256, removable: true },
   ],
   overlay_errors: [],
   restart_pending: false,
@@ -128,6 +128,24 @@ describe("ConnectionsPanel", () => {
       model_ids: ["qwen2.5-coder:7b"],
     });
     expect(within(screen.getByTestId("server-lmstudio")).getByText("Çalışmıyor")).toBeInTheDocument();
+  });
+
+  it("yerel ayarlar kapalı modunu gösterir, model adını korur ve varsayılana döner", async () => {
+    const { calls } = setup();
+    const box = within(await screen.findByTestId("provider-local_old"));
+    const mode = box.getByLabelText("Düşünme modu");
+    const tokens = box.getByLabelText("Maksimum çıktı tokenı");
+    expect(mode).toHaveValue("false");
+    expect(tokens).toHaveValue(256);
+    fireEvent.change(tokens, { target: { value: "0" } });
+    fireEvent.click(box.getByRole("button", { name: "Kaydet" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    fireEvent.change(mode, { target: { value: "" } });
+    fireEvent.change(tokens, { target: { value: "" } });
+    fireEvent.click(box.getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+      name: "local_old", models: { a: "a" }, thinking: null, max_tokens: null,
+    }));
   });
 
   it("elle girilen adres taranır (scan_url)", async () => {
