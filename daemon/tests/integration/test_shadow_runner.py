@@ -737,6 +737,10 @@ def _alive(pid: int) -> bool:
     return True
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="os.kill(pid, 0)/getpgid/killpg Unix'e özgü; Windows'ta CTRL_C_EVENT (ADR-014 D8)",
+)
 def test_preempt_kills_real_subprocess_group(tmp_path: Path) -> None:
     run(lambda: _preempt_kills_group(tmp_path))
 
