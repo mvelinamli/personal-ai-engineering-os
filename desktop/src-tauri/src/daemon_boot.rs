@@ -174,12 +174,23 @@ fn default_daemon_command(dir: &Path) -> String {
     )
 }
 
-/// Windows: `cmd.exe /d /s /c` altında çalışır; yol çift tırnaklıdır (Windows yollarında `"` olamaz).
+/// Windows komut satırı için çift tırnaklı yol (platformdan bağımsız, her platformda test edilir).
+/// `CommandLineToArgvW` kapanış tırnağından önceki `\` dizisini kaçış sayar (`C:\x\"` → `"`):
+/// sondaki ters eğik çizgiler iki katına çıkarılır. Windows yollarında `"` olamaz. Bilinen sınır:
+/// `cmd.exe` tırnak içinde bile `%VAR%` genişletir ve bunu güvenle kaçırmanın yolu yoktur; `%`
+/// içeren proje yolları desteklenmez (ADR-014).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn windows_quote_path(path: &str) -> String {
+    let trailing = path.len() - path.trim_end_matches('\\').len();
+    format!("\"{path}{}\"", "\\".repeat(trailing))
+}
+
+/// Windows: `cmd.exe /d /s /c` altında çalışır; yol çift tırnaklıdır.
 #[cfg(windows)]
 fn default_daemon_command(dir: &Path) -> String {
     format!(
-        "uv run --project \"{}\" python -m aios_daemon.api",
-        dir.to_string_lossy()
+        "uv run --project {} python -m aios_daemon.api",
+        windows_quote_path(&dir.to_string_lossy())
     )
 }
 
@@ -988,6 +999,14 @@ mod tests {
             v,
             serde_json::json!({"state": "external", "base_url": BASE_URL, "message": null})
         );
+    }
+
+    #[test]
+    fn windows_quote_path_doubles_trailing_backslashes() {
+        assert_eq!(windows_quote_path(r"C:\a b\d"), r#""C:\a b\d""#);
+        assert_eq!(windows_quote_path(r"C:\a b\d\"), r#""C:\a b\d\\""#);
+        assert_eq!(windows_quote_path(r"C:\"), r#""C:\\""#);
+        assert_eq!(windows_quote_path(r"C:\x\\"), r#""C:\x\\\\""#);
     }
 
     #[cfg(windows)]

@@ -131,3 +131,18 @@ ayarıdır; daemon `git`'i alt süreç olarak çağırır, çıktıyı `\r\n`'e 
   Job atamasından önce doğan torunlar (çok kısa pencere), asyncio Proactor döngüsü + uvicorn
   etkileşimi, `.cmd` sürücülerinin gerçek çağrıları, Defender/antivirüs kaynaklı gecikmeler.
   İlk Windows CI koşusu bu maddeler için gerçek veridir; bilgi amaçlı adımlar ona göre katılaştırılır.
+
+## Ek: bağımsız denetim düzeltmeleri
+- **NTFS 8.3 kısa adlar (D7):** Windows'ta `parse_rel`, `~<rakam>` içeren her bileşeni (`GIT~1`,
+  `NODEMO~1`) reddeder; ad tabanlı `.git`/`HIDDEN_*` denetimi kısa adla aşılamaz. Gerçek ada çözme
+  yerine ret seçildi (basit, yarışsız; bedeli `a~1` adlı meşru dosyaların reddi). `project_search`
+  aynı `parse_rel`'i kullanır. Ayrılmış aygıt adları (`CON`, `NUL.txt`, `COM1-9`, `LPT1-9`) da reddedilir.
+- **Job ataması (D1):** çocuk `CREATE_SUSPENDED` ile başlar, Job'a atandıktan sonra
+  `CreateToolhelp32Snapshot` + `ResumeThread` ile sürdürülür (torun kaçışı penceresi kapandı).
+  Job oluşturulamazsa `taskkill /T` yedeği kalır. Sürdürme başarısızsa çocuk öldürülür.
+- **Komut tırnaklama:** `windows_quote_path` sondaki `\` dizisini ikiler (`CommandLineToArgvW`).
+  `%` içeren proje yolları desteklenmez (cmd, tırnak içinde `%VAR%` genişletir).
+- **CI:** `daemon-windows`'a `ruff format --check` eklendi. `continue-on-error` adımları (pyright, tüm
+  testler, `cargo test`) ilk yeşil koşudan sonra kaldırılacaktır.
+- **Sürüm:** `release.yml`'de Windows girişi, CI `desktop-windows` ve `daemon-windows` ilk kez yeşil
+  olunca açılır.

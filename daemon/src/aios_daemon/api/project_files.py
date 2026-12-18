@@ -15,6 +15,7 @@ import asyncio
 import errno
 import logging
 import os
+import re
 import stat
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, overload
@@ -52,6 +53,25 @@ def _bad(code: str, message: str, status: int = 400) -> ApiException:
     return ApiException(status, code, message)
 
 
+# Windows: ayrılmış aygıt adları (uzantılı biçimleri de, örn. `NUL.txt`) ve NTFS 8.3 kısa ad
+# takma adları (`GIT~1` == `.git`, `NODEMO~1` == `node_modules`). Yol denetimi ad tabanlıdır
+# (Windows'ta O_NOFOLLOW/dir_fd zinciri yok); kısa adı gerçek ada çözmek yerine `~<rakam>` içeren
+# her bileşen güvenli tarafta reddedilir (ADR-014 D7).
+_WIN_RESERVED = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$"}
+    | {f"{d}{i}" for d in ("com", "lpt") for i in "123456789¹²³"}
+)
+_SHORT_NAME = re.compile(r"~\d")
+
+
+def _windows_bad_component(part: str) -> bool:
+    if ":" in part or part != part.rstrip(". "):
+        return True  # C:x, ADS, "a."
+    if _SHORT_NAME.search(part):
+        return True
+    return part.split(".", 1)[0].rstrip(" ").casefold() in _WIN_RESERVED
+
+
 def parse_rel(raw: str) -> tuple[str, ...]:
     """İstemci yolunu doğrular; bileşen demeti döner (boş = kök)."""
     if "\x00" in raw or "\\" in raw:
@@ -60,8 +80,8 @@ def parse_rel(raw: str) -> tuple[str, ...]:
         raise _bad("invalid_path", "path must be relative to the project root")
     parts = tuple(p for p in raw.split("/") if p not in ("", "."))
     for part in parts:
-        if is_windows() and (":" in part or part != part.rstrip(". ")):
-            raise _bad("invalid_path", "path contains forbidden characters")  # C:x, ADS, "a."
+        if is_windows() and _windows_bad_component(part):
+            raise _bad("invalid_path", "path contains forbidden characters")
         if part == "..":
             raise _bad("invalid_path", "path must not contain '..'")
         if part.lower() == ".git":

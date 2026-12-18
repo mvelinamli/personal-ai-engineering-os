@@ -276,3 +276,41 @@ def test_real_windows_run_captures_streams_separately(tmp_path: Path) -> None:
         )
     )
     assert res.ok and res.stdout.strip() == "o" and res.stderr.strip() == "e"
+
+
+# --- parse_rel: Windows ad denetimleri (8.3 kısa ad, aygıt adları) -----------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "GIT~1/config",
+        "a/NODEMO~1",
+        "sub/PROGRA~2/x",
+        "~1",
+        "CON",
+        "nul",
+        "a/NUL.txt",
+        "Com1",
+        "lpt9.log",
+        "AUX.tar.gz",
+        "COM\u00b9",
+    ],
+)
+def test_parse_rel_windows_rejects(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    from aios_daemon.api.errors import ApiException
+
+    monkeypatch.setattr(project_files, "is_windows", lambda: True)
+    with pytest.raises(ApiException):
+        project_files.parse_rel(raw)
+
+
+def test_parse_rel_windows_allows_normal_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_files, "is_windows", lambda: True)
+    assert project_files.parse_rel("src/console.py") == ("src", "console.py")
+    assert project_files.parse_rel("docs/com10.txt") == ("docs", "com10.txt")
+
+
+def test_parse_rel_unix_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_files, "is_windows", lambda: False)
+    assert project_files.parse_rel("GIT~1/NUL") == ("GIT~1", "NUL")

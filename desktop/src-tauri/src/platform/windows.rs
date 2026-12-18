@@ -19,12 +19,16 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Console::{
     AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler, CTRL_BREAK_EVENT,
 };
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
     TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
+use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
 use crate::daemon_boot::BootConfig;
 
@@ -33,6 +37,7 @@ pub type GroupId = u32;
 
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
 /// `GroupId` → Job Object tanıtıcısı (`HANDLE` tamsayı olarak; iş parçacıkları arası güvenli).
 fn jobs() -> &'static Mutex<HashMap<GroupId, isize>> {
@@ -70,17 +75,60 @@ fn comspec() -> PathBuf {
 }
 
 /// `cmd.exe /d /s /c "<cmd>"` (`/d` AutoRun'ı atlar, `/s` dış tırnakları soyar), yeni süreç grubu,
-/// konsol penceresi yok, stdin NUL, stdout/stderr ayrı dosyalar. Çocuk bir Job Object'e atanır.
+/// konsol penceresi yok, stdin NUL, stdout/stderr ayrı dosyalar. Çocuk `CREATE_SUSPENDED` ile
+/// başlar, Job Object'e atanır, ancak ondan sonra sürdürülür: böylece atamadan önce torun
+/// doğurup Job'un dışına kaçamaz. `std::process::Child` iş parçacığı tanıtıcısını vermediği için
+/// ana iş parçacığı `CreateToolhelp32Snapshot` ile pid'ye göre bulunur (askıdaki süreçte tek iş
+/// parçacığı vardır; `NtResumeProcess` belgelenmemiş ntdll API'sidir, bu yüzden seçilmedi).
 pub fn spawn_daemon_process(config: &BootConfig, out: File, err: File) -> io::Result<Child> {
     let mut cmd = Command::new(comspec());
     cmd.raw_arg(format!("/d /s /c \"{}\"", config.shell_command()))
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
-        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    let child = cmd.spawn()?;
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    let mut child = cmd.spawn()?;
+    // Job atanamasa bile (yedek: `taskkill /T`) süreç sürdürülür.
     attach_job(&child);
+    if let Err(e) = resume_main_thread(child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
     Ok(child)
+}
+
+/// Askıdaki sürecin iş parçacıklarını sürdürür (yalnız ana iş parçacığı vardır).
+fn resume_main_thread(pid: u32) -> io::Result<()> {
+    // SAFETY: Toolhelp anlık görüntüsü ve iş parçacığı tanıtıcıları; hepsi kapatılır.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snap == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut resumed = false;
+        let mut more = Thread32First(snap, &mut entry) != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                let th = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                if !th.is_null() {
+                    if ResumeThread(th) != u32::MAX {
+                        resumed = true;
+                    }
+                    CloseHandle(th);
+                }
+            }
+            more = Thread32Next(snap, &mut entry) != 0;
+        }
+        CloseHandle(snap);
+        if resumed {
+            Ok(())
+        } else {
+            Err(io::Error::other("askıdaki çocuk süreç sürdürülemedi"))
+        }
+    }
 }
 
 /// En iyi çaba: job oluşturulamazsa `force_kill` `taskkill /T`'ye düşer.
@@ -152,6 +200,10 @@ pub fn request_stop(id: GroupId) {
     unsafe {
         FreeConsole();
         if AttachConsole(id) != 0 {
+            // `SetConsoleCtrlHandler(None, 1)` yalnız CTRL+C'yi bu süreçte yok sayar. CTRL_BREAK
+            // yok sayılmaz; ama olay yalnız `id` grubuna (çocuğun `CREATE_NEW_PROCESS_GROUP`'u)
+            // gider, bizim sürecimiz o grupta değildir. Bağlı olduğumuz konsolun diğer ortak
+            // alıcıları için CTRL+C bastırması ek güvencedir.
             SetConsoleCtrlHandler(None, 1);
             GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, id);
             // Olayın dağıtılması için kısa pay; kendi sürecimiz yok sayar.

@@ -130,12 +130,15 @@ jobs:
           git config --global init.defaultBranch main
           git config --global core.autocrlf false
       - run: uv run ruff check .
+      - run: uv run ruff format --check .
       - name: Windows'a özgü testler (katı)
         run: uv run pytest -q tests/unit/test_windows_support.py
       - name: pyright (bilgi amaçlı)
+        # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
         continue-on-error: true
         run: uv run pyright
       - name: tüm testler (bilgi amaçlı, POSIX'e bağlı modüller conftest'te atlanır)
+        # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
         continue-on-error: true
         run: uv run pytest -q
 
@@ -164,5 +167,6 @@ jobs:
           echo '<!doctype html><title>ci</title>' > ../../ui/dist/index.html
       - run: cargo clippy --all-targets -- -D warnings
       - name: cargo test (bilgi amaçlı, tests/boot_windows.rs gerçek süreç başlatır)
+        # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
         continue-on-error: true
         run: cargo test
