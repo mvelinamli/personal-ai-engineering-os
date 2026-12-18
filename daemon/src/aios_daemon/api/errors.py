@@ -94,6 +94,18 @@ _ABS_PATH = re.compile(
 _WSEG = r"[^\s\\/:'\"),;]+"
 _WSEP = r"[\\/]+"
 _WTAIL = rf"{_WSEG}(?:{_WSEP}{_WSEG})*(?:{_WSEP})?"
+# Tırnaklı Windows yolu (`'C:\a b\c.txt'`, `"\\?\C:\x y"`, `'\\srv\share\a b'`): boşluklu yolların
+# kuyruğu sızmasın diye kapanış tırnağına dek tek yol sayılır; tırnaklar korunur. Çift tırnaklı
+# yol `'` içerebilir (`"C:\Users\O'Brien\f.py"`). Tek tırnaklıda `'` yalnız ardından boşluk/
+# noktalama/metin sonu gelirse kapanıştır; aksi `'` yolun parçasıdır (`'C:\O'Brien\f.py'`), ama
+# ardından yeni bir yol başlangıcı (`'C:\`, `'\\`) geliyorsa tarama orada kesilir: her başlangıç
+# bir sonrakine dek tarar, zaman doğrusal kalır. Kapanış yoksa eşleşme yok, metin normal kola düşer.
+_WSTART = r"(?:(?:\\\\[?.]\\)?[A-Za-z]:[\\/]|\\\\)"
+_SQ_END = r"[\s,.;:)\]}]|\Z"
+_QUOTED_WIN = re.compile(
+    rf"""(?P<dq>")(?P<dp>{_WSTART}[^"\r\n]*)"|"""
+    rf"""(?P<sq>')(?P<sp>{_WSTART}(?:[^'"\r\n]|'(?!{_SQ_END}|{_WSTART}))*)'(?={_SQ_END})"""
+)
 _WIN_PATH = re.compile(
     r"(?<![\w./~\\-])(?:"
     rf"(?:\\\\[?.]\\)?[A-Za-z]:(?:\\+{_WTAIL}|/+{_WSEG}{_WSEP}{_WTAIL})"  # sürücü
@@ -133,6 +145,9 @@ def mask_paths(text: str) -> str:
             return raw
         return _file_name(raw)
 
+    text = _QUOTED_WIN.sub(
+        lambda m: f'"{_file_name(m["dp"])}"' if m["dp"] else f"'{_file_name(m['sp'])}'", text
+    )
     text = _FILE_URL.sub(lambda m: _file_name(m.group(0)), text)
     return _ABS_PATH.sub(repl, _WIN_PATH.sub(lambda m: _file_name(m.group(0)), text))
 

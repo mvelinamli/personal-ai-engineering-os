@@ -614,6 +614,52 @@ def test_pathspec_env_vars_do_not_affect_read_only_diff(
     assert "+    return 7" in ro.text
 
 
+def test_read_only_diff_sees_same_size_edit_in_fresh_worktree(mgr: WorktreeManager) -> None:
+    """Regresyon (deterministik): özel indeks kopyası "şimdi" mtime'lı olursa git, girdi
+    mtime'ı kopya mtime'ından eski olduğu için girdiyi güvenir (racy değil) ve aynı boyutlu,
+    mtime'ı girdiyle aynı düzenlemeyi (`return 1` -> `return 7`) kaçırır. Gerçek indeksin mtime'ı
+    girdi mtime'ına eşitlenince girdi racy olur; kopya mtime'ı korunursa git içeriği yeniden okur.
+    ctime/inode karşılaştırması test dışı bırakılır (`core.trustctime=false`)."""
+
+    async def scenario() -> None:
+        base = await mgr.resolve_commit("main")
+        wt = await mgr.create("r1", "T1", base)
+        root = Path(wt.path)
+        p = root / "src" / "a.py"
+        before = p.read_text()
+        assert "return 1" in before
+        t_ns = (os.stat(p).st_mtime_ns // 1_000_000_000) * 1_000_000_000 - 10_000_000_000
+        # Girdinin kayıtlı mtime'ı tam saniye (nsec=0) ve geçmişte olsun: indeksi yeniden yaz.
+        os.utime(p, ns=(t_ns, t_ns))
+        sh_git(root, "config", "core.trustctime", "false")
+        sh_git(root, "update-index", "--refresh")
+        idx = Path(sh_git(root, "rev-parse", "--git-path", "index"))
+        if not idx.is_absolute():
+            idx = root / idx
+        p.write_text(before.replace("return 1", "return 7"))  # aynı boyut
+        os.utime(p, ns=(t_ns, t_ns))  # girdinin kayıtlı mtime'ı ile birebir aynı
+        os.utime(idx, ns=(t_ns, t_ns))  # gerçek indeks mtime'ı = girdi mtime'ı => racy
+        ro = await mgr.read_only_diff(wt, 1 << 20)
+        assert {f.path: f.added for f in ro.files}.get("src/a.py") == 1
+        assert "+    return 7" in ro.text
+
+    asyncio.run(scenario())
+
+
+def test_private_index_copy_preserves_mtime(tmp_path: Path) -> None:
+    from aios_daemon.workspace import worktree as wt_mod
+
+    src = tmp_path / "index"
+    src.write_bytes(b"DIRC")
+    os.utime(src, ns=(1_600_000_000_123_456_789, 1_600_000_001_987_654_321))
+    tmp = wt_mod._copy_index(src)  # pyright: ignore[reportPrivateUsage]
+    assert tmp is not None
+    try:
+        assert os.stat(tmp).st_mtime_ns == os.stat(src).st_mtime_ns
+    finally:
+        os.unlink(tmp)
+
+
 def test_ro_env_strips_pathspec_variables(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
     monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
