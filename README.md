@@ -131,7 +131,7 @@ from a repository checkout, so you need:
    - macOS: `launchctl setenv AIOS_DAEMON_DIR "$HOME/src/aios/daemon"`, then restart the app (repeat
      after a reboot, or use a LaunchAgent).
    - Linux: `export AIOS_DAEMON_DIR=$HOME/src/aios/daemon` in `~/.profile` (log out and in), or set
-     `Exec=env AIOS_DAEMON_DIR=... aios` in the `.desktop` file.
+     `Exec=env AIOS_DAEMON_DIR=... aios-desktop` in the `.desktop` file.
 3. macOS only: remove the quarantine flag of the unsigned app,
    `xattr -dr com.apple.quarantine /Applications/aios.app`.
 

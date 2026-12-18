@@ -132,7 +132,7 @@ klonundan başlatır; bu yüzden şunlar gerekir:
    - macOS: `launchctl setenv AIOS_DAEMON_DIR "$HOME/src/aios/daemon"`, ardından uygulamayı yeniden
      açın (yeniden başlatma sonrası tekrarlayın ya da LaunchAgent kullanın).
    - Linux: `~/.profile` içine `export AIOS_DAEMON_DIR=$HOME/src/aios/daemon` (oturumu kapatıp açın)
-     ya da `.desktop` dosyasında `Exec=env AIOS_DAEMON_DIR=... aios`.
+     ya da `.desktop` dosyasında `Exec=env AIOS_DAEMON_DIR=... aios-desktop`.
 3. Yalnız macOS: imzasız uygulamanın karantina bayrağını kaldırın,
    `xattr -dr com.apple.quarantine /Applications/aios.app`.
 
