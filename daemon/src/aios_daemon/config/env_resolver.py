@@ -36,6 +36,10 @@ def parse_env_output(text: str) -> dict[str, str]:
 
 async def resolve_login_env(shell: str | None = None, timeout: float = 5) -> dict[str, str]:
     """``$SHELL -l -i -c`` ile env alır; hata/zaman aşımında os.environ'a düşer."""
+    if (
+        proc.is_windows()
+    ):  # login kabuğu yok (ADR-014 D4): süreç ortamı + kayıt defteri PATH'i yeter
+        return dict(os.environ)
     sh = shell or os.environ.get("SHELL") or "/bin/zsh"
     script = f"echo {START_MARK}; env; echo {END_MARK}"
     try:

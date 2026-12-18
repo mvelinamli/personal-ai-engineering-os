@@ -2,6 +2,10 @@
 
 SQLite `-wal`/`-shm` dosyalarını ana veritabanının kipiyle açar; yine de mevcut (eski kurulumdan
 kalma) dosyalar da sıkılaştırılır. Alt katman: hiçbir iç modülü import etmez.
+
+Windows (ADR-014 D6): POSIX kipleri yoktur; `chmod` yalnız salt-okunur bayrağını etkiler. Gizlilik
+kullanıcı profilinin (`%USERPROFILE%\\.aios`) miras ACL'ine bırakılır; kip işlemleri atlanır
+(`chmod_private`), sahip denetimi (`getuid`) zaten `hasattr` ile korunur.
 """
 
 import contextlib
@@ -10,11 +14,25 @@ import os
 import uuid
 from pathlib import Path
 
+from aios_daemon.osutil.proc import is_windows
+
 _SQLITE_SUFFIXES = ("", "-wal", "-shm", "-journal")
 # Sabit bağ kurulamayan dosya sistemlerinde O_EXCL yedeğine düşülen hatalar.
 _LINK_FALLBACK_ERRNOS = frozenset(
     {errno.EPERM, errno.ENOTSUP, errno.EXDEV, errno.ENOSYS, errno.EACCES}
 )
+
+
+def chmod_private(path: str | Path, mode: int) -> None:
+    """`os.chmod`; Windows'ta hiçbir şey yapmaz (kip anlamsız, 0o444 salt-okunur bırakırdı)."""
+    if not is_windows():
+        os.chmod(path, mode)
+
+
+def fchmod_private(fd: int, mode: int) -> None:
+    """`os.fchmod`; Windows'ta (yok / anlamsız) hiçbir şey yapmaz."""
+    if not is_windows():
+        os.fchmod(fd, mode)
 
 
 def prepare_private_db(path: Path) -> None:
@@ -30,7 +48,7 @@ def restrict_sqlite_files(path: Path) -> None:
     """Veritabanı ve var olan `-wal`/`-shm`/`-journal` dosyalarını 0600 yapar."""
     for suffix in _SQLITE_SUFFIXES:
         with contextlib.suppress(FileNotFoundError):
-            os.chmod(f"{path}{suffix}", 0o600)
+            chmod_private(f"{path}{suffix}", 0o600)
 
 
 def ensure_private_dir(path: Path) -> str | None:
@@ -43,7 +61,7 @@ def ensure_private_dir(path: Path) -> str | None:
     if not path.exists():
         try:
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.chmod(path, 0o700)  # umask / mkdir(parents) üst dizin modları
+            chmod_private(path, 0o700)  # umask / mkdir(parents) üst dizin modları
         except OSError as exc:
             return f"{path} could not be created: {exc.strerror or exc}"
         return None
@@ -52,7 +70,7 @@ def ensure_private_dir(path: Path) -> str | None:
     st = path.stat()
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
         return f"{path} belongs to another user; permissions not changed"
-    if st.st_mode & 0o077:
+    if not is_windows() and st.st_mode & 0o077:
         try:
             os.chmod(path, 0o700)
         except OSError as exc:
@@ -74,7 +92,7 @@ def _create_excl(path: Path, data: bytes, mode: int) -> bool:
         with contextlib.suppress(OSError):
             os.unlink(path)
         raise
-    os.chmod(path, mode)
+    chmod_private(path, mode)
     return True
 
 
@@ -93,7 +111,7 @@ def write_private_new(path: Path, data: bytes, mode: int = 0o600) -> bool:
             tmp_made = True
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            os.chmod(tmp, mode)
+            chmod_private(tmp, mode)
             os.link(tmp, path)
         except FileExistsError:
             return False
@@ -124,7 +142,7 @@ def write_private_atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
+        chmod_private(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):

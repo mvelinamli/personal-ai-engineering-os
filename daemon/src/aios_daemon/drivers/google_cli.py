@@ -209,7 +209,7 @@ def _read_regular_file(path: Path, limit: int) -> str | None:
     read_text_file`` deseni): ``stat`` → ``open`` arasında dosyanın FIFO ile değiştirilmesi
     (TOCTOU) ``open``'ı bloklayamaz, ``S_ISREG`` denetimi okunan nesnenin kendisine uygulanır."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as fh:
             st = os.fstat(fh.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > limit:

@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,16 +52,35 @@ _MODEL_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 _ALIAS_STRIP_RE = re.compile(r"[^a-z0-9]+")
 # GUI'den başlayan daemon'un PATH'inde olmayabilen yaygın kurulum dizinleri (DOĞRULANMADI: agy).
 EXTRA_BIN_DIRS: tuple[str, ...] = (".local/bin", ".npm-global/bin", ".claude/local")
+# Windows (ADR-014 D4): npm genel kurulumları `%APPDATA%\\npm` altına `.cmd` kısayolları bırakır.
+WINDOWS_EXTRA_BIN_DIRS: tuple[str, ...] = ("AppData/Roaming/npm", ".local/bin", ".claude/local")
+
+
+def extra_bin_dirs(windows: bool | None = None) -> tuple[str, ...]:
+    win = sys.platform == "win32" if windows is None else windows
+    return WINDOWS_EXTRA_BIN_DIRS if win else EXTRA_BIN_DIRS
+
 
 LoginEnvResolver = Callable[[], Awaitable[Mapping[str, str]]]
 
+
 # Resmî kurulum komutları (ADR-011 D3). agy: DOĞRULANMADI (resmi belge, canlı sınanmadı).
-INSTALL_HINTS: dict[str, str] = {
-    "claude": "npm i -g @anthropic-ai/claude-code && claude login",
-    "codex": "npm i -g @openai/codex && codex login",
-    "agy": "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy login",
-    "gemini": "npm i -g @google/gemini-cli (paid API key only; personal accounts: use agy)",
-}
+def install_hints(windows: bool) -> dict[str, str]:
+    """Platforma göre kurulum komutları. Windows `agy` kurulumu DOĞRULANMADI (kabuk betiği yok)."""
+    agy = (
+        "install Antigravity CLI from https://antigravity.google/cli, then: agy login"
+        if windows
+        else "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy login"
+    )
+    return {
+        "claude": "npm i -g @anthropic-ai/claude-code && claude login",
+        "codex": "npm i -g @openai/codex && codex login",
+        "agy": agy,
+        "gemini": "npm i -g @google/gemini-cli (paid API key only; personal accounts: use agy)",
+    }
+
+
+INSTALL_HINTS: dict[str, str] = install_hints(sys.platform == "win32")
 GEMINI_NOTE = (
     "Gemini CLI no longer serves personal Google accounts (free / AI Pro / Ultra) since "
     "2026-06-18; only paid API keys and Code Assist Standard/Enterprise work. "
@@ -295,7 +315,7 @@ async def make_probe(
     except Exception:
         login_env = {}
     gui_path = env.get("PATH", "")
-    extra = [str(home / d) for d in EXTRA_BIN_DIRS]
+    extra = [str(home / d) for d in extra_bin_dirs()]
     search = os.pathsep.join(p for p in (login_env.get("PATH", ""), gui_path, *extra) if p)
     run_env = {**env, "PATH": search}
     return Probe(home, runner, http, which, run_env, search)

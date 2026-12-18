@@ -1,17 +1,24 @@
 """Alt süreç çalıştırıcı.
 
-Kendi süreç grubunda açar, stdout/stderr ayrı tutar, zaman aşımında tüm grubu öldürür.
+Kendi süreç grubunda açar, stdout/stderr ayrı tutar, zaman aşımında tüm ağacı öldürür.
+Platform farkı (ADR-014) burada soyutlanır: Unix'te `start_new_session=True` + `killpg`; Windows'ta
+`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` + `taskkill /T /F`. Çağıranlar yalnız
+`group_popen_kwargs()`, `kill_tree()` ve `resolve_executable()` kullanır.
 `on_stdout_line` verilirse stdout satır satır akarken işlenir (JSONL olay akışları için).
 """
 
 import asyncio
 import contextlib
 import os
+import shutil
 import signal
+import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 _STREAM_LIMIT = 32 * 1024 * 1024  # stream-json satırları büyük olabilir
 
@@ -33,9 +40,62 @@ class ProcResult:
         return self.exit_code is None
 
 
-def _kill_group(pid: int) -> None:
+# Win32 süreç oluşturma bayrakları (`subprocess` modülü yalnız Windows'ta dışa açar; sabitler
+# burada tutulur ki Unix'te de testlenebilsin).
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_NO_WINDOW = 0x08000000
+_TASKKILL_TIMEOUT = 10.0
+
+
+def is_windows() -> bool:
+    """Testlerde `sys.platform` yamalanarak Windows dalları Unix'te de sınanır."""
+    return sys.platform == "win32"
+
+
+def group_popen_kwargs() -> dict[str, Any]:
+    """`Popen`/`create_subprocess_exec` için "kendi süreç grubunda aç" argümanları.
+
+    Unix: `start_new_session=True` (pgid == pid). Windows: yeni süreç grubu (Ctrl+Break
+    hedeflenebilir) ve konsol penceresi açılmaz.
+    """
+    if is_windows():
+        return {"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW}
+    return {"start_new_session": True}
+
+
+def kill_tree(pid: int) -> None:
+    """`pid` ile başlayan süreç ağacını/grubunu zorla sonlandırır (en iyi çaba, hata yutulur).
+
+    Unix: `killpg(SIGKILL)` (`group_popen_kwargs` → pgid == pid). Windows: `taskkill /T /F`.
+    """
+    if is_windows():
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=CREATE_NO_WINDOW,
+                timeout=_TASKKILL_TIMEOUT,
+                check=False,
+            )
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)  # Windows'ta TerminateProcess; taskkill yoksa yedek
+        return
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, signal.SIGKILL)  # start_new_session=True → pgid == pid
+        os.killpg(pid, signal.SIGKILL)
+
+
+def resolve_executable(name: str, env: Mapping[str, str] | None = None) -> str:
+    """Windows'ta `claude` → `...\\claude.cmd`/`.exe` (PATHEXT çözümü; CreateProcess bunu
+    yapmaz). Unix'te ad aynen döner. Bulunamazsa ad aynen döner (çağıran `FileNotFoundError` alır).
+    """
+    if not is_windows():
+        return name
+    path: str | None = None
+    if env is not None:
+        path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    return shutil.which(name, path=path) or name
 
 
 async def run(
@@ -49,15 +109,16 @@ async def run(
 ) -> ProcResult:
     """Komutu çalıştırır. İkili bulunamazsa FileNotFoundError yükselir."""
     started = time.monotonic()
+    argv = [resolve_executable(args[0], env), *args[1:]] if args else list(args)
     proc = await asyncio.create_subprocess_exec(
-        *args,
+        *argv,
         cwd=cwd,
         stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=dict(env) if env is not None else None,
-        start_new_session=True,
         limit=_STREAM_LIMIT,
+        **group_popen_kwargs(),
     )
     assert proc.stdout is not None and proc.stderr is not None
     out_lines: list[str] = []
@@ -90,7 +151,7 @@ async def run(
             await asyncio.gather(pump_out(), pump_err(), feed())
             await proc.wait()
     except TimeoutError:
-        _kill_group(proc.pid)
+        kill_tree(proc.pid)
         await proc.wait()
         return ProcResult(
             tuple(args),
@@ -100,7 +161,7 @@ async def run(
             elapsed(),
         )
     except BaseException:  # iptal, callback istisnası, satır sınırı aşımı → yetim süreç bırakma
-        _kill_group(proc.pid)
+        kill_tree(proc.pid)
         await proc.wait()
         raise
     return ProcResult(

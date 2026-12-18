@@ -7,18 +7,18 @@
 //! `StatusEmitter` ile çalışır; `boot` / `restart` yayıcıyı `AppHandle::emit` olarak bağlar.
 //! Böylece entegrasyon testleri (`tests/boot.rs`) Tauri çalışma zamanı olmadan koşar.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+
+use crate::platform::{self, GroupId};
 
 /// Daemon portu sabittir (ARCHITECTURE.md §2).
 pub const PORT: u16 = 7337;
@@ -116,9 +116,7 @@ pub struct BootConfig {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+    platform::home_dir()
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -149,10 +147,7 @@ impl BootConfig {
     pub fn shell_command(&self) -> String {
         match &self.daemon_cmd {
             Some(cmd) => cmd.clone(),
-            None => format!(
-                "exec uv run --project {} python -m aios_daemon.api",
-                shell_quote(&self.daemon_dir.to_string_lossy())
-            ),
+            None => default_daemon_command(&self.daemon_dir),
         }
     }
 
@@ -168,6 +163,24 @@ impl BootConfig {
 /// POSIX sh için tek tırnaklı alıntı.
 pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Varsayılan başlatma komutu (Unix: `$SHELL -lc` ile `exec`; ADR-003 §5).
+#[cfg(unix)]
+fn default_daemon_command(dir: &Path) -> String {
+    format!(
+        "exec uv run --project {} python -m aios_daemon.api",
+        shell_quote(&dir.to_string_lossy())
+    )
+}
+
+/// Windows: `cmd.exe /d /s /c` altında çalışır; yol çift tırnaklıdır (Windows yollarında `"` olamaz).
+#[cfg(windows)]
+fn default_daemon_command(dir: &Path) -> String {
+    format!(
+        "uv run --project \"{}\" python -m aios_daemon.api",
+        dir.to_string_lossy()
+    )
 }
 
 /// `GET /api/health` (token'sız) — yalnız `std::net`; 200 ve `"status":"ok"` ise `true`.
@@ -215,7 +228,7 @@ struct Inner {
     shutting_down: bool,
     /// Şu an durdurulmakta olan süreç grupları (SIGTERM gönderildi, grup henüz boşalmadı).
     /// Çıkış bunların bitmesini bekler; süre dolarsa SIGKILL'i kendisi gönderir.
-    stopping: Vec<libc::pid_t>,
+    stopping: Vec<GroupId>,
 }
 
 struct Shared {
@@ -272,7 +285,7 @@ impl Shared {
     }
 
     /// `pgid` durdurulurken `stopping` listesinde tutulur; bilet düşünce çıkarılır.
-    fn track_stop(&self, pgid: libc::pid_t) -> StopTicket<'_> {
+    fn track_stop(&self, pgid: GroupId) -> StopTicket<'_> {
         self.lock().stopping.push(pgid);
         StopTicket { shared: self, pgid }
     }
@@ -281,7 +294,7 @@ impl Shared {
 /// `Shared::track_stop` bileti: durdurma (her çıkış yolunda) bitince grubu listeden çıkarır.
 struct StopTicket<'a> {
     shared: &'a Shared,
-    pgid: libc::pid_t,
+    pgid: GroupId,
 }
 
 impl Drop for StopTicket<'_> {
@@ -475,7 +488,7 @@ impl DaemonManager {
             };
             if Instant::now() >= deadline {
                 for pgid in pending {
-                    signal_group(pgid, libc::SIGKILL);
+                    platform::force_kill(pgid);
                 }
                 return;
             }
@@ -758,11 +771,7 @@ fn spawn_monitor(shared: Arc<Shared>, config: BootConfig, gen: u64, err_offset: 
 }
 
 fn describe_exit(st: ExitStatus) -> String {
-    match (st.code(), st.signal()) {
-        (Some(c), _) => format!("çıkış kodu {c}"),
-        (None, Some(s)) => format!("sinyal {s}"),
-        _ => "bilinmeyen çıkış".to_string(),
-    }
+    platform::describe_exit(st)
 }
 
 fn failure_message(prefix: &str, st: ExitStatus, config: &BootConfig, err_offset: u64) -> String {
@@ -862,11 +871,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
 /// Günlük dizinini (0700) ve dosyaları (0600, ekleme kipi) hazırlar; açılışta
 /// `LOG_ROTATE_BYTES`'ı aşan dosyayı `.1`'e döndürür.
 pub fn open_logs(log_dir: &Path) -> io::Result<(File, File)> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(log_dir)?;
-    fs::set_permissions(log_dir, fs::Permissions::from_mode(0o700))?;
+    platform::create_private_dir(log_dir)?;
     let out = open_log_file(&log_dir.join(OUT_LOG))?;
     let err = open_log_file(&log_dir.join(ERR_LOG))?;
     Ok((out, err))
@@ -880,71 +885,29 @@ fn open_log_file(path: &Path) -> io::Result<File> {
             fs::rename(path, &rotated)?;
         }
     }
-    let f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    f.set_permissions(fs::Permissions::from_mode(0o600))?;
-    Ok(f)
+    platform::open_private_append(path)
 }
 
-fn login_shell() -> PathBuf {
-    std::env::var_os("SHELL")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
-}
-
-/// `$SHELL -lc '<cmd>'`, yeni oturum/süreç grubu (`setsid`), stdin `/dev/null`,
-/// stdout/stderr ayrı dosyalar. Dönüş: çocuk ve stderr günlüğünün başlangıç ofseti.
+/// Platform kabuğuyla, yeni süreç grubunda başlatır (bkz. `platform`); stdin boş, stdout/stderr
+/// ayrı dosyalar. Dönüş: çocuk ve stderr günlüğünün başlangıç ofseti.
 fn spawn_daemon(config: &BootConfig) -> io::Result<(Child, u64)> {
     let (out, err) = open_logs(&config.log_dir)?;
     let err_offset = err.metadata()?.len();
-    let mut cmd = Command::new(login_shell());
-    cmd.arg("-lc")
-        .arg(config.shell_command())
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out))
-        .stderr(Stdio::from(err));
-    // SAFETY: `setsid` async-signal-safe'tir; fork sonrası yalnız o çağrılır.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let child = cmd.spawn()?;
+    let child = platform::spawn_daemon_process(config, out, err)?;
     Ok((child, err_offset))
 }
 
-/// Grupta yaşayan (ya da reap edilmemiş) süreç var mı?
-fn group_alive(pgid: libc::pid_t) -> bool {
-    // SAFETY: yalnız sinyal 0 (varlık denetimi) gönderilir.
-    let rc = unsafe { libc::killpg(pgid, 0) };
-    if rc == 0 {
-        return true;
-    }
-    // EPERM: grup artık bizim değil (pid yeniden kullanılmış) → bizim için yok.
-    false
+fn group_alive(pgid: GroupId) -> bool {
+    platform::group_alive(pgid)
 }
 
-fn signal_group(pgid: libc::pid_t, sig: libc::c_int) {
-    // SAFETY: pgid, `setsid` ile açtığımız çocuğun pid'idir (pgid == pid).
-    unsafe {
-        libc::killpg(pgid, sig);
-    }
+fn to_pgid(id: u32) -> Option<GroupId> {
+    platform::to_group(id)
 }
 
-fn to_pgid(id: u32) -> Option<libc::pid_t> {
-    libc::pid_t::try_from(id).ok().filter(|p| *p > 1) // asla 0/1'e sinyal gönderme
-}
-
-/// `killpg(SIGTERM)` → `grace` boyunca lider reap + grup boşalmasını bekle →
-/// `killpg(SIGKILL)` → reap. Zombi ya da yetim bırakmaz.
-/// Durdurma süresince grup `Shared::stopping` listesindedir (çıkış bekler / SIGKILL'ler).
+/// Zarif durdurma → `grace` boyunca lider reap + grup boşalmasını bekle → zorla sonlandırma →
+/// reap. Zombi ya da yetim bırakmaz. Durdurma süresince grup `Shared::stopping` listesindedir
+/// (çıkış bekler / zorla sonlandırır). Unix: `killpg(SIGTERM)` → `killpg(SIGKILL)`.
 fn terminate_group(shared: &Shared, mut child: Child, grace: Duration) {
     let Some(pgid) = to_pgid(child.id()) else {
         let _ = child.kill();
@@ -961,12 +924,14 @@ fn reap_group_remnants(shared: &Shared, leader_pid: u32, grace: Duration) {
         if group_alive(pgid) {
             let _ticket = shared.track_stop(pgid);
             drain_group(pgid, None, grace);
+        } else {
+            platform::forget_group(pgid);
         }
     }
 }
 
-fn drain_group(pgid: libc::pid_t, mut child: Option<&mut Child>, grace: Duration) {
-    signal_group(pgid, libc::SIGTERM);
+fn drain_group(pgid: GroupId, mut child: Option<&mut Child>, grace: Duration) {
+    platform::request_stop(pgid);
     let deadline = Instant::now() + grace;
     let mut reaped = child.is_none();
     loop {
@@ -976,6 +941,7 @@ fn drain_group(pgid: libc::pid_t, mut child: Option<&mut Child>, grace: Duration
             }
         }
         if reaped && !group_alive(pgid) {
+            platform::forget_group(pgid);
             return;
         }
         if Instant::now() >= deadline {
@@ -983,17 +949,18 @@ fn drain_group(pgid: libc::pid_t, mut child: Option<&mut Child>, grace: Duration
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    signal_group(pgid, libc::SIGKILL);
+    platform::force_kill(pgid);
     if !reaped {
         if let Some(c) = child.as_mut() {
             let _ = c.wait();
         }
     }
-    // Yetimler launchd tarafından reap edilir; kısa süre grubun boşalmasını bekle.
+    // Yetimler init/launchd tarafından reap edilir; kısa süre grubun boşalmasını bekle.
     let deadline = Instant::now() + Duration::from_secs(2);
     while group_alive(pgid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
+    platform::forget_group(pgid);
 }
 
 #[cfg(test)]
@@ -1023,6 +990,25 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn default_command_quotes_dir_for_cmd() {
+        let cfg = BootConfig {
+            daemon_dir: PathBuf::from(r"C:\Users\a b\aios\daemon"),
+            ..cfg()
+        };
+        assert_eq!(
+            cfg.shell_command(),
+            r#"uv run --project "C:\Users\a b\aios\daemon" python -m aios_daemon.api"#
+        );
+        let custom = BootConfig {
+            daemon_cmd: Some("timeout /t 1".into()),
+            ..cfg
+        };
+        assert_eq!(custom.shell_command(), "timeout /t 1");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn default_shell_command_quotes_dir() {
         let cfg = cfg();

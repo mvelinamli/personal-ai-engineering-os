@@ -73,6 +73,8 @@ from aios_daemon.contracts.lab import (
 from aios_daemon.lab import policy_patch
 from aios_daemon.lab.policy_patch import PolicyChange, PolicyPatchError
 from aios_daemon.lab.run_store import RunStore
+from aios_daemon.osutil.fsperm import chmod_private, fchmod_private
+from aios_daemon.osutil.proc import is_windows
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +160,8 @@ def _yaml() -> YAML:
 
 
 def _fsync_dir(path: Path) -> None:
+    if is_windows():  # dizin tanıtıcısı açılamaz; NTFS günlüğü yeniden adlandırmayı kalıcılaştırır
+        return
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -171,7 +175,7 @@ def atomic_write(path: Path, data: bytes, *, mode: int = _FILE_MODE) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as fh:
-            os.fchmod(fh.fileno(), mode)
+            fchmod_private(fh.fileno(), mode)
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
@@ -590,12 +594,14 @@ class PolicyManager:
                 "rejected (provide the real directory)"
             )
         self._history.mkdir(parents=True, exist_ok=True, mode=_DIR_MODE)
-        os.chmod(self._history, _DIR_MODE)
+        chmod_private(self._history, _DIR_MODE)
         rev = _FILENAME_UNSAFE.sub("_", cur.revision)[:80] or "unknown"
         path = self._history / f"{self._path.stem}.{rev}.{cur.sha256[:8]}{self._path.suffix}"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, _FILE_MODE)
+        fd = os.open(
+            path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), _FILE_MODE
+        )
         with os.fdopen(fd, "wb") as fh:
-            os.fchmod(fh.fileno(), _FILE_MODE)
+            fchmod_private(fh.fileno(), _FILE_MODE)
             fh.write(cur.raw)
             fh.flush()
             os.fsync(fh.fileno())

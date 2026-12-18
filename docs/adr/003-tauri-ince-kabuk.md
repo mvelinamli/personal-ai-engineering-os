@@ -14,7 +14,7 @@ kaydı ve daemon sürecinin başlatılması/durdurulmasını yapar.
 ## Kararlar
 
 ### 1. Kapsam ve varsayılanlar
-- Yalnız macOS arm64, imzasız; yalnız `--debug` derleme (`tauri build --debug --bundles app`).
+- Yalnız macOS arm64, imzasız (**ADR-014 ile Windows eklendi**; Unix davranışı değişmedi, Windows süreç/dosya farkları ADR-014'te); yalnız `--debug` derleme (`tauri build --debug --bundles app`).
   Release derlemesi yapılmaz. Tek `target/` (`desktop/src-tauri/target`), her kapıdan sonra
   `cargo clean`.
 - Tauri araçları proje içine kurulur: `desktop/package.json` → `@tauri-apps/cli` (exact pin).

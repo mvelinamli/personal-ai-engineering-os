@@ -1,0 +1,35 @@
+"""Platform kapıları (ADR-014 D8).
+
+Bu modüller POSIX'e bağlıdır (shebang'li sahte CLI betikleri, `sh -c`, POSIX kip bitleri, `killpg`);
+Windows'ta toplanmaz. Windows karşılıkları `unit/test_windows_support.py` ve platformdan bağımsız
+dallar `monkeypatch` ile sınanır. Liste yalnız Windows'ta etkilidir; macOS/Linux'ta hiçbir test
+atlanmaz.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+POSIX_ONLY = (
+    "unit/test_proc.py",  # sh -c / os.kill(pid, 0)
+    "unit/test_claude_cli.py",  # shebang'li sahte ikili
+    "unit/test_codex_cli.py",
+    "unit/test_google_cli.py",
+    "unit/test_antigravity_cli.py",
+    "unit/test_osutil_fsperm_private.py",  # 0600/0700 kip bitleri
+    "unit/test_env_resolver.py",  # sahte login kabuğu (#!/bin/sh)
+    "unit/test_policy_manager.py",  # POSIX kipi + symlink
+    "e2e/",  # sahte gemini betikleri, demo betiği
+)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if sys.platform != "win32":
+        return
+    here = Path(__file__).parent
+    skip = pytest.mark.skip(reason="POSIX'e bağlı test (ADR-014 D8)")
+    for item in items:
+        rel = Path(str(item.fspath)).resolve().relative_to(here.resolve()).as_posix()
+        if rel.startswith(POSIX_ONLY):
+            item.add_marker(skip)

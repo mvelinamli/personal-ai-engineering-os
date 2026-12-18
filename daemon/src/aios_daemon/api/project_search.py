@@ -26,8 +26,14 @@ from aios_daemon.api.project_files import (
     BINARY_SNIFF_BYTES,
     HIDDEN_NAMES,
     MAX_FILE_BYTES,
+    DirRef,
+    close_ref,
     ensure_visible,
+    entry_is_link,
     is_hidden,
+    lstat_in,
+    open_dir_in,
+    open_file_in,
     open_path,
     parse_rel,
 )
@@ -155,16 +161,12 @@ def _walk_search(
             return True
         return False
 
-    def scan_file(dirfd: int, name: str, rel: str) -> None:
+    def scan_file(dirfd: DirRef, name: str, rel: str) -> None:
         try:
-            st = os.lstat(name, dir_fd=dirfd)
+            st = lstat_in(dirfd, name)
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
                 return
-            fd = os.open(
-                name,
-                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-                dir_fd=dirfd,
-            )
+            fd = open_file_in(dirfd, name)
         except OSError:
             return
         with os.fdopen(fd, "rb") as fh:
@@ -182,12 +184,14 @@ def _walk_search(
                     SearchMatch(path=rel, line=no, column=idx + 1, text=line[:MAX_LINE_CHARS])
                 )
 
-    def scan_dir(dirfd: int, rel: tuple[str, ...], depth: int) -> None:
+    def scan_dir(dirfd: DirRef, rel: tuple[str, ...], depth: int) -> None:
         if depth > _MAX_DEPTH:
             return
         with os.scandir(dirfd) as it:
             entries = sorted(it, key=lambda e: e.name)
-            names = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
+            names = [
+                (e.name, e.is_dir(follow_symlinks=False)) for e in entries if not entry_is_link(e)
+            ]
         for name, is_dir in names:
             if stop():
                 return
@@ -196,17 +200,13 @@ def _walk_search(
                 continue
             if is_dir:
                 try:
-                    nfd = os.open(
-                        name,
-                        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-                        dir_fd=dirfd,
-                    )
+                    nfd = open_dir_in(dirfd, name)
                 except OSError:
                     continue
                 try:
                     scan_dir(nfd, sub, depth + 1)
                 finally:
-                    os.close(nfd)
+                    close_ref(nfd)
             else:
                 scan_file(dirfd, name, "/".join(sub))
 
@@ -216,7 +216,7 @@ def _walk_search(
     except OSError:
         state["truncated"] = True
     finally:
-        os.close(fd)
+        close_ref(fd)
     return ProjectSearch(
         query=q,
         path="/".join(parts),
@@ -244,7 +244,7 @@ async def project_search(
     await ensure_visible(root, parts, is_dir=True)
     # Kapsam dizini var mı / symlink mi: fd zinciriyle doğrula (git pathspec'i symlink izlemez ama
     # hata kodları tutarlı olsun).
-    await asyncio.to_thread(lambda: os.close(open_path(root, parts, "dir")))
+    await asyncio.to_thread(lambda: close_ref(open_path(root, parts, "dir")))
     found = await _git_search(root, q, parts, regex, case, limit)
     if found is not None:
         return found
