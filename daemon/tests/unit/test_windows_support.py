@@ -221,7 +221,7 @@ def test_path_walk_lists_and_reads_without_dir_fd(win_files: None, tmp_path: Pat
     (tmp_path / "src").mkdir()
     # bayt kipi: metin kipi Windows'ta \n -> \r\n çevirir
     (tmp_path / "src" / "b.py").write_bytes(b"print(1)\n")
-    (tmp_path / "a.txt").write_text("hi")
+    (tmp_path / "a.txt").write_text("hi", encoding="utf-8")
     ref = project_files.open_path(tmp_path, ("src",), "dir")
     assert isinstance(ref, str)  # Windows'ta dizin tanıtıcısı = yol
     project_files.close_ref(ref)
@@ -235,7 +235,7 @@ def test_path_walk_lists_and_reads_without_dir_fd(win_files: None, tmp_path: Pat
 @pytest.mark.skipif(sys.platform == "win32", reason="symlink ayrıcalığı gerekir")
 def test_path_walk_rejects_symlink_components(win_files: None, tmp_path: Path) -> None:
     (tmp_path / "real").mkdir()
-    (tmp_path / "real" / "x.txt").write_text("x")
+    (tmp_path / "real" / "x.txt").write_text("x", encoding="utf-8")
     os.symlink(tmp_path / "real", tmp_path / "lnk")
     for kind, parts in (("dir", ("lnk",)), ("file", ("lnk", "x.txt"))):
         with pytest.raises(project_files.ApiException) as ei:

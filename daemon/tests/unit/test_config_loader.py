@@ -48,17 +48,17 @@ def test_missing_file(tmp_path: Path) -> None:
 
 def test_invalid_yaml_and_non_mapping(tmp_path: Path) -> None:
     p = tmp_path / "a.yaml"
-    p.write_text("a: [unclosed")
+    p.write_text("a: [unclosed", encoding="utf-8")
     with pytest.raises(ConfigError, match="invalid YAML"):
         load_app_config(p)
-    p.write_text("- 1\n- 2\n")
+    p.write_text("- 1\n- 2\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="must be a mapping"):
         load_app_config(p)
 
 
 def test_validation_error_names_file_and_field(tmp_path: Path) -> None:
     p = tmp_path / "app.yaml"
-    p.write_text("providers:\n  x:\n    driver: bogus\n    models: {a: b}\n")
+    p.write_text("providers:\n  x:\n    driver: bogus\n    models: {a: b}\n", encoding="utf-8")
     with pytest.raises(ConfigError) as ei:
         load_app_config(p)
     assert str(p) in ei.value.errors[0] and "providers.x.driver" in ei.value.errors[0]
@@ -67,13 +67,13 @@ def test_validation_error_names_file_and_field(tmp_path: Path) -> None:
 def test_validate_cross_reports_errors(tmp_path: Path) -> None:
     app = load_app_config(TEMPLATES / "app.yaml")
     r = tmp_path / "r.yaml"
-    text = (TEMPLATES / "routing.yaml").read_text()
+    text = (TEMPLATES / "routing.yaml").read_text(encoding="utf-8")
     text = text.replace(
         'model: "opus" }\n    fallback: [{ provider: "claude_cli", model: "sonnet"',
         'model: "nope" }\n    fallback: [{ provider: "ghost", model: "sonnet"',
     )
     text = text.replace('feature: "coder_standard"', 'feature: "yok_profil"')
-    r.write_text(text)
+    r.write_text(text, encoding="utf-8")
     routing = load_routing_policy(r)
     errors = validate_cross(app, routing)
     joined = "\n".join(errors)
@@ -83,17 +83,17 @@ def test_validate_cross_reports_errors(tmp_path: Path) -> None:
 
 
 def test_validate_cross_requires_editing_provider_for_worker_profiles(tmp_path: Path) -> None:
-    app_text = (TEMPLATES / "app.yaml").read_text()
+    app_text = (TEMPLATES / "app.yaml").read_text(encoding="utf-8")
     app_text += (
         '  codex_cli:\n    driver: "openai_codex_cli"\n    binary: "codex"\n'
         '    models: { default: "gpt" }\n'
     )
     a = tmp_path / "a.yaml"
-    a.write_text(app_text)
+    a.write_text(app_text, encoding="utf-8")
     app = load_app_config(a)
     text = (
         (TEMPLATES / "routing.yaml")
-        .read_text()
+        .read_text(encoding="utf-8")
         .replace('chore: "coder_light"', 'chore: "codex_only"')
     )
     text = text.replace(
@@ -102,7 +102,7 @@ def test_validate_cross_requires_editing_provider_for_worker_profiles(tmp_path: 
         1,
     )
     r = tmp_path / "r.yaml"
-    r.write_text(text)
+    r.write_text(text, encoding="utf-8")
     errors = validate_cross(app, load_routing_policy(r))
     assert len(errors) == 1 and "chore" in errors[0] and "codex_only" in errors[0]
 
@@ -121,14 +121,17 @@ DEFAULT_TEMPLATE = list(GOOGLE_DEFAULT_COMMAND_TEMPLATE)
 
 def _google_app(tmp_path: Path, extra: str = "") -> Path:
     a = tmp_path / "app.yaml"
-    a.write_text((TEMPLATES / "app.yaml").read_text() + GOOGLE_PROVIDER + extra)
+    a.write_text(
+        (TEMPLATES / "app.yaml").read_text(encoding="utf-8") + GOOGLE_PROVIDER + extra,
+        encoding="utf-8",
+    )
     return a
 
 
 def test_template_comments_google_and_defines_architect_with_opus() -> None:
     app = load_app_config(TEMPLATES / "app.yaml")
     assert "google_cli" not in app.providers  # K10: yorum satırı
-    assert "google_gemini_cli" in (TEMPLATES / "app.yaml").read_text()
+    assert "google_gemini_cli" in (TEMPLATES / "app.yaml").read_text(encoding="utf-8")
     routing = load_routing_policy(TEMPLATES / "routing.yaml")
     arch = routing.profiles[ARCHITECT_PROFILE]
     assert arch.primary is not None
@@ -469,8 +472,9 @@ def test_template_options_rejected_for_other_drivers(tmp_path: Path, field: str)
     a = tmp_path / "app.yaml"
     a.write_text(
         (TEMPLATES / "app.yaml")
-        .read_text()
-        .replace('    binary: "claude"\n', f'    binary: "claude"\n    {field}\n')
+        .read_text(encoding="utf-8")
+        .replace('    binary: "claude"\n', f'    binary: "claude"\n    {field}\n'),
+        encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="only used with the google_gemini_cli"):
         load_app_config(a)
@@ -492,7 +496,7 @@ def test_context_budget_default_and_lower_bound() -> None:
 
 def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Path) -> None:
     app = load_app_config(_google_app(tmp_path))
-    text = (TEMPLATES / "routing.yaml").read_text()
+    text = (TEMPLATES / "routing.yaml").read_text(encoding="utf-8")
     in_comments = text.count('provider: "google_cli"')  # şablondaki yorum satırı önerisi
     # Mimar ve denetçi rolleri yalnız Gemini ile tanımlanabilir (salt okunur).
     text = text.replace(
@@ -507,7 +511,7 @@ def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Pa
     )
     assert text.count('provider: "google_cli"') == in_comments + 2
     r = tmp_path / "r.yaml"
-    r.write_text(text)
+    r.write_text(text, encoding="utf-8")
     assert validate_cross(app, load_routing_policy(r)) == []
     # İşçi profili yalnız Gemini → düzenleyebilen sağlayıcı yok.
     text = text.replace('chore: "coder_light"', 'chore: "gemini_only"').replace(
@@ -515,7 +519,7 @@ def test_google_cannot_be_sole_worker_but_can_serve_read_only_roles(tmp_path: Pa
         'profiles:\n  gemini_only:\n    primary: { provider: "google_cli", model: "pro" }\n',
         1,
     )
-    r.write_text(text)
+    r.write_text(text, encoding="utf-8")
     errors = validate_cross(app, load_routing_policy(r))
     assert len(errors) == 1 and "gemini_only" in errors[0]
 
@@ -574,8 +578,9 @@ def test_binary_relative_rejected_via_loader(tmp_path: Path) -> None:
     a = tmp_path / "app.yaml"
     a.write_text(
         (TEMPLATES / "app.yaml")
-        .read_text()
-        .replace('    binary: "claude"\n', '    binary: "bin/claude"\n')
+        .read_text(encoding="utf-8")
+        .replace('    binary: "claude"\n', '    binary: "bin/claude"\n'),
+        encoding="utf-8",
     )
     with pytest.raises(ConfigError) as ei:
         load_app_config(a)
@@ -662,14 +667,14 @@ def test_template_lab_experiments_defaults() -> None:
 
 
 def test_shadow_candidates_must_edit_files_and_be_unique(tmp_path: Path) -> None:
-    app_text = (TEMPLATES / "app.yaml").read_text() + (
+    app_text = (TEMPLATES / "app.yaml").read_text(encoding="utf-8") + (
         '  codex_cli:\n    driver: "openai_codex_cli"\n    binary: "codex"\n'
         '    models: { default: "gpt" }\n'
     )
     a = tmp_path / "a.yaml"
-    a.write_text(app_text)
+    a.write_text(app_text, encoding="utf-8")
     app = load_app_config(a)
-    text = (TEMPLATES / "routing.yaml").read_text()
+    text = (TEMPLATES / "routing.yaml").read_text(encoding="utf-8")
     text = text.replace(
         "  candidates: []\n",
         "  candidates:\n"
@@ -679,7 +684,7 @@ def test_shadow_candidates_must_edit_files_and_be_unique(tmp_path: Path) -> None
         '    - { provider: "ghost", model: "x" }\n',
     )
     r = tmp_path / "r.yaml"
-    r.write_text(text)
+    r.write_text(text, encoding="utf-8")
     errors = validate_cross(app, load_routing_policy(r))
     assert len(errors) == 3, errors
     assert "candidates[1]" in errors[0] and "cannot edit files" in errors[0]
@@ -688,10 +693,10 @@ def test_shadow_candidates_must_edit_files_and_be_unique(tmp_path: Path) -> None
 
 
 def test_routing_policy_without_sessions_section_loads(tmp_path: Path) -> None:
-    text = (TEMPLATES / "routing.yaml").read_text()
+    text = (TEMPLATES / "routing.yaml").read_text(encoding="utf-8")
     head, _, _ = text.partition("\n# ASK / DESIGN oturum sınırları")
     p = tmp_path / "routing.yaml"
-    p.write_text(head)
+    p.write_text(head, encoding="utf-8")
     policy = load_routing_policy(p)
     assert policy.sessions.fallback_window_turns == 6
     assert validate_cross(load_app_config(TEMPLATES / "app.yaml"), policy) == []

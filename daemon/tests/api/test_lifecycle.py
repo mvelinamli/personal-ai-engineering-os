@@ -42,7 +42,7 @@ def test_second_instance_refused_and_first_untouched(tmp_path: Path) -> None:
         alive = {RunState.INTAKE, RunState.TRIAGING}
         before = state.run_store.load_run(run_id)
         assert before is not None and before.state in alive
-        assert token_file.read_text().strip() == state.token
+        assert token_file.read_text(encoding="utf-8").strip() == state.token
 
         second = build_app(tmp_path)
         with (
@@ -57,7 +57,7 @@ def test_second_instance_refused_and_first_untouched(tmp_path: Path) -> None:
         assert not any(
             e.event_type == "run.interrupted" for e in state.run_store.events_since(run_id, 0)
         )
-        assert token_file.read_text().strip() == state.token
+        assert token_file.read_text(encoding="utf-8").strip() == state.token
         assert client.get(f"/api/runs/{run_id}/snapshot", headers=_auth(state)).status_code == 200
 
     # Kapanışta kilit bırakılır: yeni örnek açılabilir.
@@ -76,7 +76,7 @@ def _escalated_across_restart(tmp_path: Path) -> tuple[str, str, Path]:
         pid, repo = add_project(d)
         run_id = start(d, pid)
         wait_state(d, run_id, "AWAITING_MERGE_APPROVAL")
-        (repo / "other.txt").write_text("x\n")
+        (repo / "other.txt").write_text("x\n", encoding="utf-8")
         sh_git(repo, "add", "-A")
         sh_git(repo, "commit", "-q", "-m", "ilerle")
         assert post(d, f"/api/runs/{run_id}/merge").status_code == 202
@@ -124,7 +124,7 @@ def test_detached_abort_keeps_dirty_worktree(tmp_path: Path) -> None:
     with make_daemon(tmp_path, make_pool_factory()) as d:
         tasks = d.state.run_store.load_tasks(run_id)
         wt_path = Path(next(t.worktree_path for t in tasks if t.worktree_path))
-        (wt_path / "kaydedilmemis.txt").write_text("iş\n")
+        (wt_path / "kaydedilmemis.txt").write_text("iş\n", encoding="utf-8")
         assert post(d, f"/api/runs/{run_id}/abort").status_code == 202
         stored = d.state.run_store.load_run(run_id)
         assert stored is not None and stored.state is RunState.ABORTED
@@ -296,9 +296,9 @@ def test_main_lock_uses_configured_aios_home(
     make_settings(tmp_path)  # config.yaml + routing_policy.yaml
     home = tmp_path / "ozel-home"
     cfg_path = tmp_path / ".aios" / "config.yaml"
-    cfg = json.loads(cfg_path.read_text())
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     cfg["daemon"] = {"aios_home": str(home)}
-    cfg_path.write_text(json.dumps(cfg))
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
 
     def no_run(*args: object, **kwargs: object) -> None:
         del args, kwargs

@@ -281,7 +281,10 @@ def test_cache_hit_only_changed_file_reparsed(tmp_path: Path) -> None:
     assert s1 == s2
 
     util = repo / "app/util.py"
-    util.write_text(util.read_text(encoding="utf-8") + "\n\ndef extra() -> int:\n    return 1\n")
+    util.write_text(
+        util.read_text(encoding="utf-8") + "\n\ndef extra() -> int:\n    return 1\n",
+        encoding="utf-8",
+    )
     third = AstIndexer(IndexCache(cache_dir))
     s3 = run(third)
     assert third.parsed == ["app/util.py"]

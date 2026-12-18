@@ -36,7 +36,7 @@ class Demo:
     token_path: Path
 
     def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-        headers = {"Authorization": f"Bearer {self.token_path.read_text().strip()}"}
+        headers = {"Authorization": f"Bearer {self.token_path.read_text(encoding='utf-8').strip()}"}
         data = None
         if body is not None:
             data = json.dumps(body).encode()
@@ -106,7 +106,7 @@ def demo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Demo]:
     try:
         deadline = time.monotonic() + START_TIMEOUT
         while time.monotonic() < deadline:
-            assert proc.poll() is None, (root / "stderr.log").read_text()
+            assert proc.poll() is None, (root / "stderr.log").read_text(encoding="utf-8")
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as r:
                     if r.status == 200:
@@ -114,7 +114,9 @@ def demo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Demo]:
             except (urllib.error.URLError, OSError):
                 time.sleep(0.2)
         else:
-            raise AssertionError("health zaman aşımı:\n" + (root / "stderr.log").read_text())
+            raise AssertionError(
+                "health zaman aşımı:\n" + (root / "stderr.log").read_text(encoding="utf-8")
+            )
         yield d
     finally:
         if proc.poll() is None:
@@ -140,7 +142,7 @@ def test_plan_approval_run_completes(demo: Demo) -> None:
 
 
 def test_zz_sigterm_clean_shutdown_and_no_token_on_stdout(demo: Demo) -> None:
-    token = demo.token_path.read_text().strip()
+    token = demo.token_path.read_text(encoding="utf-8").strip()
     demo.proc.send_signal(signal.SIGTERM)
     demo.proc.wait(timeout=STOP_TIMEOUT)
     out = (demo.home.parent / "stdout.log").read_bytes()
@@ -148,4 +150,4 @@ def test_zz_sigterm_clean_shutdown_and_no_token_on_stdout(demo: Demo) -> None:
     assert demo.proc.returncode in (0, -signal.SIGTERM)
     assert not demo.token_path.exists()  # lifespan kapanışı token'ı sildi
     assert token.encode() not in out
-    assert token not in (demo.home.parent / "stderr.log").read_text()
+    assert token not in (demo.home.parent / "stderr.log").read_text(encoding="utf-8")

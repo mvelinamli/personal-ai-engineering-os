@@ -75,7 +75,9 @@ async def _fast_path(tmp_path: Path) -> None:
         assert [t.state for t in snap.tasks] == [TaskState.APPROVED]
         assert snap.tasks[0].attempt == 1
         assert sh_git(h.repo, "show", "main:src/a.py") + "\n" == NEW_A
-        assert (h.repo / "src/a.py").read_text() == NEW_A  # ff-merge çalışma ağacına da yansır
+        assert (h.repo / "src/a.py").read_text(
+            encoding="utf-8"
+        ) == NEW_A  # ff-merge çalışma ağacına da yansır
         # Çapraz aile: işçi anthropic, denetçi openai (codex).
         assert len(h.adapters["codex"].calls) == 1
         assert h.adapters["codex"].calls[0].mode == "read_only"
@@ -322,7 +324,7 @@ async def _base_moved(tmp_path: Path) -> None:
         run_id = await h.orch.start_run("a() 42", h.repo)
         await h.orch.wait_for_state(run_id, RunState.AWAITING_MERGE_APPROVAL)
         # Kullanıcı koşu sürerken ana dala commit attı.
-        (h.repo / "README.md").write_text("# demo\nyeni\n")
+        (h.repo / "README.md").write_text("# demo\nyeni\n", encoding="utf-8")
         sh_git(h.repo, "commit", "-qam", "user change")
         moved_tip = sh_git(h.repo, "rev-parse", "main")
 
@@ -568,7 +570,7 @@ async def _scope_retry(tmp_path: Path) -> None:
         wt = Path(rec.worktree_path or "")
         # Eskalasyondan önce son checkpoint'e dönüldü: kapsam dışı/yarım düzenleme kalmadı.
         assert not (wt / ".env").exists()
-        assert (wt / "src/a.py").read_text().endswith("return 1\n")
+        assert (wt / "src/a.py").read_text(encoding="utf-8").endswith("return 1\n")
         states = [
             (e.payload["from"], e.payload["to"])
             for e in h.events

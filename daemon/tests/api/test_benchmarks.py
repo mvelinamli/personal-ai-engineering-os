@@ -61,7 +61,7 @@ def test_benchmarks(daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: P
     del legacy["suite"]
     for row in legacy["results"]:
         del row["question"]
-    (tmp_path / ".aios" / "benchmarks-v1.json").write_text(json.dumps([legacy]))
+    (tmp_path / ".aios" / "benchmarks-v1.json").write_text(json.dumps([legacy]), encoding="utf-8")
     assert (
         client.post(URL, json={"models": tags, "suite": "unknown"}, headers=daemon.auth).status_code
         == 422
@@ -123,7 +123,7 @@ def test_python_benchmark(daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setattr(daemon.state.settings, "lab_db_path", str(tmp_path / "lab.db"))
     legacy = tmp_path / "benchmarks-v1.json"
     old = '[{"started_at":"2000-01-01T00:00:00Z","results":[]}]'
-    legacy.write_text(old)
+    legacy.write_text(old, encoding="utf-8")
     daemon.state.app_config.providers["local"] = ProviderConfig(
         driver="openai_compatible_http", base_url="http://localhost:11434/v1", models={"a": "a:4b"}
     )
@@ -171,7 +171,7 @@ def test_python_benchmark(daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_p
     assert [r["correct"] for r in rows] == [True] * 6 + [False] * 6
     assert all(r["tests_total"] == 5 and r["test_ms"] >= 0 for r in rows)
     assert rows[-1]["tests_passed"] == 4
-    assert legacy.read_text() == old
+    assert legacy.read_text(encoding="utf-8") == old
     assert (tmp_path / "benchmarks-python-v1.json").is_file()
     runs = daemon.client.get(URL, headers=daemon.auth).json()["runs"]
     assert [r["suite"] for r in runs] == ["python12", "quick"]

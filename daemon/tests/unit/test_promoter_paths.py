@@ -98,7 +98,7 @@ def test_rejects_forbidden_roots(env: tuple[Path, Path, Path]) -> None:
 def test_rejects_file_target(env: tuple[Path, Path, Path]) -> None:
     _, _, tmp = env
     f = tmp / "dosya"
-    f.write_text("x")
+    f.write_text("x", encoding="utf-8")
     with pytest.raises(PromoteError):
         _check(str(f), env)
 
@@ -149,11 +149,11 @@ def test_spec_path_blocks_symlinked_file(env: tuple[Path, Path, Path]) -> None:
     specs = tmp / "repo" / ".aios" / "specs"
     specs.mkdir(parents=True)
     victim = tmp / "victim.txt"
-    victim.write_text("gizli")
+    victim.write_text("gizli", encoding="utf-8")
     (specs / "a.md").symlink_to(victim)
     with pytest.raises(PromoteError):
         spec_path_in(tmp / "repo", "a.md")
-    assert victim.read_text() == "gizli"
+    assert victim.read_text(encoding="utf-8") == "gizli"
 
 
 # --- kırpma -----------------------------------------------------------------------------------
@@ -210,8 +210,11 @@ def test_draft_store(tmp_path: Path) -> None:
     sid = "0123456789ab"
     p = ds.write_spec(sid, "merhaba")
     ds.write_ledger(sid, "{}")
-    assert p.read_text() == "merhaba" and oct(p.parent.stat().st_mode & 0o777) == "0o700"
-    (p.parent / "kullanici.txt").write_text("dokunma")
+    assert (
+        p.read_text(encoding="utf-8") == "merhaba"
+        and oct(p.parent.stat().st_mode & 0o777) == "0o700"
+    )
+    (p.parent / "kullanici.txt").write_text("dokunma", encoding="utf-8")
     assert ds.remove(sid) == ["kullanici.txt"] and (p.parent / "kullanici.txt").exists()
     (p.parent / "kullanici.txt").unlink()
     assert ds.remove(sid) == [] and not p.parent.exists()
@@ -277,6 +280,6 @@ def test_drafts_tighten_perms_and_remove_tmp(tmp_path: Path) -> None:
     store = DraftStore(root)
     d = store.ensure("0123456789ab")
     assert os.stat(root).st_mode & 0o777 == 0o700 and os.stat(d).st_mode & 0o777 == 0o700
-    (d / ".spec.md.abcd").write_text("artık")
-    (d / ".ledger.json.zz").write_text("artık")
+    (d / ".spec.md.abcd").write_text("artık", encoding="utf-8")
+    (d / ".ledger.json.zz").write_text("artık", encoding="utf-8")
     assert store.remove("0123456789ab") == [] and not d.exists()

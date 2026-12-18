@@ -37,7 +37,7 @@ def test_ensure_private_dir_rejects_symlink_and_file(tmp_path: Path) -> None:
     assert ensure_private_dir(link) is not None
     assert mode(real) == 0o755  # hedef değişmedi
     f = tmp_path / "f"
-    f.write_text("x")
+    f.write_text("x", encoding="utf-8")
     assert ensure_private_dir(f) is not None
 
 

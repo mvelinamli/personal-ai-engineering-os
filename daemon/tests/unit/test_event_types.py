@@ -45,7 +45,7 @@ def _name_assignments(tree: ast.AST) -> dict[str, set[str]]:
 
 
 def _emitted(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     names = _name_assignments(tree)
     found: set[str] = set()
     for node in ast.walk(tree):
@@ -66,7 +66,7 @@ def _emitted(path: Path) -> set[str]:
 
 def _pool_dict_types(path: Path) -> set[str]:
     """pool.py olay sözlüklerindeki `"type": ...` değerleri (OSEvent değil, dict olaylar)."""
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     names = _name_assignments(tree)
     found: set[str] = set()
     for node in ast.walk(tree):

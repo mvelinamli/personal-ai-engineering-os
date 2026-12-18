@@ -50,7 +50,7 @@ def test_parallel_worktrees_stage_merge_and_cleanup(repo: Path, mgr: WorktreeMan
         merged = await merge_into_base(repo, "main", base, r2.head)
         assert merged.status == "merged"
 
-        assert (repo / "src" / "a.py").read_text().endswith("return 10\n")
+        assert (repo / "src" / "a.py").read_text(encoding="utf-8").endswith("return 10\n")
         assert (repo / "src" / "c.py").exists()
         assert sh_git(repo, "status", "--porcelain") == ""
 
@@ -70,18 +70,18 @@ def test_checkpoint_restore_keeps_head_and_ignored_files(mgr: WorktreeManager) -
     async def scenario() -> None:
         wt = await mgr.create("r1", "W1", "main")
         p = Path(wt.path)
-        (p / "src" / "a.py").write_text("def a():\n    return 5\n")
+        (p / "src" / "a.py").write_text("def a():\n    return 5\n", encoding="utf-8")
         ckpt = await mgr.checkpoint(wt, attempt=1)
         head_before = sh_git(p, "rev-parse", "HEAD")
 
-        (p / "src" / "a.py").write_text("bozuk(\n")
-        (p / "src" / "yeni.py").write_text("x = 1\n")
+        (p / "src" / "a.py").write_text("bozuk(\n", encoding="utf-8")
+        (p / "src" / "yeni.py").write_text("x = 1\n", encoding="utf-8")
         (p / "src" / "b.py").unlink()
         (p / "node_modules").mkdir()
-        (p / "node_modules" / "keep.js").write_text("//\n")
+        (p / "node_modules" / "keep.js").write_text("//\n", encoding="utf-8")
 
         await mgr.restore(wt, ckpt)
-        assert (p / "src" / "a.py").read_text().endswith("return 5\n")
+        assert (p / "src" / "a.py").read_text(encoding="utf-8").endswith("return 5\n")
         assert not (p / "src" / "yeni.py").exists()
         assert (p / "src" / "b.py").exists()
         assert (p / "node_modules" / "keep.js").exists()
@@ -95,12 +95,12 @@ def test_diff_hash_detects_no_progress(mgr: WorktreeManager) -> None:
         wt = await mgr.create("r1", "W1", "main")
         target = Path(wt.path, "src", "a.py")
         ckpt = await mgr.checkpoint(wt, 1)
-        target.write_text("def a():\n    return 7\n")
+        target.write_text("def a():\n    return 7\n", encoding="utf-8")
         first = await mgr.diff_stats(wt)
         await mgr.restore(wt, ckpt)
-        target.write_text("def a():\n    return 7\n")
+        target.write_text("def a():\n    return 7\n", encoding="utf-8")
         again = await mgr.diff_stats(wt)
-        target.write_text("def a():\n    return 8\n")
+        target.write_text("def a():\n    return 8\n", encoding="utf-8")
         different = await mgr.diff_stats(wt)
         assert first.diff_hash == again.diff_hash != different.diff_hash
         delta = await mgr.diff_stats(wt, since=ckpt)
@@ -114,8 +114,8 @@ def test_conflict_is_reported_and_aborted(repo: Path, mgr: WorktreeManager) -> N
         base = await mgr.resolve_commit("main")
         st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
-        Path(w1.path, "src", "a.py").write_text("def a():\n    return 'w1'\n")
-        Path(w2.path, "src", "a.py").write_text("def a():\n    return 'w2'\n")
+        Path(w1.path, "src", "a.py").write_text("def a():\n    return 'w1'\n", encoding="utf-8")
+        Path(w2.path, "src", "a.py").write_text("def a():\n    return 'w2'\n", encoding="utf-8")
         c1 = await mgr.commit_work(w1, "w1")
         c2 = await mgr.commit_work(w2, "w2")
         r1 = await apply_to_staging(st, base, base, c1)
@@ -136,11 +136,11 @@ def test_dependent_task_from_staging_head_fast_forwards(mgr: WorktreeManager) ->
         base = await mgr.resolve_commit("main")
         st = await open_staging(mgr, "r1", base)
         w1 = await mgr.create("r1", "W1", base)
-        Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n")
+        Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n", encoding="utf-8")
         c1 = await mgr.commit_work(w1, "w1")
         r1 = await apply_to_staging(st, base, base, c1)
         w2 = await mgr.create("r1", "W2", r1.head)  # W2, W1'e bağımlı
-        Path(w2.path, "src", "a.py").write_text("def a():\n    return 12\n")
+        Path(w2.path, "src", "a.py").write_text("def a():\n    return 12\n", encoding="utf-8")
         c2 = await mgr.commit_work(w2, "w2")
         assert sh_git(Path(w2.path), "rev-list", "--count", f"{r1.head}..HEAD") == "1"
         r2 = await apply_to_staging(st, r1.head, r1.head, c2)
@@ -159,15 +159,15 @@ def test_diamond_dependency_lands_each_task_once(mgr: WorktreeManager) -> None:
         base = await mgr.resolve_commit("main")
         st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
-        Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n")
-        Path(w2.path, "src", "b.py").write_text("def b():\n    return 22\n")
+        Path(w1.path, "src", "a.py").write_text("def a():\n    return 11\n", encoding="utf-8")
+        Path(w2.path, "src", "b.py").write_text("def b():\n    return 22\n", encoding="utf-8")
         c1 = await mgr.commit_work(w1, "w1")
         c2 = await mgr.commit_work(w2, "w2")
         r1 = await apply_to_staging(st, base, base, c1)
         r2 = await apply_to_staging(st, r1.head, base, c2)
         assert (r1.status, r2.status) == ("ff", "picked")
         w3 = await mgr.create("r1", "W3", r2.head)
-        Path(w3.path, "src", "c.py").write_text("def c():\n    return 33\n")
+        Path(w3.path, "src", "c.py").write_text("def c():\n    return 33\n", encoding="utf-8")
         c3 = await mgr.commit_work(w3, "w3")
         r3 = await apply_to_staging(st, r2.head, r2.head, c3)
         assert r3.status == "ff"
@@ -185,8 +185,10 @@ def test_indented_same_patch_id_is_conflict_not_silent_skip(mgr: WorktreeManager
         base = await mgr.resolve_commit("main")
         st = await open_staging(mgr, "r1", base)
         w1, w2 = await asyncio.gather(mgr.create("r1", "W1", base), mgr.create("r1", "W2", base))
-        Path(w1.path, "src", "a.py").write_text("def a():\n    return 1\nx = 1\n")
-        Path(w2.path, "src", "a.py").write_text("def a():\n    return 1\n    x = 1\n")
+        Path(w1.path, "src", "a.py").write_text("def a():\n    return 1\nx = 1\n", encoding="utf-8")
+        Path(w2.path, "src", "a.py").write_text(
+            "def a():\n    return 1\n    x = 1\n", encoding="utf-8"
+        )
         c1 = await mgr.commit_work(w1, "w1")
         c2 = await mgr.commit_work(w2, "w2")
         r1 = await apply_to_staging(st, base, base, c1)
@@ -201,9 +203,9 @@ def test_merge_refuses_when_base_moved(repo: Path, mgr: WorktreeManager) -> None
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
         w1 = await mgr.create("r1", "W1", base)
-        Path(w1.path, "src", "b.py").write_text("def b():\n    return 20\n")
+        Path(w1.path, "src", "b.py").write_text("def b():\n    return 20\n", encoding="utf-8")
         head = await mgr.commit_work(w1, "w1")
-        (repo / "README.md").write_text("# kullanıcı commit'i\n")
+        (repo / "README.md").write_text("# kullanıcı commit'i\n", encoding="utf-8")
         sh_git(repo, "commit", "-qam", "user")
         assert head is not None
         merged = await merge_into_base(repo, "main", base, head)
@@ -217,7 +219,7 @@ def test_merge_when_base_not_checked_out_uses_cas(repo: Path, mgr: WorktreeManag
         sh_git(repo, "switch", "-q", "-c", "feature")
         base = await mgr.resolve_commit("main")
         w1 = await mgr.create("r1", "W1", base)
-        Path(w1.path, "src", "b.py").write_text("def b():\n    return 21\n")
+        Path(w1.path, "src", "b.py").write_text("def b():\n    return 21\n", encoding="utf-8")
         head = await mgr.commit_work(w1, "w1")
         assert head is not None
         merged = await merge_into_base(repo, "main", base, head)
@@ -235,7 +237,7 @@ def test_orphans_and_safe_remove(mgr: WorktreeManager) -> None:
         orphans = await mgr.find_orphans(active_run_ids={"r-live"})
         assert [(o.run_id, o.task_id) for o in orphans] == [("r-old", "W1")]
 
-        Path(a.path, "src", "kirli.py").write_text("x = 1\n")
+        Path(a.path, "src", "kirli.py").write_text("x = 1\n", encoding="utf-8")
         with pytest.raises(RuntimeError):
             await mgr.remove(a)  # kaydedilmemiş iş: force olmadan reddedilir
         await mgr.remove(a, force=True)
@@ -283,11 +285,11 @@ def test_read_only_diff_leaves_index_untouched_and_includes_untracked(
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "T1", base)
         root = Path(wt.path)
-        (root / "src" / "a.py").write_text("def a():\n    return 42\n")
-        (root / "yeni.txt").write_text("bir\niki\n")
+        (root / "src" / "a.py").write_text("def a():\n    return 42\n", encoding="utf-8")
+        (root / "yeni.txt").write_text("bir\niki\n", encoding="utf-8")
         (root / "blob.bin").write_bytes(b"\0\1\2")
         (root / "node_modules").mkdir()
-        (root / "node_modules" / "x.js").write_text("ignored\n")
+        (root / "node_modules" / "x.js").write_text("ignored\n", encoding="utf-8")
         before = _index_fingerprint(wt.path)
         objects_before = sh_git(root, "count-objects")
 
@@ -313,7 +315,7 @@ def test_read_only_diff_truncates_while_streaming(mgr: WorktreeManager) -> None:
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "T1", base)
-        Path(wt.path, "big.txt").write_text("satır\n" * 50_000)
+        Path(wt.path, "big.txt").write_text("satır\n" * 50_000, encoding="utf-8")
         ro = await mgr.read_only_diff(wt, 100)
         assert ro.truncated is True
         assert len(ro.text.encode()) <= 100
@@ -330,11 +332,11 @@ def test_read_only_diff_does_not_race_with_core_add(mgr: WorktreeManager) -> Non
         wt = await mgr.create("r1", "T1", base)
         root = Path(wt.path)
         for i in range(20):
-            (root / f"f{i}.txt").write_text(f"{i}\n" * 50)
+            (root / f"f{i}.txt").write_text(f"{i}\n" * 50, encoding="utf-8")
 
         async def core_side() -> None:
             for i in range(30):
-                (root / "src" / "a.py").write_text(f"def a():\n    return {i}\n")
+                (root / "src" / "a.py").write_text(f"def a():\n    return {i}\n", encoding="utf-8")
                 await mgr.checkpoint(wt, attempt=i + 1)  # add -A; çakışırsa GitError
 
         async def api_side() -> None:
@@ -362,7 +364,7 @@ def test_read_only_diff_never_touches_real_index(mgr: WorktreeManager) -> None:
             (await run(("git", "rev-parse", "--git-path", "index"), cwd=root)).stdout.strip()
         )
         idx = idx if idx.is_absolute() else root / idx
-        (root / "src" / "a.py").write_text("def a():\n    return 42\n")
+        (root / "src" / "a.py").write_text("def a():\n    return 42\n", encoding="utf-8")
         for p in root.rglob("*"):  # stat eskit: içerik aynı, mtime farklı
             if p.is_file() and ".git" not in p.parts:
                 os.utime(p, (time.time() + 5, time.time() + 5))
@@ -384,7 +386,7 @@ def test_read_only_diff_untracked_symlinks(mgr: WorktreeManager) -> None:
         wt = await mgr.create("r1", "T1", base)
         root = Path(wt.path)
         (root / "alt").mkdir()
-        (root / "alt" / "x.txt").write_text("x\n")
+        (root / "alt" / "x.txt").write_text("x\n", encoding="utf-8")
         (root / "dir_link").symlink_to("alt", target_is_directory=True)
         (root / "file_link").symlink_to("alt/x.txt")
         (root / "dangling").symlink_to("yok/burada")
@@ -433,9 +435,9 @@ def test_read_only_diff_survives_unreadable_untracked_file(mgr: WorktreeManager)
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "T1", base)
         root = Path(wt.path)
-        (root / "src" / "a.py").write_text("def a():\n    return 7\n")
-        (root / "gizli.txt").write_text("sir\n")
-        (root / "acik.txt").write_text("bir\n")
+        (root / "src" / "a.py").write_text("def a():\n    return 7\n", encoding="utf-8")
+        (root / "gizli.txt").write_text("sir\n", encoding="utf-8")
+        (root / "acik.txt").write_text("bir\n", encoding="utf-8")
         os.chmod(root / "gizli.txt", 0)
         try:
             ro = await mgr.read_only_diff(wt, 1 << 20)
@@ -458,9 +460,9 @@ def test_read_only_diff_survives_unreadable_tracked_file(mgr: WorktreeManager) -
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "T1", base)
         root = Path(wt.path)
-        (root / "src" / "a.py").write_text("def a():\n    return 7\n")
-        (root / "src" / "b.py").write_text("def b():\n    return 8\n")
-        (root / "yeni.txt").write_text("bir\n")
+        (root / "src" / "a.py").write_text("def a():\n    return 7\n", encoding="utf-8")
+        (root / "src" / "b.py").write_text("def b():\n    return 8\n", encoding="utf-8")
+        (root / "yeni.txt").write_text("bir\n", encoding="utf-8")
         os.chmod(root / "src" / "b.py", 0)
         try:
             ro = await mgr.read_only_diff(wt, 1 << 20)
@@ -482,7 +484,7 @@ def test_untracked_stat_marks_os_errors_unreadable(
     from aios_daemon.workspace.worktree import _untracked_stat  # pyright: ignore[reportPrivateUsage]
 
     f = tmp_path / "x.txt"
-    f.write_text("a\nb")
+    f.write_text("a\nb", encoding="utf-8")
     ok = _untracked_stat(f)
     assert ok is not None and ok.added == 2 and not ok.unreadable
     assert _untracked_stat(tmp_path / "yok") is None
@@ -513,7 +515,7 @@ def test_read_only_diff_raises_on_real_no_index_error(
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "T1", base)
-        Path(wt.path, "yeni.txt").write_text("a\n")
+        Path(wt.path, "yeni.txt").write_text("a\n", encoding="utf-8")
         monkeypatch.setattr(worktree_mod, "run", fake)
         with pytest.raises(GitError):
             await mgr.read_only_diff(wt, 1 << 20)
@@ -525,7 +527,7 @@ async def _unreadable_scenario(mgr: WorktreeManager, setup: Callable[[Path], Cal
     base = await mgr.resolve_commit("main")
     wt = await mgr.create("r1", "T1", base)
     root = Path(wt.path)
-    (root / "src" / "a.py").write_text("def a():\n    return 7\n")
+    (root / "src" / "a.py").write_text("def a():\n    return 7\n", encoding="utf-8")
     undo = setup(root)
     try:
         return await mgr.read_only_diff(wt, 1 << 20)
@@ -551,7 +553,7 @@ def test_tracked_files_in_unreadable_directory_detected(mgr: WorktreeManager) ->
         base = await mgr.resolve_commit("main")
         wt = await mgr.create("r1", "T1", base)
         root = Path(wt.path)
-        (root / "yeni.txt").write_text("bir\n")
+        (root / "yeni.txt").write_text("bir\n", encoding="utf-8")
         os.chmod(root / "src", 0)
         try:
             ro = await mgr.read_only_diff(wt, 1 << 20)
@@ -574,7 +576,7 @@ def test_many_unreadable_files_give_clear_error_not_argv_failure(mgr: WorktreeMa
         d.mkdir()
         names = [d / ("f" * 60 + f"{i}.txt") for i in range(n)]
         for p in names:
-            p.write_text("x\n")
+            p.write_text("x\n", encoding="utf-8")
         subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
         subprocess.run(
             ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bulk"],
@@ -584,7 +586,7 @@ def test_many_unreadable_files_give_clear_error_not_argv_failure(mgr: WorktreeMa
         )
         for p in names:
             os.chmod(p, 0)
-        (root / "src" / "a.py").write_text("def a():\n    return 9\n")
+        (root / "src" / "a.py").write_text("def a():\n    return 9\n", encoding="utf-8")
 
         def undo() -> None:
             for p in names:

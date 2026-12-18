@@ -74,7 +74,7 @@ class Env:
             "models": {"pro": PRO},
         }
         self.config = self.tmp / ".aios" / "config.yaml"
-        self.config.write_text(json.dumps({"version": 1, "providers": providers}))
+        self.config.write_text(json.dumps({"version": 1, "providers": providers}), encoding="utf-8")
         self.work = self.tmp / "work"
         self.work.mkdir(exist_ok=True)
         (self.tmp / "home").mkdir(exist_ok=True)

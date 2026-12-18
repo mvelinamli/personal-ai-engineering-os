@@ -56,13 +56,14 @@ class FakeGemini:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.binary = self.dir / "gemini"
         self.binary.write_text(
-            _WRAPPER.format(python=sys.executable, ctl=str(self.dir), fake=str(FAKE))
+            _WRAPPER.format(python=sys.executable, ctl=str(self.dir), fake=str(FAKE)),
+            encoding="utf-8",
         )
         self.binary.chmod(self.binary.stat().st_mode | stat.S_IEXEC)
         self.queue({"scenario": "stream_success"})
 
     def queue(self, *steps: dict[str, Any]) -> None:
-        (self.dir / "queue.json").write_text(json.dumps(list(steps)))
+        (self.dir / "queue.json").write_text(json.dumps(list(steps)), encoding="utf-8")
 
     def calls(self) -> list[dict[str, Any]]:
         return [

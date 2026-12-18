@@ -41,7 +41,7 @@ def _req(
 
 def _fake(tmp: Path, body: str) -> str:
     p = tmp / "codex"
-    p.write_text("#!/bin/sh\n" + body)
+    p.write_text("#!/bin/sh\n" + body, encoding="utf-8")
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
     return str(p)
 
@@ -154,7 +154,7 @@ def test_strict_schema_recurses_anyof_items() -> None:
 
 
 def test_parse_success() -> None:
-    st = parse_stream((FIX / "codex_success.jsonl").read_text())
+    st = parse_stream((FIX / "codex_success.jsonl").read_text(encoding="utf-8"))
     assert st.completed and not st.failed
     assert st.last_message == '{"answer": "tamam"}'
     assert (st.tokens_in, st.cached, st.tokens_out) == (1000, 400, 70)
@@ -162,9 +162,9 @@ def test_parse_success() -> None:
 
 
 def test_parse_failures() -> None:
-    q = parse_stream((FIX / "codex_quota.jsonl").read_text())
+    q = parse_stream((FIX / "codex_quota.jsonl").read_text(encoding="utf-8"))
     assert q.failed and "usage limit" in q.error
-    t = parse_stream((FIX / "codex_turn_failed.jsonl").read_text())
+    t = parse_stream((FIX / "codex_turn_failed.jsonl").read_text(encoding="utf-8"))
     assert t.failed and t.error == "model exploded"
 
 
@@ -184,7 +184,7 @@ def test_invoke_success(tmp_path: Path) -> None:
     assert res.parsed_json == {"answer": "tamam"}
     assert (res.tokens_in, res.cached_tokens, res.tokens_out) == (1000, 400, 70)
     assert res.model == "gpt-x"
-    assert (tmp_path / "stdin.txt").read_text().startswith("SYS")
+    assert (tmp_path / "stdin.txt").read_text(encoding="utf-8").startswith("SYS")
     assert len(events) == 4
 
 
@@ -240,7 +240,7 @@ def test_schema_file_cleaned_and_strict(tmp_path: Path) -> None:
     }
     res = run(_adapter(_fake(tmp_path, body)).invoke(_req(tmp_path, schema=schema)))
     assert res.ok
-    seen = json.loads((tmp_path / "seen.json").read_text())
+    seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
     assert seen["additionalProperties"] is False
     assert "title" not in seen["properties"]["answer"]
 
@@ -258,7 +258,7 @@ def test_workspace_write_rejected_without_process_or_circuit(tmp_path: Path) -> 
 
 
 def test_message_item_becomes_single_delta_only_with_stream_text() -> None:
-    text = (FIX / "codex_success.jsonl").read_text()
+    text = (FIX / "codex_success.jsonl").read_text(encoding="utf-8")
     plain = parse_stream(text)
     assert all(e.kind != "message_delta" for e in plain.events)
     st = parse_stream(text, stream_text=True)

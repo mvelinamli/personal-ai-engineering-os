@@ -71,7 +71,8 @@ def _fake_claude(tmp: Path) -> tuple[Path, Path]:
         "stdin = sys.stdin.read()\n"
         f"open({str(rec)!r}, 'w').write(json.dumps("
         "{'argv': sys.argv[1:], 'stdin': stdin, 'cwd': os.getcwd()}))\n"
-        f"sys.stdout.write(open({str(FIXTURE_PARTIAL)!r}).read())\n"
+        f"sys.stdout.write(open({str(FIXTURE_PARTIAL)!r}).read())\n",
+        encoding="utf-8",
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return script, rec
@@ -79,7 +80,7 @@ def _fake_claude(tmp: Path) -> tuple[Path, Path]:
 
 def _ask_app(tmp_path: Path, binary: Path) -> Any:
     settings = _make_settings(tmp_path)
-    Path(settings.routing_policy_path).write_text(session_policy_json())
+    Path(settings.routing_policy_path).write_text(session_policy_json(), encoding="utf-8")
 
     def pool_factory(
         app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring
@@ -123,12 +124,12 @@ def design4(tmp_path: Path) -> Iterator[SessionDaemon]:
 def test_ask_end_to_end_read_only_with_deny_rules(tmp_path: Path) -> None:
     binary, rec = _fake_claude(tmp_path)
     repo = git_repo(tmp_path / "repo")
-    (repo / ".env").write_text("SECRET_TOKEN=ÇOK_GİZLİ_DEĞER\n")
+    (repo / ".env").write_text("SECRET_TOKEN=ÇOK_GİZLİ_DEĞER\n", encoding="utf-8")
     # AST ile ayrıştırılabilir gizli dosya (deseni `secrets*`): süzgeç olmasa dilime girerdi
     (repo / "secrets.py").write_text(
-        "def gizli_anahtar_fonksiyonu():\n    return 'ÇOK_GİZLİ_DEĞER_PY'\n"
+        "def gizli_anahtar_fonksiyonu():\n    return 'ÇOK_GİZLİ_DEĞER_PY'\n", encoding="utf-8"
     )
-    (repo / "app.py").write_text("def merhaba():\n    return 1\n")
+    (repo / "app.py").write_text("def merhaba():\n    return 1\n", encoding="utf-8")
     from tests.e2e.helpers import sh_git
 
     sh_git(repo, "add", "-A")
@@ -174,7 +175,7 @@ def test_ask_end_to_end_read_only_with_deny_rules(tmp_path: Path) -> None:
         assert snap["turns"][-1]["status"] == "complete"
         assert snap["turns"][-1]["content"] == "Hello there, friend!"
 
-    call = json.loads(rec.read_text())
+    call = json.loads(rec.read_text(encoding="utf-8"))
     argv: list[str] = call["argv"]
     # read_only kipi: yalnız okuma araçları, dontAsk; yazma aracı yok
     assert argv[argv.index("--tools") + 1] == "Read,Grep,Glob"
@@ -291,7 +292,7 @@ def test_design_full_flow_to_promote_and_build(design4: SessionDaemon) -> None:
     assert run_id and project_id and resp["created_repo"] is True
     assert (target / ".git").exists()
     assert (target / ".aios" / "project.yaml").is_file()
-    assert "SQLite" in (target / ".aios" / "specs" / "tasarim.md").read_text()
+    assert "SQLite" in (target / ".aios" / "specs" / "tasarim.md").read_text(encoding="utf-8")
     assert c.get(f"/api/sessions/{sid}", headers=h).json()["promoted_run_id"] == run_id
     assert [p["id"] for p in c.get("/api/projects", headers=h).json()] == [project_id]
     runs = c.get("/api/runs", headers=h).json()

@@ -231,7 +231,7 @@ def test_init_runs_in_worker_thread(sysd: Daemon, monkeypatch: pytest.MonkeyPatc
 def test_init_git_flag_initializes_repo(sysd: Daemon) -> None:
     plain = sysd.tmp_path / "plain"
     plain.mkdir()
-    (plain / "pyproject.toml").write_text('[project]\nname="p"\n')
+    (plain / "pyproject.toml").write_text('[project]\nname="p"\n', encoding="utf-8")
     assert _init(sysd, plain).json()["code"] == "not_git_repo"
     r = _init(sysd, plain, init_git_if_missing=True)
     assert r.status_code == 200 and r.json()["git_initialized"] is True

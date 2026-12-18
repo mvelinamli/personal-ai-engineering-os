@@ -89,7 +89,7 @@ def build_session_app(
     tmp_path: Path, brain: Brain, *, deltas: tuple[str, ...] = DELTAS, **limits: object
 ) -> FastAPI:
     settings = make_settings(tmp_path)
-    Path(settings.routing_policy_path).write_text(session_policy_json(**limits))
+    Path(settings.routing_policy_path).write_text(session_policy_json(**limits), encoding="utf-8")
 
     def pool_factory(
         app_cfg: AppConfig, env: Mapping[str, str], wiring: PoolWiring

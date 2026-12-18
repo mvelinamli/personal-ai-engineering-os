@@ -24,7 +24,9 @@ def test_parse_missing_markers() -> None:
 
 def test_resolve_with_fake_shell(tmp_path: Path) -> None:
     sh = tmp_path / "fakesh"
-    sh.write_text(f"#!/bin/sh\necho {START_MARK}\necho PATH=/fake/bin\necho {END_MARK}\n")
+    sh.write_text(
+        f"#!/bin/sh\necho {START_MARK}\necho PATH=/fake/bin\necho {END_MARK}\n", encoding="utf-8"
+    )
     sh.chmod(0o755)
     env = asyncio.run(resolve_login_env(str(sh), timeout=5))
     assert env == {"PATH": "/fake/bin"}
@@ -33,13 +35,13 @@ def test_resolve_with_fake_shell(tmp_path: Path) -> None:
 def test_resolve_falls_back_on_missing_shell_and_failure(tmp_path: Path) -> None:
     assert asyncio.run(resolve_login_env("/nonexistent/sh")) == dict(os.environ)
     bad = tmp_path / "badsh"
-    bad.write_text("#!/bin/sh\nexit 3\n")
+    bad.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
     bad.chmod(0o755)
     assert asyncio.run(resolve_login_env(str(bad))) == dict(os.environ)
 
 
 def test_resolve_falls_back_on_timeout(tmp_path: Path) -> None:
     slow = tmp_path / "slowsh"
-    slow.write_text("#!/bin/sh\nsleep 5\n")
+    slow.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
     slow.chmod(0o755)
     assert asyncio.run(resolve_login_env(str(slow), timeout=0.3)) == dict(os.environ)

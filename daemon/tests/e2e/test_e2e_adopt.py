@@ -93,7 +93,7 @@ def test_retry_after_restart_completes_run(tmp_path: Path) -> None:
             await fresh.join(run_id)
             states = {t.task_id: t.state for t in h.run_store.load_tasks(run_id)}
             assert states == {"W1": TaskState.APPROVED, "W2": TaskState.APPROVED}
-            assert "return 42" in (h.repo / "src/a.py").read_text()
+            assert "return 42" in (h.repo / "src/a.py").read_text(encoding="utf-8")
             assert_clean(h)
             assert not (h.wt.root / run_id).exists()
         finally:
@@ -441,7 +441,7 @@ def test_adopted_dirty_worktree_baseline_uses_clean_base_tree(
             assert task.worktree_path is not None
             wtp = Path(task.worktree_path)
             (wtp / "src/a.py").write_text(
-                "def a():\n    return 'DIRTY'\n"
+                "def a():\n    return 'DIRTY'\n", encoding="utf-8"
             )  # izlenen kirli düzenleme
             seen.clear()
             await fresh.adopt_run(run_id)

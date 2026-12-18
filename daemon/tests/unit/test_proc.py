@@ -27,5 +27,5 @@ def test_callback_exception_kills_process_group(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="callback patladı"):
         asyncio.run(go())
-    pid = int(pidfile.read_text().strip())
+    pid = int(pidfile.read_text(encoding="utf-8").strip())
     assert not _alive(pid)

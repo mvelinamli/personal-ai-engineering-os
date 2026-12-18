@@ -323,7 +323,7 @@ def test_work_commit_error_escalates_infra(tmp_path: Path, monkeypatch: pytest.M
             assert snap.escalation_reason is EscalationReason.INFRA
             assert "STAGING" not in [p["to"] for p in transitions(h, "T1")]
             wt = Path(t1.worktree_path or "")
-            assert (wt / "src/a.py").read_text() == NEW_A  # ağaç olduğu gibi
+            assert (wt / "src/a.py").read_text(encoding="utf-8") == NEW_A  # ağaç olduğu gibi
         finally:
             h.close()
 
@@ -612,7 +612,7 @@ def test_raw_commit_error_escalates_task_infra(
             assert "STAGING" not in [p["to"] for p in transitions(h, "T1")]
             esc = [p for p in transitions(h, "T1") if p["to"] == "ESCALATED"]
             assert "could not write task commit" in esc[-1]["summary"]
-            assert (Path(t1.worktree_path or "") / "src/a.py").read_text() == NEW_A
+            assert (Path(t1.worktree_path or "") / "src/a.py").read_text(encoding="utf-8") == NEW_A
             await h.orch.resolve(run_id, ResolveRequest(action=ResolveAction.ABORT))
             await h.orch.join(run_id)
         finally:

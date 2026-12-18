@@ -58,7 +58,7 @@ def test_token_file_is_0600_and_matches(daemon: Daemon) -> None:
     path = Path(daemon.state.settings.token_path)
     if sys.platform != "win32":  # Windows'ta POSIX kip bitleri anlamsız (ADR-014)
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert path.read_text() == daemon.token
+    assert path.read_text(encoding="utf-8") == daemon.token
     assert len(daemon.token) >= 40
     assert not list(path.parent.glob(".daemon.token.*.tmp"))
 
@@ -70,7 +70,7 @@ def test_token_regenerated_each_start_and_removed_on_shutdown(tmp_path: Path) ->
     for _ in range(2):
         app = build_app(tmp_path, settings)
         with TestClient(app, base_url=BASE_URL):
-            tokens.append(token_path.read_text())
+            tokens.append(token_path.read_text(encoding="utf-8"))
         assert not token_path.exists()
     assert tokens[0] != tokens[1]
 
@@ -80,7 +80,7 @@ def test_write_token_overwrites_atomically(tmp_path: Path) -> None:
     write_token(p, "a")
     p.chmod(0o644)
     write_token(p, "b")
-    assert p.read_text() == "b"
+    assert p.read_text(encoding="utf-8") == "b"
     if sys.platform != "win32":
         assert stat.S_IMODE(p.stat().st_mode) == 0o600
 
@@ -178,7 +178,7 @@ def _ws_app(tmp_path: Path) -> TestClient:
 
 def test_websocket_requires_query_token_and_allowed_origin(tmp_path: Path) -> None:
     with _ws_app(tmp_path) as client:
-        token = Path(make_settings(tmp_path).token_path).read_text()
+        token = Path(make_settings(tmp_path).token_path).read_text(encoding="utf-8")
         ws_base = f"ws://127.0.0.1:{PORT}/ws/echo"
         with client.websocket_connect(f"{ws_base}?token={token}") as ws:
             assert ws.receive_text() == "ok"
@@ -257,9 +257,9 @@ def test_wildcard_origin_refused(tmp_path: Path, origin: str) -> None:
 def test_invalid_routing_refuses_startup(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     policy_path = Path(settings.routing_policy_path)
-    data = json.loads(policy_path.read_text())
+    data = json.loads(policy_path.read_text(encoding="utf-8"))
     data["profiles"]["coder_standard"]["primary"]["provider"] = "yok"
-    policy_path.write_text(json.dumps(data))
+    policy_path.write_text(json.dumps(data), encoding="utf-8")
     app = build_app(tmp_path, settings)
     with (
         pytest.raises(ConfigError, match="unknown provider"),

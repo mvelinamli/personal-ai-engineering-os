@@ -60,4 +60,7 @@ def render_routing_policy(template: str, providers: Collection[str]) -> str:
     stop = len(template) if end_line < 0 else end_line + 1
     region = template[start:stop].splitlines()
     header = [ln for ln in region[1:-1] if ln.lstrip().startswith("#")]
-    return template[:start] + render_region(providers, header) + template[stop:]
+    rendered = render_region(providers, header)
+    if "\r\n" in template:  # Windows'ta CRLF'li şablon: bölge de aynı satır sonunu korusun
+        rendered = rendered.replace("\r\n", "\n").replace("\n", "\r\n")
+    return template[:start] + rendered + template[stop:]

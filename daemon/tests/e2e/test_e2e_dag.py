@@ -95,7 +95,9 @@ def gated_worker(
             await wait()
         if seen is not None and tid not in seen:
             seen[tid] = {
-                rel: (req.workdir / rel).read_text() if (req.workdir / rel).exists() else None
+                rel: (req.workdir / rel).read_text(encoding="utf-8")
+                if (req.workdir / rel).exists()
+                else None
                 for rel in watch
             }
         return call_step(inner, req)
@@ -698,7 +700,7 @@ def test_i_restart_interrupts_staging_task_and_collects_orphan_staging(
                 assert aborted.state is RunState.ABORTED
                 # Daemon'a ait staging kirli olsa da (D10) GC onu --force ile kaldırır.
                 staging = h.wt.root / run_id / "_staging"
-                (staging / "kirli.txt").write_text("x\n")
+                (staging / "kirli.txt").write_text("x\n", encoding="utf-8")
                 report2 = await reconcile_on_startup(store2, h.wt)
                 assert str(staging) in report2.removed_worktrees
                 assert report2.skipped_dirty == []
@@ -738,7 +740,7 @@ def test_i_abort_detached_after_restart_removes_staging(
             await h.orch.shutdown()
             with RunStore(tmp_path / "runs.db") as store2:
                 await reconcile_on_startup(store2, h.wt)
-                (h.wt.root / run_id / "_staging" / "kirli.txt").write_text("x\n")
+                (h.wt.root / run_id / "_staging" / "kirli.txt").write_text("x\n", encoding="utf-8")
                 events: list[Any] = []
                 snap = await abort_detached(store2, h.wt, run_id, on_event=events.append)
                 assert snap.state is RunState.ABORTED

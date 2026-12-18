@@ -63,19 +63,24 @@ def run_async[T](factory: Callable[[], Awaitable[T]]) -> T:
 
 def sh_git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *IDENT, *args], cwd=repo, check=True, capture_output=True, text=True
+        ["git", *IDENT, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
 
 
 def make_repo(tmp_path: Path, *, gitignore: bool = True) -> Path:
     r = tmp_path / "repo"
     (r / "src").mkdir(parents=True)
-    (r / "src" / "a.py").write_text("def a():\n    return 1\n")
-    (r / "src" / "b.py").write_text("def b():\n    return 2\n")
-    (r / "README.md").write_text("# demo\n")
-    (r / "check.py").write_text(CHECK_PY)
+    (r / "src" / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (r / "src" / "b.py").write_text("def b():\n    return 2\n", encoding="utf-8")
+    (r / "README.md").write_text("# demo\n", encoding="utf-8")
+    (r / "check.py").write_text(CHECK_PY, encoding="utf-8")
     if gitignore:
-        (r / ".gitignore").write_text("__pycache__/\n")
+        (r / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
     sh_git(r, "init", "-q", "-b", "main")
     sh_git(r, "add", "-A")
     sh_git(r, "commit", "-q", "-m", "init")
@@ -110,7 +115,7 @@ def worker_step(plan: dict[str, list[WorkerAction]]) -> MockStep:
         for rel, content in action.items():
             p = req.workdir / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content)
+            p.write_text(content, encoding="utf-8")
         return {
             "task_id": tid,
             "attempt": n + 1,

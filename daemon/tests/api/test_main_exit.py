@@ -43,13 +43,13 @@ def _write_config(tmp_path: Path) -> tuple[Path, Path]:
         "providers": {"claude": {"driver": "mock", "models": {"m": "mock"}}},
     }
     path = aios / "config.yaml"
-    path.write_text(json.dumps(cfg))
+    path.write_text(json.dumps(cfg), encoding="utf-8")
     return path, aios
 
 
 def test_second_daemon_exits_3_in_subprocess(tmp_path: Path) -> None:
     config, aios = _write_config(tmp_path)
-    (aios / "daemon.token").write_text(_FAKE_TOKEN)
+    (aios / "daemon.token").write_text(_FAKE_TOKEN, encoding="utf-8")
     fd = acquire_instance_lock(aios)  # "çalışan daemon" kilidi tutuyor
     try:
         env = {
@@ -61,7 +61,8 @@ def test_second_daemon_exits_3_in_subprocess(tmp_path: Path) -> None:
         proc = subprocess.run(
             [sys.executable, "-m", "aios_daemon.api", "--config", str(config)],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
             env=env,
             start_new_session=True,
@@ -72,12 +73,12 @@ def test_second_daemon_exits_3_in_subprocess(tmp_path: Path) -> None:
     assert "already running" in proc.stderr
     assert len(proc.stderr.strip().splitlines()) == 1  # kısa
     assert _FAKE_TOKEN not in proc.stderr and _FAKE_TOKEN not in proc.stdout
-    assert (aios / "daemon.token").read_text() == _FAKE_TOKEN  # dokunulmadı
+    assert (aios / "daemon.token").read_text(encoding="utf-8") == _FAKE_TOKEN  # dokunulmadı
 
 
 def test_config_error_exits_2(tmp_path: Path) -> None:
     bad = tmp_path / "bad.yaml"
-    bad.write_text("version: [")
+    bad.write_text("version: [", encoding="utf-8")
     assert main_mod.main(["--config", str(bad)]) == 2
 
 
@@ -162,7 +163,7 @@ def test_existing_but_broken_config_is_not_setup_mode(
 
     monkeypatch.setattr(main_mod.uvicorn, "run", fake_run)
     bad = tmp_path / "config.yaml"
-    bad.write_text("version: [")
+    bad.write_text("version: [", encoding="utf-8")
     assert main_mod.main(["--config", str(bad)]) == 2
     assert called == []
 
@@ -171,9 +172,11 @@ def test_lock_pid_cleared_on_release_and_never_blocks(tmp_path: Path) -> None:
     aios = tmp_path / ".aios"
     fd = acquire_instance_lock(aios)
     lock = aios / "daemon.lock"
-    assert lock.read_text().strip() == str(os.getpid())  # kilit alındıktan sonra yazılır
+    assert lock.read_text(encoding="utf-8").strip() == str(
+        os.getpid()
+    )  # kilit alındıktan sonra yazılır
     release_instance_lock(fd)
-    assert lock.read_text() == ""  # bırakınca pid kalmaz (sonda/probe izi yok)
+    assert lock.read_text(encoding="utf-8") == ""  # bırakınca pid kalmaz (sonda/probe izi yok)
     fd2 = acquire_instance_lock(aios)  # ikinci kez sorunsuz
     release_instance_lock(fd2)
 
@@ -181,10 +184,10 @@ def test_lock_pid_cleared_on_release_and_never_blocks(tmp_path: Path) -> None:
 def test_stale_pid_without_lock_does_not_block_and_is_overwritten(tmp_path: Path) -> None:
     aios = tmp_path / ".aios"
     aios.mkdir(mode=0o700)
-    (aios / "daemon.lock").write_text("99999\n")  # çökmüş süreçten kalan pid
+    (aios / "daemon.lock").write_text("99999\n", encoding="utf-8")  # çökmüş süreçten kalan pid
     fd = acquire_instance_lock(aios)  # OS kilidi serbest → engellemez
     try:
-        assert (aios / "daemon.lock").read_text().strip() == str(os.getpid())
+        assert (aios / "daemon.lock").read_text(encoding="utf-8").strip() == str(os.getpid())
         with pytest.raises(DaemonAlreadyRunning) as ei:
             acquire_instance_lock(aios)
         assert f"pid {os.getpid()}" in str(ei.value)

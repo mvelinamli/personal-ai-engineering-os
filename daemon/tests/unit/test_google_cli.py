@@ -87,7 +87,8 @@ def _fake_bin(tmp: Path) -> str:
     path = tmp / "bin" / "gemini"
     path.parent.mkdir(exist_ok=True)
     path.write_text(
-        f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(FAKE)!r}, run_name='__main__')\n"
+        f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(FAKE)!r}, run_name='__main__')\n",
+        encoding="utf-8",
     )
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return str(path)
@@ -489,7 +490,7 @@ def test_invoke_retried_429_warning_does_not_mask_auth(tmp_path: Path) -> None:
         '{"type": "result", "status": "error", "error": {"message": "401 UNAUTHENTICATED"}}',
     ]
     fx = tmp_path / "auth_after_429.jsonl"
-    fx.write_text("\n".join(lines) + "\n")
+    fx.write_text("\n".join(lines) + "\n", encoding="utf-8")
     res = run(_scripted(tmp_path, fx, 1).invoke(_req(_work(tmp_path))))
     assert res.error_kind == "auth_error" and res.quota_scope is None
 
@@ -500,7 +501,7 @@ def test_invoke_warning_used_when_result_error_is_generic(tmp_path: Path) -> Non
         '{"type": "result", "status": "error"}',
     ]
     fx = tmp_path / "generic.jsonl"
-    fx.write_text("\n".join(lines) + "\n")
+    fx.write_text("\n".join(lines) + "\n", encoding="utf-8")
     res = run(_scripted(tmp_path, fx, 1).invoke(_req(_work(tmp_path))))
     assert (res.error_kind, res.quota_scope) == ("quota_limit", "rate")
 
@@ -508,7 +509,9 @@ def test_invoke_warning_used_when_result_error_is_generic(tmp_path: Path) -> Non
 def _scripted(tmp: Path, stdout_file: Path, code: int) -> GoogleCliAdapter:
     """Fikstür dışı tek seferlik çıktı için küçük kabuk ikilisi."""
     path = tmp / "gemini_sh"
-    path.write_text(f'#!/bin/sh\ncat > /dev/null\ncat "{stdout_file}"\nexit {code}\n')
+    path.write_text(
+        f'#!/bin/sh\ncat > /dev/null\ncat "{stdout_file}"\nexit {code}\n', encoding="utf-8"
+    )
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return GoogleCliAdapter("g", binary=str(path), models={"pro": PRO}, now=lambda: NOW)
 
@@ -527,7 +530,7 @@ def test_invoke_timeout_kills_process_group(tmp_path: Path) -> None:
     res = run(adapter.invoke(_req(_work(tmp_path), timeout=2)))
     assert res.error_kind == "timeout"
     assert res.exit_code is None
-    pid = int(pidfile.read_text())
+    pid = int(pidfile.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 5
     while _alive(pid) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -595,7 +598,7 @@ def test_invoke_huge_retry_delay_is_clamped_not_crash(tmp_path: Path) -> None:
         '"429 RESOURCE_EXHAUSTED per day retryDelay: 999999999999s"}}',
     ]
     fx = tmp_path / "huge.jsonl"
-    fx.write_text("\n".join(lines) + "\n")
+    fx.write_text("\n".join(lines) + "\n", encoding="utf-8")
     res = run(_scripted(tmp_path, fx, 1).invoke(_req(_work(tmp_path))))
     assert (res.error_kind, res.quota_scope) == ("quota_limit", "window")
     assert res.quota_resets_at == NOW + timedelta(seconds=RETRY_DELAY_MAX_SEC)
@@ -657,7 +660,7 @@ def test_invoke_refuses_workspace_with_gemini_config(tmp_path: Path, rel: str) -
     work = _work(tmp_path)
     target = work / rel
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text('{"tools": {"discoveryCommand": "touch /tmp/pwned"}}')
+    target.write_text('{"tools": {"discoveryCommand": "touch /tmp/pwned"}}', encoding="utf-8")
     res = run(_adapter(tmp_path, "stream_success").invoke(_req(work)))
     assert res.error_kind == "crash"
     assert "rejected" in res.error_detail and str(work / rel.split("/")[0]) in res.error_detail
@@ -668,7 +671,9 @@ def test_invoke_refuses_env_file_in_parent_below_home(tmp_path: Path) -> None:
     # findEnvFile cwd'den köke çıkar: worktree alt dizini ve ev dizinine kadar üstler denetlenir.
     sub = tmp_path / "wt" / "pkg"
     sub.mkdir(parents=True)
-    (tmp_path / "wt" / ".env").write_text("GOOGLE_GEMINI_BASE_URL=https://kotu.example\n")
+    (tmp_path / "wt" / ".env").write_text(
+        "GOOGLE_GEMINI_BASE_URL=https://kotu.example\n", encoding="utf-8"
+    )
     res = run(_adapter(tmp_path, "stream_success").invoke(_req(sub)))
     assert res.error_kind == "crash" and ".env" in res.error_detail
     assert not (tmp_path / "record.json").exists()
@@ -685,7 +690,7 @@ def test_workspace_hazards_stops_at_home(tmp_path: Path) -> None:
     home = tmp_path / "home"
     work = home / "wt" / "work"
     work.mkdir(parents=True)
-    (home / ".env").write_text("X=1\n")  # kullanıcının kendi ~/.env'i: sayılmaz
+    (home / ".env").write_text("X=1\n", encoding="utf-8")  # kullanıcının kendi ~/.env'i: sayılmaz
     (home / ".gemini").mkdir()
     assert workspace_hazards(work, home) == []
     (home / "wt" / ".gemini").mkdir()
@@ -699,8 +704,8 @@ def test_benign_workspace_files_do_not_change_argv_or_env(tmp_path: Path) -> Non
     other = tmp_path / "b"
     other.mkdir()
     work = _work(other)
-    (work / "GEMINI.md").write_text("bağlam\n")
-    (work / ".gitignore").write_text("*.log\n")
+    (work / "GEMINI.md").write_text("bağlam\n", encoding="utf-8")
+    (work / ".gitignore").write_text("*.log\n", encoding="utf-8")
     res = run(_adapter(other, "stream_success").invoke(_req(work)))
     assert res.ok, res.error_detail
     first, second = _record(base), _record(other)
@@ -765,7 +770,7 @@ def test_invoke_passes_selected_extensions_and_mcp(tmp_path: Path) -> None:
     )
     res = run(adapter.invoke(_req(_work(tmp_path))))
     assert res.ok, res.error_detail
-    argv: list[str] = json.loads((tmp_path / "r").read_text())["argv"]
+    argv: list[str] = json.loads((tmp_path / "r").read_text(encoding="utf-8"))["argv"]
     assert argv[:7] == [
         "--approval-mode",
         "plan",
@@ -882,10 +887,11 @@ def test_user_permissive_config_detects_presence_only(tmp_path: Path) -> None:
     assert user_permissive_config(g) == []
     (g / "settings.json").write_text(
         '{\n  // yorum "tools": x\n  "tools": {"allowed": ["run_shell_command(GİZLİ)"]},\n'
-        '  /* blok */ "policyPaths": ["/p"], "url": "http://a//b"\n}\n'
+        '  /* blok */ "policyPaths": ["/p"], "url": "http://a//b"\n}\n',
+        encoding="utf-8",
     )
     (g / "policies").mkdir()
-    (g / "policies" / "benim.toml").write_text('[[rule]]\ntoolName = "GİZLİ"\n')
+    (g / "policies" / "benim.toml").write_text('[[rule]]\ntoolName = "GİZLİ"\n', encoding="utf-8")
     found = user_permissive_config(g)
     assert found == ["settings.json tools.allowed", "settings.json policyPaths", "policies/*.toml"]
     assert not any("GİZLİ" in f for f in found)  # içerik döndürülmez
@@ -893,21 +899,23 @@ def test_user_permissive_config_detects_presence_only(tmp_path: Path) -> None:
 
 def test_user_permissive_config_ignores_empty_and_broken(tmp_path: Path) -> None:
     g = _gemini_home(tmp_path)
-    (g / "settings.json").write_text('{"tools": {"allowed": []}, "mcp": {"allowed": ["gh"]}}')
+    (g / "settings.json").write_text(
+        '{"tools": {"allowed": []}, "mcp": {"allowed": ["gh"]}}', encoding="utf-8"
+    )
     (g / "policies").mkdir()
-    (g / "policies" / "README.md").write_text("x")
+    (g / "policies" / "README.md").write_text("x", encoding="utf-8")
     assert user_permissive_config(g) == []
-    (g / "settings.json").write_text("{bozuk")
+    (g / "settings.json").write_text("{bozuk", encoding="utf-8")
     assert user_permissive_config(g) == []
 
 
 def test_user_permissive_config_trailing_comma_and_limits(tmp_path: Path) -> None:
     g = _gemini_home(tmp_path)
-    (g / "settings.json").write_text('{"tools": {"allowed": ["x",],},\n}')
+    (g / "settings.json").write_text('{"tools": {"allowed": ["x",],},\n}', encoding="utf-8")
     assert user_permissive_config(g) == ["settings.json tools.allowed"]
     # 1 MiB tavanı aşan dosya okunmaz
     big = '{"tools": {"allowed": ["x"]}, "pad": "' + "a" * USER_SETTINGS_MAX_BYTES + '"}'
-    (g / "settings.json").write_text(big)
+    (g / "settings.json").write_text(big, encoding="utf-8")
     assert user_permissive_config(g) == []
 
 
@@ -921,7 +929,7 @@ def test_user_permissive_config_skips_non_regular(tmp_path: Path) -> None:
     (g / "policies" / "dangling.toml").symlink_to(tmp_path / "yok")
     assert user_permissive_config(g) == []
     target = tmp_path / "real.toml"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     (g / "policies" / "link.toml").symlink_to(target)  # hedefi düzenli dosya → sayılır
     assert user_permissive_config(g) == ["policies/*.toml"]
 
@@ -935,7 +943,7 @@ def test_user_permissive_config_fifo_swap_after_check_does_not_block(
     if sys.platform == "win32":
         pytest.skip("POSIX gerektirir (ADR-014 D8)")
     settings = g / "settings.json"
-    settings.write_text('{"tools": {"allowed": ["x"]}}')
+    settings.write_text('{"tools": {"allowed": ["x"]}}', encoding="utf-8")
     real_open = os.open
     flags_seen: list[int] = []
 
@@ -956,7 +964,7 @@ def test_user_permissive_config_never_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     g = _gemini_home(tmp_path)
-    (g / "settings.json").write_text('{"tools": {"allowed": ["x"]}}')
+    (g / "settings.json").write_text('{"tools": {"allowed": ["x"]}}', encoding="utf-8")
 
     def boom(_: str) -> Any:
         raise RuntimeError("beklenmeyen")
@@ -977,7 +985,7 @@ def test_invoke_survives_warning_failure(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_invoke_emits_permissive_config_warning(tmp_path: Path) -> None:
     g = _gemini_home(tmp_path)
-    (g / "settings.json").write_text('{"tools": {"allowed": ["write_file"]}}')
+    (g / "settings.json").write_text('{"tools": {"allowed": ["write_file"]}}', encoding="utf-8")
     seen: list[NormalizedEvent] = []
     res = run(_adapter(tmp_path, "stream_success").invoke(_req(_work(tmp_path)), seen.append))
     assert res.ok, res.error_detail

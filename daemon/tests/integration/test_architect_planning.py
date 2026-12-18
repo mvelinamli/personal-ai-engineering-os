@@ -86,7 +86,7 @@ class _Env:
     ) -> None:
         self.repo = make_repo(tmp_path)
         if big:
-            (self.repo / "src" / "big.py").write_text(BIG)
+            (self.repo / "src" / "big.py").write_text(BIG, encoding="utf-8")
             sh_git(self.repo, "add", "-A")
             sh_git(self.repo, "commit", "-q", "-m", "big")
         plan = {"summary": "p", "tasks": [contract("T1", "src/a.py")]}
@@ -238,7 +238,7 @@ def test_complex_triage_uses_architect_with_sliced_repo_map(tmp_path: Path, spy:
     prompt = req.prompt
     assert "Repo summary" not in prompt
     repo_map = _repo_map(prompt)
-    assert "def a():\n    return 1" in repo_map  # 0. halka: tam içerik
+    assert "def a():\n    return 1" in repo_map.replace("\r\n", "\n")  # 0. halka: tam içerik
     assert repo_map == spy.results[0].rendered.strip()
     assert env.warnings() == []
     # Mimar profili kendi sağlayıcısıyla çağrıldı; planlayıcı profili hiç çağrılmadı.
@@ -375,7 +375,7 @@ def test_secret_files_never_reach_repo_map(tmp_path: Path, spy: _SliceSpy) -> No
     }
     for rel, body in secrets.items():
         (env.repo / rel).parent.mkdir(parents=True, exist_ok=True)
-        (env.repo / rel).write_text(body)
+        (env.repo / rel).write_text(body, encoding="utf-8")
     sh_git(env.repo, "add", "-f", "-A")
     sh_git(env.repo, "commit", "-q", "-m", "secrets")
     req = env.plan_once()

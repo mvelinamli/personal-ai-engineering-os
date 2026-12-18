@@ -132,7 +132,7 @@ def test_truncation_by_limit(daemon: Daemon, repo: Path) -> None:
 
 def test_line_text_capped(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
-    (repo / "long.txt").write_text("needle" + "x" * 1000 + "\n")
+    (repo / "long.txt").write_text("needle" + "x" * 1000 + "\n", encoding="utf-8")
     m = _search(daemon, pid, "needle", path="").json()["matches"]
     assert max(len(x["text"]) for x in m) == project_search.MAX_LINE_CHARS
 
@@ -173,7 +173,7 @@ def test_requires_token(daemon: Daemon, repo: Path) -> None:
 def test_non_git_fallback(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
     rmtree_force(repo / ".git")
-    (repo / "big.txt").write_text("hello " + "y" * (1024 * 1024 + 10))
+    (repo / "big.txt").write_text("hello " + "y" * (1024 * 1024 + 10), encoding="utf-8")
     with contextlib.suppress(OSError):  # Windows'ta ayrıcalık gerekir; yoksa yalnız simge atlanır
         os.symlink(repo / "top.txt", repo / "lnk.txt")
     body = _search(daemon, pid, "hello", limit=1000).json()
@@ -233,7 +233,7 @@ def test_oversized_line_is_truncated_not_500(
 ) -> None:
     pid = _project(daemon, repo)
     monkeypatch.setattr("aios_daemon.osutil.proc._STREAM_LIMIT", 4096)
-    (repo / "wide.txt").write_text("hello " + "z" * 20000 + "\n")
+    (repo / "wide.txt").write_text("hello " + "z" * 20000 + "\n", encoding="utf-8")
     r = _search(daemon, pid, "hello")
     assert r.status_code == 200
     assert r.json()["truncated"] is True
@@ -257,9 +257,9 @@ def test_pathspec_magic_in_path_is_literal(daemon: Daemon, repo: Path, p: str) -
 def test_pathspec_magic_named_dir_is_literal(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
     (repo / "[a]").mkdir()
-    (repo / "[a]" / "x.txt").write_text("hello bracket\n")
+    (repo / "[a]" / "x.txt").write_text("hello bracket\n", encoding="utf-8")
     (repo / "a").mkdir()
-    (repo / "a" / "y.txt").write_text("hello plain\n")
+    (repo / "a" / "y.txt").write_text("hello plain\n", encoding="utf-8")
     body = _search(daemon, pid, "hello", path="[a]").json()
     assert _paths(body) == [("[a]/x.txt", 1)]
 
@@ -267,7 +267,7 @@ def test_pathspec_magic_named_dir_is_literal(daemon: Daemon, repo: Path) -> None
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows dosya adında ':' kullanılamaz")
 def test_filename_with_colon(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
-    (repo / "we:ird.txt").write_text("colon needle\n")
+    (repo / "we:ird.txt").write_text("colon needle\n", encoding="utf-8")
     body = _search(daemon, pid, "colon needle").json()
     assert [(m["path"], m["line"], m["text"]) for m in body["matches"]] == [
         ("we:ird.txt", 1, "colon needle")
