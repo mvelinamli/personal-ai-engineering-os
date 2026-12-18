@@ -427,7 +427,7 @@ export function AppShell({
               tabIndex={-1}
               hidden={!showAgent}
               inert={!showAgent}
-              className={`min-h-0 min-w-0 overflow-y-auto overflow-x-hidden bg-surface p-4 focus:outline-none ${
+              className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface p-4 focus:outline-none ${
                 narrowCenter ? "min-w-0 flex-1" : "w-[var(--agent-w)] shrink-0"
               }`}
             >

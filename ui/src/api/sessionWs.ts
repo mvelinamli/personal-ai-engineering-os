@@ -118,6 +118,8 @@ export interface SessionViewState {
   modelNotice: string | null;
   /** Görev önerileri / başlatılmış görevler (ADR-012 D4): snapshot `tasks` + `task_*` olayları. */
   tasks: SessionTask[];
+  /** Otomatik başlatma hatası (ADR-013 D2): öneri kimliği → hata kodu (`session.task_start_failed`; yalnız canlı). */
+  taskFailures: Record<string, string>;
 }
 
 export const INITIAL_SESSION_STATE: SessionViewState = {
@@ -138,6 +140,7 @@ export const INITIAL_SESSION_STATE: SessionViewState = {
   resyncAttempts: 0,
   modelNotice: null,
   tasks: [],
+  taskFailures: {},
 };
 
 /** Bayat snapshot'ın ardından en fazla bu kadar yeniden çekme istenir (sonsuz döngü yok). */
@@ -162,6 +165,12 @@ function upsertTurn(turns: ChatTurn[], turn: ChatTurn): ChatTurn[] {
   const i = turns.findIndex((t) => t.turn_id === turn.turn_id || t.idx === turn.idx);
   const out = i >= 0 ? turns.map((t, k) => (k === i ? { ...t, ...turn } : t)) : [...turns, turn];
   return out.sort((a, b) => a.idx - b.idx);
+}
+
+function withoutKey(m: Record<string, string>, k: string): Record<string, string> {
+  if (!(k in m)) return m;
+  const { [k]: _drop, ...rest } = m;
+  return rest;
 }
 
 function str(v: unknown, d = ""): string {
@@ -380,11 +389,19 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
       return {
         ...state,
         tasks: upsertTask(state.tasks, task),
+        taskFailures: withoutKey(state.taskFailures, proposalId),
         session:
           state.session && !runs.includes(runId)
             ? { ...state.session, task_run_ids: [...runs, runId] }
             : state.session,
       };
+    }
+    case "session.task_start_failed": {
+      const proposalId = str(p.proposal_id);
+      if (!proposalId) return state;
+      const prev = state.tasks.find((x) => x.proposal_id === proposalId);
+      if (prev?.run_id) return state;
+      return { ...state, taskFailures: { ...state.taskFailures, [proposalId]: str(p.code, "unknown") } };
     }
     case "session.limit_warning": {
       const code = str(p.code, "unknown");
@@ -555,7 +572,7 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         ...action.task,
         started_at: prev?.started_at ?? action.task.started_at ?? action.now,
       };
-      return { ...state, tasks: upsertTask(state.tasks, task) };
+      return { ...state, tasks: upsertTask(state.tasks, task), taskFailures: withoutKey(state.taskFailures, task.proposal_id) };
     }
   }
 }

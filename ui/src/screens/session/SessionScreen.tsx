@@ -1,6 +1,6 @@
 // Birleşik sohbet paneli (ADR-012 D5; ADR-010 D3): sağ ajan panelinde. Üstte oturum seçici + "yeni sohbet";
 // akışta mesajlar, görev kartları ve yalnız karar anında beliren kartlar (eleştiri, defter özeti, aktarma);
-// altta Composer (model seçici + proje çipi). Mod seçici yoktur: yeni oturumlar `chat` modundadır; eski
+// altta panelin en altına sabit Composer (model seçici). Mod seçici, proje çipi ve "görev olarak gönder" yoktur: yeni oturumlar `chat` modundadır; eski
 // `ask`/`design` oturumları açılır ve aynı yazma alanıyla sürer (R9).
 //
 // Yeni sohbet: seçili oturum yokken panel boş bir yazma alanı gösterir; ilk ileti gönderilince `chat`
@@ -22,16 +22,15 @@ import { useProjects } from "../../layout/projects";
 import { useOptionalShell, useShell } from "../../layout/shellState";
 import { TopBarAction } from "../../layout/topBarSlot";
 import { ChatPanel, type CatalogState } from "./ChatPanel";
-import { findDefault, findProvider, readLastModel, titleFromMessage, writeLastModel, type ModelChoice } from "./chatPrefs";
+import { findDefault, findProvider, readLastModel, resolveSessionProject, titleFromMessage, writeLastModel, type ModelChoice } from "./chatPrefs";
 import { Composer } from "./Composer";
 import { CritiqueCardView } from "./CritiqueCard";
 import { ledgerTab, specTab } from "./docTabs";
 import { ModelPicker, useModelCatalog } from "./ModelPicker";
 import { PromoteCard } from "./PromoteCard";
-import { ProjectChip } from "./ProjectChip";
+import { SecretWarning } from "./ProjectNote";
 import { SessionMenu, type MenuItem } from "./SessionMenu";
 import { SessionPicker } from "./SessionPicker";
-import { taskErrorText } from "./TaskCard";
 import { useRunStates } from "./useRunStates";
 import { useSession } from "./useSession";
 
@@ -81,7 +80,7 @@ export function SessionScreen({
     refresh: catalog.refresh,
   };
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       <SessionPicker
         selected={selected}
         onSelect={onSelect}
@@ -128,8 +127,8 @@ export function SessionScreen({
   );
 }
 
-/** Seçili oturum yokken: boş yazma alanı; ilk iletide `chat` oturumu açılır (ADR-012 D5). "Görev olarak
- *  gönder" (P2-F M2): oturum açılır ve metin doğrudan görev olur (model turu yok). */
+/** Seçili oturum yokken: boş yazma alanı; ilk iletide `chat` oturumu açılır (ADR-012 D5). Proje otomatik
+ *  bağlanır (ADR-013 D4): etkin proje, yoksa kayıtlı ilk proje, yoksa düz sohbet. */
 function NewChat({
   catalog,
   inputRef,
@@ -142,23 +141,21 @@ function NewChat({
   const api = useApi();
   const t = useT();
   const shell = useOptionalShell();
-  const projects = useProjects().projects;
-  const projectId = shell?.state.activeProjectId ?? null;
-  const project = projects.find((p) => p.id === projectId) ?? null;
+  const { projects, loaded } = useProjects();
+  const project = resolveSessionProject(shell?.state.activeProjectId, projects);
   const [choice, setChoice] = useState<ModelChoice | null>(() => readLastModel());
-  const [readOn, setReadOn] = useState(true);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"send" | "task" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Seçim yoksa daemon varsayılanı (katalogda `default`) gösterilir ve aile ondan çözülür (P2-F m2).
   const effective = choice ?? findDefault(catalog.data);
   const family = effective ? (findProvider(catalog.data, effective.provider)?.family ?? null) : null;
 
-  const submit = async (asTask: boolean) => {
+  const submit = async () => {
     const content = text.trim();
-    if (!content || busy) return;
-    if (asTask && !project) return;
-    setBusy(asTask ? "task" : "send");
+    // Projeler yüklenmeden gönderilmez: yanlışlıkla projesiz sohbet açılmasın (ADR-013 D4).
+    if (!content || busy || !loaded) return;
+    setBusy(true);
     setErr(null);
     let s: Session;
     try {
@@ -168,46 +165,39 @@ function NewChat({
         project_id: project?.id ?? null,
         provider: choice?.provider ?? null,
         model: choice?.model ?? null,
-        ...(project ? { ask_tools: readOn } : {}),
       });
     } catch (e) {
       setErr(errText(e));
-      setBusy(null);
+      setBusy(false);
       return;
     }
     try {
-      if (asTask) await api.startSessionTask(s.session_id, { request: content });
-      else await api.sendTurn(s.session_id, content);
+      await api.sendTurn(s.session_id, content);
       onCreated(s, null);
     } catch (e) {
-      // Oturum açıldı ama ileti/görev gitmedi: oturuma geçilir, metin ve hata yazma alanında kalır.
-      onCreated(s, { text: content, error: asTask ? taskErrorText(e, t) : errText(e) });
+      // Oturum açıldı ama ileti gitmedi: oturuma geçilir, metin ve hata yazma alanında kalır.
+      onCreated(s, { text: content, error: errText(e) });
     }
   };
 
   return (
-    <div className="min-w-0 space-y-4" data-testid="new-chat">
-      <p className="text-sm text-ink-3">
-        {project ? t("session.newChat.hintProject", { name: project.name }) : t("session.newChat.hint")}
-      </p>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="new-chat">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <p className="text-sm text-ink-3">
+          {project ? t("session.newChat.hintProject", { name: project.name }) : t("session.newChat.hint")}
+        </p>
+      </div>
       <Composer
         value={text}
         onChange={setText}
-        onSubmit={() => void submit(false)}
+        onSubmit={() => void submit()}
         placeholder={t("session.chat.placeholderChat")}
         ariaLabel={t("session.chat.message")}
         submitLabel={t("session.chat.send")}
-        canSubmit={!!text.trim() && !busy}
-        readOnly={busy !== null}
+        canSubmit={!!text.trim() && !busy && loaded}
+        readOnly={busy}
         error={err}
         inputRef={inputRef}
-        alt={{
-          label: busy === "task" ? t("session.task.starting") : t("session.chat.sendAsTask"),
-          hint: t("session.chat.sendAsTaskHint"),
-          onRun: () => void submit(true),
-          disabled: !project || !text.trim() || busy !== null,
-          reason: project ? null : t("session.task.needProject"),
-        }}
         leading={
           <>
             <ModelPicker
@@ -216,20 +206,14 @@ function NewChat({
               error={catalog.error}
               {...(catalog.refresh ? { onRefresh: catalog.refresh } : {})}
               value={effective}
-              disabled={busy !== null}
+              disabled={busy}
               onSelect={(c) => {
                 setChoice(c);
                 writeLastModel(c);
               }}
             />
-            <ProjectChip
-              projectName={project?.name ?? null}
-              readOn={readOn}
-              disabled={busy !== null}
-              // Aile bilinmiyorsa (katalog yok/yükleniyor, sağlayıcı katalogda değil) temkinli taraf: uyarı.
-              nonClaude={family !== "anthropic"}
-              onToggle={() => setReadOn((v) => !v)}
-            />
+            {/* Aile bilinmiyorsa (katalog yok/yükleniyor, sağlayıcı katalogda değil) temkinli taraf: uyarı. */}
+            <SecretWarning show={!!project && family !== "anthropic"} />
           </>
         }
       />
@@ -346,8 +330,7 @@ export function SessionView({
   };
 
   const startCritique = s.startCritique;
-  const setAskTools = s.setAskTools;
-  const askToolsLocked = s.busy || s.state.inFlight !== null;
+  const replyBusy = s.busy || s.state.inFlight !== null;
   const active = session?.status === "active";
   useRegisterCommands(
     useCallback((): Command[] => {
@@ -363,19 +346,9 @@ export function SessionView({
         { id: "session.delete", title: t("session.cmd.delete"), group: t("session.cmd.group"), keywords: ["sil", "delete", "kaldır"], run: () => setConfirmDelete(true) },
       ];
       // Yanıt sürerken model değiştirilemez (seçici de kilitlidir; P2-F m4).
-      if (!askToolsLocked && session.status === "active")
+      if (!replyBusy && session.status === "active")
         out.unshift({ id: "session.model", title: t("session.chat.changeModel"), group: t("session.cmd.group"), keywords: ["model", "sağlayıcı", "provider"], run: () => setModelFormOpen(true) });
       out.push({ id: "session.rename", title: t("session.menu.rename"), group: t("session.cmd.group"), keywords: ["ad", "başlık", "rename", "title"], run: () => setRenameOpen(true) });
-      // Yanıt sürerken ask_tools değiştirilemez (proje çipi de kilitlidir).
-      if (session.mode !== "design" && session.project_id && !askToolsLocked) {
-        out.push({
-          id: "session.asktools",
-          title: session.ask_tools ? t("session.cmd.toolsOff") : t("session.cmd.toolsOn"),
-          group: t("session.cmd.group"),
-          keywords: ["dosya", "araç", "tools", "repo", "okuma"],
-          run: () => void setAskTools(!session.ask_tools),
-        });
-      }
       if (session.mode === "design" || session.mode === "chat") {
         if (canCritique && active)
           out.push({ id: "session.critique", title: t("session.cmd.critique"), group: t("session.cmd.group"), keywords: ["eleştiri", "critique", "review"], run: () => void startCritique() });
@@ -385,7 +358,7 @@ export function SessionView({
           out.push({ id: "session.promote", title: t("session.promote.title"), group: t("session.cmd.group"), keywords: ["promote", "aktar", "build", "spec"], run: () => setPromoteOpen(true) });
       }
       return out;
-    }, [session, archive, setAskTools, startCritique, canCritique, askToolsLocked, active, ledger, t]),
+    }, [session, archive, startCritique, canCritique, replyBusy, active, ledger, t]),
   );
 
   if (s.error && !session) return <ErrorNote text={s.error} />;
@@ -445,7 +418,7 @@ export function SessionView({
   const legacy = session.mode === "ask" || session.mode === "design";
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {action && (
         <TopBarAction>
           <Button tone="primary" disabled={action.disabled} onClick={action.run}>
@@ -456,6 +429,7 @@ export function SessionView({
       <div className="flex min-w-0 items-center gap-2">
         <p className="min-w-0 flex-1 truncate text-xs text-ink-3" data-testid="session-header" title={`${session.title || t("session.untitled")}`}>
           {session.title || t("session.untitled")} · {session.active_provider}/{session.active_model}
+          {projectName ? ` · ${t("session.project.header", { name: projectName })}` : ""}
         </p>
         {legacy && (
           <span className="shrink-0 rounded border border-line px-1 text-[10px] uppercase leading-4 text-ink-3" data-testid="legacy-tag">
@@ -474,13 +448,15 @@ export function SessionView({
         onSend={send}
         onCancel={() => void s.cancel()}
         onChangeModel={s.changeModel}
-        onToggleAskTools={(on) => void s.setAskTools(on)}
         onDismissWarning={s.dismissWarning}
         modelFormOpen={modelFormOpen}
         onModelFormOpen={setModelFormOpen}
         projectName={projectName}
         onStartTask={s.startTask}
         onOpenRun={(runId) => onOpenRun(runId, session.project_id ?? null)}
+        onCancelRun={async (runId) => {
+          await api.abort(runId);
+        }}
         runStates={runStates}
         {...(catalog ? { catalog } : {})}
         {...(inputRef ? { inputRef } : {})}

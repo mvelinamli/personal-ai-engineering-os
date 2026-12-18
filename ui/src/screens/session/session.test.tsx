@@ -116,7 +116,6 @@ function chatProps(over: Partial<ChatProps> = {}): ChatProps {
     onSend: vi.fn(async () => true),
     onCancel: vi.fn(),
     onChangeModel: vi.fn(async () => true),
-    onToggleAskTools: vi.fn(),
     onDismissWarning: vi.fn(),
     catalog: { data: CATALOG, loading: false, error: null },
     ...over,
@@ -703,7 +702,8 @@ describe("SessionScreen (snapshot + WS)", () => {
     );
     const panel = await screen.findByTestId("new-chat");
     expect(screen.queryByRole("button", { name: "Oluştur" })).toBeNull();
-    expect(within(panel).getByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
+    expect(within(panel).queryByTestId("project-chip")).toBeNull(); // ADR-013: seçici/çip yok
+    expect(within(panel).getByText(/demo projesinde yeni sohbet/)).toBeInTheDocument();
     // Son model (localStorage) seçicide görünür; Claude dışı + okuma açık → gizli dosya uyarısı.
     expect(await within(panel).findByRole("button", { name: "Model: GPT-5" })).toBeInTheDocument();
     expect(within(panel).getByTestId("secret-warning")).toHaveTextContent("yalnız Claude'da tam");
@@ -711,12 +711,12 @@ describe("SessionScreen (snapshot + WS)", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Gönder" }));
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith("new1"));
     const create = calls.find((c) => c.method === "POST" && c.url.endsWith("/api/sessions"))!;
-    expect(create.body).toEqual({ mode: "chat", title: "Merhaba", project_id: "p1", provider: "codex", model: "gpt5", ask_tools: true });
+    expect(create.body).toEqual({ mode: "chat", title: "Merhaba", project_id: "p1", provider: "codex", model: "gpt5" });
     expect(calls.find((c) => c.url.endsWith("/new1/turns"))!.body).toEqual({ content: "Merhaba\nikinci satır" });
     localStorage.removeItem("aios.chat.lastModel");
   });
 
-  it("yeni sohbet: proje yoksa düz sohbet; proje çipi 'Proje yok', okuma alanı gönderilmez; varsayılan model", async () => {
+  it("yeni sohbet: proje yoksa düz sohbet (project_id/ask_tools gönderilmez); varsayılan model", async () => {
     const onSelect = vi.fn();
     const bodies: unknown[] = [];
     const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -735,7 +735,7 @@ describe("SessionScreen (snapshot + WS)", () => {
       </Env>,
     );
     const panel = await screen.findByTestId("new-chat");
-    expect(within(panel).getByTestId("project-chip-none")).toHaveTextContent("Proje yok");
+    expect(within(panel).getByText(/kayıtlı proje yok/)).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Model: Varsayılan model" })).toBeInTheDocument();
     fireEvent.change(within(panel).getByLabelText("Mesaj"), { target: { value: "selam" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Gönder" }));
@@ -1105,17 +1105,8 @@ describe("Oturum komutları (Cmd+K)", () => {
     expect(t.onListChanged).toHaveBeenCalled();
   });
 
-  it("Ask: 'Dosya araçlarını kapat' ask_tools=false PATCH eder; proje çipi de aynı davranışı verir", async () => {
+  it("Ask'ta da dosya araçları anahtarı/komutu ve proje çipi yoktur (okuma her zaman açık; ADR-013)", async () => {
     const t = screenSetup({ mode: "ask" });
-    await waitFor(() => expect(t.titles()).toContain("Dosya araçlarını kapat"));
-    t.run("Dosya araçlarını kapat");
-    await waitFor(() => expect(t.calls.find((c) => c.method === "PATCH")?.body).toEqual({ ask_tools: false }));
-    fireEvent.click(await screen.findByTestId("project-chip"));
-    await waitFor(() => expect(t.calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
-  });
-
-  it("Design'da (projesiz eski oturum) proje çipi ve okuma anahtarı yoktur", async () => {
-    const t = screenSetup();
     await waitFor(() => expect(t.titles()).toContain("Modeli değiştir"));
     expect(screen.queryByTestId("project-chip")).toBeNull();
     expect(t.titles().some((x) => x.startsWith("Dosya araçlarını"))).toBe(false);
@@ -1222,35 +1213,13 @@ describe("PromoteCard kapatma", () => {
 });
 
 describe("Faz 8 C2-F düzeltmeleri", () => {
-  it("Cmd+K 'Dosya araçlarını' komutu yanıt akarken gizlenir, akış bitince yoktur/vardır", async () => {
-    const busy = screenSetup({
-      mode: "ask",
-      inFlight: { turn_id: "a1", text_so_far: "x", offset: 1 },
-    });
-    await waitFor(() => expect(busy.titles()).toContain("Oturumu sil"));
-    await screen.findByTestId("in-flight");
-    expect(busy.titles().some((x) => x.startsWith("Dosya araçlarını"))).toBe(
-      false,
-    );
-    busy.unmount();
-    const idle = screenSetup({ mode: "ask" });
-    await waitFor(() =>
-      expect(idle.titles()).toContain("Dosya araçlarını kapat"),
-    );
-  });
-
-  it("Ask'ta proje çipi okuma durumunu gösterir (açık/kapalı)", async () => {
-    const on = screenSetup({
+  it("Başlıkta bağlı proje adı görünür; çip yoktur", async () => {
+    screenSetup({
       mode: "ask",
       session: session({ mode: "ask", project_id: "p1", ask_tools: true }),
     });
-    expect(await screen.findByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
-    on.unmount();
-    screenSetup({
-      mode: "ask",
-      session: session({ mode: "ask", project_id: "p1", ask_tools: false }),
-    });
-    expect(await screen.findByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma kapalı");
+    expect(await screen.findByTestId("session-header")).toHaveTextContent("Proje: demo");
+    expect(screen.queryByTestId("project-chip")).toBeNull();
   });
 
   it("arşivli ve aktarılmış Design oturumunda üst çubukta 'Koşuyu aç'; promoted-line da tıklanabilir", async () => {

@@ -55,7 +55,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning" | "session.task_proposed" | "session.task_started";
+            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning" | "session.task_proposed" | "session.task_started" | "session.task_start_failed";
         };
         /** SessionHello */
         SessionHello: {
@@ -123,6 +123,21 @@ export interface components {
             title: string;
             /** Turn Id */
             turn_id: string;
+        };
+        /**
+         * TaskStartFailed
+         * @description ``session.task_start_failed`` olay yükü (ADR-013 D2): otomatik başlatma başarısız oldu.
+         */
+        TaskStartFailed: {
+            /** Code */
+            code: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id: string | null;
         };
         /**
          * TaskStarted

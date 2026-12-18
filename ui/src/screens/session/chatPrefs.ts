@@ -145,3 +145,11 @@ export function findDefault(catalog: ModelCatalog | null): ModelChoice | null {
   }
   return null;
 }
+
+/** Yeni sohbetin bağlanacağı proje (ADR-013 D4): etkin proje (kayıtlıysa), yoksa kayıtlı ilk proje, yoksa null. */
+export function resolveSessionProject<P extends { id: string }>(
+  activeProjectId: string | null | undefined,
+  projects: readonly P[],
+): P | null {
+  return projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
+}
