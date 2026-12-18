@@ -279,3 +279,16 @@ bir köprü ya da `tauri-plugin-http` değerlendirilecekti; karar Ana Ajan'a bı
 - Rust yüzeyi küçük ve denetlenebilir; iş kuralı değişikliği Rust'a dokunmaz.
 - Tarayıcı erişimi aynen çalışır (`isTauri()` false → masaüstü bileşenleri hiçbir şey yapmaz).
 - Daemon paketlenmediği için uygulama yalnız repo kurulu makinede çalışır (v0.3: sidecar).
+
+## Ek (2026-12-18): yerel klasör seçici — `tauri-plugin-dialog`
+- **Neden:** Uygulamanın kendi `FolderPicker` modali (daemon üzerinden dizin listeleme) kullanıcıya kötü
+  geldi; masaüstünde macOS'un yerel `NSOpenPanel` penceresi ("Aç" düğmeli Finder penceresi) isteniyor.
+  Eklenti yalnız kayıtlıdır (`lib.rs`: `.plugin(tauri_plugin_dialog::init())`); Rust'a iş mantığı eklenmedi.
+- **Sürümler (tam sabit):** Rust `tauri-plugin-dialog =2.9.0`, UI `@tauri-apps/plugin-dialog 2.9.0`.
+- **İzin:** `capabilities/default.json` içine yalnız `dialog:allow-open` (yalnız `main` penceresi);
+  kaydetme/mesaj/onay izinleri verilmedi.
+- **UI:** `ui/src/components/useFolderPicker.tsx` ortak kancası Tauri içinde (`isTauri()`) `open({ directory: true,
+  multiple: false, defaultPath })` çağırır; iptal → değişiklik yok. Seçimden sonra `GET /api/fs/dirs` ile
+  git/kayıt bilgisi alınır (alınamazsa `false`; asıl doğrulama proje ekleme API'sindedir).
+- **Tarayıcı yedeği:** Tauri dışında (`npm run dev`) ve yerel pencere açılamazsa eski `FolderPicker` modali
+  açılır; davranışı değişmedi.

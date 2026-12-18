@@ -1,5 +1,5 @@
 //! aios masaüstü kabuğu. Rust'ta iş mantığı YOKTUR (ADR-003): pencere, tepsi,
-//! bildirim eklentisi ve daemon sürecinin başlatılması/durdurulması dışında hiçbir şey yapılmaz.
+//! bildirim/dialog eklentileri ve daemon sürecinin başlatılması/durdurulması dışında hiçbir şey yapılmaz.
 //! Orkestrasyon, Git ve ajan mantığı Python daemon'dadır; UI daemon ile HTTP/WS üzerinden konuşur.
 
 mod commands;
@@ -19,6 +19,7 @@ pub fn run() {
             window::show_main(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(DaemonManager::new(BootConfig::from_env()))
         .manage(window::QuitState::default())
         // macOS: Cmd+Q `terminate:` yerine onaylı çıkışa gider (bkz. window.rs).
