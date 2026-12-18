@@ -1,5 +1,6 @@
 import json
 import stat
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -55,8 +56,8 @@ def test_unknown_route_requires_token_then_404_api_error(daemon: Daemon) -> None
 
 def test_token_file_is_0600_and_matches(daemon: Daemon) -> None:
     path = Path(daemon.state.settings.token_path)
-    mode = stat.S_IMODE(path.stat().st_mode)
-    assert mode == 0o600
+    if sys.platform != "win32":  # Windows'ta POSIX kip bitleri anlamsız (ADR-014)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert path.read_text() == daemon.token
     assert len(daemon.token) >= 40
     assert not list(path.parent.glob(".daemon.token.*.tmp"))
@@ -80,7 +81,8 @@ def test_write_token_overwrites_atomically(tmp_path: Path) -> None:
     p.chmod(0o644)
     write_token(p, "b")
     assert p.read_text() == "b"
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
 
 
 def test_helpers() -> None:

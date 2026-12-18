@@ -7,7 +7,7 @@ from typing import Literal
 import pytest
 
 from aios_daemon.api import project_files
-from tests.api.conftest import Daemon, git_repo
+from tests.api.conftest import Daemon, git_repo, rmtree_force
 from tests.e2e.helpers import sh_git
 
 
@@ -77,9 +77,8 @@ def test_tree_subdir_and_aios_worktrees_hidden(daemon: Daemon, repo: Path) -> No
 def test_tree_non_git_dir_still_lists(daemon: Daemon, repo: Path) -> None:
     pid = _project(daemon, repo)
     # .git kaldırılırsa süzme atlanır ama sabit gizlemeler sürer.
-    import shutil
 
-    shutil.rmtree(repo / ".git")
+    rmtree_force(repo / ".git")
     names = [e["name"] for e in _tree(daemon, pid).json()["entries"]]
     assert "ignored.log" in names and "node_modules" not in names
 
@@ -218,14 +217,13 @@ def test_project_info_gates_detected(daemon: Daemon, repo: Path) -> None:
 
 
 def test_project_info_non_git_and_missing_dir(daemon: Daemon, repo: Path) -> None:
-    import shutil
 
     pid = _project(daemon, repo)
-    shutil.rmtree(repo / ".git")
+    rmtree_force(repo / ".git")
     info = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth).json()
     # Üst dizin de git değil → status başarısız: None; asla 500.
     assert info["branch"] is None and info["clean"] is None
-    shutil.rmtree(repo)
+    rmtree_force(repo)
     r = daemon.client.get(f"/api/projects/{pid}", headers=daemon.auth)
     assert r.status_code == 200
     body = r.json()
@@ -365,10 +363,9 @@ def test_files_limit_truncates_and_skips_symlinks(daemon: Daemon, repo: Path) ->
 
 
 def test_files_non_git_project_walks(daemon: Daemon, repo: Path) -> None:
-    import shutil
 
     pid = _project(daemon, repo)
-    shutil.rmtree(repo / ".git")
+    rmtree_force(repo / ".git")
     body = _files(daemon, pid).json()
     assert "src/b.py" in body["paths"]
     assert not any(p.startswith("node_modules/") for p in body["paths"])

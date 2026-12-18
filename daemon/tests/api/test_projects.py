@@ -76,7 +76,7 @@ def test_file_rejected(daemon: Daemon) -> None:
 
 
 def test_root_rejected(daemon: Daemon) -> None:
-    status, body = _add(daemon, "/")
+    status, body = _add(daemon, daemon.tmp_path.anchor)  # POSIX "/", Windows "C:\\"
     assert (status, body["code"]) == (422, "forbidden_path")
 
 

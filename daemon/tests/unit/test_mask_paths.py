@@ -55,3 +55,16 @@ def test_home_lookup_failure_skips_home_mask(
 
     monkeypatch.setattr(Path, "home", boom)
     assert mask_paths("/Users/x/.aios/p.yaml: boş") == "…/p.yaml: boş"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (r"bad C:\Users\x\.aios\r.yaml: line 1", "bad …/r.yaml: line 1"),
+        ("C:/Users/x/a.yaml!", "…/a.yaml!"),
+        (r"\\srv\share\f.txt end", "…/f.txt end"),
+        (r"~\.aios\p.yaml", "…/p.yaml"),
+    ],
+)
+def test_windows_paths_masked(raw: str, expected: str) -> None:
+    assert mask_paths(raw) == expected

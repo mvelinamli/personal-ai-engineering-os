@@ -52,7 +52,12 @@ def test_second_daemon_exits_3_in_subprocess(tmp_path: Path) -> None:
     (aios / "daemon.token").write_text(_FAKE_TOKEN)
     fd = acquire_instance_lock(aios)  # "çalışan daemon" kilidi tutuyor
     try:
-        env = {**os.environ, "HOME": str(tmp_path), "AIOS_HOME": str(aios)}
+        env = {
+            **os.environ,
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "AIOS_HOME": str(aios),
+        }
         proc = subprocess.run(
             [sys.executable, "-m", "aios_daemon.api", "--config", str(config)],
             capture_output=True,

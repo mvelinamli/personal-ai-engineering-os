@@ -7,6 +7,7 @@ atlanmaz.
 """
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -33,3 +34,23 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         rel = Path(str(item.fspath)).resolve().relative_to(here.resolve()).as_posix()
         if rel.startswith(POSIX_ONLY):
             item.add_marker(skip)
+
+
+@pytest.fixture
+def monkeypatch() -> Iterator[pytest.MonkeyPatch]:
+    """Windows'ta `Path.expanduser()` `HOME`'u değil `USERPROFILE`'ı okur. `HOME` ayarlayan testler
+    gerçek kullanıcı dizinine (ve gerçek `~/.aios` kilidine) düşüyordu; `HOME` ile birlikte
+    `USERPROFILE` da aynı değere çekilir (Unix'te davranış aynı)."""
+    mp = pytest.MonkeyPatch()
+    real_setenv = mp.setenv
+
+    def setenv(name: str, value: str, prepend: str | None = None) -> None:
+        real_setenv(name, value, prepend)
+        if name == "HOME" and sys.platform == "win32":
+            real_setenv("USERPROFILE", value)
+
+    setattr(mp, "setenv", setenv)  # noqa: B010 - MonkeyPatch final; alt sınıf olamaz
+    try:
+        yield mp
+    finally:
+        mp.undo()

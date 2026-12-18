@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sys
 import threading
 import time
 from pathlib import Path
@@ -265,6 +266,7 @@ def test_second_merge_while_merging_409(tmp_path: Path, monkeypatch: pytest.Monk
 # --- dosya izinleri / aios_home -----------------------------------------------------------------
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 0600/0700 kip bitleri (ADR-014)")
 def test_state_files_private(tmp_path: Path) -> None:
     import os
     import stat
