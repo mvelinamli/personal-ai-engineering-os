@@ -194,6 +194,11 @@ _MIGRATIONS: list[str] = [
     ALTER TABLE sessions ADD COLUMN model_source TEXT NOT NULL DEFAULT 'config'
         CHECK (model_source IN ('config','discovered'));
     """,
+    # v5 (ADR-013 D6): otomatik başlatma sonucu kalıcı (hata kodu / atlanma nedeni).
+    """
+    ALTER TABLE session_tasks ADD COLUMN start_error TEXT;
+    ALTER TABLE session_tasks ADD COLUMN skip_reason TEXT;
+    """,
 ]
 # Tablo yeniden kuran (foreign_keys kapalı çalışması gereken) göç sürümleri.
 _REBUILD_VERSIONS = frozenset({3})
@@ -655,6 +660,8 @@ class SessionStore:
                 "run_id": row["run_id"],
                 "created_at": row["created_at"],
                 "started_at": row["started_at"],
+                "start_error": row["start_error"],
+                "skip_reason": row["skip_reason"],
             }
         )
 
@@ -662,7 +669,8 @@ class SessionStore:
         """Öneri/görev satırı; oturum yoksa ``KeyError``."""
         self._insert(
             "INSERT INTO session_tasks (proposal_id, session_id, turn_id, source, title, request, "
-            "run_id, created_at, started_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            "run_id, created_at, started_at, start_error, skip_reason) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 t.proposal_id,
                 t.session_id,
@@ -673,6 +681,8 @@ class SessionStore:
                 t.run_id,
                 _iso(t.created_at),
                 _iso(t.started_at) if t.started_at is not None else None,
+                t.start_error,
+                t.skip_reason,
             ),
             t.session_id,
         )
@@ -711,6 +721,23 @@ class SessionStore:
                 _log.warning("sessions: corrupt task row skipped (%s)", session_id)
         return out
 
+    def set_task_note(
+        self,
+        session_id: str,
+        proposal_id: str,
+        *,
+        start_error: str | None = None,
+        skip_reason: str | None = None,
+    ) -> None:
+        """Otomatik başlatma sonucunu (hata kodu / atlanma nedeni) kalıcı yazar; satır yoksa
+        sessizce geçer."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE session_tasks SET start_error=?, skip_reason=? "
+                "WHERE session_id=? AND proposal_id=?",
+                (start_error, skip_reason, session_id, proposal_id),
+            )
+
     def mark_task_started(
         self, session_id: str, proposal_id: str, run_id: str, started_at: datetime
     ) -> None:
@@ -720,7 +747,8 @@ class SessionStore:
             self._db.execute("BEGIN")
             try:
                 cur = self._db.execute(
-                    "UPDATE session_tasks SET run_id=?, started_at=? "
+                    "UPDATE session_tasks SET run_id=?, started_at=?, start_error=NULL, "
+                    "skip_reason=NULL "
                     "WHERE session_id=? AND proposal_id=? AND run_id IS NULL",
                     (run_id, _iso(started_at), session_id, proposal_id),
                 )

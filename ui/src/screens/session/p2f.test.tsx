@@ -98,17 +98,19 @@ function Env({
   children,
   activeProjectId = null,
   registry,
+  projects = [PROJECT],
 }: {
   client: ApiClient;
   children: ReactNode;
   activeProjectId?: string | null;
+  projects?: ProjectInfo[];
   registry?: CommandRegistry;
 }) {
   const [reg] = useState(() => registry ?? new CommandRegistry());
   return (
     <ApiContext.Provider value={client}>
       <CommandRegistryContext.Provider value={reg}>
-        <ProjectsContext.Provider value={{ projects: [PROJECT], loaded: true, error: null }}>
+        <ProjectsContext.Provider value={{ projects, loaded: true, error: null }}>
           <ShellProvider initial={{ activeProjectId }}>{children}</ShellProvider>
         </ProjectsContext.Provider>
       </CommandRegistryContext.Provider>
@@ -176,15 +178,14 @@ afterEach(() => {
 });
 
 const box = () => screen.getByLabelText("Mesaj") as HTMLTextAreaElement;
-const taskBtn = () => screen.getByTestId("send-as-task");
 
-describe("M2: Görev olarak gönder", () => {
-  function setupSession(tasksResp: () => Response, sess = session()) {
+describe("ADR-013: 'Görev olarak gönder' yok; proje otomatik bağlanır", () => {
+  it("oturumda düğme yoktur; Shift+Cmd/Ctrl+Enter yalnız normal gönderimdir (görev ucu çağrılmaz)", async () => {
     const calls: Call[] = [];
     const client = makeClient((u, method) => {
-      if (u.includes("/api/sessions/s1/snapshot")) return snapshot(sess);
-      if (u.endsWith("/api/sessions/s1/tasks") && method === "POST") return tasksResp();
-      if (u.endsWith("/api/models")) return json(200, CATALOG);
+      if (u.includes("/api/sessions/s1/snapshot")) return snapshot(session());
+      if (u.endsWith("/api/sessions/s1/turns") && method === "POST")
+        return json(202, { session_id: "s1", user_turn_id: "u1", user_idx: 0, assistant_turn_id: "a1" });
       return undefined;
     }, calls);
     render(
@@ -192,88 +193,60 @@ describe("M2: Görev olarak gönder", () => {
         <Screen initial="s1" />
       </Env>,
     );
-    return calls;
-  }
-
-  it("proje bağlıyken POST /tasks {request} (model turu yok); başarıda metin temizlenir ve kart akışta görünür", async () => {
-    const calls = setupSession(() => json(201, { run_id: "r9", proposal_id: "p-9", title: "Önbelleği ekle" }));
     await screen.findByLabelText("Mesaj");
-    expect(taskBtn()).toBeDisabled(); // metin yokken
-    fireEvent.change(box(), { target: { value: "  Önbelleği ekle\nayrıntı  " } });
-    expect(taskBtn()).toHaveAccessibleName("Görev olarak gönder");
-    fireEvent.click(taskBtn());
-    await waitFor(() => expect(box().value).toBe(""));
-    const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/tasks"))!;
-    expect(post.body).toEqual({ request: "Önbelleği ekle\nayrıntı" });
-    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/turns"))).toBe(false);
-    const card = await screen.findByTestId("task-card-p-9");
-    expect(card).toHaveTextContent("Önbelleği ekle");
-  });
-
-  it("Shift+Cmd+Enter (ve Ctrl+Shift+Enter) görev olarak gönderir; düz Cmd+Enter iletir", async () => {
-    const calls = setupSession(() => json(201, { run_id: "r9", proposal_id: "p-9", title: "x" }));
-    await screen.findByLabelText("Mesaj");
-    fireEvent.change(box(), { target: { value: "görev" } });
+    expect(screen.queryByTestId("send-as-task")).toBeNull();
+    expect(screen.queryByText("Görev olarak gönder")).toBeNull();
+    fireEvent.change(box(), { target: { value: "selam" } });
     fireEvent.keyDown(box(), { key: "Enter", metaKey: true, shiftKey: true });
-    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/tasks"))).toHaveLength(1));
-    await waitFor(() => expect(box().value).toBe(""));
-    fireEvent.change(box(), { target: { value: "ikinci" } });
-    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/tasks"))).toHaveLength(2));
-    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/turns"))).toBe(false);
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/turns"))).toHaveLength(1));
+    expect(calls.some((c) => c.url.endsWith("/tasks"))).toBe(false);
   });
 
-  it("hata (413 task_too_large) anlaşılır iletiyle görünür; metin korunur", async () => {
-    setupSession(() => json(413, { code: "task_too_large", message: "too large" }));
-    await screen.findByLabelText("Mesaj");
-    fireEvent.change(box(), { target: { value: "uzun görev" } });
-    fireEvent.click(taskBtn());
-    expect(await screen.findByText("Görev çok uzun (20.000 karakteri aşıyor).")).toBeInTheDocument();
-    expect(box().value).toBe("uzun görev");
-  });
-
-  it("proje yoksa düğme devre dışı ve nedeni açıklanır", async () => {
-    setupSession(() => json(500, {}), session({ project_id: null }));
-    await screen.findByLabelText("Mesaj");
-    fireEvent.change(box(), { target: { value: "görev" } });
-    expect(taskBtn()).toBeDisabled();
-    expect(taskBtn()).toHaveTextContent("Görev olarak gönder (Görev için proje gerekir");
-    expect(taskBtn()).toHaveAttribute("title", expect.stringMatching(/proje/i));
-  });
-
-  it("yeni sohbette: önce createSession, sonra POST /tasks; oturum seçilir; tur gönderilmez", async () => {
+  async function createdBody(opts: { projects?: ProjectInfo[]; activeProjectId?: string | null }) {
     const calls: Call[] = [];
     const client = makeClient((u, method) => {
       if (u.endsWith("/api/sessions") && method === "POST") return json(201, session({ session_id: "n2" }));
-      if (u.endsWith("/api/sessions/n2/tasks") && method === "POST") return json(201, { run_id: "r1", proposal_id: "p-1", title: "x" });
+      if (u.endsWith("/api/sessions/n2/turns") && method === "POST")
+        return json(202, { session_id: "n2", user_turn_id: "u1", user_idx: 0, assistant_turn_id: "a1" });
       if (u.includes("/api/sessions/n2/snapshot")) return snapshot(session({ session_id: "n2" }));
       return undefined;
     }, calls);
-    const onSel = vi.fn();
     render(
-      <Env client={client} activeProjectId="p1">
-        <Screen onSelectSpy={onSel} />
-      </Env>,
-    );
-    const panel = await screen.findByTestId("new-chat");
-    fireEvent.change(within(panel).getByLabelText("Mesaj"), { target: { value: "Testleri ekle" } });
-    fireEvent.click(within(panel).getByTestId("send-as-task"));
-    await waitFor(() => expect(onSel).toHaveBeenCalledWith("n2"));
-    const order = calls.filter((c) => c.method === "POST").map((c) => c.url.replace("http://x", ""));
-    expect(order).toEqual(["/api/sessions", "/api/sessions/n2/tasks"]);
-    expect(calls.find((c) => c.url.endsWith("/n2/tasks"))!.body).toEqual({ request: "Testleri ekle" });
-  });
-
-  it("yeni sohbette proje yoksa devre dışı", async () => {
-    const client = makeClient(() => undefined, []);
-    render(
-      <Env client={client}>
+      <Env client={client} {...opts}>
         <Screen />
       </Env>,
     );
     const panel = await screen.findByTestId("new-chat");
-    fireEvent.change(within(panel).getByLabelText("Mesaj"), { target: { value: "x" } });
-    expect(within(panel).getByTestId("send-as-task")).toBeDisabled();
+    expect(within(panel).queryByTestId("send-as-task")).toBeNull();
+    expect(within(panel).queryByTestId("project-chip")).toBeNull();
+    fireEvent.change(within(panel).getByLabelText("Mesaj"), { target: { value: "Testleri ekle" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Gönder" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/n2/turns"))).toBe(true));
+    expect(calls.some((c) => c.url.endsWith("/tasks"))).toBe(false);
+    return calls.find((c) => c.method === "POST" && c.url.endsWith("/api/sessions"))!.body as Record<string, unknown>;
+  }
+
+  const P2 = { id: "p2", name: "ikinci", path: "/e", added_at: "x" } as ProjectInfo;
+
+  it("etkin proje varsa yeni sohbet ona bağlanır; ask_tools gönderilmez (okuma her zaman açık)", async () => {
+    const body = await createdBody({ projects: [PROJECT, P2], activeProjectId: "p2" });
+    expect(body.project_id).toBe("p2");
+    expect("ask_tools" in body).toBe(false);
+  });
+
+  it("etkin proje yoksa kayıtlı ilk projeye bağlanır", async () => {
+    const body = await createdBody({ projects: [P2, PROJECT], activeProjectId: null });
+    expect(body.project_id).toBe("p2");
+  });
+
+  it("etkin proje kayıtlı değilse (silinmiş) ilk projeye bağlanır", async () => {
+    const body = await createdBody({ projects: [P2, PROJECT], activeProjectId: "yok" });
+    expect(body.project_id).toBe("p2");
+  });
+
+  it("hiç proje yoksa düz sohbet (project_id null)", async () => {
+    const body = await createdBody({ projects: [], activeProjectId: null });
+    expect(body.project_id ?? null).toBeNull();
   });
 });
 
@@ -413,11 +386,9 @@ describe("m2: varsayılan model ve aile uyarısı", () => {
     expect(within(panel).getByTestId("secret-warning")).toBeInTheDocument();
   });
 
-  it("aile bilinmiyorsa (katalog alınamadı) ve okuma açıkken uyarı gösterilir; okuma kapanınca kalkar", async () => {
+  it("aile bilinmiyorsa (katalog alınamadı) uyarı gösterilir", async () => {
     const panel = await renderNew(json(500, { code: "x", message: "yok" }));
     expect(within(panel).getByTestId("secret-warning")).toBeInTheDocument();
-    fireEvent.click(within(panel).getByTestId("project-chip"));
-    expect(within(panel).queryByTestId("secret-warning")).toBeNull();
   });
 
   it("Claude default'ta uyarı yok", async () => {
@@ -535,7 +506,6 @@ describe("m4: akış sürerken model seçici", () => {
       onSend: vi.fn(async () => true),
       onCancel: vi.fn(),
       onChangeModel: vi.fn(async () => true),
-      onToggleAskTools: vi.fn(),
       onDismissWarning: vi.fn(),
       modelFormOpen: true,
       onModelFormOpen: onOpen,
@@ -696,7 +666,7 @@ describe("küçük düzeltmeler (nit)", () => {
 
 describe("P2-F (en)", () => {
   useEnglish();
-  it("Görev olarak gönder ve yeniden adlandır İngilizce", async () => {
+  it("Görev olarak gönder yok; yeniden adlandır İngilizce", async () => {
     const client = makeClient((u) => (u.includes("/api/sessions/s1/snapshot") ? snapshot(session()) : undefined), []);
     render(
       <Env client={client}>
@@ -704,7 +674,7 @@ describe("P2-F (en)", () => {
       </Env>,
     );
     await screen.findByLabelText("Message");
-    expect(screen.getByTestId("send-as-task")).toHaveTextContent("Send as task");
+    expect(screen.queryByText("Send as task")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
   });

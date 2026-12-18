@@ -311,7 +311,6 @@ yazarken yok sayılır.
 | `Shift+Cmd/Ctrl+G` | Değişiklikler |
 | `F6` / `Shift+F6` | Bölgeler arası odak (ileri / geri) |
 | `Cmd/Ctrl+Enter` | Ajan panelinde mesajı gönder |
-| `Shift+Cmd/Ctrl+Enter` | Ajan panelindeki metni görev olarak gönder (Build koşusu başlatır; model turu yok) |
 
 `Cmd/Ctrl+W` bilerek bağlı değildir (masaüstü uygulamasında pencereyi gizler); sekmeyi x düğmesiyle ya
 da palet komutu "Sekmeyi kapat" ile kapatın. `Cmd/Ctrl+L` ve `Cmd/Ctrl+N` masaüstü uygulamasında çalışır;

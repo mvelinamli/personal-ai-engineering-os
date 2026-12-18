@@ -90,7 +90,6 @@ function props(over: Partial<Props> = {}): Props {
     onSend: vi.fn(async () => true),
     onCancel: vi.fn(),
     onChangeModel: vi.fn(async () => true),
-    onToggleAskTools: vi.fn(),
     onDismissWarning: vi.fn(),
     onStartTask: vi.fn(async () => ({ run_id: "r1", proposal_id: "p-1", title: "x" })),
     onOpenRun: vi.fn(),
@@ -200,10 +199,101 @@ describe("TaskCard (sohbet içinde)", () => {
     expect(p.onOpenRun).toHaveBeenCalledWith("r1");
   });
 
+  it("otomatik başlamış görev: 'Görev başlatıldı' + koşu durumu; koşu sürerken iptal, bitince iptal yok (ADR-013)", async () => {
+    const onCancelRun = vi.fn(async () => {});
+    const st = baseState(session(), [proposal({ run_id: "r1" })]);
+    const { rerender } = render(<Harness {...props({ state: st, runStates: { r1: "PLANNING" }, onCancelRun })} />);
+    const card = screen.getByTestId("task-card-p-1");
+    expect(card).toHaveTextContent("Görev başlatıldı");
+    expect(within(card).queryByRole("button", { name: "Görevi başlat" })).toBeNull();
+    fireEvent.click(within(card).getByTestId("task-cancel-run"));
+    await waitFor(() => expect(onCancelRun).toHaveBeenCalledWith("r1"));
+    rerender(<Harness {...props({ state: st, runStates: { r1: "COMPLETED" }, onCancelRun })} />);
+    expect(screen.queryByTestId("task-cancel-run")).toBeNull();
+    rerender(<Harness {...props({ state: st, runStates: { r1: "unknown" }, onCancelRun })} />);
+    expect(screen.queryByTestId("task-cancel-run")).toBeNull();
+  });
+
+  it("başlatma hatası ve atlanma nedeni anlık görüntüden (sayfa yenilenince) görünür", () => {
+    const failed = baseState(session(), [proposal({ start_error: "build_start_failed" })]);
+    const { unmount } = render(<Harness {...props({ state: failed })} />);
+    expect(screen.getByTestId("task-start-failed")).toHaveTextContent("Build koşusu başlatılamadı");
+    unmount();
+    const skipped = baseState(session(), [proposal({ skip_reason: "auto_limit" })]);
+    render(<Harness {...props({ state: skipped })} />);
+    expect(screen.getByTestId("task-auto-skipped")).toHaveTextContent("otomatik görev sınırına ulaşıldı");
+    expect(screen.getByRole("button", { name: "Görevi başlat" })).toBeEnabled();
+  });
+
+  it("session.task_auto_skipped olayı kartta nedeni gösterir; task_started siler", () => {
+    let st = baseState(session(), [proposal()]);
+    st = sessionReducer(st, { kind: "event", event: evt("session.task_auto_skipped", { proposal_id: "p-1", turn_id: "a1", reason: "task_running" }, 4) });
+    expect(st.tasks[0]?.skip_reason).toBe("task_running");
+    st = sessionReducer(st, {
+      kind: "event",
+      event: evt("session.task_started", { proposal_id: "p-1", turn_id: "a1", source: "model", run_id: "r1", project_id: "p1", title: "T" }, 5),
+    });
+    expect(st.tasks[0]?.skip_reason).toBeNull();
+  });
+
+  it("iptal başarılı olunca düğme 'İptal ediliyor' durumunda kalır", async () => {
+    const onCancelRun = vi.fn(async () => {});
+    render(<Harness {...props({ state: baseState(session(), [proposal({ run_id: "r1" })]), runStates: { r1: "PLANNING" }, onCancelRun })} />);
+    fireEvent.click(screen.getByTestId("task-cancel-run"));
+    await waitFor(() => expect(onCancelRun).toHaveBeenCalled());
+    expect(screen.getByTestId("task-cancel-run")).toBeDisabled();
+    expect(screen.getByTestId("task-cancel-run")).toHaveTextContent("İptal ediliyor");
+  });
+
+  it("iptal hatası kartta görünür", async () => {
+    const onCancelRun = vi.fn(async () => {
+      throw new Error("iptal edilemedi");
+    });
+    render(<Harness {...props({ state: baseState(session(), [proposal({ run_id: "r1" })]), runStates: { r1: "PLANNING" }, onCancelRun })} />);
+    fireEvent.click(screen.getByTestId("task-cancel-run"));
+    expect(await screen.findByText("iptal edilemedi")).toBeInTheDocument();
+  });
+
+  it("session.task_start_failed: kartta hata kodu iletisi + 'Yeniden dene'; sonra task_started hatayı siler", () => {
+    let st = baseState(session(), [proposal()]);
+    st = sessionReducer(st, { kind: "event", event: evt("session.task_start_failed", { proposal_id: "p-1", turn_id: "a1", code: "build_start_failed" }, 4) });
+    const { unmount } = render(<Harness {...props({ state: st })} />);
+    expect(screen.getByTestId("task-start-failed")).toHaveTextContent("Otomatik başlatma başarısız: Build koşusu başlatılamadı");
+    expect(screen.getByRole("button", { name: "Yeniden dene" })).toBeInTheDocument();
+    unmount();
+    st = sessionReducer(st, {
+      kind: "event",
+      event: evt("session.task_started", { proposal_id: "p-1", turn_id: "a1", source: "model", run_id: "r1", project_id: "p1", title: "T" }, 5),
+    });
+    expect(st.tasks[0]?.start_error).toBeNull();
+    render(<Harness {...props({ state: st })} />);
+    expect(screen.queryByTestId("task-start-failed")).toBeNull();
+  });
+
   it("öneri henüz gelmediyse blok başlıkla yer tutucu kart olur; akış sürerken 'hazırlanıyor'", () => {
     render(<Harness {...props()} />);
     expect(screen.getByTestId("task-card-pending")).toHaveTextContent("Giriş testini düzelt");
     expect(screen.queryByRole("button", { name: "Görevi başlat" })).toBeNull();
+  });
+});
+
+describe("Sohbet düzeni (ADR-013 D5)", () => {
+  it("yazma alanı akış kaydırma alanının DIŞINDA, panelin sonunda (altta sabit)", () => {
+    render(<Harness {...props({ state: baseState(session(), [proposal({ run_id: "r1" })]) })} />);
+    const panel = screen.getByTestId("chat-panel");
+    const scroll = within(panel).getByTestId("chat-scroll");
+    const box = within(panel).getByLabelText("Mesaj");
+    expect(scroll.contains(box)).toBe(false);
+    expect(scroll.contains(screen.getByTestId("turns"))).toBe(true);
+    expect(panel.lastElementChild!.contains(box)).toBe(true);
+    expect(panel.className).toContain("flex-col");
+    expect(scroll.className).toContain("overflow-y-auto");
+  });
+
+  it("'Görev olarak gönder' düğmesi yoktur", () => {
+    render(<Harness {...props()} />);
+    expect(screen.queryByTestId("send-as-task")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Görev olarak gönder/ })).toBeNull();
   });
 });
 
@@ -274,23 +364,15 @@ describe("Mesaj eylemleri", () => {
     expect(screen.queryByTestId("warning-context_truncated")).toBeNull();
   });
 
-  it("Claude dışı model + okuma açıkken proje çipinde gizli dosya uyarısı; okuma kapalıyken yok", () => {
+  it("Claude dışı model + proje bağlıyken gizli dosya uyarısı görünür; proje çipi yoktur", () => {
     const codex = session({ active_provider: "codex", active_model: "gpt5", active_family: "openai" });
-    const p = props({ state: baseState(codex) });
-    const { unmount } = render(<Harness {...p} />);
-    expect(screen.getByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
+    render(<Harness {...props({ state: baseState(codex) })} />);
+    expect(screen.queryByTestId("project-chip")).toBeNull();
     expect(screen.getByTestId("secret-warning")).toHaveTextContent("gizli dosya koruması yalnız Claude'da tam");
-    fireEvent.click(screen.getByTestId("project-chip"));
-    expect(p.onToggleAskTools).toHaveBeenCalledWith(false);
-    unmount();
-    render(<Harness {...props({ state: baseState({ ...codex, ask_tools: false }) })} />);
-    expect(screen.queryByTestId("secret-warning")).toBeNull();
-    // Claude'da uyarı yok.
   });
 
   it("Claude ailesinde uyarı yoktur", () => {
     render(<Harness {...props()} />);
-    expect(screen.getByTestId("project-chip")).toBeInTheDocument();
     expect(screen.queryByTestId("secret-warning")).toBeNull();
   });
 });

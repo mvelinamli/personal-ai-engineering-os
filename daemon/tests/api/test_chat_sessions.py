@@ -156,6 +156,13 @@ def _daemon(tmp_path: Path, **limits: object) -> Generator[ChatDaemon]:
 
 @pytest.fixture
 def cd(tmp_path: Path) -> Iterator[ChatDaemon]:
+    # ADR-012 yolu (kart + elle başlatma): otomatik başlatma kapalı. Otomatik yol: ``cda``.
+    yield from _daemon(tmp_path, auto_start_tasks=False)
+
+
+@pytest.fixture
+def cda(tmp_path: Path) -> Iterator[ChatDaemon]:
+    """Varsayılan ayarlar: ``auto_start_tasks=true`` (ADR-013)."""
     yield from _daemon(tmp_path)
 
 
@@ -618,3 +625,195 @@ def test_ledger_covered_window_drop_does_not_warn(tmp_path: Path) -> None:
         ]
     finally:
         gen.close()
+
+
+# --- ADR-013: otomatik görev başlatma -----------------------------------------------------
+
+
+def test_auto_start_task_on_proposal(cda: ChatDaemon) -> None:
+    pid = cda.project()
+    sid = cda.chat(project_id=pid)["session_id"]
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "giriş formuna doğrulama ekle")
+    snap = cda.settle(sid)
+    ev = cda.events(sid)
+    types = [e["type"] for e in ev if e["type"].startswith("session.task_")]
+    assert types == ["session.task_proposed", "session.task_started"]
+    prop = ev[[e["type"] for e in ev].index("session.task_proposed")]["payload"]
+    assert len(cda.starter.calls) == 1 and cda.starter.calls == [(pid, prop["request"])]
+    assert snap["tasks"][0]["run_id"] == "run-1" and snap["tasks"][0]["source"] == "model"
+    assert snap["session"]["task_run_ids"] == ["run-1"]
+    # ikinci kez başlamaz (409), yeni olay yok
+    r = cda.task(sid, proposal_id=prop["proposal_id"])
+    assert (r.status_code, r.json()["code"]) == (409, "task_already_started")
+    assert len(cda.starter.calls) == 1
+
+
+def test_auto_start_failure_emits_persistent_event(cda: ChatDaemon) -> None:
+    pid = cda.project()
+    sid = cda.chat(project_id=pid)["session_id"]
+    cda.starter.fail = True
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "giriş formuna doğrulama ekle")
+    snap = cda.settle(sid)
+    ev = cda.events(sid)
+    failed = [e["payload"] for e in ev if e["type"] == "session.task_start_failed"]
+    assert len(failed) == 1
+    assert set(failed[0]) == {"proposal_id", "turn_id", "code"}
+    assert failed[0]["code"] == "build_start_failed"
+    assert "proje kilitli" not in str(failed[0])
+    assert not [e for e in ev if e["type"] == "session.task_started"]
+    assert snap["tasks"][0]["run_id"] is None
+    # elle yeniden deneme mümkün
+    cda.starter.fail = False
+    r = cda.task(sid, proposal_id=failed[0]["proposal_id"])
+    assert r.status_code == 201
+
+
+def test_auto_start_never_tried_without_project_or_block(cda: ChatDaemon) -> None:
+    free = cda.chat()["session_id"]
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(free, "giriş formuna doğrulama ekle")
+    cda.settle(free)
+    assert not [e for e in cda.events(free) if e["type"].startswith("session.task_")]
+    pid = cda.project()
+    sid = cda.chat(project_id=pid)["session_id"]
+    cda.say(sid, "bu kod ne yapıyor?")  # blok yok
+    cda.settle(sid)
+    assert not [e for e in cda.events(sid) if e["type"].startswith("session.task_")]
+    assert cda.starter.calls == []
+
+
+def test_auto_start_off_keeps_proposal_only(cd: ChatDaemon) -> None:
+    pid = cd.project()
+    sid = cd.chat(project_id=pid)["session_id"]
+    cd.rec.replies.append(TASK_REPLY)
+    cd.say(sid, "ekle")
+    cd.settle(sid)
+    assert [e["type"] for e in cd.events(sid) if e["type"].startswith("session.task_")] == [
+        "session.task_proposed"
+    ]
+    assert cd.starter.calls == []
+
+
+def test_task_protocol_demands_explicit_change_request(cda: ChatDaemon) -> None:
+    pid = cda.project()
+    sid = cda.chat(project_id=pid)["session_id"]
+    cda.say(sid, "merhaba")
+    cda.settle(sid)
+    prompt = cda.rec.requests[-1].system_prompt
+    assert "HEMEN başlar" in prompt and "AÇIKÇA" in prompt
+    assert "Soru, açıklama, inceleme" in prompt and "EKLEME" in prompt
+
+
+# --- ADR-013 D6: otomatik başlatma güvenlik sınırları -------------------------------------
+
+
+class FakeActivity:
+    def __init__(self) -> None:
+        self.active: set[str] = set()
+
+    def is_active(self, run_id: str) -> bool:
+        return run_id in self.active
+
+
+def _task_events(d: ChatDaemon, sid: str) -> list[str]:
+    return [e["type"] for e in d.events(sid) if e["type"].startswith("session.task_")]
+
+
+def test_auto_start_cap_per_session_falls_back_to_manual(tmp_path: Path) -> None:
+    gen = _daemon(tmp_path, max_auto_tasks_per_session=1)
+    d = next(gen)
+    try:
+        sid = d.chat(project_id=d.project())["session_id"]
+        d.rec.replies.append(TASK_REPLY)
+        d.say(sid, "ekle")
+        d.settle(sid)
+        d.rec.replies.append(TASK_REPLY)
+        d.say(sid, "ekle")
+        snap = d.settle(sid)
+        assert len(d.starter.calls) == 1
+        skipped = [e["payload"] for e in d.events(sid) if e["type"] == "session.task_auto_skipped"]
+        assert len(skipped) == 1 and skipped[0]["reason"] == "auto_limit"
+        assert set(skipped[0]) == {"proposal_id", "turn_id", "reason"}
+        # kalıcı: anlık görüntüde nedeni görünür; elle başlatılabilir
+        assert (
+            snap["tasks"][1]["skip_reason"] == "auto_limit" and snap["tasks"][1]["run_id"] is None
+        )
+        r = d.task(sid, proposal_id=snap["tasks"][1]["proposal_id"])
+        assert r.status_code == 201
+        assert d.settle(sid)["tasks"][1]["skip_reason"] is None
+    finally:
+        gen.close()
+
+
+def test_auto_start_skipped_while_session_task_running(cda: ChatDaemon) -> None:
+    activity = FakeActivity()
+    cda.state.sessions._run_activity = activity  # pyright: ignore[reportPrivateUsage]
+    sid = cda.chat(project_id=cda.project())["session_id"]
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "ekle")
+    cda.settle(sid)
+    activity.active.add("run-1")
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "bir de şunu ekle")
+    snap = cda.settle(sid)
+    assert len(cda.starter.calls) == 1
+    assert snap["tasks"][1]["skip_reason"] == "task_running"
+    assert _task_events(cda, sid)[-1] == "session.task_auto_skipped"
+    # koşu bitince sonraki öneri yine otomatik başlar
+    activity.active.clear()
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "bir de şunu ekle")
+    cda.settle(sid)
+    assert len(cda.starter.calls) == 2
+
+
+def test_auto_start_skipped_for_archived_session(cda: ChatDaemon) -> None:
+    sid = cda.chat(project_id=cda.project())["session_id"]
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "ekle")
+    cda.settle(sid)
+    svc = cda.state.sessions
+    prop = svc.store.list_tasks(sid)[0]
+    svc.store.update_session(sid, prop.created_at, status="archived")
+    assert svc._auto_skip_reason(sid) == "session_not_active"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_auto_start_never_in_ask_or_design(cda: ChatDaemon) -> None:
+    pid = cda.project()
+    for mode in ("ask", "design"):
+        body: dict[str, object] = {"mode": mode, "provider": "claude", "model": "m"}
+        if mode == "ask":
+            body["project_id"] = pid
+        sid = cda.chat(**body)["session_id"]
+        cda.rec.replies.append(TASK_REPLY)
+        cda.say(sid, "ekle")
+        cda.settle(sid)
+        assert not [e for e in cda.events(sid) if e["type"].startswith("session.task_")]
+    assert cda.starter.calls == []
+
+
+def test_replay_and_resubscribe_never_restart_task(cda: ChatDaemon) -> None:
+    sid = cda.chat(project_id=cda.project())["session_id"]
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "ekle")
+    cda.settle(sid)
+    for _ in range(3):
+        cda.snap(sid)
+        sub = cda.state.sessions.subscribe(sid, 0)
+        sub.close()
+    cda.settle(sid)
+    assert len(cda.starter.calls) == 1
+
+
+def test_start_error_is_persisted_in_snapshot(cda: ChatDaemon) -> None:
+    sid = cda.chat(project_id=cda.project())["session_id"]
+    cda.starter.fail = True
+    cda.rec.replies.append(TASK_REPLY)
+    cda.say(sid, "ekle")
+    snap = cda.settle(sid)
+    assert snap["tasks"][0]["start_error"] == "build_start_failed"
+    cda.starter.fail = False
+    assert cda.task(sid, proposal_id=snap["tasks"][0]["proposal_id"]).status_code == 201
+    assert cda.settle(sid)["tasks"][0]["start_error"] is None

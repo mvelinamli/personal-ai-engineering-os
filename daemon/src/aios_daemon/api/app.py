@@ -57,6 +57,7 @@ from aios_daemon.api.security import (
 )
 from aios_daemon.api.session_wiring import (
     HubPolicy,
+    HubRunActivity,
     HubRunStarter,
     RegistryLookup,
     RegistryRegistrar,
@@ -475,6 +476,7 @@ def create_app(
                 ),
                 context_cache_dir=default_cache_dir(str(aios_home)),
                 run_starter=HubRunStarter(hub),  # ADR-012 D4: sohbetten görev
+                run_activity=HubRunActivity(hub),  # ADR-013 D6
                 discovery=models,
             )
             await sessions.startup()  # yarım kalan 'streaming' turlar → interrupted (D15)

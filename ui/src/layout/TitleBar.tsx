@@ -29,6 +29,8 @@ export function TitleBar({
   slotRef,
   action,
   sidebarVisible,
+  agentVisible,
+  narrow,
   onToggleSidebar,
 }: {
   title: string;
@@ -38,12 +40,16 @@ export function TitleBar({
   action?: ReactNode;
   /** Sol panel gerçekten görünüyor mu (dar pencerede kaplama dahil). */
   sidebarVisible: boolean;
+  /** Ajan paneli gerçekten görünüyor mu (çok dar pencerede orta alanla dönüşümlü). */
+  agentVisible: boolean;
+  /** Çok dar pencere (< BREAKPOINT_CENTER): sol panel ve ajan paneli düğmeleri etkisizdir (tek sütun, otomatik). */
+  narrow: boolean;
   onToggleSidebar: () => void;
 }) {
   const t = useT();
   const { state, dispatch } = useShell();
   const tog = (on: boolean) =>
-    `flex size-6 items-center justify-center rounded ${on ? "bg-white/10 text-ink" : "text-ink-3 hover:bg-white/5 hover:text-ink"}`;
+    `flex size-6 items-center justify-center rounded disabled:cursor-not-allowed disabled:opacity-40 ${on ? "bg-white/10 text-ink" : "text-ink-3 hover:bg-white/5 hover:text-ink"}`;
   return (
     <header
       aria-label={t("shell.title.bar")}
@@ -65,8 +71,9 @@ export function TitleBar({
         <button
           type="button"
           aria-label={t("shell.title.sidebar")}
-          title={`${t("shell.title.sidebar")} (${isMac ? "⌘B" : "Ctrl+B"})`}
+          title={narrow ? t("shell.title.narrowHint") : `${t("shell.title.sidebar")} (${isMac ? "⌘B" : "Ctrl+B"})`}
           data-sidebar-toggle=""
+          disabled={narrow}
           aria-pressed={sidebarVisible}
           onClick={onToggleSidebar}
           className={tog(sidebarVisible)}
@@ -86,12 +93,13 @@ export function TitleBar({
         <button
           type="button"
           aria-label={t("shell.title.agent")}
-          title={`${t("shell.title.agent")} (${isMac ? "⌘L" : "Ctrl+L"})`}
-          aria-pressed={state.agentOpen}
+          title={narrow ? t("shell.title.narrowHint") : `${t("shell.title.agent")} (${isMac ? "⌘L" : "Ctrl+L"})`}
+          disabled={narrow}
+          aria-pressed={agentVisible}
           onClick={() => dispatch({ type: "toggleAgent" })}
-          className={tog(state.agentOpen)}
+          className={tog(agentVisible)}
         >
-          <RegionIcon side="right" on={state.agentOpen} />
+          <RegionIcon side="right" on={agentVisible} />
         </button>
       </div>
       <div data-testid="topbar-action" ref={slotRef} className="flex items-center">

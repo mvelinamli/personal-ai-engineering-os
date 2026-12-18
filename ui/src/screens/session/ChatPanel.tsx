@@ -26,7 +26,7 @@ import { findProvider, readDismissed, setDismissed, writeLastModel } from "./cha
 import { Composer } from "./Composer";
 import { CopyButton, Markdown } from "./Markdown";
 import { ModelPicker } from "./ModelPicker";
-import { ProjectChip } from "./ProjectChip";
+import { SecretWarning } from "./ProjectNote";
 import { TaskCard, taskErrorText } from "./TaskCard";
 import type { RunStateView } from "./useRunStates";
 
@@ -46,7 +46,6 @@ export interface ChatPanelProps {
   onSend: (content: string) => Promise<boolean>;
   onCancel: () => void;
   onChangeModel: (provider: string, model: string) => Promise<boolean>;
-  onToggleAskTools: (on: boolean) => void;
   onDismissWarning: (code: string) => void;
   /** Model seçici açık mı (ipucu düğmesi ya da Cmd+K "Modeli değiştir"); üst bileşen yönetir. */
   modelFormOpen: boolean;
@@ -62,6 +61,8 @@ export interface ChatPanelProps {
   /** Sohbetten görev (ADR-012 D4); hata fırlatır. */
   onStartTask?: (body: StartTaskRequest) => Promise<unknown>;
   onOpenRun?: (runId: string) => void;
+  /** Başlatılmış görevin koşusunu iptal eder (ADR-013 D3). */
+  onCancelRun?: (runId: string) => Promise<void>;
   runStates?: Record<string, RunStateView>;
   /** Yeni sohbetten taşınan (gönderilemeyen) metin. */
   initialDraft?: string;
@@ -88,8 +89,6 @@ export function ChatPanel(p: ChatPanelProps) {
   const [dismissed, setDismissedState] = useState<string[]>(() => readDismissed());
   const [turnTaskBusy, setTurnTaskBusy] = useState<string | null>(null);
   const [turnTaskErr, setTurnTaskErr] = useState<{ turnId: string; text: string } | null>(null);
-  const [sendingTask, setSendingTask] = useState(false);
-  const [taskSendErr, setTaskSendErr] = useState<string | null>(null);
   const hasTokenWarning = state.warnings.some((w) => w.code === "session_est_tokens");
   useEffect(() => {
     if (hasTokenWarning) setNeedTokenOk(true);
@@ -168,6 +167,7 @@ export function ChatPanel(p: ChatPanelProps) {
       canStart={canStartTask}
       blockedReason={blockedReason}
       dismissed={!!task && dismissed.includes(task.proposal_id)}
+      {...(p.onCancelRun ? { onCancelRun: p.onCancelRun } : {})}
       onStart={async (x) => {
         await p.onStartTask?.({ proposal_id: x.proposal_id });
       }}
@@ -190,23 +190,6 @@ export function ChatPanel(p: ChatPanelProps) {
     }
   };
 
-  // "Görev olarak gönder" (P2-F M2): yazılan metin doğrudan BUILD görevi olur; model turu açılmaz (0 token).
-  // Başarıda metin temizlenir ve kart akışta (taskStarted / session.task_started) görünür; hatada metin kalır.
-  const sendAsTask = async () => {
-    const content = text.trim();
-    if (!content || !p.onStartTask || !canStartTask || sendingTask || sending) return;
-    setSendingTask(true);
-    setTaskSendErr(null);
-    try {
-      await p.onStartTask({ request: content });
-      setText("");
-    } catch (e) {
-      setTaskSendErr(taskErrorText(e, t));
-    } finally {
-      setSendingTask(false);
-    }
-  };
-
   const changeModel = async (provider: string, model: string) => {
     if (provider === session.active_provider && model === session.active_model) return;
     // Hata: oturumun modeli değişmez (seçim geri alınmış olur), ileti giriş kutusunun üstünde görünür.
@@ -220,7 +203,9 @@ export function ChatPanel(p: ChatPanelProps) {
   const banners = state.warnings.filter((w) => w.code !== "context_truncated");
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="chat-panel">
+      {/* Akış kayar; yazma alanı panelin altına sabit (ADR-013 D5). */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden pb-2" data-testid="chat-scroll">
       {p.status !== "open" && (
         <p className="text-xs text-ink-3" data-testid="stream-status" aria-live="polite">
           {t(STATUS_KEY[p.status])}
@@ -355,13 +340,11 @@ export function ChatPanel(p: ChatPanelProps) {
       )}
 
       {p.children}
+      </div>
 
       <Composer
         value={text}
-        onChange={(v) => {
-          setText(v);
-          if (taskSendErr) setTaskSendErr(null);
-        }}
+        onChange={setText}
         onSubmit={() => void submitContent(text.trim(), true)}
         placeholder={
           isChat
@@ -374,20 +357,9 @@ export function ChatPanel(p: ChatPanelProps) {
         submitLabel={t("session.chat.send")}
         canSubmit={!!text.trim() && !sending && !streaming && !archived}
         disabled={archived}
-        error={taskSendErr ?? p.actionError}
-        readOnly={sending || sendingTask}
+        error={p.actionError}
+        readOnly={sending}
         {...(p.inputRef ? { inputRef: p.inputRef } : {})}
-        {...(p.onStartTask
-          ? {
-              alt: {
-                label: sendingTask ? t("session.task.starting") : t("session.chat.sendAsTask"),
-                hint: t("session.chat.sendAsTaskHint"),
-                onRun: () => void sendAsTask(),
-                disabled: !canStartTask || !text.trim() || sendingTask || sending,
-                reason: blockedReason,
-              },
-            }
-          : {})}
         leading={
           <>
             <ModelPicker
@@ -402,15 +374,7 @@ export function ChatPanel(p: ChatPanelProps) {
               onOpenChange={p.onModelFormOpen}
               onSelect={(c) => void changeModel(c.provider, c.model)}
             />
-            {session.mode !== "design" && (
-              <ProjectChip
-                projectName={session.project_id ? (p.projectName ?? session.project_id) : null}
-                readOn={session.ask_tools}
-                disabled={streaming || p.busy || archived}
-                nonClaude={nonClaude}
-                onToggle={() => p.onToggleAskTools(!session.ask_tools)}
-              />
-            )}
+            <SecretWarning show={session.mode !== "design" && !!session.project_id && nonClaude} />
           </>
         }
         trailing={

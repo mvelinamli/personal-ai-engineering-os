@@ -189,6 +189,11 @@ export function upsertTask(tasks: SessionTask[], t: SessionTask): SessionTask[] 
   return tasks.map((x, k) => (k === i ? merged : x));
 }
 
+/** Başlatılmamış görevin kalıcı otomatik-başlatma notunu (hata/atlanma) günceller; kayıt yoksa/başlamışsa dokunmaz. */
+function patchTask(tasks: SessionTask[], proposalId: string, patch: Partial<SessionTask>): SessionTask[] {
+  return tasks.map((x) => (x.proposal_id === proposalId && !x.run_id ? { ...x, ...patch } : x));
+}
+
 function mergeTasks(base: SessionTask[], add: readonly SessionTask[]): SessionTask[] {
   return add.reduce((acc, t) => upsertTask(acc, t), base);
 }
@@ -357,6 +362,8 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         run_id: null,
         created_at: ev.ts,
         started_at: null,
+        start_error: null,
+        skip_reason: null,
       };
       return { ...state, tasks: upsertTask(state.tasks, task) };
     }
@@ -375,6 +382,8 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         run_id: runId,
         created_at: prev?.created_at ?? ev.ts,
         started_at: ev.ts,
+        start_error: null,
+        skip_reason: null,
       };
       const runs = state.session?.task_run_ids ?? [];
       return {
@@ -385,6 +394,20 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
             ? { ...state.session, task_run_ids: [...runs, runId] }
             : state.session,
       };
+    }
+    case "session.task_start_failed": {
+      const proposalId = str(p.proposal_id);
+      if (!proposalId) return state;
+      const prev = state.tasks.find((x) => x.proposal_id === proposalId);
+      if (prev?.run_id) return state;
+      return { ...state, tasks: patchTask(state.tasks, proposalId, { start_error: str(p.code, "unknown") }) };
+    }
+    case "session.task_auto_skipped": {
+      const proposalId = str(p.proposal_id);
+      if (!proposalId) return state;
+      const reason = p.reason;
+      if (reason !== "session_not_active" && reason !== "task_running" && reason !== "auto_limit") return state;
+      return { ...state, tasks: patchTask(state.tasks, proposalId, { skip_reason: reason }) };
     }
     case "session.limit_warning": {
       const code = str(p.code, "unknown");
@@ -554,6 +577,8 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         ...prev,
         ...action.task,
         started_at: prev?.started_at ?? action.task.started_at ?? action.now,
+        start_error: null,
+        skip_reason: null,
       };
       return { ...state, tasks: upsertTask(state.tasks, task) };
     }
