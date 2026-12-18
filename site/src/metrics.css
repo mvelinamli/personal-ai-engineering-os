@@ -1,0 +1,6 @@
+.metrics label,.metrics button{display:inline-flex;align-items:center;gap:.6em;min-height:44px}
+.metrics input{accent-color:#669fff;width:18px;height:18px}
+.metrics dl{display:grid;grid-template-columns:1fr auto;gap:.7rem;max-width:32rem;color:#d2d9ee}
+.metrics dd{font-variant-numeric:tabular-nums}
+.metrics button{font:inherit;border:1px solid #ffffff22;margin:0 .6rem 1rem 0;padding:8px 14px}
+.metrics button:disabled{opacity:.55}

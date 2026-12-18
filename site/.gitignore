@@ -1,6 +1,3 @@
 node_modules
 dist
-variants/**/src/*.js
-variants/**/vite.config.js
-src/**/*.js
-vite.config.js
+!src/*.js

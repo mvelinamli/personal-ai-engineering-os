@@ -1,225 +1,56 @@
 <!doctype html>
-<html lang="en">
+<html lang="tr">
 <head>
-<script>document.documentElement.classList.add("js")</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>aios - Personal AI Engineering OS</title>
-<meta name="description" content="Zero-API-cost, multi-provider AI orchestration engine with isolated git worktree execution, cross-family verification and a local AI Lab.">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0b1020">
-<meta property="og:title" content="aios - Personal AI Engineering OS">
-<meta property="og:type" content="website">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1020'/%3E%3Ccircle cx='9' cy='16' r='4' fill='%23a78bfa'/%3E%3Ccircle cx='23' cy='8' r='3' fill='%2338bdf8'/%3E%3Ccircle cx='23' cy='24' r='3' fill='%234ade80'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#050508">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2036%2036%22%20fill%3D%22none%22%20stroke%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x2%3D%22.9%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%2389ccff%22/%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%233b82f6%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%239656ff%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath%20fill%3D%22url%28%23g%29%22%20d%3D%22M1%2010%2018%201%2035%2010%2018%2019ZM1%2018%206%2015.4%2018%2022%2030%2015.4%2035%2018%2018%2027ZM1%2026%206%2023.4%2018%2030%2030%2023.4%2035%2026%2018%2035Z%22/%3E%3C/svg%3E">
+<title>aios — Personal AI Engineering OS</title>
 </head>
 <body>
-<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
-<div class="progress" aria-hidden="true"><i id="progress"></i></div>
-<header class="top">
-  <a class="brand" href="#ch0"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="16" r="4" fill="#a78bfa"/><circle cx="23" cy="8" r="3" fill="#38bdf8"/><circle cx="23" cy="24" r="3" fill="#4ade80"/><path d="M12 15l8-6M12 17l8 6" stroke="#64748b" fill="none"/></svg>aios</a>
-  <nav aria-label="Main">
-    <a href="#ch1" data-i18n="nav.story">x</a>
-    <a href="#gallery" data-i18n="nav.gallery">x</a>
-    <a href="#architecture" data-i18n="nav.arch">x</a>
-    <a href="#start" data-i18n="nav.start">x</a>
-  </nav>
-  <div class="lang" role="group" data-i18n-attr="aria-label:lang.label" aria-label="Language">
-    <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="tr" aria-pressed="false">TR</button>
-  </div>
-</header>
-<main id="main">
-  <div class="story" id="story">
-    <div class="stage" aria-hidden="true">
-      <canvas id="stage-canvas"></canvas>
-      <div class="hud"><span class="hud-ch" id="hud-ch">00/09</span><span class="hud-txt" id="hud-txt"></span></div>
-    </div>
-  <section class="chapter" id="ch0" data-ch="0" aria-labelledby="ch0-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">00/09</span> <span data-i18n="ch.0.k">x</span></p>
-      <h1 id="ch0-h" class="ch-title" data-i18n="ch.0.t">x</h1>
-      <p class="body" data-i18n="ch.0.d">x</p>
-      <ul class="tags"><li data-i18n="tag.0">x</li><li data-i18n="tag.1">x</li><li data-i18n="tag.2">x</li></ul>
-      <p class="cta"><a class="btn primary" href="#ch1" data-i18n="hero.cta1">x</a> <a class="btn" href="#start" data-i18n="hero.cta2">x</a> <a class="btn" href="https://github.com/mvelinamli/personal-ai-engineering-os" data-i18n="hero.cta3">x</a></p>
-      <a class="scrollcue" href="#ch1" aria-hidden="true" tabindex="-1"><span class="mouse" aria-hidden="true"><i></i></span><span data-i18n="cue">x</span></a>
-      <a class="next" href="#ch1"><span data-i18n="ch.0.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch1" data-ch="1" aria-labelledby="ch1-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">01/09</span> <span data-i18n="ch.1.k">x</span></p>
-      <h2 id="ch1-h" class="ch-title" data-i18n="ch.1.t">x</h2>
-      <p class="body" data-i18n="ch.1.d">x</p>
-      <a class="next" href="#ch2"><span data-i18n="ch.1.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch2" data-ch="2" aria-labelledby="ch2-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">02/09</span> <span data-i18n="ch.2.k">x</span></p>
-      <h2 id="ch2-h" class="ch-title" data-i18n="ch.2.t">x</h2>
-      <p class="body" data-i18n="ch.2.d">x</p>
-      <a class="next" href="#ch3"><span data-i18n="ch.2.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch3" data-ch="3" aria-labelledby="ch3-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">03/09</span> <span data-i18n="ch.3.k">x</span></p>
-      <h2 id="ch3-h" class="ch-title" data-i18n="ch.3.t">x</h2>
-      <p class="body" data-i18n="ch.3.d">x</p>
-      <a class="next" href="#ch4"><span data-i18n="ch.3.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch4" data-ch="4" aria-labelledby="ch4-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">04/09</span> <span data-i18n="ch.4.k">x</span></p>
-      <h2 id="ch4-h" class="ch-title" data-i18n="ch.4.t">x</h2>
-      <p class="body" data-i18n="ch.4.d">x</p>
-      <ol class="pipe"><li data-i18n="pipe.0">x</li><li data-i18n="pipe.1">x</li><li data-i18n="pipe.2">x</li><li data-i18n="pipe.3">x</li><li class="exp" data-i18n="pipe.4">x</li></ol>
-      <div class="metrics"><div class="metric"><b data-count="4" data-from="0">4</b><span data-i18n="m.gates">x</span></div><div class="metric"><b data-count="2" data-from="9">2</b><span data-i18n="m.attempts">x</span></div></div>
-      <a class="next" href="#ch5"><span data-i18n="ch.4.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch5" data-ch="5" aria-labelledby="ch5-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">05/09</span> <span data-i18n="ch.5.k">x</span></p>
-      <h2 id="ch5-h" class="ch-title" data-i18n="ch.5.t">x</h2>
-      <p class="body" data-i18n="ch.5.d">x</p>
-      <a class="next" href="#ch6"><span data-i18n="ch.5.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch6" data-ch="6" aria-labelledby="ch6-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">06/09</span> <span data-i18n="ch.6.k">x</span></p>
-      <h2 id="ch6-h" class="ch-title" data-i18n="ch.6.t">x</h2>
-      <p class="body" data-i18n="ch.6.d">x</p>
-      <div class="mergecard" aria-hidden="true">
-        <div class="mc-h"><span class="dot g"></span><span data-i18n="mc.title">x</span><span class="mc-tag" data-i18n="mc.tag">x</span></div>
-        <pre class="mc-diff"><span class="d-">- retries = None</span>
-<span class="d+">+ retries = RetryPolicy(max_attempts=2)</span>
-<span class="d+">+ test_retry_budget()</span></pre>
-        <div class="mc-r"><span class="ok" data-i18n="mc.gate">x</span><span class="ok" data-i18n="mc.verify">x</span></div>
-        <div class="mc-b"><span class="b-merge" data-i18n="mc.merge">x</span><span class="b-rej" data-i18n="mc.reject">x</span></div>
-      </div>
-      <div class="metrics"><div class="metric"><b data-count="1" data-from="9">1</b><span data-i18n="m.approval">x</span></div></div>
-      <a class="next" href="#ch7"><span data-i18n="ch.6.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch7" data-ch="7" aria-labelledby="ch7-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">07/09</span> <span data-i18n="ch.7.k">x</span></p>
-      <h2 id="ch7-h" class="ch-title" data-i18n="ch.7.t">x</h2>
-      <p class="body" data-i18n="ch.7.d">x</p>
-      <ul class="tags"><li data-i18n="lab.0">x</li><li data-i18n="lab.1">x</li><li data-i18n="lab.2">x</li></ul>
-      <div class="metrics"><div class="metric"><b data-count="0" data-from="9">0</b><span data-i18n="m.advisor">x</span></div></div>
-      <a class="next" href="#ch8"><span data-i18n="ch.7.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch8" data-ch="8" aria-labelledby="ch8-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">08/09</span> <span data-i18n="ch.8.k">x</span></p>
-      <h2 id="ch8-h" class="ch-title" data-i18n="ch.8.t">x</h2>
-      <p class="body" data-i18n="ch.8.d">x</p>
-      <ul class="tags prov"><li class="p1">Claude Code</li><li class="p2">Codex</li><li class="p3">Google (Antigravity CLI)</li><li class="p4">Ollama / LM Studio</li></ul>
-      <div class="metrics"><div class="metric"><b data-count="0" data-from="9">0</b><span data-i18n="m.keys">x</span></div></div>
-      <a class="next" href="#ch9"><span data-i18n="ch.8.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  <section class="chapter" id="ch9" data-ch="9" aria-labelledby="ch9-h">
-    <div class="panel" data-par="0.07">
-      <p class="kicker"><span class="kn" aria-hidden="true">09/09</span> <span data-i18n="ch.9.k">x</span></p>
-      <h2 id="ch9-h" class="ch-title" data-i18n="ch.9.t">x</h2>
-      <p class="body" data-i18n="ch.9.d">x</p>
-      <p class="cta"><a class="btn primary big" href="#start" data-i18n="hero.cta1">x</a> <a class="btn big" href="https://github.com/mvelinamli/personal-ai-engineering-os"><span aria-hidden="true">&#9733;</span> <span data-i18n="cta.star">x</span></a></p>
-      <a class="next" href="#gallery"><span data-i18n="ch.9.n">x</span> <span class="arr" aria-hidden="true">&darr;</span></a>
-    </div>
-  </section>
-  </div>
-
-  <section id="gallery" class="sec finale" aria-labelledby="gal-h">
-    <h2 id="gal-h" class="reveal" data-i18n="gal.title">x</h2>
-    <p class="lead reveal" data-i18n="gal.lead">x</p>
-    <div class="shots">
-        <figure class="reveal" style="--i:0"><a href="#" data-shot-link="ide" target="_blank" rel="noopener"><img data-shot="ide" data-i18n-attr="alt:gal.ide" src="./img/ide.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.ide">x</figcaption></figure>
-        <figure class="reveal" style="--i:1"><a href="#" data-shot-link="run" target="_blank" rel="noopener"><img data-shot="run" data-i18n-attr="alt:gal.run" src="./img/run.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.run">x</figcaption></figure>
-        <figure class="reveal" style="--i:2"><a href="#" data-shot-link="lab" target="_blank" rel="noopener"><img data-shot="lab" data-i18n-attr="alt:gal.lab" src="./img/lab.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.lab">x</figcaption></figure>
-        <figure class="reveal" style="--i:0"><a href="#" data-shot-link="palette" target="_blank" rel="noopener"><img data-shot="palette" data-i18n-attr="alt:gal.palette" src="./img/palette.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.palette">x</figcaption></figure>
-        <figure class="reveal" style="--i:1"><a href="#" data-shot-link="search" target="_blank" rel="noopener"><img data-shot="search" data-i18n-attr="alt:gal.search" src="./img/search.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.search">x</figcaption></figure>
-        <figure class="reveal" style="--i:2"><a href="#" data-shot-link="settings" target="_blank" rel="noopener"><img data-shot="settings" data-i18n-attr="alt:gal.settings" src="./img/settings.png" alt="" loading="lazy" width="1600" height="1000"></a><figcaption data-i18n="gal.settings">x</figcaption></figure>
-    </div>
-  </section>
-
-  <section id="features" class="sec quiet" aria-labelledby="feat-h">
-    <p class="eyebrow" data-i18n="under">x</p>
-    <h2 id="feat-h" data-i18n="feat.title">Features</h2>
-    <p class="lead" data-i18n="feat.lead">x</p>
-    <div class="grid">
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/></svg><h3 data-i18n="f.pool.t">x</h3><p data-i18n="f.pool.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4zM8 19h8"/></svg><h3 data-i18n="f.local.t">x</h3><p data-i18n="f.local.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><h3 data-i18n="f.lab.t">x</h3><p data-i18n="f.lab.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><h3 data-i18n="f.sess.t">x</h3><p data-i18n="f.sess.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16M9 14h12"/></svg><h3 data-i18n="f.ide.t">x</h3><p data-i18n="f.ide.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 21h8M12 17v4"/></svg><h3 data-i18n="f.desk.t">x</h3><p data-i18n="f.desk.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></svg><h3 data-i18n="f.doc.t">x</h3><p data-i18n="f.doc.d">x</p></article>
-        <article class="card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><h3 data-i18n="f.sec.t">x</h3><p data-i18n="f.sec.d">x</p></article>
-    </div>
-  </section>
-
-  <section id="architecture" class="sec quiet" aria-labelledby="arch-h">
-    <h2 id="arch-h" data-i18n="arch.title">Architecture</h2>
-    <p class="lead" data-i18n="arch.lead">x</p>
-    <div class="arch" role="group" aria-labelledby="arch-h">
-      <div class="layer top-l"><div class="node" data-i18n="arch.ui">UI</div></div>
-      <div class="link" data-i18n="arch.link">x</div>
-      <div class="layer"><div class="node accent" data-i18n="arch.api">api</div></div>
-      <div class="layer row3">
-        <div class="node" data-i18n="arch.core">x</div><div class="node" data-i18n="arch.session">x</div><div class="node" data-i18n="arch.system">x</div>
-      </div>
-      <div class="layer row3">
-        <div class="node" data-i18n="arch.drv">x</div><div class="node" data-i18n="arch.ws">x</div><div class="node" data-i18n="arch.ctx">x</div>
-      </div>
-      <div class="layer row2">
-        <div class="node leaf" data-i18n="arch.cli">x</div><div class="node leaf" data-i18n="arch.local">x</div>
-      </div>
-    </div>
-    <p class="note" data-i18n="arch.note">x</p>
-  </section>
-
-  <section id="start" class="sec finale final" aria-labelledby="start-h">
-    <h2 id="start-h" class="reveal" data-i18n="start.title">x</h2>
-    <p class="lead reveal" data-i18n="start.lead">x</p>
-    <div class="codes">
-      <div class="code"><h3 data-i18n="start.cli">x</h3><pre><code>git clone https://github.com/mvelinamli/personal-ai-engineering-os.git
-cd personal-ai-engineering-os
-
-# install the daemon and generate ~/.aios config
-cd daemon &amp;&amp; uv sync
-uv run aios bootstrap
-
-# check your environment
-uv run aios doctor
-
-# start the daemon
-uv run aios serve
-
-# in a second terminal, from the repository root:
-cd ui &amp;&amp; npm ci &amp;&amp; npm run dev   # open http://localhost:5173</code></pre><button type="button" class="copy" data-i18n="start.copy">Copy</button></div>
-      <div class="code"><h3 data-i18n="start.add">x</h3><pre><code>cd daemon
-uv run aios init /path/to/your/repo
-uv run aios init /path/to/your/repo --git   # also git init</code></pre><button type="button" class="copy" data-i18n="start.copy">Copy</button></div>
-      <div class="code"><h3 data-i18n="start.desk">x</h3><pre><code>cd ui &amp;&amp; npm ci &amp;&amp; cd ../desktop &amp;&amp; npm ci
-npx tauri dev</code></pre><button type="button" class="copy" data-i18n="start.copy">Copy</button></div>
-    </div>
-    <p class="note" data-i18n="start.note">x</p>
-    <div class="final-cta reveal">
-      <p class="final-line" data-i18n="final.line">x</p>
-      <p class="cta"><a class="btn primary big" href="https://github.com/mvelinamli/personal-ai-engineering-os"><span aria-hidden="true">&#9733;</span> <span data-i18n="cta.star">x</span></a> <a class="btn big" href="https://github.com/mvelinamli/personal-ai-engineering-os/tree/main/docs" data-i18n="foot.docs">x</a></p>
-    </div>
-  </section>
+<a href="#kurulum" class="skip"></a>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+</svg>
+<img class="fallback" alt="" src="./fallback.svg"><canvas aria-hidden="true"></canvas>
+<header>
+<h1 id="site-name" hidden></h1>
+<a href="#giris" class="brand"><svg viewBox="0 0 36 36" fill="none" stroke="none"><defs><linearGradient id="g" x2=".9" y2="1"><stop stop-color="#89ccff"/><stop offset=".5" stop-color="#3b82f6"/><stop offset="1" stop-color="#9656ff"/></linearGradient></defs><path fill="url(#g)" d="M1 10 18 1 35 10 18 19ZM1 18 6 15.4 18 22 30 15.4 35 18 18 27ZM1 26 6 23.4 18 30 30 23.4 35 26 18 35Z"/></svg>aios</a>
+<nav></nav>
+<div class="tools">
+<button id="motion" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+<button id="menu"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
+<div class="languages"><button lang="tr" aria-label="TR · Türkçe">TR</button><button lang="en" aria-label="EN · English">EN</button></div>
+<a class="btn docs"><b></b><svg><use href="#arrow"/></svg></a>
+</div></header>
+<main>
+<section id="giris">
+<div class="tag">Personal AI Engineering OS</div>
+<h1></h1><p></p>
+<div class="logos"><b><img src="./marks/claude.svg" alt="">Claude</b><b><img src="./marks/codex.svg" alt="">Codex</b><b><img src="./marks/antigravity.svg" alt="">Antigravity</b><b><img src="./marks/ollama.svg" alt="">Ollama</b></div><div class="actions">
+<a href="#sorun" class="btn primary"><b></b><svg><use href="#arrow"/></svg></a>
+<button id="tour" class="btn"></button><a id="direct" class="btn" href="#kurulum"></a><a aria-label="GitHub" href="https://github.com/mvelinamli/personal-ai-engineering-os" class="github"><svg viewBox="0 0 16 16" fill="currentColor" stroke="none"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.39v-1.49c-2.23.49-2.7-.94-2.7-.94-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.87.88 2.33.67.07-.52.28-.88.51-1.08-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.12 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.11.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.19c0 .22.15.47.55.39A8 8 0 0 0 8 0"/></svg></a>
+</div><div class="badges"></div></section>
+<section id="sorun" class="card" inert></section>
+<section id="providers" inert></section>
+<section id="modes" inert></section>
+<section id="plan" inert></section>
+<section id="isolation" inert></section>
+<section id="gates" inert></section>
+<section id="review" inert></section>
+<section id="lab" inert></section>
+<section id="merge" inert></section>
+<section id="trust" class="card" inert></section>
+<section id="kurulum" inert>
+<article></article>
+<div class="terminal"><code tabindex="0" data-lenis-prevent></code><button><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H3V3h12v2"/></svg></button></div>
+<small role="status"></small>
+<a class="btn primary"><b></b><svg><use href="#arrow"/></svg></a></section>
 </main>
-<nav class="dots" id="dots" aria-label="Story chapters"><a href="#ch0" data-dot="0" data-i18n-attr="aria-label:ch.0.k"><span class="dl" data-i18n="ch.0.k">x</span></a><a href="#ch1" data-dot="1" data-i18n-attr="aria-label:ch.1.k"><span class="dl" data-i18n="ch.1.k">x</span></a><a href="#ch2" data-dot="2" data-i18n-attr="aria-label:ch.2.k"><span class="dl" data-i18n="ch.2.k">x</span></a><a href="#ch3" data-dot="3" data-i18n-attr="aria-label:ch.3.k"><span class="dl" data-i18n="ch.3.k">x</span></a><a href="#ch4" data-dot="4" data-i18n-attr="aria-label:ch.4.k"><span class="dl" data-i18n="ch.4.k">x</span></a><a href="#ch5" data-dot="5" data-i18n-attr="aria-label:ch.5.k"><span class="dl" data-i18n="ch.5.k">x</span></a><a href="#ch6" data-dot="6" data-i18n-attr="aria-label:ch.6.k"><span class="dl" data-i18n="ch.6.k">x</span></a><a href="#ch7" data-dot="7" data-i18n-attr="aria-label:ch.7.k"><span class="dl" data-i18n="ch.7.k">x</span></a><a href="#ch8" data-dot="8" data-i18n-attr="aria-label:ch.8.k"><span class="dl" data-i18n="ch.8.k">x</span></a><a href="#ch9" data-dot="9" data-i18n-attr="aria-label:ch.9.k"><span class="dl" data-i18n="ch.9.k">x</span></a></nav>
-<footer>
-  <p class="disc" data-i18n="disc">x</p>
-  <p class="links"><span id="ver">aios v1.1.1</span> · <a href="https://github.com/mvelinamli/personal-ai-engineering-os" data-i18n="foot.repo">GitHub</a> · <a href="https://github.com/mvelinamli/personal-ai-engineering-os/blob/main/LICENSE" data-i18n="foot.license">MIT</a> · <a href="https://github.com/mvelinamli/personal-ai-engineering-os/tree/main/docs" data-i18n="foot.docs">Docs</a> · <a href="#top" data-i18n="foot.top">Top</a></p>
-</footer>
-<script type="module" src="/src/main.ts"></script>
-</body>
-</html>
+<div id="tourbar" role="region" hidden><time></time><button id="pause"></button><button id="exit"></button></div>
+<div id="steps" role="navigation" hidden></div>
+<footer><a href="#sorun"><svg viewBox="0 0 24 24"><path d="M12 2v20m-8-8 8 8 8-8"/></svg><b></b></a><div><b></b><em></em><aside></aside>12</div></footer>
+<div id="faq" role="region" tabindex="-1"></div>
+<dialog id="chapters" data-lenis-prevent><form method="dialog"><button>×</button></form><div></div></dialog>
+<script type="module" src="./src/main.js"></script>
+</body></html>
