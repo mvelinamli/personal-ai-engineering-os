@@ -120,3 +120,6 @@
 - Son birleşik hâl üzerinde tüm kapının yeniden koşulması (`core/gate_runner`).
 - `base_moved` durumunda yeni tabana otomatik yeniden entegrasyon kararı.
 - Koşu durumunun kalıcı tutulması ve `find_orphans()` ile açılış çöp toplamasının bağlanması.
+
+## Not (2026-12-18): salt okunur diff ve `index.lock`
+`git --no-optional-locks diff <commit>` indeksi tazelemek için yine de `<gitdir>/index.lock` alır (porselen `diff` bunu `--no-optional-locks`'a bakmadan yapar; yalnız `status` vb. uyar). CI'da aralıklı olarak çekirdeğin `git add -A`'sı "Unable to create index.lock" ile düştü. Düzeltme: `read_only_diff` gerçek indeksin özel (geçici) kopyasını `GIT_INDEX_FILE` ile kullanır (`worktree.private_index_env`); gerçek indekse ve kilidine hiç dokunulmaz. Yeniden deneme/kilit silme gerekmedi. Test: `test_read_only_diff_never_touches_real_index`.
