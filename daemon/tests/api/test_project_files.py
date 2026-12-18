@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -295,9 +296,14 @@ def test_tree_prefilter_cap(daemon: Daemon, repo: Path, monkeypatch: pytest.Monk
 def test_dirfd_walk_rejects_symlink_races(daemon: Daemon, repo: Path) -> None:
     root = repo
     os.symlink(repo / "src", repo / "lnk")
-    for kind, parts in (("dir", ("lnk",)), ("file", ("lnk", "b.py")), ("file", ("a.txt", "x"))):
+    cases: list[tuple[Literal["dir", "file"], tuple[str, ...]]] = [
+        ("dir", ("lnk",)),
+        ("file", ("lnk", "b.py")),
+        ("file", ("a.txt", "x")),
+    ]
+    for kind, parts in cases:
         with pytest.raises(project_files.ApiException) as ei:
-            os.close(project_files.open_path(root, parts, kind))
+            project_files.close_ref(project_files.open_path(root, parts, kind))
         assert ei.value.code in ("symlink_rejected", "not_found")
     fd = project_files.open_path(root, ("src", "b.py"), "file")
     os.close(fd)

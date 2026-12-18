@@ -6,7 +6,6 @@ Katman: api/ en üsttedir; core/ ve altı api'yi import etmez.
 
 import asyncio
 import contextlib
-import fcntl
 import inspect
 import logging
 import os
@@ -59,6 +58,7 @@ from aios_daemon.api.security import (
 )
 from aios_daemon.api.session_wiring import (
     HubPolicy,
+    HubRunActivity,
     HubRunStarter,
     RegistryLookup,
     RegistryRegistrar,
@@ -80,6 +80,8 @@ from aios_daemon.drivers.registry import HealthCheck, build_health_checks, build
 from aios_daemon.lab.policy_manager import PolicyManager
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
+from aios_daemon.osutil import filelock
+from aios_daemon.osutil.fsperm import chmod_private, fchmod_private
 from aios_daemon.session.drafts import DraftStore
 from aios_daemon.session.promoter import Promoter
 from aios_daemon.session.service import SessionService
@@ -131,27 +133,26 @@ def acquire_instance_lock(aios_home: Path) -> int:
     home = aios_home.expanduser()
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     with contextlib.suppress(OSError):
-        os.chmod(home, 0o700)  # umask'tan ve eski kurulumlardan bağımsız
+        chmod_private(home, 0o700)  # umask'tan ve eski kurulumlardan bağımsız
     path = home / LOCK_NAME
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        locked = filelock.try_lock(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    if not locked:
         holder = ""
         with contextlib.suppress(OSError):
-            holder = os.pread(fd, 32, 0).decode(errors="ignore").strip()
+            holder = filelock.read_at_start(fd).decode(errors="ignore").strip()
         os.close(fd)
         pid = f" (pid {holder})" if holder else ""
         raise DaemonAlreadyRunning(
             f"aios-daemon is already running{pid}: {path} is locked. "
             "Second instance not started; runs and the token file were left untouched."
         ) from None
-    except BaseException:
-        os.close(fd)
-        raise
     with contextlib.suppress(OSError):
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
+        filelock.write_at_start(fd, f"{os.getpid()}\n".encode())
     return fd
 
 
@@ -162,7 +163,7 @@ def release_instance_lock(fd: int) -> None:
     with contextlib.suppress(OSError):
         os.ftruncate(fd, 0)
     with contextlib.suppress(OSError):
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        filelock.unlock(fd)
     with contextlib.suppress(OSError):
         os.close(fd)
 
@@ -181,7 +182,7 @@ def load_or_create_salt(path: Path) -> str:
     tmp = Path(tmp_name)
     try:
         try:
-            os.fchmod(tmp_fd, 0o600)
+            fchmod_private(tmp_fd, 0o600)
             f = os.fdopen(tmp_fd, "w", encoding="utf-8")  # fd'nin sahipliği f'ye geçer
         except BaseException:
             os.close(tmp_fd)  # fdopen öncesi hata: tanıtıcı sızmasın
@@ -207,7 +208,7 @@ def load_or_create_salt(path: Path) -> str:
 
 def _read_salt_nofollow(path: Path) -> str:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError as exc:
         raise ValueError(f"{path.name}: salt file unreadable (may be a symlink)") from exc
     with os.fdopen(fd, "r", encoding="utf-8") as f:
@@ -476,6 +477,7 @@ def create_app(
                 ),
                 context_cache_dir=default_cache_dir(str(aios_home)),
                 run_starter=HubRunStarter(hub),  # ADR-012 D4: sohbetten görev
+                run_activity=HubRunActivity(hub),  # ADR-013 D6
                 discovery=models,
             )
             await sessions.startup()  # yarım kalan 'streaming' turlar → interrupted (D15)

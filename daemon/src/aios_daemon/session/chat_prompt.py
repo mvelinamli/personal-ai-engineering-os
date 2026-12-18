@@ -44,15 +44,24 @@ _READ_NOTES: dict[ReadAccess, str] = {
 }
 
 TASK_PROTOCOL = (
-    "Kullanıcı koda ya da dosyalara bir DEĞİŞİKLİK uygulanmasını isterse değişikliği kendin "
-    "uygulamaya çalışma. Yanıtının EN SONUNA tek bir görev bloğu ekle. Blok DÖRT backtick ile "
-    "açılır ve kapanır: açılış satırı tam olarak " + TASK_FENCE + TASK_FENCE_LANG + ", kapanış "
-    "satırı yalnız " + TASK_FENCE + " olur. Böylece görev tanımının içinde üç backtick'li (```) "
-    "kod blokları kullanabilirsin; bunlar bloğu kapatmaz. Bloğun ilk satırı kısa bir görev "
-    "başlığı, sonraki satırlar BUILD ajanının işi tek başına yapabileceği eksiksiz görev tanımı "
-    "(amaç, ilgili dosyalar, kabul ölçütleri; en çok "
-    f"{TASK_REQUEST_MAX_CHARS} karakter). Görev ancak kullanıcı onaylarsa ayrı, denetimli bir "
-    "BUILD hattında yürütülür. Değişiklik istenmiyorsa bu bloğu ekleme."
+    "Kullanıcı koda ya da dosyalara bir DEĞİŞİKLİK uygulanmasını AÇIKÇA isterse (ekle, "
+    "düzelt, sil, yeniden adlandır, uygula, yaz gibi) değişikliği kendin uygulamaya çalışma. "
+    "Yanıtının EN SONUNA tek bir görev bloğu ekle; bu blok eklendiği anda görev kullanıcıya "
+    "sormadan ayrı, denetimli bir BUILD hattında HEMEN başlar. Bu yüzden blok yalnız net bir "
+    "değişiklik isteğinde üretilir. Soru, açıklama, inceleme, öneri, tartışma, 'nasıl "
+    "yapılır' ve belirsiz isteklerde blok EKLEME; gerekirse önce kısa bir soru sor. Yanıtında"
+    " örnek ya da alıntı olarak da görev bloğu yazma; tur başına en çok bir blok. Blok DÖRT "
+    "backtick ile açılır ve kapanır: açılış satırı tam olarak "
+    + TASK_FENCE
+    + TASK_FENCE_LANG
+    + ", kapanış satırı yalnız "
+    + TASK_FENCE
+    + " olur. Böylece görev tanımının içinde üç backtick'li (```) kod blokları kullanabilirsin;"
+    " bunlar bloğu kapatmaz. Bloğun ilk satırı kısa bir görev başlığı, sonraki satırlar BUILD"
+    " ajanının işi tek başına yapabileceği eksiksiz görev tanımı (amaç, ilgili dosyalar, "
+    "kabul ölçütleri; en çok "
+    + str(TASK_REQUEST_MAX_CHARS)
+    + " karakter). Kullanıcıya görevin başlayacağını bir cümleyle bildir."
 )
 
 

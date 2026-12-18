@@ -29,6 +29,13 @@ class RunStarter(Protocol):
         ...
 
 
+class RunActivity(Protocol):
+    """ADR-013 D6: oturumdan başlatılmış koşunun hâlâ sürüp sürmediği (gerçeği: hub üstünde
+    adaptör). Bilinmeyen koşu → ``False``."""
+
+    def is_active(self, run_id: str) -> bool: ...
+
+
 class ProjectRegistrar(Protocol):
     """Promote'un proje kaydı (gerçeği: ``ProjectRegistry.add`` üstünde adaptör)."""
 

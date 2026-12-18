@@ -116,3 +116,5 @@ sessions:
   max_concurrent_turns: 2
   ledger_mode: "llm"                # "window": never use LLM compression
   ask_tools_default: true           # read-only file tools in ASK (secret-looking paths are denied)
+  auto_start_tasks: true            # ADR-013: a valid aios-task proposal starts a BUILD run without asking
+  max_auto_tasks_per_session: 3     # ADR-013 D6: auto-start cap per session; extra proposals wait for a manual start

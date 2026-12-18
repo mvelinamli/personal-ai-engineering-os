@@ -39,6 +39,8 @@ SessionEventType = Literal[
     "session.limit_warning",
     "session.task_proposed",  # ADR-012 D4: payload = TaskProposal
     "session.task_started",  # ADR-012 D4: payload = TaskStarted
+    "session.task_start_failed",  # ADR-013 D2: payload = TaskStartFailed
+    "session.task_auto_skipped",  # ADR-013 D6: payload = TaskAutoSkipped
 ]
 # Kalıcı olaylar (session_events tablosuna seq ile yazılır). message_delta yalnız canlıdır (D10).
 PERSISTENT_EVENT_TYPES: frozenset[str] = frozenset(
@@ -52,6 +54,8 @@ PERSISTENT_EVENT_TYPES: frozenset[str] = frozenset(
         "session.limit_warning",
         "session.task_proposed",
         "session.task_started",
+        "session.task_start_failed",
+        "session.task_auto_skipped",
     }
 )
 
@@ -397,6 +401,26 @@ class TaskStarted(BaseModel):
     title: str
 
 
+class TaskStartFailed(BaseModel):
+    """``session.task_start_failed`` olay yükü (ADR-013 D2): otomatik başlatma başarısız oldu."""
+
+    proposal_id: str
+    turn_id: str | None = None
+    code: str  # SessionError.code (ör. build_start_failed, project_not_found)
+
+
+TaskAutoSkipReason = Literal["session_not_active", "task_running", "auto_limit"]
+
+
+class TaskAutoSkipped(BaseModel):
+    """``session.task_auto_skipped`` olay yükü (ADR-013 D6): otomatik başlatma güvenlik
+    sınırı yüzünden atlandı; öneri kartta elle "Görevi başlat" olarak kalır."""
+
+    proposal_id: str
+    turn_id: str | None = None
+    reason: TaskAutoSkipReason
+
+
 class SessionTask(BaseModel):
     """Oturumdaki görev önerisi / başlatılmış görev (snapshot ``tasks``)."""
 
@@ -409,6 +433,9 @@ class SessionTask(BaseModel):
     run_id: str | None = None
     created_at: AwareDatetime
     started_at: AwareDatetime | None = None
+    # ADR-013 D6: kalıcı otomatik başlatma sonucu (sayfa yenilenince de görünür).
+    start_error: str | None = None  # SessionError.code (otomatik başlatma başarısız)
+    skip_reason: TaskAutoSkipReason | None = None  # otomatik başlatma atlandı
 
 
 class StartTaskRequest(BaseModel):

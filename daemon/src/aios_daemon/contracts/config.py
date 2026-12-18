@@ -465,6 +465,10 @@ class SessionLimits(BaseModel):
     # ADR-012 D3 (K5): chat turunda tam metin giden son kullanıcı turu (çift) sayısı; daha eskiler
     # Karar Defteri özetiyle temsil edilir.
     chat_window_turns: int = Field(default=12, ge=1)
+    # ADR-013 D1: geçerli aios-task önerisi tur sonunda onaysız başlar (false: kart + elle).
+    auto_start_tasks: bool = True
+    # ADR-013 D6: oturum başına otomatik başlatma tavanı (aşınca kart elle başlatılır).
+    max_auto_tasks_per_session: int = Field(default=3, ge=0)
     ask_timeout_sec: int = Field(default=300, ge=1)
     aux_timeout_sec: int = Field(default=120, ge=1)  # sıkıştırma / eleştiri
 

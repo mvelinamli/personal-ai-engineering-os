@@ -18,7 +18,7 @@ interface Dir {
 const ROOT = "";
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ROOT);
 
-export function FileTree({ projectId }: { projectId: string }) {
+export function FileTree({ projectId, projectName }: { projectId: string; projectName: string }) {
   const t = useT();
   const api = useApi();
   const { dispatch, state } = useShell();
@@ -154,7 +154,7 @@ export function FileTree({ projectId }: { projectId: string }) {
       {root?.status === "error" && <TreeError text={root.error} onRetry={() => load(ROOT)} />}
       {root?.status === "ok" && root.entries.length === 0 && <p className="px-2 text-xs text-ink-3">{t("shell.tree.empty")}</p>}
       {root && root.entries.length > 0 && (
-        <ul ref={treeRef} role="tree" aria-label={t("shell.tree.aria")} onKeyDown={onKeyDown} className="text-sm">
+        <ul ref={treeRef} role="tree" aria-label={t("shell.tree.aria", { name: projectName })} onKeyDown={onKeyDown} className="text-sm">
           <Level
             dir={ROOT}
             depth={1}

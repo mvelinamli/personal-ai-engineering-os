@@ -8,8 +8,8 @@ import { ChangesPanel } from "../screens/build/ChangesPanel";
 import { useRunList } from "../screens/build/useRunList";
 import { ESC_PRIORITY, useEscapeLayer } from "../lib/escapeStack";
 import { FileTree } from "./FileTree";
-import { requestRemoveProject } from "./projects";
 import { SearchPanel } from "./SearchPanel";
+import { requestRemoveProject, useProjects } from "./projects";
 import { projectTab, runTab } from "./tabs";
 import {
   LAB_SECTIONS,
@@ -52,8 +52,12 @@ const navCls = (active: boolean) =>
 
 const EXPANDED_KEY = "aios.shell.expandedProjects";
 
-/** Açık proje düğümleri (kalıcı, `localStorage`; okunamazsa hepsi kapalı). */
-function useExpandedProjects(): [ReadonlySet<string>, (id: string, open: boolean) => void] {
+/** Açık proje düğümleri (kalıcı, `localStorage`; okunamazsa hepsi kapalı). Projeler yüklenince artık
+ * olmayan kimlikler budanır (yükleme sürerken/başarısızken dokunulmaz). */
+function useExpandedProjects(
+  projects: readonly ProjectInfo[],
+  loaded: boolean,
+): [ReadonlySet<string>, (id: string, open: boolean) => void] {
   const [set, setSet] = useState<ReadonlySet<string>>(() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]");
@@ -62,26 +66,41 @@ function useExpandedProjects(): [ReadonlySet<string>, (id: string, open: boolean
       return new Set();
     }
   });
+  const persist = (n: ReadonlySet<string>) => {
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...n]));
+    } catch {
+      /* kalıcılık en iyi çaba */
+    }
+  };
   const setOf = (id: string, open: boolean) =>
     setSet((prev) => {
       if (prev.has(id) === open) return prev;
       const n = new Set(prev);
       if (open) n.add(id);
       else n.delete(id);
-      try {
-        localStorage.setItem(EXPANDED_KEY, JSON.stringify([...n]));
-      } catch {
-        /* kalıcılık en iyi çaba */
-      }
+      persist(n);
       return n;
     });
+  useEffect(() => {
+    if (!loaded) return;
+    const live = new Set(projects.map((p) => p.id));
+    setSet((prev) => {
+      const kept = [...prev].filter((id) => live.has(id));
+      if (kept.length === prev.size) return prev;
+      const n = new Set(kept);
+      persist(n);
+      return n;
+    });
+  }, [projects, loaded]);
   return [set, setOf];
 }
 
 function Explorer({ projects, drafts }: { projects: readonly ProjectInfo[]; drafts: readonly Draft[] }) {
   const t = useT();
   const { state, dispatch } = useShell();
-  const [expanded, setExpandedOf] = useExpandedProjects();
+  const { loaded } = useProjects();
+  const [expanded, setExpandedOf] = useExpandedProjects(projects, loaded);
   return (
     <>
       <button
@@ -164,74 +183,74 @@ function ProjectRow({
   const treeId = `project-files-${p.id}`;
   return (
     <div data-testid={`project-node-${p.id}`}>
-    <div
-      ref={rowRef}
-      data-testid={`project-row-${p.id}`}
-      className="group relative flex items-center"
-      onContextMenu={(e) => {
-        e.preventDefault();
-        setMenu(true);
-      }}
-    >
-      <button
-        type="button"
-        aria-label={t(expanded ? "shell.nav.collapse" : "shell.nav.expand", { name: p.name })}
-        aria-expanded={expanded}
-        aria-controls={treeId}
-        onClick={() => onExpand(p.id, !expanded)}
-        className="absolute left-0 z-10 flex size-6 items-center justify-center rounded text-ink-3 hover:bg-white/10 hover:text-ink"
-      >
-        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-      </button>
-      <button
-        type="button"
-        data-closes-overlay=""
-        title={p.path}
-        aria-current={active ? "true" : undefined}
-        onClick={() => {
-          dispatch({ type: "setProject", projectId: p.id });
-          dispatch({ type: "setView", view: "workspace" });
-          dispatch({ type: "openTab", tab: projectTab(p) });
-          onExpand(p.id, true);
+      <div
+        ref={rowRef}
+        data-testid={`project-row-${p.id}`}
+        className="group relative flex items-center"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu(true);
         }}
-        className={`${navCls(active)} pl-6 pr-7`}
       >
-        {p.name}
-      </button>
-      <button
-        type="button"
-        data-closes-overlay=""
-        aria-label={t("projects.removeAria", { name: p.name })}
-        title={t("projects.remove")}
-        onClick={remove}
-        className="absolute right-1 rounded px-1.5 text-sm text-ink-3 opacity-0 hover:bg-white/10 hover:text-ink focus:opacity-100 group-hover:opacity-100"
-      >
-        ×
-      </button>
-      {menu && (
-        <div
-          role="menu"
-          aria-label={t("projects.menu")}
-          className="absolute right-1 top-full z-20 mt-0.5 rounded border border-line bg-elevated p-1 shadow-xl"
+        <button
+          type="button"
+          aria-label={t(expanded ? "shell.nav.collapse" : "shell.nav.expand", { name: p.name })}
+          aria-expanded={expanded}
+          {...(expanded ? { "aria-controls": treeId } : {})}
+          onClick={() => onExpand(p.id, !expanded)}
+          className="absolute left-0 z-10 flex size-6 items-center justify-center rounded text-ink-3 hover:bg-white/10 hover:text-ink"
         >
-          <button
-            type="button"
-            role="menuitem"
-            autoFocus
-            data-closes-overlay=""
-            onClick={remove}
-            className="block w-full whitespace-nowrap rounded px-2 py-1 text-left text-sm text-signal-red hover:bg-white/10"
+          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+        </button>
+        <button
+          type="button"
+          data-closes-overlay=""
+          title={p.path}
+          aria-current={active ? "true" : undefined}
+          onClick={() => {
+            dispatch({ type: "setProject", projectId: p.id });
+            dispatch({ type: "setView", view: "workspace" });
+            dispatch({ type: "openTab", tab: projectTab(p) });
+            onExpand(p.id, true);
+          }}
+          className={`${navCls(active)} pl-6 pr-7`}
+        >
+          {p.name}
+        </button>
+        <button
+          type="button"
+          data-closes-overlay=""
+          aria-label={t("projects.removeAria", { name: p.name })}
+          title={t("projects.remove")}
+          onClick={remove}
+          className="absolute right-1 rounded px-1.5 text-sm text-ink-3 opacity-0 hover:bg-white/10 hover:text-ink focus:opacity-100 group-hover:opacity-100"
+        >
+          ×
+        </button>
+        {menu && (
+          <div
+            role="menu"
+            aria-label={t("projects.menu")}
+            className="absolute right-1 top-full z-20 mt-0.5 rounded border border-line bg-elevated p-1 shadow-xl"
           >
-            {t("projects.remove")}
-          </button>
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus
+              data-closes-overlay=""
+              onClick={remove}
+              className="block w-full whitespace-nowrap rounded px-2 py-1 text-left text-sm text-signal-red hover:bg-white/10"
+            >
+              {t("projects.remove")}
+            </button>
+          </div>
+        )}
+      </div>
+      {expanded && (
+        <div id={treeId} className="pl-3">
+          <FileTree projectId={p.id} projectName={p.name} />
         </div>
       )}
-    </div>
-    {expanded && (
-      <div id={treeId} className="pl-3">
-        <FileTree projectId={p.id} />
-      </div>
-    )}
     </div>
   );
 }

@@ -206,7 +206,7 @@ async def _git_stream(workdir: Path, *args: str, hasher: Any = None) -> tuple[in
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
-        start_new_session=True,
+        **proc.group_popen_kwargs(),
     )
     assert proc_.stdout is not None
     kept = bytearray()
@@ -223,8 +223,7 @@ async def _git_stream(workdir: Path, *args: str, hasher: Any = None) -> tuple[in
         await asyncio.wait_for(pump(), timeout=_GIT_TIMEOUT)
         code = await asyncio.wait_for(proc_.wait(), timeout=_GIT_TIMEOUT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc_.pid, 9)
+        proc.kill_tree(proc_.pid)
         with contextlib.suppress(Exception):
             await proc_.wait()
         return None, b""

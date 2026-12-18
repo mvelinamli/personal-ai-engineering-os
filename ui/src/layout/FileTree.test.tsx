@@ -34,7 +34,7 @@ function setup(tree: (path: string) => Response) {
   render(
     <ApiContext.Provider value={c.api}>
       <ShellProvider initial={{ activeProjectId: "p1" }}>
-        <FileTree projectId="p1" />
+        <FileTree projectId="p1" projectName="demo" />
         <Probe />
       </ShellProvider>
     </ApiContext.Provider>,
@@ -53,7 +53,7 @@ const ok = (p: string) => json(200, TREE[p] ?? { path: p, entries: [], truncated
 describe("FileTree", () => {
   it("kökü yükler; role=tree/treeitem, aria-expanded ve aria-level doğru", async () => {
     const { calls } = setup(ok);
-    const tree = await screen.findByRole("tree", { name: "Proje dosyaları" });
+    const tree = await screen.findByRole("tree", { name: "demo dosyaları" });
     const items = within(tree).getAllByRole("treeitem");
     expect(items.map((i) => i.textContent)).toEqual(["▸src", "▸docs", "README.md"]);
     expect(items[0]).toHaveAttribute("aria-expanded", "false");

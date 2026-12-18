@@ -28,7 +28,6 @@ export interface SessionApi {
   send: (content: string) => Promise<boolean>;
   cancel: () => Promise<void>;
   changeModel: (provider: string, model: string) => Promise<boolean>;
-  setAskTools: (on: boolean) => Promise<void>;
   startCritique: () => Promise<void>;
   applyFinding: (critiqueId: string, index: number) => Promise<{ added: boolean; message: string } | null>;
   revert: (revision: number) => Promise<void>;
@@ -211,14 +210,6 @@ export function useSession(
     [api, sessionId, run],
   );
 
-  const setAskTools = useCallback(
-    async (on: boolean) => {
-      const s = await run(() => api.updateSession(sessionId, { ask_tools: on }));
-      if (s) dispatch({ kind: "session", session: s });
-    },
-    [api, sessionId, run],
-  );
-
   const startCritique = useCallback(async () => {
     dispatch({ kind: "critiqueStarted" });
     const r = await run(() => api.startCritique(sessionId));
@@ -269,7 +260,6 @@ export function useSession(
     send,
     cancel,
     changeModel,
-    setAskTools,
     startCritique,
     applyFinding,
     revert,

@@ -77,8 +77,9 @@ describe("P3+P4 entegrasyonu", () => {
     expect(screen.queryByTestId("build-request-panel")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Yeni istek" })).toBeNull();
     expect(screen.getByTestId("project-overview")).toBeInTheDocument();
-    // Etkin proje çipte görünür (proje sohbete otomatik bağlanır).
-    expect(await agent.findByTestId("project-chip")).toHaveTextContent("Proje: demo · okuma açık");
+    // Proje sohbete otomatik bağlanır: seçici/çip yok, yönerge etkin projeyi söyler (ADR-013).
+    expect(await agent.findByText(/demo projesinde yeni sohbet/)).toBeInTheDocument();
+    expect(agent.queryByTestId("project-chip")).toBeNull();
   });
 
   it("proje sekmesindeki 'Ajan panelini aç' kapalı ajan panelini açar (sohbet korunur)", async () => {

@@ -63,7 +63,7 @@ def store(tmp_path: Path) -> Iterator[SessionStore]:
 def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
     path = tmp_path / "sub" / "sessions.db"
     with SessionStore(path) as s:
-        assert s.schema_version == 4
+        assert s.schema_version == 5
         assert s.journal_mode == "wal"
         assert {
             "sessions",
@@ -75,7 +75,7 @@ def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
         } <= set(s.table_names())
         s.create_session(_session())
     with SessionStore(path) as s2:  # v1 DB yeniden açılır: göç tekrarlanır, veri durur
-        assert s2.schema_version == 4
+        assert s2.schema_version == 5
         assert s2.get_session("aaaaaaaaaaaa") is not None
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     for suffix in ("-wal", "-shm"):  # WAL/shm de 0600 (açıkken)
@@ -104,7 +104,7 @@ def test_migration_v1_db_upgrades_to_v2_keeping_rows(tmp_path: Path) -> None:
     db.commit()
     db.close()
     with SessionStore(path) as s:
-        assert s.schema_version == 4
+        assert s.schema_version == 5
         got = s.get_session("cccccccccccc")
         assert got is not None
         assert got.title == "eski" and got.promoted_run_id == "run-1"
@@ -113,7 +113,7 @@ def test_migration_v1_db_upgrades_to_v2_keeping_rows(tmp_path: Path) -> None:
         again = s.get_session("cccccccccccc")
         assert again is not None and again.promoted_project_id == "proj-1"
     with SessionStore(path) as s2:  # yeniden açılış: göç tekrarlanmaz
-        assert s2.schema_version == 4
+        assert s2.schema_version == 5
         row = s2.get_session("cccccccccccc")
         assert row is not None and row.promoted_project_id == "proj-1"
 
@@ -457,7 +457,7 @@ def test_migration_v2_to_v3_keeps_all_rows_and_cascade(tmp_path: Path) -> None:
     path = tmp_path / "sessions.db"
     _v2_db(path)
     with SessionStore(path) as s:
-        assert s.schema_version == 4
+        assert s.schema_version == 5
         assert "session_tasks" in s.table_names()
         got = s.get_session("dddddddddddd")
         assert got is not None
@@ -491,7 +491,7 @@ def test_migration_v2_to_v3_keeps_all_rows_and_cascade(tmp_path: Path) -> None:
         with pytest.raises(KeyError):
             s.add_turn(_turn("dddddddddddd", 5))
     with SessionStore(path) as s2:  # yeniden açılış: göç tekrarlanmaz
-        assert s2.schema_version == 4
+        assert s2.schema_version == 5
         chat = s2.get_session("eeeeeeeeeeee")
         assert chat is not None and chat.mode == "chat"
 
@@ -515,7 +515,7 @@ def test_migration_v3_to_v4_model_source_defaults_config(tmp_path: Path) -> None
     )
     db.close()
     with SessionStore(path) as s:
-        assert s.schema_version == 4
+        assert s.schema_version == 5
         got = s.get_session("ffffffffffff")
         assert got is not None and got.model_source == "config"
         s.create_session(_session("eeeeeeeeeeee", mode="chat", model_source="discovered"))
@@ -575,5 +575,5 @@ def test_migration_failure_rolls_back_and_restores_fk(
         SessionStore(path)
     monkeypatch.undo()
     with SessionStore(path) as s:  # eski sürümden temiz yeniden göç
-        assert s.schema_version == 4
+        assert s.schema_version == 5
         assert s.get_session("dddddddddddd") is not None

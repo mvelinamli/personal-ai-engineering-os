@@ -2757,6 +2757,10 @@ export interface components {
             created_at: string;
             /** Started At */
             started_at?: string | null;
+            /** Start Error */
+            start_error?: string | null;
+            /** Skip Reason */
+            skip_reason?: ("session_not_active" | "task_running" | "auto_limit") | null;
         };
         /**
          * SessionUsage

@@ -309,7 +309,6 @@ typing in a text field.
 | `Shift+Cmd/Ctrl+G` | Changes |
 | `F6` / `Shift+F6` | Move focus between regions (forward / backward) |
 | `Cmd/Ctrl+Enter` | Send the message in the agent panel |
-| `Shift+Cmd/Ctrl+Enter` | Send the text in the agent panel as a task (starts a Build run; no model turn) |
 
 `Cmd/Ctrl+W` is intentionally not bound (in the desktop app it would hide the window); close a tab with
 its x button or the palette command "Close tab". `Cmd/Ctrl+L` and `Cmd/Ctrl+N` work in the desktop app;

@@ -15,9 +15,10 @@ import asyncio
 import errno
 import logging
 import os
+import re
 import stat
 from pathlib import Path, PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal, overload
 
 from fastapi import APIRouter, Depends, Query
 
@@ -25,6 +26,7 @@ from aios_daemon.api.deps import get_projects
 from aios_daemon.api.errors import ApiException
 from aios_daemon.api.projects import ProjectRegistry
 from aios_daemon.contracts.api import ProjectFile, ProjectFileList, ProjectTree, TreeEntry
+from aios_daemon.osutil.proc import is_windows
 from aios_daemon.workspace.git import git
 
 log = logging.getLogger(__name__)
@@ -51,6 +53,25 @@ def _bad(code: str, message: str, status: int = 400) -> ApiException:
     return ApiException(status, code, message)
 
 
+# Windows: ayrılmış aygıt adları (uzantılı biçimleri de, örn. `NUL.txt`) ve NTFS 8.3 kısa ad
+# takma adları (`GIT~1` == `.git`, `NODEMO~1` == `node_modules`). Yol denetimi ad tabanlıdır
+# (Windows'ta O_NOFOLLOW/dir_fd zinciri yok); kısa adı gerçek ada çözmek yerine `~<rakam>` içeren
+# her bileşen güvenli tarafta reddedilir (ADR-014 D7).
+_WIN_RESERVED = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$"}
+    | {f"{d}{i}" for d in ("com", "lpt") for i in "123456789¹²³"}
+)
+_SHORT_NAME = re.compile(r"~\d")
+
+
+def _windows_bad_component(part: str) -> bool:
+    if ":" in part or part != part.rstrip(". "):
+        return True  # C:x, ADS, "a."
+    if _SHORT_NAME.search(part):
+        return True
+    return part.split(".", 1)[0].rstrip(" ").casefold() in _WIN_RESERVED
+
+
 def parse_rel(raw: str) -> tuple[str, ...]:
     """İstemci yolunu doğrular; bileşen demeti döner (boş = kök)."""
     if "\x00" in raw or "\\" in raw:
@@ -59,6 +80,8 @@ def parse_rel(raw: str) -> tuple[str, ...]:
         raise _bad("invalid_path", "path must be relative to the project root")
     parts = tuple(p for p in raw.split("/") if p not in ("", "."))
     for part in parts:
+        if is_windows() and _windows_bad_component(part):
+            raise _bad("invalid_path", "path contains forbidden characters")
         if part == "..":
             raise _bad("invalid_path", "path must not contain '..'")
         if part.lower() == ".git":
@@ -74,16 +97,65 @@ def is_hidden(parts: tuple[str, ...]) -> bool:
     return any(joined == h or joined.startswith(h + "/") for h in HIDDEN_PATHS)
 
 
-def _open_child(dirfd: int, name: str, kind: str, last: bool) -> int:
+# `DirRef`: Unix'te açık dizin fd'si (TOCTOU'suz fd zinciri); Windows'ta dizin tanıtıcısı açılamaz
+# ve `dir_fd` yoktur → mutlak yol dizgesi (ADR-014 D7: her bileşen `lstat` + yeniden-ayrıştırma
+# noktası denetimi; denetim ile açma arasındaki yarış penceresi Windows'ta kabul edilmiştir).
+DirRef = int | str
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _is_link(st: os.stat_result) -> bool:
+    """Symlink ya da (Windows) yeniden-ayrıştırma noktası (junction, mount point)."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def entry_is_link(e: os.DirEntry[str]) -> bool:
+    """`scandir` girdisi Windows'ta junction/symlink mi (Unix'te sembolik bağlar zaten ayrı)."""
+    if not is_windows():
+        return False
+    try:
+        return e.is_symlink() or bool(getattr(e, "is_junction", lambda: False)())
+    except OSError:
+        return True
+
+
+def lstat_in(ref: DirRef, name: str) -> os.stat_result:
+    if isinstance(ref, int):
+        return os.lstat(name, dir_fd=ref)
+    return os.lstat(os.path.join(ref, name))
+
+
+def open_dir_in(ref: DirRef, name: str) -> DirRef:
+    """`ref` altındaki alt dizini izlemeden açar (Unix: fd, Windows: yol)."""
+    if isinstance(ref, int):
+        return os.open(name, _DIR_FLAGS, dir_fd=ref)
+    return os.path.join(ref, name)
+
+
+def open_file_in(ref: DirRef, name: str) -> int:
+    if isinstance(ref, int):
+        return os.open(name, _FILE_FLAGS, dir_fd=ref)
+    return os.open(os.path.join(ref, name), os.O_RDONLY | _O_BINARY)
+
+
+def close_ref(ref: DirRef) -> None:
+    if isinstance(ref, int):
+        os.close(ref)
+
+
+def _open_child(dirfd: DirRef, name: str, kind: str, last: bool) -> DirRef:
     """`dirfd` altındaki `name`'i izlemeden açar; `kind` yalnız son bileşende `dir|file`."""
     want_dir = kind == "dir" or not last
     try:
-        st = os.lstat(name, dir_fd=dirfd)
+        st = lstat_in(dirfd, name)
     except (FileNotFoundError, NotADirectoryError) as exc:
         raise _bad("not_found", "path not found", 404) from exc
     except OSError as exc:
         raise _bad("invalid_path", "path is not accessible") from exc
-    if stat.S_ISLNK(st.st_mode):
+    if _is_link(st):
         raise _bad("symlink_rejected", "symbolic links are not followed")
     if want_dir and not stat.S_ISDIR(st.st_mode):
         if not last:
@@ -92,11 +164,13 @@ def _open_child(dirfd: int, name: str, kind: str, last: bool) -> int:
     if not want_dir and not stat.S_ISREG(st.st_mode):
         raise _bad("not_a_file", "path is not a regular file")
     try:
-        fd = os.open(name, _DIR_FLAGS if want_dir else _FILE_FLAGS, dir_fd=dirfd)
+        fd = open_dir_in(dirfd, name) if want_dir else open_file_in(dirfd, name)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise _bad("symlink_rejected", "symbolic links are not followed") from exc
         raise _bad("invalid_path", "path is not readable") from exc
+    if not isinstance(fd, int):  # Windows dizini: yol dizgesi, fstat yok
+        return fd
     ok = stat.S_ISDIR if want_dir else stat.S_ISREG
     try:
         good = ok(os.fstat(fd).st_mode)
@@ -109,21 +183,32 @@ def _open_child(dirfd: int, name: str, kind: str, last: bool) -> int:
     return fd
 
 
-def open_path(root: Path, parts: tuple[str, ...], kind: str) -> int:
-    """Kökten `parts`'a fd zinciriyle iner; açık fd döner (çağıran kapatır). `kind`: dir|file."""
+@overload
+def open_path(root: Path, parts: tuple[str, ...], kind: Literal["file"]) -> int: ...
+@overload
+def open_path(root: Path, parts: tuple[str, ...], kind: Literal["dir"]) -> DirRef: ...
+def open_path(root: Path, parts: tuple[str, ...], kind: Literal["file", "dir"]) -> DirRef:
+    """Kökten `parts`'a iner. `kind=file` → açık fd (çağıran kapatır); `kind=dir` → `DirRef`
+    (Unix: fd; Windows: yol) — `close_ref` ile bırakılır."""
     if kind == "file" and not parts:
         raise _bad("not_a_file", "path is not a file")
-    try:
-        fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except OSError as exc:
-        raise _bad("not_found", "project directory not found", 404) from exc
+    fd: DirRef
+    if is_windows():
+        if not root.is_dir():
+            raise _bad("not_found", "project directory not found", 404)
+        fd = os.fspath(root)
+    else:
+        try:
+            fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        except OSError as exc:
+            raise _bad("not_found", "project directory not found", 404) from exc
     try:
         for i, part in enumerate(parts):
             nfd = _open_child(fd, part, kind, i == len(parts) - 1)
-            os.close(fd)
+            close_ref(fd)
             fd = nfd
     except BaseException:
-        os.close(fd)
+        close_ref(fd)
         raise
     return fd
 
@@ -136,7 +221,7 @@ def _list(root: Path, parts: tuple[str, ...]) -> tuple[list[TreeEntry], int]:
         with os.scandir(fd) as it:
             for e in it:
                 rel = (*parts, e.name)
-                if is_hidden(rel):
+                if is_hidden(rel) or entry_is_link(e):
                     continue
                 try:
                     if e.is_dir(follow_symlinks=False):
@@ -154,7 +239,7 @@ def _list(root: Path, parts: tuple[str, ...]) -> tuple[list[TreeEntry], int]:
                 entries.append(TreeEntry(name=name, path=rel_path, kind="dir"))
                 continue
             try:
-                size = os.lstat(name, dir_fd=fd).st_size
+                size = lstat_in(fd, name).st_size
             except OSError:
                 continue
             entries.append(TreeEntry(name=name, path=rel_path, kind="file", size=size))
@@ -162,7 +247,7 @@ def _list(root: Path, parts: tuple[str, ...]) -> tuple[list[TreeEntry], int]:
     except OSError as exc:
         raise _bad("invalid_path", "directory is not readable") from exc
     finally:
-        os.close(fd)
+        close_ref(fd)
 
 
 async def _ignored(root: Path, paths: list[str]) -> set[str]:
@@ -227,7 +312,7 @@ def _walk_files(root: Path) -> list[str]:
             with os.scandir(base) as it:
                 for e in it:
                     rel = (*parts, e.name)
-                    if is_hidden(rel):
+                    if is_hidden(rel) or entry_is_link(e):
                         continue
                     try:
                         if e.is_dir(follow_symlinks=False):

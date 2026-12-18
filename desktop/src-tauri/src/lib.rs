@@ -4,6 +4,7 @@
 
 mod commands;
 pub mod daemon_boot;
+pub mod platform;
 pub mod tray;
 pub mod window;
 
