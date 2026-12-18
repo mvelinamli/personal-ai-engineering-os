@@ -7,13 +7,15 @@ import type { FsListing } from "../api/types";
 import { useApi } from "../hooks";
 import { useT, type MessageKey } from "../i18n";
 import { useEscapeLayer } from "../lib/escapeStack";
+import { baseName } from "./pathUtils";
 import { Button, ErrorNote, inputCls } from "./ui";
 
 export interface PickedFolder {
   path: string;
   name: string;
-  isGitRepo: boolean;
-  isRegistered: boolean;
+  /** `null` = bilgi alınamadı (ör. ev dizini dışı); arayüz git satırını göstermez. */
+  isGitRepo: boolean | null;
+  isRegistered: boolean | null;
 }
 
 const KNOWN_ERRORS = new Set([
@@ -24,8 +26,6 @@ const KNOWN_ERRORS = new Set([
   "invalid_path",
   "not_a_directory",
 ]);
-
-const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() ?? p;
 
 export function FolderPicker({
   initialPath,

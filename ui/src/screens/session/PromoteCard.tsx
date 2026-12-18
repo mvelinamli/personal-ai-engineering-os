@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { PromotePlan, PromoteResponse, Session } from "../../api/types";
 import { Card } from "../../components/InlineCards";
-import { FolderPicker } from "../../components/FolderPicker";
+import { useFolderPicker } from "../../components/useFolderPicker";
 import { Button, ErrorNote, inputCls } from "../../components/ui";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errText, useApi } from "../../hooks";
@@ -29,7 +29,7 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
   const api = useApi();
   const t = useT();
   const [path, setPath] = useState("");
-  const [browsing, setBrowsing] = useState(false);
+  const folderPicker = useFolderPicker((f) => setPath(f.path));
   const [spec, setSpec] = useState("design-spec.md");
   const [initGit, setInitGit] = useState(false);
   const [register, setRegister] = useState(false);
@@ -149,7 +149,7 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
                 onChange={(e) => setPath(e.target.value)}
                 placeholder={t("session.promote.pathPlaceholder")}
               />
-              <Button onClick={() => setBrowsing(true)} disabled={busy}>
+              <Button onClick={() => folderPicker.browse(path.trim())} disabled={busy}>
                 {t("folderPicker.browse")}
               </Button>
             </span>
@@ -187,16 +187,7 @@ export function PromoteCard({ session, onOpenRun, onPromoted, onClose }: Props) 
           <p className="text-xs text-ink-3">{t("session.promote.prepareNote")}</p>
         </div>
       )}
-      {browsing && (
-        <FolderPicker
-          initialPath={path.trim()}
-          onCancel={() => setBrowsing(false)}
-          onSelect={(f) => {
-            setPath(f.path);
-            setBrowsing(false);
-          }}
-        />
-      )}
+      {folderPicker.modal}
       {plan && (
         <ConfirmDialog
           title={t("session.promote.confirmTitle")}
