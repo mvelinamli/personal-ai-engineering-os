@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "En az yetki, yalnız main penceresi: 5 komut (daemon_status, daemon_token, restart_daemon, ack_quit_request, confirm_quit), olay dinleme/bırakma, bildirim (izin sorgu/iste, gönder).",
+  "description": "En az yetki, yalnız main penceresi: 5 komut (daemon_status, daemon_token, restart_daemon, ack_quit_request, confirm_quit), olay dinleme/bırakma, bildirim (izin sorgu/iste, gönder), yerel klasör seçici (dialog:allow-open).",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -9,6 +9,7 @@
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",
     "notification:allow-notify",
+    "dialog:allow-open",
     "allow-daemon-status",
     "allow-daemon-token",
     "allow-restart-daemon",
