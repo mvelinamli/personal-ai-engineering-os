@@ -128,7 +128,7 @@ async def run(
     async def pump_out() -> None:
         assert proc.stdout is not None
         async for raw in proc.stdout:
-            line = raw.decode(errors="replace")
+            line = raw.decode("utf-8", errors="replace")
             out_lines.append(line)
             if on_stdout_line is not None:
                 on_stdout_line(line.rstrip(line_strip))
@@ -158,7 +158,7 @@ async def run(
             tuple(args),
             None,
             "".join(out_lines),
-            b"".join(err_chunks).decode(errors="replace") + f"\ntimeout after {timeout}s",
+            b"".join(err_chunks).decode("utf-8", errors="replace") + f"\ntimeout after {timeout}s",
             elapsed(),
         )
     except BaseException:  # iptal, callback istisnası, satır sınırı aşımı → yetim süreç bırakma
@@ -169,6 +169,6 @@ async def run(
         tuple(args),
         proc.returncode,
         "".join(out_lines),
-        b"".join(err_chunks).decode(errors="replace"),
+        b"".join(err_chunks).decode("utf-8", errors="replace"),
         elapsed(),
     )

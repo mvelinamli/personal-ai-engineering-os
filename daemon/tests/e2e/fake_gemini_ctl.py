@@ -27,23 +27,26 @@ _WRAPPER = """\
 import json, os, runpy, sys, time
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", newline="\\n")
+sys.stderr.reconfigure(encoding="utf-8", newline="\\n")
 CTL = Path({ctl!r})
 FAKE = {fake!r}
 if sys.argv[1:] == ["--version"]:
     runpy.run_path(FAKE, run_name="__main__")
 q_path = CTL / "queue.json"
-queue = json.loads(q_path.read_text())
+queue = json.loads(q_path.read_text(encoding="utf-8"))
 step = queue.pop(0) if len(queue) > 1 else queue[0]
-q_path.write_text(json.dumps(queue))
+q_path.write_text(json.dumps(queue), encoding="utf-8")
 rec = CTL / "rec-{{:03d}}.json".format(len(list(CTL.glob("rec-*.json"))))
-rec.write_text("{{}}")  # sırayı hemen ayır (gecikmeli adımda sayaç kaymasın)
+rec.write_text("{{}}", encoding="utf-8")  # sırayı hemen ayır (gecikmeli adımda sayaç kaymasın)
 time.sleep(step.get("delay", 0))
 if "scenario" in step:
     os.environ["FAKE_GEMINI_SCENARIO"] = step["scenario"]
     os.environ["FAKE_GEMINI_RECORD"] = str(rec)
     runpy.run_path(FAKE, run_name="__main__")
-stdin = sys.stdin.read()
-rec.write_text(json.dumps({{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd()}}))
+stdin = sys.stdin.buffer.read().decode("utf-8")
+data = {{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd()}}
+rec.write_text(json.dumps(data), encoding="utf-8")
 sys.stdout.write(step.get("stdout", ""))
 sys.stderr.write(step.get("stderr", ""))
 sys.exit(step.get("exit", 0))
