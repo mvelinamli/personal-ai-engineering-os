@@ -200,11 +200,20 @@ def _check_login_path(
     return _item("core", "login_path", "pass", "login-shell PATH and GUI PATH match")
 
 
+def _chmod_hint(mode: str, path: Path) -> str:
+    """Windows'ta `chmod` yoktur: erişim hakkı Explorer/`icacls` ile verilir."""
+    if sys.platform == "win32":
+        return f'icacls "{path}" /grant "%USERNAME%:(OI)(CI)F"'
+    return f"chmod {mode} {path}"
+
+
 def _check_dir(name: str, label: str, path: Path) -> DoctorCheckItem:
     if not path.is_dir():
         return _item("config", name, "fail", f"{label} missing: {path}", HINT_BOOTSTRAP)
     if not os.access(path, os.W_OK | os.X_OK):
-        return _item("config", name, "fail", f"{label} not writable: {path}", f"chmod u+rwx {path}")
+        return _item(
+            "config", name, "fail", f"{label} not writable: {path}", _chmod_hint("u+rwx", path)
+        )
     return _item("config", name, "pass", f"{label} ready: {path}")
 
 
@@ -220,7 +229,7 @@ def _check_lab_db(path: Path) -> DoctorCheckItem:
         )
     if path.exists() and not os.access(path, os.W_OK):
         return _item(
-            "config", "lab_db", "fail", f"lab.db not writable: {path}", f"chmod u+rw {path}"
+            "config", "lab_db", "fail", f"lab.db not writable: {path}", _chmod_hint("u+rw", path)
         )
     return _item("config", "lab_db", "pass", f"lab.db path is writable: {path}")
 

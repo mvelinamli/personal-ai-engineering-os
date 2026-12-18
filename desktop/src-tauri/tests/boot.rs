@@ -1,3 +1,4 @@
+#![cfg(unix)] // Windows karşılığı: tests/boot_windows.rs (ADR-014)
 //! `DaemonManager` entegrasyon testleri: sahte daemon komutlarıyla (sh + küçük Python HTTP
 //! health sunucusu) Tauri çalışma zamanı olmadan. Her test kendi geçici dizinini ve boş portunu
 //! kullanır; gerçek `~/.aios`'a YAZILMAZ.

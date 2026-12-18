@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from tree_sitter import Language, Node, Parser
 
 from aios_daemon.contracts.context import FileIndex, SourceLanguage, SymbolKind, SymbolSignature
+from aios_daemon.osutil.fsperm import chmod_private
 
 # Çıkarım mantığı değişirse artırılır; eski önbellek girdileri kendiliğinden ıskalanır.
 INDEX_VERSION = "2"
@@ -455,7 +456,7 @@ def _private_dir(d: Path) -> None:
     """Dizini oluşturur ve (önceden var olsa bile) 0700 yapar."""
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     if stat.S_IMODE(d.stat().st_mode) != 0o700:
-        os.chmod(d, 0o700)
+        chmod_private(d, 0o700)
 
 
 class IndexCache:
