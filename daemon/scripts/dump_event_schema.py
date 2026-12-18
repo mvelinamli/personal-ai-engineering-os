@@ -15,6 +15,7 @@ from aios_daemon.contracts.session import (
     SessionPing,
     TaskProposal,
     TaskStarted,
+    TaskStartFailed,
 )
 
 
@@ -31,6 +32,7 @@ def main() -> None:
             # ADR-012 D4: session.task_proposed / session.task_started olay yükleri
             (TaskProposal, "serialization"),
             (TaskStarted, "serialization"),
+            (TaskStartFailed, "serialization"),
         ],
         ref_template="#/components/schemas/{model}",
     )

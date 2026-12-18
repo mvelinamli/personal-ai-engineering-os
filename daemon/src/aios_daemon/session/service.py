@@ -56,6 +56,7 @@ from aios_daemon.contracts.session import (
     SessionUsage,
     TaskProposal,
     TaskStarted,
+    TaskStartFailed,
 )
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.session.ask_runner import AskInputError, run_ask
@@ -1246,6 +1247,37 @@ class SessionService:
             request=task.request,
         )
         self._emit(session_id, "session.task_proposed", payload.model_dump(mode="json"))
+        # ADR-013 D1: onay beklemeden BUILD hattında başlat (kapalıysa / kapanıyorsa kart + elle).
+        if self._limits().auto_start_tasks and not self._closing and self._run_starter is not None:
+            self._spawn(self._auto_start_task(session_id, task.proposal_id, turn_id), session_id)
+
+    async def _auto_start_task(self, session_id: str, proposal_id: str, turn_id: str) -> None:
+        """Otomatik başlatma (ADR-013 D1/D2). Çift başlatma ``start_task``'ın 409'uyla engellenir
+        (sessiz); başka hata kalıcı ``session.task_start_failed`` olur (yeniden deneme yok)."""
+        try:
+            await self.start_task(session_id, proposal_id=proposal_id)
+        except SessionError as exc:
+            if exc.code in ("task_already_started", "session_not_found", "shutting_down"):
+                return
+            code = exc.code
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "auto task start crashed (session=%s, exception=%s)", session_id, type(exc).__name__
+            )
+            code = "internal_error"
+        else:
+            return
+        failed = TaskStartFailed(proposal_id=proposal_id, turn_id=turn_id, code=code)
+        try:
+            self._emit(session_id, "session.task_start_failed", failed.model_dump(mode="json"))
+        except Exception as exc:
+            logger.error(
+                "could not emit task_start_failed (session=%s, exception=%s)",
+                session_id,
+                type(exc).__name__,
+            )
 
     def _finalize_interrupted(self, fl: _InFlight, reason: str) -> None:
         """İptal/kapanış: yarım metin ``interrupted`` olarak saklanır. Idempotent."""
