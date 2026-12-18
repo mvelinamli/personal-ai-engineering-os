@@ -638,6 +638,7 @@ def test_rollback_on_cancel_and_base_exception(env: Env) -> None:
 def test_force_backup_preserves_mode_and_restores_atomically(env: Env) -> None:
     import os
     import stat as st
+    import sys
 
     import aios_daemon.session.promoter as pm
 
@@ -670,7 +671,8 @@ def test_force_backup_preserves_mode_and_restores_atomically(env: Env) -> None:
         pm.atomic_write = real_atomic
     assert ei.value.code == "promote_write_failed"
     assert spec.read_text(encoding="utf-8") == "ESKİ"
-    assert st.S_IMODE(spec.stat().st_mode) == 0o600  # mod korundu
+    if sys.platform != "win32":  # Windows: POSIX mod bitleri yok (ADR-014 D6)
+        assert st.S_IMODE(spec.stat().st_mode) == 0o600  # mod korundu
     assert not [p for p in spec.parent.iterdir() if p.name.startswith(".tasarim")]  # tmp artığı yok
 
 

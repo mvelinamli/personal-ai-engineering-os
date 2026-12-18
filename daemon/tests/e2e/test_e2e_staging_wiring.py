@@ -6,7 +6,6 @@ yalnız alt görevler BLOCKED_UPSTREAM, `_stage` sonuç eşlemeleri, D9 yeniden 
 dosya değişikliğinin geri alınması ve slot sınırı.
 """
 
-import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,6 +26,7 @@ from aios_daemon.contracts.workspace import StagingApplyResult, WorktreeInfo
 from aios_daemon.core import orchestrator as orchestrator_mod
 from aios_daemon.core import task_runner as task_runner_mod
 from aios_daemon.osutil.proc import ProcResult
+from aios_daemon.osutil.winargv import quote_arg
 from aios_daemon.workspace.git import GitError
 from aios_daemon.workspace.integrator import StagingError
 from aios_daemon.workspace.worktree import TreeSnapshotError, WorkCommitError
@@ -335,8 +335,8 @@ def test_work_commit_error_escalates_infra(tmp_path: Path, monkeypatch: pytest.M
 _TOUCH = (
     "import pathlib\np = pathlib.Path('README.md')\np.write_text(p.read_text() + 'kapı yazdı\\n')\n"
 )
-_PY = shlex.quote(sys.executable)
-TOUCH_GATE = GateSpec(name="lint", command=f"{_PY} -c {shlex.quote(_TOUCH)}")
+_PY = quote_arg(sys.executable)
+TOUCH_GATE = GateSpec(name="lint", command=f"{_PY} -c {quote_arg(_TOUCH)}")
 
 
 def test_gate_modifying_tracked_file_is_reverted_and_warned(tmp_path: Path) -> None:
@@ -445,7 +445,7 @@ _STAGING_ONLY_RED = (
     "    print('FAILED tests/test_env.py::test_env - AssertionError: hermetik değil')\n"
     "    sys.exit(1)\n"
 )
-STAGING_ONLY_RED = GateSpec(name="lint", command=f"{_PY} -c {shlex.quote(_STAGING_ONLY_RED)}")
+STAGING_ONLY_RED = GateSpec(name="lint", command=f"{_PY} -c {quote_arg(_STAGING_ONLY_RED)}")
 
 
 def test_final_gate_red_escalates_run_and_accepts_only_abort(tmp_path: Path) -> None:

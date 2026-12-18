@@ -17,6 +17,7 @@ from aios_daemon.core.gate_runner import (
     run_autofix,
     run_gates,
 )
+from aios_daemon.osutil.winargv import quote_arg
 from aios_daemon.workspace.worktree import (
     BASELINE_TASK_ID,
     WorktreeManager,
@@ -36,9 +37,7 @@ def _cmd(code: str) -> str:
 
 
 def _q(s: str) -> str:
-    import shlex
-
-    return shlex.quote(s)
+    return quote_arg(s)
 
 
 def _gate(name: str, code: str, **kw: object) -> GateSpec:

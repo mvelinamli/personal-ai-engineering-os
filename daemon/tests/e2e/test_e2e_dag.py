@@ -11,7 +11,6 @@ Belirlenimcilik: sıralamaya bağlı senaryolarda işçi, gerekli olay görülen
 
 import asyncio
 import itertools
-import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -36,6 +35,7 @@ from aios_daemon.core.orchestrator import abort_detached
 from aios_daemon.core.reconciler import reconcile_on_startup
 from aios_daemon.drivers.mock import MockStep
 from aios_daemon.lab.run_store import RunStore
+from aios_daemon.osutil.winargv import quote_arg
 
 from .helpers import (
     ABORT,
@@ -407,8 +407,8 @@ _COMBO = (
     "    print('FAILED tests/test_combo.py::test_combo - AssertionError: birlikte kırmızı')\n"
     "    sys.exit(1)\n"
 )
-_PY = shlex.quote(sys.executable)
-COMBO_GATE = GateSpec(name="build", command=f"{_PY} -c {shlex.quote(_COMBO)}")
+_PY = quote_arg(sys.executable)
+COMBO_GATE = GateSpec(name="build", command=f"{_PY} -c {quote_arg(_COMBO)}")
 
 
 def test_e_combined_red_staging_gate_then_retry_reopens_from_staging_head(tmp_path: Path) -> None:

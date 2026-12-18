@@ -7,7 +7,6 @@ görevde ise `.pyc`'yi kendi K2 kapısı üretti ve görev commit'ine girdi. İk
 nedendir: kapı/baseline/autofix yan ürünleri çalışma ağacında kalıyordu.
 """
 
-import shlex
 import sys
 from pathlib import Path
 
@@ -20,11 +19,12 @@ from aios_daemon.contracts.run import (
     RunState,
     TaskState,
 )
+from aios_daemon.osutil.winargv import quote_arg
 
 from .helpers import contract, make_harness, run_async, sh_git, triage_result, worker_step
 
 COMPILEALL = GateSpec(
-    name="build", command=f"{shlex.quote(sys.executable)} -m compileall -q src", required=True
+    name="build", command=f"{quote_arg(sys.executable)} -m compileall -q src", required=True
 )
 PLAN = {
     "summary": "iki dosya",

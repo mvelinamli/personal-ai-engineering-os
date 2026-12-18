@@ -165,4 +165,4 @@ def test_quoted_windows_regex_pathological_is_fast(raw: str) -> None:
 
     start = time.perf_counter()
     mask_paths(raw)
-    assert time.perf_counter() - start < 0.05
+    assert time.perf_counter() - start < 1.0  # felaket geri izleme saniyeler/dakikalar sürerdi

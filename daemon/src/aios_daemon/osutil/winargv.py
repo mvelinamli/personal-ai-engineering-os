@@ -73,3 +73,22 @@ def split_windows_cmdline(cmd: str) -> list[str]:
                 buf.append(c)
                 i += 1
         argv.append("".join(buf))
+
+
+def join_command(args: list[str], *, windows: bool | None = None) -> str:
+    """argv'yi `GateSpec.command` dizgesine çevirir; ayrıştırıcıyla (`gate_runner._argv`) uyumlu.
+
+    POSIX'te `shlex.join`, Windows'ta `subprocess.list2cmdline` (tek tırnak Windows'ta tırnak
+    değildir; ADR-014)."""
+    import shlex
+    import subprocess
+    import sys
+
+    if windows is None:
+        windows = sys.platform == "win32"
+    return subprocess.list2cmdline(args) if windows else shlex.join(args)
+
+
+def quote_arg(arg: str, *, windows: bool | None = None) -> str:
+    """Tek argümanı platforma uygun tırnaklar (bkz. `join_command`)."""
+    return join_command([arg], windows=windows)

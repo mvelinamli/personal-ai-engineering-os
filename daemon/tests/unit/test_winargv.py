@@ -38,3 +38,12 @@ def test_list2cmdline_roundtrip_seeded() -> None:
             for _ in range(rng.randint(0, 5))
         ]
         assert parse(subprocess.list2cmdline(argv)) == argv, argv
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_join_command_roundtrips_with_gate_parser(windows: bool) -> None:
+    from aios_daemon.core.gate_runner import _argv  # pyright: ignore[reportPrivateUsage]
+    from aios_daemon.osutil.winargv import join_command
+
+    args = ["C:\\Program Files\\py\\python.exe", "-c", "print('a \"b\"')\nx = 1", "plain"]
+    assert _argv(join_command(args, windows=windows), windows=windows) == args
