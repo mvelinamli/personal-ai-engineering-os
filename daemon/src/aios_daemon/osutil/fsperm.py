@@ -11,6 +11,7 @@ kullanıcı profilinin (`%USERPROFILE%\\.aios`) miras ACL'ine bırakılır; kip 
 import contextlib
 import errno
 import os
+import sys
 import uuid
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def chmod_private(path: str | Path, mode: int) -> None:
 
 def fchmod_private(fd: int, mode: int) -> None:
     """`os.fchmod`; Windows'ta (yok / anlamsız) hiçbir şey yapmaz."""
-    if not is_windows():
+    if not is_windows() and sys.platform != "win32":
         os.fchmod(fd, mode)
 
 
@@ -68,7 +69,7 @@ def ensure_private_dir(path: Path) -> str | None:
     if not path.is_dir():
         return f"{path} is not a directory"
     st = path.stat()
-    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+    if sys.platform != "win32" and st.st_uid != os.getuid():
         return f"{path} belongs to another user; permissions not changed"
     if not is_windows() and st.st_mode & 0o077:
         try:

@@ -7,6 +7,7 @@ Eşzamanlı (zaman uyumsuz) çağıranlar ``asyncio.to_thread`` ile gelir. Saf d
 """
 
 import os
+import sys
 import threading
 from collections.abc import Collection
 from importlib import resources
@@ -153,7 +154,7 @@ def _unsafe_root(root: Path) -> str | None:
             return None
         if not root.is_dir():
             return f"{root} is not a directory; nothing written inside"
-        if hasattr(os, "getuid") and root.stat().st_uid != os.getuid():
+        if sys.platform != "win32" and root.stat().st_uid != os.getuid():
             return (
                 f"{root} belongs to another user; nothing written inside "
                 "(do not run aios as root or as a different user)"

@@ -2,8 +2,11 @@
 
 import os
 import stat
+import sys
 import threading
 from pathlib import Path
+
+import pytest
 
 from aios_daemon.context.ast_indexer import (
     AstIndexer,
@@ -57,6 +60,8 @@ def test_files_through_symlinked_parent_cannot_escape_root(tmp_path: Path) -> No
 def test_fifo_is_skipped_without_blocking(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     _write(repo, {"main.py": "x = 1\n"})
+    if sys.platform == "win32":
+        pytest.skip("POSIX gerektirir (ADR-014 D8)")
     os.mkfifo(repo / "pipe.py")
     assert read_text_file(repo / "pipe.py", root=repo) is None
     s = slice_repo(

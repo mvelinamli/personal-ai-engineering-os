@@ -3,6 +3,7 @@
 import asyncio
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -396,7 +397,7 @@ def test_cleanup_keeps_non_empty_project_dir(mgr: WorktreeManager) -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri yok sayar")
 def test_read_only_diff_survives_unreadable_untracked_file(mgr: WorktreeManager) -> None:
     """000 izinli izlenmeyen dosya bütün diff'i düşürmez: 0 satır + not satırı."""
 
@@ -421,7 +422,7 @@ def test_read_only_diff_survives_unreadable_untracked_file(mgr: WorktreeManager)
     asyncio.run(scenario())
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri yok sayar")
 def test_read_only_diff_survives_unreadable_tracked_file(mgr: WorktreeManager) -> None:
     """Okunamayan (000) izlenen dosya tüm diff'i düşürmez: o dosya "okunamadı", diğerleri tam."""
 
@@ -504,7 +505,7 @@ async def _unreadable_scenario(mgr: WorktreeManager, setup: Callable[[Path], Cal
         undo()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri yok sayar")
 def test_unchanged_unreadable_tracked_file_note_is_soft(mgr: WorktreeManager) -> None:
     def setup(root: Path) -> Callable[[], None]:
         os.chmod(root / "src" / "b.py", 0)  # içeriği değişmedi
@@ -516,7 +517,7 @@ def test_unchanged_unreadable_tracked_file_note_is_soft(mgr: WorktreeManager) ->
     assert "+    return 7" in ro.text
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri yok sayar")
 def test_tracked_files_in_unreadable_directory_detected(mgr: WorktreeManager) -> None:
     async def scenario() -> None:
         base = await mgr.resolve_commit("main")
@@ -536,7 +537,7 @@ def test_tracked_files_in_unreadable_directory_detected(mgr: WorktreeManager) ->
     asyncio.run(scenario())
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri yok sayar")
 def test_many_unreadable_files_give_clear_error_not_argv_failure(mgr: WorktreeManager) -> None:
     n = 600  # _MAX_ARGV_EXCLUDES (500) üstü
 
@@ -567,7 +568,7 @@ def test_many_unreadable_files_give_clear_error_not_argv_failure(mgr: WorktreeMa
         asyncio.run(_unreadable_scenario(mgr, setup))
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri yok sayar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri yok sayar")
 def test_pathspec_env_vars_do_not_affect_read_only_diff(
     mgr: WorktreeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:

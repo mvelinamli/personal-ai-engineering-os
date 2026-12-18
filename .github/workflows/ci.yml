@@ -38,6 +38,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
+      # Windows profili: Unix'e özgü çağrıların sys.platform ile korunduğunu Windows runner'ı
+      # beklemeden yakalar (ucuz, ~saniyeler; ADR-014).
+      - run: uv run pyright --pythonplatform Windows
       - run: uv run pytest -q
 
   ui:
@@ -133,9 +136,7 @@ jobs:
       - run: uv run ruff format --check .
       - name: Windows'a özgü testler (katı)
         run: uv run pytest -q tests/unit/test_windows_support.py
-      - name: pyright (bilgi amaçlı)
-        # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
-        continue-on-error: true
+      - name: pyright (katı)
         run: uv run pyright
       - name: tüm testler (bilgi amaçlı, POSIX'e bağlı modüller conftest'te atlanır)
         # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)

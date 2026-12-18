@@ -913,6 +913,8 @@ def test_user_permissive_config_trailing_comma_and_limits(tmp_path: Path) -> Non
 
 def test_user_permissive_config_skips_non_regular(tmp_path: Path) -> None:
     g = _gemini_home(tmp_path)
+    if sys.platform == "win32":
+        pytest.skip("POSIX gerektirir (ADR-014 D8)")
     os.mkfifo(g / "settings.json")  # open() bloklanmamalı
     (g / "policies").mkdir()
     (g / "policies" / "dir.toml").mkdir()
@@ -930,6 +932,8 @@ def test_user_permissive_config_fifo_swap_after_check_does_not_block(
     """TOCTOU: denetimden sonra dosya FIFO ile değiştirilse de ``open`` bloklanmaz (O_NONBLOCK +
     açılan tanımlayıcıda ``fstat``/``S_ISREG``)."""
     g = _gemini_home(tmp_path)
+    if sys.platform == "win32":
+        pytest.skip("POSIX gerektirir (ADR-014 D8)")
     settings = g / "settings.json"
     settings.write_text('{"tools": {"allowed": ["x"]}}')
     real_open = os.open
@@ -938,7 +942,8 @@ def test_user_permissive_config_fifo_swap_after_check_does_not_block(
     def swapping_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
         if Path(path) == settings:
             settings.unlink()
-            os.mkfifo(settings)  # düzenli dosya → FIFO, açılıştan hemen önce
+            if sys.platform != "win32":
+                os.mkfifo(settings)  # düzenli dosya → FIFO, açılıştan hemen önce
             flags_seen.append(flags)
         return real_open(path, flags, *args, **kwargs)
 
