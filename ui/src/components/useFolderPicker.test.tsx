@@ -25,25 +25,25 @@ const listing = (path: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function Probe({ onSelect }: { onSelect: (f: unknown) => void }) {
+function Probe({ onSelect, initial = "/home/u/code" }: { onSelect: (f: unknown) => void; initial?: string | undefined }) {
   const { browse, modal } = useFolderPicker(onSelect);
   return (
     <>
-      <button onClick={() => browse("/home/u/code")}>go</button>
+      <button onClick={() => browse(initial)}>go</button>
       {modal}
     </>
   );
 }
 
-function setup(onSelect = vi.fn(), fetchImpl?: (url: string) => Response | Promise<Response>) {
+function setup(onSelect = vi.fn(), fetchImpl?: (url: string) => Response | Promise<Response>, initial?: string) {
   const fetchFn = vi.fn(async (url: string | URL | Request) => (fetchImpl ? fetchImpl(String(url)) : json(listing("/home/u"))));
   const api = new ApiClient({ baseUrl: "http://x", token: () => "t", fetch: fetchFn as unknown as typeof fetch });
-  render(
+  const view = render(
     <ApiContext.Provider value={api}>
-      <Probe onSelect={onSelect} />
+      <Probe onSelect={onSelect} {...(initial !== undefined ? { initial } : {})} />
     </ApiContext.Provider>,
   );
-  return { onSelect, fetchFn };
+  return { onSelect, fetchFn, view };
 }
 
 describe("useFolderPicker", () => {
@@ -75,11 +75,60 @@ describe("useFolderPicker", () => {
     expect(screen.queryByTestId("folder-picker")).toBeNull();
   });
 
-  it("Tauri: git bilgisi alınamazsa yine de yol döner", async () => {
+  it("Tauri: git bilgisi alınamazsa yine de yol döner (bilgi bilinmiyor = null)", async () => {
     m.open.mockResolvedValue("/tmp/x");
     const { onSelect } = setup(vi.fn(), () => new Response(JSON.stringify({ code: "path_outside_home", message: "x" }), { status: 400 }));
     fireEvent.click(screen.getByText("go"));
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith({ path: "/tmp/x", name: "x", isGitRepo: false, isRegistered: false }));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith({ path: "/tmp/x", name: "x", isGitRepo: null, isRegistered: null }));
+  });
+
+  it("Tauri: open fırlatırsa FolderPicker modal yedeğine geçilir", async () => {
+    m.open.mockRejectedValue(new Error("no dialog"));
+    const { onSelect } = setup();
+    fireEvent.click(screen.getByText("go"));
+    expect(await screen.findByTestId("folder-picker")).toBeTruthy();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("defaultPath: göreli yol veya yoksa anahtar hiç gönderilmez", async () => {
+    m.open.mockResolvedValue(null);
+    setup(vi.fn(), undefined, "code/rel");
+    await act(async () => {
+      fireEvent.click(screen.getByText("go"));
+    });
+    expect(m.open).toHaveBeenCalledWith({ directory: true, multiple: false });
+    expect(Object.keys(m.open.mock.calls[0]![0])).not.toContain("defaultPath");
+  });
+
+  it("Windows yolu: ad doğru çıkar, defaultPath iletilir", async () => {
+    m.open.mockResolvedValue("C:\\Users\\u\\proje");
+    const { onSelect } = setup(vi.fn(), undefined, "C:\\Users\\u");
+    fireEvent.click(screen.getByText("go"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalled());
+    expect(m.open).toHaveBeenCalledWith({ directory: true, multiple: false, defaultPath: "C:\\Users\\u" });
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ path: "C:\\Users\\u\\proje", name: "proje" }));
+  });
+
+  it("çift browse çağrısında tek open açılır", async () => {
+    let resolve!: (v: string | null) => void;
+    m.open.mockReturnValue(new Promise<string | null>((r) => (resolve = r)));
+    setup();
+    fireEvent.click(screen.getByText("go"));
+    fireEvent.click(screen.getByText("go"));
+    expect(m.open).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(null));
+    fireEvent.click(screen.getByText("go")); // pencere kapanınca yeniden açılabilir
+    expect(m.open).toHaveBeenCalledTimes(2);
+  });
+
+  it("unmount sonrası onSelect çağrılmaz", async () => {
+    let resolve!: (v: string | null) => void;
+    m.open.mockReturnValue(new Promise<string | null>((r) => (resolve = r)));
+    const { onSelect, view } = setup();
+    fireEvent.click(screen.getByText("go"));
+    view.unmount();
+    await act(async () => resolve("/home/u/code/api"));
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("Tarayıcı: yerel pencere çağrılmaz, FolderPicker modali açılır ve seçim döner", async () => {

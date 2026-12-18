@@ -289,6 +289,10 @@ bir köprü ya da `tauri-plugin-http` değerlendirilecekti; karar Ana Ajan'a bı
   kaydetme/mesaj/onay izinleri verilmedi.
 - **UI:** `ui/src/components/useFolderPicker.tsx` ortak kancası Tauri içinde (`isTauri()`) `open({ directory: true,
   multiple: false, defaultPath })` çağırır; iptal → değişiklik yok. Seçimden sonra `GET /api/fs/dirs` ile
-  git/kayıt bilgisi alınır (alınamazsa `false`; asıl doğrulama proje ekleme API'sindedir).
+  git/kayıt bilgisi alınır. Bilgi alınamazsa (ör. ev dizini dışı seçimde 400/403, ağ hatası) değer "bilinmiyor"
+  (`null`) taşınır ve arayüz git satırını hiç göstermez; "git deposu değil" yalnız bilgi alındıysa yazılır.
+  Asıl doğrulama proje ekleme API'sindedir. Yol yardımcıları (`pathUtils.ts`) Windows (`C:\...`) yollarını da tanır.
 - **Tarayıcı yedeği:** Tauri dışında (`npm run dev`) ve yerel pencere açılamazsa eski `FolderPicker` modali
   açılır; davranışı değişmedi.
+- **Platform:** Eklenti çapraz platformdur (Windows'ta Gezgin klasör seçicisi açılır); ancak masaüstü uygulaması
+  bugün yalnız macOS için derlenmektedir.

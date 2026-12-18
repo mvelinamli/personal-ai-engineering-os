@@ -158,7 +158,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
               </div>
               <span className="block text-xs text-ink-3">{t("system.newProject.nameHelp")}</span>
             </label>
-            {picked && picked.path === path && (
+            {picked && picked.path === path && picked.isGitRepo !== null && (
               <p role="status" data-testid="picked-info" className="text-xs text-ink-2">
                 {picked.isGitRepo ? t("folderPicker.pickedGit") : t("folderPicker.pickedNotGit")}
                 {picked.isRegistered ? ` ${t("folderPicker.pickedKnown")}` : ""}
