@@ -334,7 +334,7 @@ class ClaudeCliAdapter(ProviderAdapter):
                 req.workdir,
                 timeout=float(req.timeout_sec),
                 env=self._environ(),
-                stdin=req.prompt.encode(),
+                stdin=req.prompt.encode("utf-8"),
                 on_stdout_line=on_line,
             )
         except (FileNotFoundError, PermissionError) as exc:

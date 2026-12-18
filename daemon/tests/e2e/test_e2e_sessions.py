@@ -66,12 +66,13 @@ def _fake_claude(tmp: Path) -> tuple[Path, Path]:
     script.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
+        "sys.stdout.reconfigure(encoding='utf-8', newline='\\n')\n"
         "if sys.argv[1:] == ['--version']:\n"
         "    print('2.1.346'); sys.exit(0)\n"
-        "stdin = sys.stdin.read()\n"
-        f"open({str(rec)!r}, 'w').write(json.dumps("
+        "stdin = sys.stdin.buffer.read().decode('utf-8')\n"
+        f"open({str(rec)!r}, 'w', encoding='utf-8').write(json.dumps("
         "{'argv': sys.argv[1:], 'stdin': stdin, 'cwd': os.getcwd()}))\n"
-        f"sys.stdout.write(open({str(FIXTURE_PARTIAL)!r}).read())\n",
+        f"sys.stdout.write(open({str(FIXTURE_PARTIAL)!r}, encoding='utf-8').read())\n",
         encoding="utf-8",
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)

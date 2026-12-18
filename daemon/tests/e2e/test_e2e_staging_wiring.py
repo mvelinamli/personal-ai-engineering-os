@@ -333,7 +333,8 @@ def test_work_commit_error_escalates_infra(tmp_path: Path, monkeypatch: pytest.M
 # --- kapının izlenen dosya değişikliği geri alınır (ADR-005 D4) ------------------------------
 
 _TOUCH = (
-    "import pathlib\np = pathlib.Path('README.md')\np.write_text(p.read_text() + 'kapı yazdı\\n')\n"
+    "import pathlib\np = pathlib.Path('README.md')\n"
+    "p.write_text(p.read_text(encoding='utf-8') + 'kapı yazdı\\n', encoding='utf-8')\n"
 )
 _PY = shlex.quote(sys.executable)
 TOUCH_GATE = GateSpec(name="lint", command=f"{_PY} -c {shlex.quote(_TOUCH)}")

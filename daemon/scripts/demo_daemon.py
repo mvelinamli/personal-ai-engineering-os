@@ -131,12 +131,13 @@ def _worker(req: InvokeRequest) -> dict[str, Any]:
     path = req.workdir / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = f"{datetime.now(UTC).isoformat(timespec='seconds')} {time.monotonic_ns()}"
-    old = path.read_text() if path.exists() else ""
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
     comment = "#" if rel.endswith(".py") else "<!--"
     tail = "" if comment == "#" else " -->"
     path.write_text(
         f"{old}{'' if old.endswith(chr(10)) or not old else chr(10)}"
-        f"{comment} deneme değişikliği {tid} {stamp}{tail}\n"
+        f"{comment} deneme değişikliği {tid} {stamp}{tail}\n",
+        encoding="utf-8",
     )
     return {
         "task_id": tid,
@@ -265,6 +266,7 @@ def _git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,  # stdout/stderr ayrı yakalanır (birleştirilmez)
         text=True,
+        encoding="utf-8",
         start_new_session=True,
     ).stdout.strip()
 
@@ -278,6 +280,7 @@ def prepare_repo(repo: Path) -> Path:
             cwd=repo,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             start_new_session=True,
         )
         if top.returncode != 0 or Path(top.stdout.strip()).resolve() != repo:
@@ -286,7 +289,7 @@ def prepare_repo(repo: Path) -> Path:
     for rel, text in REPO_FILES.items():
         f = repo / rel
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text)
+        f.write_text(text, encoding="utf-8")
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "init")
@@ -309,7 +312,9 @@ def register_project(runs_db: Path, repo: Path) -> None:
 def write_configs(home: Path, token_path: Path, port: int) -> Path:
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     policy_path = home / "routing_policy.yaml"
-    policy_path.write_text(json.dumps(_policy().model_dump(mode="json"), indent=2))
+    policy_path.write_text(
+        json.dumps(_policy().model_dump(mode="json"), indent=2), encoding="utf-8"
+    )
     config = {
         "version": 1,
         "daemon": {
@@ -327,7 +332,7 @@ def write_configs(home: Path, token_path: Path, port: int) -> Path:
         "providers": {n: {"driver": "mock", "models": {"m": "mock"}} for n in _FAMILIES},
     }
     config_path = home / "config.yaml"
-    config_path.write_text(json.dumps(config, indent=2))
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
     return config_path
 
 

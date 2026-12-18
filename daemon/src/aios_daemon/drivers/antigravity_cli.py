@@ -295,7 +295,7 @@ async def snapshot_worktree(workdir: Path) -> str | None:
         return None
     for entry in status.split(b"\0"):
         if entry.startswith((b"?? ", b"!! ")):
-            rel = entry[3:].decode(errors="replace").rstrip("/")
+            rel = entry[3:].decode("utf-8", errors="replace").rstrip("/")
             h.update(f"{rel}:{_stat_sig(workdir / rel)}\n".encode())
             if entry.startswith(b"!! "):
                 h.update(_dir_children_sig(workdir / rel).encode())

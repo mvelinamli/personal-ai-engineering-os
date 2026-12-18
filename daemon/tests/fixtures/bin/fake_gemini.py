@@ -73,10 +73,13 @@ def _sleep_forever() -> None:
 
 
 def main() -> int:
+    # Windows/cp1252 yerelinde bile UTF-8: ajan istemi ve fikstür çıktıları baytça aynı kalır.
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
+    sys.stderr.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     if sys.argv[1:] == ["--version"]:
         print("0.73.0")
         return 0
-    stdin = sys.stdin.read()
+    stdin = sys.stdin.buffer.read().decode("utf-8")
     _record(stdin)
     scenario = os.environ.get("FAKE_GEMINI_SCENARIO", "stream_success")
     if scenario == "sleep":

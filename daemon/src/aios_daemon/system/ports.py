@@ -111,7 +111,7 @@ class HttpxProbe:
                     size += len(chunk)
                     if size >= HTTP_BODY_MAX_BYTES:
                         break
-                body = b"".join(chunks)[:HTTP_BODY_MAX_BYTES].decode(errors="replace")
+                body = b"".join(chunks)[:HTTP_BODY_MAX_BYTES].decode("utf-8", errors="replace")
                 return HttpResponse(resp.status_code, body)
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
             raise ProbeError(type(exc).__name__) from exc
