@@ -296,3 +296,22 @@ bir köprü ya da `tauri-plugin-http` değerlendirilecekti; karar Ana Ajan'a bı
   açılır; davranışı değişmedi.
 - **Platform:** Eklenti çapraz platformdur (Windows'ta Gezgin klasör seçicisi açılır); ancak masaüstü uygulaması
   bugün yalnız macOS için derlenmektedir.
+
+## Ek (2026-12-18): CI sürüm paketleri — release derlemesi, Linux, indirilen paket sınırı
+`.github/workflows/release.yml` `v*` etiketinde macOS arm64 (`.app` zip + `.dmg`) ve Linux x86_64
+(`.AppImage` + `.deb`, ubuntu-22.04) paketlerini derleyip GitHub Release'e ekler. Windows girişi
+matriste yorum satırıdır (ADR-014 sonrası açılır). Etiket `vX.Y.Z`, `tauri.conf.json`,
+`desktop/package.json` ve `Cargo.toml` sürümleriyle eşleşmezse iş başarısız olur.
+
+- **Karar — CI'da release derlemesi:** §1'deki "yalnız `--debug`" kuralı **yerel** geliştirme
+  derlemesi (`npm run build:app`, değişmedi) için geçerli kalır. Dağıtılan paketler için
+  `npm run build:release` (`tauri build`, `--bundles` CI'dan verilir) kullanılır. Gerekçe: debug
+  derleme ~10x büyük ve yavaştır, kullanıcıya dağıtılacak ikili için uygun değildir; release
+  derlemesi `cargo clean` disk kaygısını (yerel makine) ilgilendirmez, çünkü CI runner'ı atılır.
+  Kod yolları aynıdır (Rust'ta `cfg(debug_assertions)` dalı yok).
+- **Kapsam:** macOS arm64 + Linux x86_64 imzasız; macOS'ta Gatekeeper için kullanıcı
+  `xattr -dr com.apple.quarantine` uygular (README).
+- **Sınır (bilinen):** Daemon hâlâ paketlenmez ve `DEFAULT_DAEMON_DIR` derleme anında runner yoluna
+  gömülür; indirilen pakette bu yol geçersizdir. Kullanıcı repoyu klonlayıp `uv` kurar ve
+  `AIOS_DAEMON_DIR=<klon>/daemon` verir (§4). **Gelecek iş:** daemon'u (sidecar/gömülü) paketlemek.
+

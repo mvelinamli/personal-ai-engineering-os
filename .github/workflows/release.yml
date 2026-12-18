@@ -1,0 +1,179 @@
+name: Release
+
+# `vX.Y.Z` etiketi push edilince masaüstü paketlerini derler ve GitHub Release'e ekler.
+# Paketler İMZASIZDIR ve daemon'u İÇERMEZ (ADR-003 "2026-12-18 ek"): repo klonu + uv gerekir.
+
+on:
+  push:
+    tags: ["v*"]
+
+# Varsayılan en az yetki; yazma yetkisi yalnız `release` işinde.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: paket (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-latest # arm64
+            bundles: app,dmg
+            linux_deps: false
+          - name: linux-x86_64
+            os: ubuntu-22.04 # AppImage uyumluluğu için eski glibc
+            bundles: appimage,deb
+            linux_deps: true
+          # Windows: ADR-014 (Windows taşıması) tamamlanınca açmak için TEK değişiklik:
+          # aşağıdaki girişin başındaki '#' işaretlerini kaldırın (daemon_boot.rs'nin
+          # Windows desteği main'de olmalı). "Paketleri topla" adımındaki windows dalı
+          # (bash = Git Bash, çıktı bundle/nsis/*.exe) hazırdır.
+          # - name: windows-x86_64
+          #   os: windows-latest
+          #   bundles: nsis
+          #   linux_deps: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Etiket ile sürüm tutarlılığı
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          conf=$(python3 -c 'import json; print(json.load(open("desktop/src-tauri/tauri.conf.json"))["version"])')
+          pkg=$(python3 -c 'import json; print(json.load(open("desktop/package.json"))["version"])')
+          cargo=$(python3 -c 'import re; m=re.search(r"^version\s*=\s*\"([^\"]+)\"", open("desktop/src-tauri/Cargo.toml").read(), re.M); print(m.group(1))')
+          echo "etiket=$tag tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
+          if [ "$tag" != "$conf" ] || [ "$tag" != "$pkg" ] || [ "$tag" != "$cargo" ]; then
+            echo "::error::Etiket (v$tag) ile paket sürümleri uyuşmuyor"
+            exit 1
+          fi
+
+      - name: Tauri v2 Linux bağımlılıkları
+        if: matrix.linux_deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            desktop/package-lock.json
+
+      # `rust-toolchain` dosyası yok; CI ile aynı: stable.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: desktop/src-tauri
+
+      # tauri.conf.json frontendDist = ../../ui/dist
+      - run: npm ci
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - run: npm ci
+        working-directory: desktop
+
+      # Release derlemesi (ADR-003 ek). beforeBuildCommand ui'ı yeniden derler (zararsız).
+      - name: Tauri derlemesi
+        working-directory: desktop
+        shell: bash
+        run: npm run build:release -- --bundles "${{ matrix.bundles }}"
+
+      - name: Paketleri topla
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          b=desktop/src-tauri/target/release/bundle
+          mkdir -p dist
+          case "$PLATFORM" in
+            macos-*)
+              ditto -c -k --sequesterRsrc --keepParent "$b/macos/aios.app" "dist/aios-$ver-$PLATFORM.app.zip"
+              cp "$b"/dmg/*.dmg "dist/aios-$ver-$PLATFORM.dmg"
+              ;;
+            linux-*)
+              cp "$b"/appimage/*.AppImage "dist/aios-$ver-$PLATFORM.AppImage"
+              cp "$b"/deb/*.deb "dist/aios-$ver-$PLATFORM.deb"
+              ;;
+            windows-*)
+              cp "$b"/nsis/*.exe "dist/aios-$ver-$PLATFORM-setup.exe"
+              ;;
+          esac
+          ls -l dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aios-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          pattern: aios-*
+          merge-multiple: true
+
+      - name: Release notu
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # checkout etiket ek açıklamasını kaybedebilir; etiketi yeniden çek.
+          git fetch --force --tags origin
+          prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          {
+            msg=$(git for-each-ref --format='%(contents)' "refs/tags/$TAG")
+            if [ -n "$msg" ]; then printf '%s\n\n' "$msg"; fi
+            if [ -n "$prev" ]; then
+              echo "## $prev sonrası değişiklikler"
+              git log --no-merges --format='- %s (%h)' "$prev..$TAG"
+            else
+              echo "## Değişiklikler"
+              git log --no-merges --format='- %s (%h)' "$TAG"
+            fi
+            cat <<'NOTE'
+
+          ## Kurulumdan önce okuyun
+          - Paketler **imzasızdır** (Apple notarization / Windows kod imzası yok). macOS'ta ilk
+            açılışta Gatekeeper uyarısı için: `xattr -dr com.apple.quarantine /Applications/aios.app`
+          - Uygulama daemon'u **içermez**. Daemon, **repo klonu + [uv](https://docs.astral.sh/uv/)**
+            gerektirir ve `AIOS_DAEMON_DIR=<klon>/daemon` ile gösterilmelidir. Ayrıntı: README
+            "İndirilen paketler" / "Downloaded packages" bölümü.
+          NOTE
+          } > notes.md
+          cat notes.md
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          body_path: notes.md
+          files: dist/*
+          fail_on_unmatched_files: true

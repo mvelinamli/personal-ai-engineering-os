@@ -116,8 +116,27 @@ setup screen where one click runs the bootstrap. Starting from the templates by 
 see [examples/config.example.yaml](examples/config.example.yaml) and
 [examples/routing_policy.example.yaml](examples/routing_policy.example.yaml).
 
-The desktop app is currently macOS arm64, unsigned, debug builds only; see
-[ADR-003](docs/adr/003-tauri-ince-kabuk.md).
+The desktop app is currently macOS arm64 and Linux x86_64, unsigned; local builds are debug-only,
+release packages come from CI; see [ADR-003](docs/adr/003-tauri-ince-kabuk.md).
+
+### Downloaded packages (GitHub Releases)
+
+Tagged releases (`vX.Y.Z`) attach macOS arm64 (`.app.zip`, `.dmg`) and Linux x86_64 (`.AppImage`,
+`.deb`) packages. They are **unsigned** and do **not bundle the daemon**: the app starts the daemon
+from a repository checkout, so you need:
+
+1. A clone of this repository and [`uv`](https://docs.astral.sh/uv/).
+2. `AIOS_DAEMON_DIR` pointing at `<clone>/daemon` (the built-in default path is the CI runner's and
+   does not exist on your machine):
+   - macOS: `launchctl setenv AIOS_DAEMON_DIR "$HOME/src/aios/daemon"`, then restart the app (repeat
+     after a reboot, or use a LaunchAgent).
+   - Linux: `export AIOS_DAEMON_DIR=$HOME/src/aios/daemon` in `~/.profile` (log out and in), or set
+     `Exec=env AIOS_DAEMON_DIR=... aios` in the `.desktop` file.
+3. macOS only: remove the quarantine flag of the unsigned app,
+   `xattr -dr com.apple.quarantine /Applications/aios.app`.
+
+Future work: bundle the daemon so no clone is needed (see
+[ADR-003](docs/adr/003-tauri-ince-kabuk.md), 2026-12-18 addendum).
 
 ### Try it without an LLM (mock driver)
 
