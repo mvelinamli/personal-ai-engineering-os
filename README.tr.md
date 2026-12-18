@@ -117,8 +117,27 @@ tıkla bootstrap yapar. Şablonlardan elle başlamak da mümkündür:
 [examples/config.example.yaml](examples/config.example.yaml) ve
 [examples/routing_policy.example.yaml](examples/routing_policy.example.yaml).
 
-Masaüstü uygulaması şu an yalnız macOS arm64, imzasız ve yalnız debug derlemedir; bkz.
-[ADR-003](docs/adr/003-tauri-ince-kabuk.md).
+Masaüstü uygulaması şu an macOS arm64 ve Linux x86_64, imzasızdır; yerel derleme yalnız debug,
+sürüm paketleri CI'dan gelir; bkz. [ADR-003](docs/adr/003-tauri-ince-kabuk.md).
+
+### İndirilen paketler (GitHub Releases)
+
+Etiketli sürümler (`vX.Y.Z`) macOS arm64 (`.app.zip`, `.dmg`) ve Linux x86_64 (`.AppImage`, `.deb`)
+paketlerini ekler. Paketler **imzasızdır** ve **daemon'u içermez**: uygulama daemon'u bir repo
+klonundan başlatır; bu yüzden şunlar gerekir:
+
+1. Bu deponun bir klonu ve [`uv`](https://docs.astral.sh/uv/).
+2. `AIOS_DAEMON_DIR` değişkeninin `<klon>/daemon` yolunu göstermesi (derleme anında gömülen varsayılan
+   yol CI runner'ınındır, sizin makinenizde yoktur):
+   - macOS: `launchctl setenv AIOS_DAEMON_DIR "$HOME/src/aios/daemon"`, ardından uygulamayı yeniden
+     açın (yeniden başlatma sonrası tekrarlayın ya da LaunchAgent kullanın).
+   - Linux: `~/.profile` içine `export AIOS_DAEMON_DIR=$HOME/src/aios/daemon` (oturumu kapatıp açın)
+     ya da `.desktop` dosyasında `Exec=env AIOS_DAEMON_DIR=... aios`.
+3. Yalnız macOS: imzasız uygulamanın karantina bayrağını kaldırın,
+   `xattr -dr com.apple.quarantine /Applications/aios.app`.
+
+Gelecek iş: klon gerekmesin diye daemon'u pakete gömmek (bkz.
+[ADR-003](docs/adr/003-tauri-ince-kabuk.md), 2026-12-18 eki).
 
 ### LLM olmadan deneme (mock sürücü)
 
