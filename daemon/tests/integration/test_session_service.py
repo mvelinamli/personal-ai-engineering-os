@@ -264,7 +264,7 @@ def run(fn: Callable[[Env], Coroutine[Any, Any, None]], tmp: Path, **kw: Any) ->
 
 
 async def _until(cond: Callable[[], bool], what: str = "koşul") -> None:
-    for _ in range(400):
+    for _ in range(6000):  # en çok ~30 sn
         if cond():
             return
         await asyncio.sleep(0.005)

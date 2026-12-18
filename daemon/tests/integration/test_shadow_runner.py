@@ -616,8 +616,10 @@ async def _preempt(tmp_path: Path) -> None:
     try:
         await env.runner.offer(env.offer())
         job = asyncio.create_task(env.runner.run_next())
-        for _ in range(200):
-            if env.adapters["claude"].calls:
+        # Worktree + kapılar alt süreçle koşar (Windows'ta yavaş): koşulu cömert bir
+        # zaman aşımıyla bekle (sabit süre değil).
+        for _ in range(3000):  # en çok ~30 sn
+            if env.adapters["claude"].active == 1 and env.runner.running is not None:
                 break
             await asyncio.sleep(0.01)
         assert env.adapters["claude"].active == 1 and env.runner.running is not None

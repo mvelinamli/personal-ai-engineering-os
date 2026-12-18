@@ -108,8 +108,8 @@ jobs:
   # --- Windows (ADR-014) --------------------------------------------------------------------
   # Windows kodu macOS'ta yalnız `cargo check/clippy --target x86_64-pc-windows-msvc` ile derleme
   # doğrulaması görmüştür; çalışma zamanı davranışı ilk kez burada sınanır. Bu yüzden Windows'a özgü
-  # kapılar katıdır (clippy, test_windows_support), tam paketler ise ilk yeşil koşuya kadar
-  # `continue-on-error` ile bilgi amaçlıdır (ADR-014 D8).
+  # kapılar katıdır (clippy, test_windows_support); daemon tam test paketi de artık katıdır
+  # (2026-12-18, ADR-014). Rust `cargo test` adımı hâlâ `continue-on-error` ile bilgi amaçlıdır.
   daemon-windows:
     name: daemon (windows - ruff, pyright, pytest)
     runs-on: windows-latest
@@ -138,9 +138,7 @@ jobs:
         run: uv run pytest -q tests/unit/test_windows_support.py
       - name: pyright (katı)
         run: uv run pyright
-      - name: tüm testler (bilgi amaçlı, POSIX'e bağlı modüller conftest'te atlanır)
-        # TODO: ilk yeşil koşudan sonra continue-on-error kaldırılacak (ADR-014)
-        continue-on-error: true
+      - name: tüm testler (katı, POSIX'e bağlı modüller conftest'te atlanır)
         # Her test dosyası AYRI süreçte koşar (scripts/ci_per_file_pytest.sh): pytest-timeout'un
         # `thread` yöntemi takılmada tüm pytest sürecini `os._exit` ile öldürür, bu yüzden tek
         # süreçli koşuda takılan test geri kalanı da götürürdü. Dosya başına 90 sn sınırı vardır;
