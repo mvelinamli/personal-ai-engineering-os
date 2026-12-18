@@ -674,12 +674,18 @@ Implementasyona başlarken reponun kökündeki `CLAUDE.md` dosyasına şu kurall
 
 `GET /api/lab/benchmarks` yapılandırılmış yerel Ollama etiketlerini, çalışma durumunu ve son
 20 tamamlanmış karşılaştırmayı döndürür. `POST /api/lab/benchmarks` gövdesi örneğin
-`{"models":["qwen3.5:4b","qwen3.5:9b"]}` olabilir. Yalnızca yerel 11434 portundaki
+`{"models":["qwen3.5:4b","qwen3.5:9b"],"suite":"engineering50"}` olabilir. Yalnızca yerel 11434 portundaki
 bir veya iki kayıtlı modeli kabul eder. Aynı anda tek karşılaştırma yapılır. Seçili
 modeller önceden yüklüyse boşaltılır. Başka model yüklüyse 409 döner. Bu sırada
 aynı sunucuda başka iş başlatılmamalıdır.
 
-Yükleme süresi ayrı tutulur. Her model sırayla belleğe alınır, üç sabit soruyu yanıtlar
+Varsayılan `quick` paketi önceki üç soruyu ve puanlama yöntemini korur. Eski kayıtlar da
+bu pakete aittir. `engineering50` on kategoride beşer kısa mühendislik sorusu içerir.
+Cevaplar baş ve son boşlukları silinip `casefold` uygulandıktan sonra birebir karşılaştırılır.
+Üretilen kod çalıştırılmaz. GET yanıtında `completed` ve `total` tüm seçili modeller için
+ilerlemeyi gösterir. Koşu bitince bu sayaçlar sıfırlanır.
+
+Yükleme süresi ayrı tutulur. Her model sırayla belleğe alınır, seçilen soruları yanıtlar
 ve bellekten çıkarılır. AIOS yerel HTTP sürücüsü, JSON şeması, düşünme kapalı, en çok
 256 çıktı tokenı ve soru başına 120 saniye zaman aşımı kullanılır. Bağlam uzunluğu ve
 örnekleme ayarları Ollama varsayılanlarına bağlıdır. Hatalı yanıt ile çağrı hatası

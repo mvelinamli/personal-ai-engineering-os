@@ -42,6 +42,9 @@ class DaemonState:
     models: ModelCatalogService  # model kataloğu + yerel keşif (ADR-012 D1)
     benchmark_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
+    benchmark_completed: int = 0
+    benchmark_total: int = 0
+
     @property
     def policy(self) -> RoutingPolicy:
         """Yeni koşuların kullandığı canlı politika (onaylı değişiklikte `hub.set_policy`)."""

@@ -699,8 +699,23 @@ describe("AI Lab benchmark", () => {
     expect(screen.getByText("3200 ms")).toBeInTheDocument();
     expect(screen.getByLabelText("Test geçmişi")).toHaveValue(snapshot.started_at);
     expect(calls.filter((c) => c.method === "POST")).toEqual([
-      { method: "POST", url: "/api/lab/benchmarks", body: { models } },
+      { method: "POST", url: "/api/lab/benchmarks", body: { models, suite: "engineering50" } },
     ]);
+  });
+
+  it("mühendislik sorularını kategori ve hataya göre süzer", async () => {
+    const run = { ...snapshot, suite: "engineering50", results: snapshot.results.flatMap(r => [
+      { ...r, task: "sql-01", question: "SQL örneği" },
+      { ...r, task: "git-01", question: "Git örneği", correct: true },
+    ]) };
+    setup({ "GET /api/lab/benchmarks": { body: { models, running: false, runs: [run] } } });
+    openTab("Benchmark");
+    fireEvent.click(await screen.findByText("sql-01"));
+    expect(screen.getByText("SQL örneği")).toBeVisible();
+    fireEvent.click(screen.getByLabelText("En az bir yanlış veya hata"));
+    expect(screen.queryByText("git-01")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Kategori"), { target: { value: "git" } });
+    expect(screen.queryByText("sql-01")).toBeNull();
   });
 
   it("mevcut test sırasında ikinci bir test başlatmaz", async () => {
@@ -716,9 +731,10 @@ describe("AI Lab benchmark", () => {
       "POST /api/lab/benchmarks": err(500, "internal", "test başarısız"),
     });
     openTab("Benchmark");
+    fireEvent.change(await screen.findByLabelText("Test paketi"), { target: { value: "quick" } });
     fireEvent.change(await screen.findByLabelText("Model B"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Testi başlat" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("test başarısız");
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ models: [models[0]] });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ models: [models[0]], suite: "quick" });
   });
 });

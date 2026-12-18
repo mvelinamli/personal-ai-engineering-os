@@ -1,10 +1,12 @@
 import json
+from operator import length_hint
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from aios_daemon.api.benchmark_cases import ENGINEERING_CASES
 from aios_daemon.contracts.config import ProviderConfig
 from tests.api.conftest import Daemon
 
@@ -29,6 +31,8 @@ def test_benchmarks(daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: P
         elif request.url.path == "/api/generate":
             calls.append((data["model"], data["keep_alive"]))
         elif request.url.path == "/v1/chat/completions":
+            if daemon.state.benchmark_total == 100:
+                assert daemon.state.benchmark_completed == 100 - length_hint(answers)
             assert data["reasoning_effort"] == "none" and data["max_tokens"] == 256
             body = {"choices": [{"message": {"content": json.dumps({"answer": next(answers)})}}]}
         else:
@@ -53,7 +57,36 @@ def test_benchmarks(daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert [row["correct"] for row in result.json()["results"]] == [True, True, False] * 2
     assert client.get(URL, headers=daemon.auth).json()["runs"] == [result.json()]
     assert (tmp_path / ".aios" / "benchmarks-v1.json").is_file()
+    legacy = result.json()
+    del legacy["suite"]
+    for row in legacy["results"]:
+        del row["question"]
+    (tmp_path / ".aios" / "benchmarks-v1.json").write_text(json.dumps([legacy]))
+    assert (
+        client.post(URL, json={"models": tags, "suite": "unknown"}, headers=daemon.auth).status_code
+        == 422
+    )
+    answers = iter([f" {expected.lower()} " for _, _, expected in ENGINEERING_CASES] * 2)
+    calls.clear()
+    full = client.post(URL, json={"models": tags, "suite": "engineering50"}, headers=daemon.auth)
+    assert full.status_code == 200, full.text
+    assert calls == [(m, k) for m in tags for k in ("5m", 0)]
+    assert len(full.json()["results"]) == 100
+    assert all(row["correct"] and row["question"] for row in full.json()["results"])
+    page = client.get(URL, headers=daemon.auth).json()
+    assert [run["suite"] for run in page["runs"]] == ["engineering50", "quick"]
+    assert page["completed"] == page["total"] == 0
     assert not daemon.state.lab_store.model_stats()
+
+
+def test_engineering_cases() -> None:
+    assert len(ENGINEERING_CASES) == 50
+    assert len({task for task, _, _ in ENGINEERING_CASES}) == 50
+    assert len({question for _, question, _ in ENGINEERING_CASES}) == 50
+    categories = [task.rsplit("-", 1)[0] for task, _, _ in ENGINEERING_CASES]
+    assert len(set(categories)) == 10
+    assert all(categories.count(c) == 5 for c in categories)
+    assert all(expected.strip() for _, _, expected in ENGINEERING_CASES)
 
 
 @pytest.mark.parametrize("mode,status", [("remote", 422), ("busy", 409), ("offline", 503)])

@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends
@@ -43,12 +43,17 @@ CASES = (
 )
 
 
+Suite = Literal["quick", "engineering50"]
+
+
 class BenchmarkRequest(BaseModel):
+    suite: Suite = "quick"
     models: list[str] = Field(min_length=1, max_length=2)
 
 
 class BenchmarkResult(BaseModel):
     model: str
+    question: str | None = None
     task: str
     expected: str
     answer: str
@@ -60,6 +65,7 @@ class BenchmarkResult(BaseModel):
 
 
 class BenchmarkRun(BaseModel):
+    suite: Suite = "quick"
     load_ms: dict[str, int] = Field(default_factory=dict)
     started_at: datetime
     results: list[BenchmarkResult]
@@ -67,6 +73,8 @@ class BenchmarkRun(BaseModel):
 
 class BenchmarkPage(BaseModel):
     models: list[str]
+    completed: int = 0
+    total: int = 0
     running: bool
     runs: list[BenchmarkRun]
 
@@ -104,18 +112,34 @@ def _models(state: DaemonState) -> list[str]:
 
 @router.get("/benchmarks")
 async def benchmarks(state: State) -> BenchmarkPage:
+    runs = await asyncio.to_thread(_history, _path(state))
+    running = state.benchmark_lock.locked()
     return BenchmarkPage(
         models=_models(state),
-        running=state.benchmark_lock.locked(),
-        runs=await asyncio.to_thread(_history, _path(state)),
+        running=running,
+        completed=state.benchmark_completed if running else 0,
+        total=state.benchmark_total if running else 0,
+        runs=runs,
     )
 
 
-def _norm(value: str) -> str:
+def _norm(value: str, suite: Suite) -> str:
+    if suite == "engineering50":
+        return value.strip().casefold()
     return value.replace(" ", "").replace("²", "^2").lower()
 
 
-async def _measure(tag: str, directory: Path) -> list[BenchmarkResult]:
+def _cases(suite: Suite) -> tuple[tuple[str, str, str], ...]:
+    if suite == "quick":
+        return CASES
+    from aios_daemon.api.benchmark_cases import ENGINEERING_CASES
+
+    return ENGINEERING_CASES
+
+
+async def _measure(
+    tag: str, directory: Path, suite: Suite, state: DaemonState
+) -> list[BenchmarkResult]:
     cfg = ProviderConfig(
         driver="openai_compatible_http",
         base_url=OLLAMA + "/v1",
@@ -125,7 +149,7 @@ async def _measure(tag: str, directory: Path) -> list[BenchmarkResult]:
     )
     adapter = build_adapter("local_ollama", cfg)
     rows: list[BenchmarkResult] = []
-    for task, question, expected in CASES:
+    for task, question, expected in _cases(suite):
         result = await adapter.invoke(
             InvokeRequest(
                 prompt=question + ' Sadece JSON döndür: {"answer":"..."}',
@@ -150,15 +174,17 @@ async def _measure(tag: str, directory: Path) -> list[BenchmarkResult]:
             BenchmarkResult(
                 model=tag,
                 task=task,
+                question=question,
                 expected=expected,
                 answer=answer,
-                correct=not error and _norm(answer) == _norm(expected),
+                correct=not error and _norm(answer, suite) == _norm(expected, suite),
                 duration_ms=result.duration_ms,
                 tokens_in=result.tokens_in,
                 tokens_out=result.tokens_out,
                 error=error,
             )
         )
+        state.benchmark_completed += 1
     return rows
 
 
@@ -179,7 +205,9 @@ async def compare(body: BenchmarkRequest, state: State) -> BenchmarkRun:
     if state.benchmark_lock.locked():
         raise ApiException(409, "conflict", "Benchmark already running")
     async with state.benchmark_lock:
-        run = BenchmarkRun(started_at=state.now(), results=[])
+        state.benchmark_completed = 0
+        state.benchmark_total = len(tags) * len(_cases(body.suite))
+        run = BenchmarkRun(suite=body.suite, started_at=state.now(), results=[])
         path = _path(state)
         try:
             async with httpx.AsyncClient(base_url=OLLAMA, timeout=120, trust_env=False) as client:
@@ -204,7 +232,7 @@ async def compare(body: BenchmarkRequest, state: State) -> BenchmarkRun:
                         start = perf_counter()
                         await _load(client, tag, "5m")
                         run.load_ms[tag] = round((perf_counter() - start) * 1000)
-                        run.results.extend(await _measure(tag, path.parent))
+                        run.results.extend(await _measure(tag, path.parent, body.suite, state))
                     finally:
                         await _load(client, tag, 0)
         except httpx.HTTPError as exc:

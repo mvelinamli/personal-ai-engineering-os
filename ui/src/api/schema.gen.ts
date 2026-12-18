@@ -1090,6 +1090,16 @@ export interface components {
         BenchmarkPage: {
             /** Models */
             models: string[];
+            /**
+             * Completed
+             * @default 0
+             */
+            completed: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
             /** Running */
             running: boolean;
             /** Runs */
@@ -1097,6 +1107,12 @@ export interface components {
         };
         /** BenchmarkRequest */
         BenchmarkRequest: {
+            /**
+             * Suite
+             * @default quick
+             * @enum {string}
+             */
+            suite: "quick" | "engineering50";
             /** Models */
             models: string[];
         };
@@ -1104,6 +1120,8 @@ export interface components {
         BenchmarkResult: {
             /** Model */
             model: string;
+            /** Question */
+            question?: string | null;
             /** Task */
             task: string;
             /** Expected */
@@ -1123,6 +1141,12 @@ export interface components {
         };
         /** BenchmarkRun */
         BenchmarkRun: {
+            /**
+             * Suite
+             * @default quick
+             * @enum {string}
+             */
+            suite: "quick" | "engineering50";
             /** Load Ms */
             load_ms?: {
                 [key: string]: number;
