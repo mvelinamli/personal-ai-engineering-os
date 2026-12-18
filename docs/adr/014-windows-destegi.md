@@ -108,7 +108,7 @@ ayarıdır; daemon `git`'i alt süreç olarak çağırır, çıktıyı `\r\n`'e 
   (`cmd`/`ping`/`python`: ağaç sonlandırma, zaman aşımı, çıkış kodu 3, ayrı günlükler). Birim:
   `daemon_boot::tests::default_command_quotes_dir_for_cmd`.
 - **CI** (`ci.yml`, mevcut Ubuntu işlerine dokunulmadı): `daemon-windows` (ruff + `test_windows_support`
-  katı; pyright ve tüm paket `continue-on-error`), `desktop-windows` (`clippy -D warnings` katı;
+  katı; pyright katı, tüm pytest paketi `continue-on-error`), `desktop-windows` (`clippy -D warnings` katı;
   `cargo test` `continue-on-error`). Bilgi amaçlı adımlar ilk yeşil koşudan sonra katılaştırılır.
 - **Yerel (macOS):** `cargo check/clippy --target x86_64-pc-windows-msvc` (rustup hedefi + resource
   derleyicisi için `llvm-rc` yoksa yalnız `-FO` çıktısını üreten sahte betik; bağlama yok).
@@ -146,3 +146,12 @@ ayarıdır; daemon `git`'i alt süreç olarak çağırır, çıktıyı `\r\n`'e 
   testler, `cargo test`) ilk yeşil koşudan sonra kaldırılacaktır.
 - **Sürüm:** `release.yml`'de Windows girişi, CI `desktop-windows` ve `daemon-windows` ilk kez yeşil
   olunca açılır.
+
+## Güncelleme: pyright katılaştırıldı
+- İlk Windows CI koşusunda pyright 64 hata, pytest 3 toplama hatası verdi (`os.geteuid` modül düzeyinde
+  `skipif`; `fcntl`/`killpg`/`getuid` çağrıları `is_windows()` arkasında olduğu için pyright daraltamadı).
+  Unix'e özgü çağrılar artık `sys.platform != "win32"` ile de korunur (çalışma zamanı davranışı aynı);
+  testler `sys.platform == "win32"` kapısıyla atlanır. `pyright --pythonplatform Windows` 0 hata.
+- CI: Windows işinde pyright adımı katı (`continue-on-error` kaldırıldı); Linux işine ucuz bir
+  `pyright --pythonplatform Windows` adımı eklendi. Tam pytest adımı Windows'ta gerçek koşu görülene
+  kadar `continue-on-error` kalır.

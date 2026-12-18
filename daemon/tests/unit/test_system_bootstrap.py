@@ -1,5 +1,6 @@
 import multiprocessing as mp
 import stat
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -160,7 +161,7 @@ def test_bootstrap_write_oserror_becomes_hint(
 def test_bootstrap_unreadable_root_gives_hint_not_exception(tmp_path: Path) -> None:
     import os
 
-    if hasattr(os, "getuid") and os.getuid() == 0:
+    if sys.platform != "win32" and os.getuid() == 0:
         pytest.skip("root izin denetimini aşar")
     locked = tmp_path / "locked"
     locked.mkdir()

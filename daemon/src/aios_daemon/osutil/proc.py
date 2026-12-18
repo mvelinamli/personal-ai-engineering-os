@@ -82,8 +82,9 @@ def kill_tree(pid: int) -> None:
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGTERM)  # Windows'ta TerminateProcess; taskkill yoksa yedek
         return
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, signal.SIGKILL)
+    if sys.platform != "win32":
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
 
 
 def resolve_executable(name: str, env: Mapping[str, str] | None = None) -> str:

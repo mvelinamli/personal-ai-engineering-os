@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import stat
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -258,7 +259,7 @@ def test_routing_policy_missing_only(home: Path) -> None:
     assert ids["config.app_config"].status == "pass"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri aşar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri aşar")
 def test_lab_db_parent_not_writable_and_no_write_side_effect(home: Path) -> None:
     d = make_config(home)
     before = sorted(p.name for p in d.rglob("*"))

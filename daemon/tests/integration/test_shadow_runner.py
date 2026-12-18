@@ -742,6 +742,8 @@ def test_preempt_kills_real_subprocess_group(tmp_path: Path) -> None:
 
 
 async def _preempt_kills_group(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("POSIX süreç grupları gerektirir (ADR-014 D8)")
     pidfile = tmp_path / "gate.pid"
     code = (
         "import os,pathlib,time;"

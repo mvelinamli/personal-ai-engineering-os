@@ -37,12 +37,13 @@ def try_lock(fd: int) -> bool:
         finally:
             os.lseek(fd, 0, os.SEEK_SET)
         return True
-    import fcntl
+    if sys.platform != "win32":  # pyright'ın daralttığı Unix dalı
+        import fcntl
 
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
     return True
 
 
@@ -56,9 +57,10 @@ def unlock(fd: int) -> None:
         finally:
             os.lseek(fd, 0, os.SEEK_SET)
         return
-    import fcntl
+    if sys.platform != "win32":
+        import fcntl
 
-    fcntl.flock(fd, fcntl.LOCK_UN)
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def read_at_start(fd: int, n: int = 32) -> bytes:

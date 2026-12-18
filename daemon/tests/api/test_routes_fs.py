@@ -1,6 +1,7 @@
 """`GET /api/fs/dirs`: klasör seçici için salt okunur, ev dizinine kilitli klasör listesi."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -101,7 +102,7 @@ def test_not_found_and_not_dir(daemon: Daemon, home: Path) -> None:
     assert r.status_code == 400 and r.json()["code"] == "not_a_directory"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root izinleri aşar")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root izinleri aşar")
 def test_permission_denied(daemon: Daemon, home: Path) -> None:
     locked = home / "locked"
     locked.mkdir()
