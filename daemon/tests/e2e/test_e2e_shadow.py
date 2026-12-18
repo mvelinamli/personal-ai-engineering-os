@@ -6,7 +6,6 @@ Gerçek claude/gemini CLI çağrılmaz. Önalım ve kısmi bağlama ayrıca `tes
 
 import asyncio
 import json
-import shlex
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -35,6 +34,7 @@ from aios_daemon.drivers.mock import MockAdapter
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
+from aios_daemon.osutil.winargv import quote_arg
 from aios_daemon.workspace.worktree import WorktreeManager
 from tests.api.conftest import BASE_URL, Daemon, empty_env, make_settings
 from tests.e2e.helpers import (
@@ -348,7 +348,7 @@ def rest(tmp_path: Path) -> Iterator[tuple[Daemon, Path, dict[str, MockAdapter]]
                 "project_name": "demo",
                 "primary_language": "python",
                 "base_branch": "main",
-                "gates": [{"name": "test", "command": f"{shlex.quote(sys.executable)} check.py"}],
+                "gates": [{"name": "test", "command": f"{quote_arg(sys.executable)} check.py"}],
             }
         ),
         encoding="utf-8",

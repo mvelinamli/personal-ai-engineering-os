@@ -2,7 +2,6 @@
 birincil 1. deneme özeti (gölge `ShadowJob.primary` girdisi), staging kapısında düşen onaylı görev,
 sıkıştırıcı telemetrisi ve koşu başına politika anlık görüntüsü."""
 
-import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from aios_daemon.contracts.lab import PrimaryFirstAttempt
 from aios_daemon.contracts.run import EscalationReason, RunState, TaskRecord, TaskState
 from aios_daemon.core import task_runner as task_runner_mod
 from aios_daemon.core.task_runner import StageResult
+from aios_daemon.osutil.winargv import quote_arg
 
 from .helpers import (
     ABORT,
@@ -144,9 +144,7 @@ async def _compressor(tmp_path: Path) -> None:
         triage=triage_result(fast=True),
         worker=worker_step({"T1": [{"src/a.py": "ZZZ = 1\n"}, {"src/a.py": NEW_A}]}),
         extra_gates=[
-            GateSpec(
-                name="lint", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(_ODD_GATE)}"
-            )
+            GateSpec(name="lint", command=f"{quote_arg(sys.executable)} -c {quote_arg(_ODD_GATE)}")
         ],
     )
     profiles = {

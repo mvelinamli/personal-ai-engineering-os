@@ -3,7 +3,6 @@ ProviderPool + gerçek LabStore. Gerçek CLI'ye istem gönderilmez."""
 
 import asyncio
 import os
-import shlex
 import signal
 import subprocess
 import sys
@@ -51,6 +50,7 @@ from aios_daemon.drivers.base import ProviderAdapter
 from aios_daemon.drivers.mock import MockAdapter, MockStep, mock_result
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.store import LabStore
+from aios_daemon.osutil.winargv import quote_arg
 from aios_daemon.workspace.worktree import WorktreeManager
 
 IDENT = ["-c", "user.name=test", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
@@ -225,7 +225,7 @@ class Env:
         self.project = ProjectConfig(
             project_name="demo",
             primary_language="python",
-            gates=[GateSpec(name="test", command=f"{shlex.quote(sys.executable)} check.py")],
+            gates=[GateSpec(name="test", command=f"{quote_arg(sys.executable)} check.py")],
         )
         self.base = sh_git(self.repo, "rev-parse", "HEAD")
         self.notes: list[dict[str, Any]] = []
@@ -762,9 +762,7 @@ async def _preempt_kills_group(tmp_path: Path) -> None:
     env.project = ProjectConfig(
         project_name="demo",
         primary_language="python",
-        gates=[
-            GateSpec(name="test", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}")
-        ],
+        gates=[GateSpec(name="test", command=f"{quote_arg(sys.executable)} -c {quote_arg(code)}")],
     )
     pid = 0
     try:
@@ -857,6 +855,7 @@ async def _loop(tmp_path: Path) -> None:
         await env.runner.aclose()
         env.assert_no_side_effects()
     finally:
+        await env.runner.aclose()  # assert patlasa da döngü görevi asılı kalmasın
         env.close()
 
 

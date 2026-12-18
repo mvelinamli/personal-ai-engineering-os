@@ -2,7 +2,6 @@
 
 import asyncio
 import re
-import shlex
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
@@ -34,6 +33,7 @@ from aios_daemon.drivers.mock import MockAdapter, MockStep
 from aios_daemon.drivers.pool import ProviderPool
 from aios_daemon.lab.run_store import RunStore
 from aios_daemon.lab.store import LabStore
+from aios_daemon.osutil.winargv import quote_arg
 from aios_daemon.workspace.worktree import WorktreeManager
 
 IDENT = ["-c", "user.name=test", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
@@ -226,7 +226,7 @@ def make_project(extra_gates: Sequence[GateSpec] = ()) -> ProjectConfig:
         primary_language="python",
         gates=[
             *extra_gates,
-            GateSpec(name="test", command=f"{shlex.quote(sys.executable)} check.py"),
+            GateSpec(name="test", command=f"{quote_arg(sys.executable)} check.py"),
         ],
     )
 

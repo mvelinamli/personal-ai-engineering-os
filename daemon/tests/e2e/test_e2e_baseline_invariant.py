@@ -7,7 +7,6 @@ base_commit'ten açılan geçici temiz worktree'de hesaplanır (D5), kırık yak
 ESCALATED / INTEGRATION_GATE_FAILED (yalnız onu bozan görev suçlanır); geçici ağaç kaldırılır.
 """
 
-import shlex
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -29,6 +28,7 @@ from aios_daemon.contracts.run import (
 from aios_daemon.core import gate_runner
 from aios_daemon.core.gate_runner import GateBaseline
 from aios_daemon.core.task_runner import StageResult
+from aios_daemon.osutil.winargv import quote_arg
 from aios_daemon.workspace.worktree import BASELINE_TASK_ID
 
 from .helpers import contract, make_harness, run_async, triage_result, worker_step
@@ -39,7 +39,7 @@ COMBO = (
     "if 'return 42' in a and 'return 7' in b:\n"
     "    print('FAILED tests/test_combo.py::test_combo - AssertionError: combo'); sys.exit(1)\n"
 )
-COMBO_GATE = GateSpec(name="lint", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(COMBO)}")
+COMBO_GATE = GateSpec(name="lint", command=f"{quote_arg(sys.executable)} -c {quote_arg(COMBO)}")
 APPROVE_PLAN = ResolveRequest(action=ResolveAction.APPROVE_PLAN)
 
 
