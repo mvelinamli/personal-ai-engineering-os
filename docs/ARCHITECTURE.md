@@ -682,13 +682,23 @@ aynı sunucuda başka iş başlatılmamalıdır.
 Varsayılan `quick` paketi önceki üç soruyu ve puanlama yöntemini korur. Eski kayıtlar da
 bu pakete aittir. `engineering50` on kategoride beşer kısa mühendislik sorusu içerir.
 Cevaplar baş ve son boşlukları silinip `casefold` uygulandıktan sonra birebir karşılaştırılır.
-Üretilen kod çalıştırılmaz. GET yanıtında `completed` ve `total` tüm seçili modeller için
+Bu iki pakette kod çalıştırılmaz. GET yanıtında `completed` ve `total` tüm seçili modeller için
 ilerlemeyi gösterir. Koşu bitince bu sayaçlar sıfırlanır.
 
 Yükleme süresi ayrı tutulur. Her model sırayla belleğe alınır, seçilen soruları yanıtlar
-ve bellekten çıkarılır. AIOS yerel HTTP sürücüsü, JSON şeması, düşünme kapalı, en çok
+ve bellekten çıkarılır. Bu iki paket için AIOS yerel HTTP sürücüsü, JSON şeması, düşünme kapalı, en çok
 256 çıktı tokenı ve soru başına 120 saniye zaman aşımı kullanılır. Bağlam uzunluğu ve
 örnekleme ayarları Ollama varsayılanlarına bağlıdır. Hatalı yanıt ile çağrı hatası
 ayrı gösterilir. Her soru bir kez sorulduğundan bu ölçümler genel doğruluk tahmini
 değildir. Sonuçlar lab.db yanında `benchmarks-v1.json` dosyasına atomik yazılır.
 Yönlendirme, danışman ve gölge A/B istatistiklerine katılmaz.
+
+`python12` paketinde altı Python fonksiyonu yazılır ve altı hatalı fonksiyon düzeltilir.
+Düşünme kapalıdır. Her görevde tek deneme yapılır ve en fazla 768 çıktı tokenı kullanılır.
+Yanıt doğrudan kod metnidir. Varsa Markdown kod bloğu ayıklanır. Yalnızca bu pakette
+model kodu çalıştırılır. Docker ve yerelde `python:3.12-slim` imajı gereklidir.
+Doğrulayıcı geçici, ağsız ve salt okunur bir konteyner kullanır. Altyapı hatası 503 döndürür.
+Modelin görmediği beş örneğin tümü geçerse görev başarılıdır. Test sayıları
+`tests_passed` ve `tests_total` alanlarında yer alır. Test süresi `test_ms`, model süresi
+`duration_ms` alanında ayrı tutulur. Geçmiş, üretilen kodla birlikte eski sürümlerle uyum için
+`benchmarks-python-v1.json` dosyasına yazılır. GET iki geçmişten en yeni 20 koşuyu gösterir.

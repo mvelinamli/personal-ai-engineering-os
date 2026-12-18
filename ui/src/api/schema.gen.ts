@@ -1112,7 +1112,7 @@ export interface components {
              * @default quick
              * @enum {string}
              */
-            suite: "quick" | "engineering50";
+            suite: "quick" | "engineering50" | "python12";
             /** Models */
             models: string[];
         };
@@ -1122,6 +1122,12 @@ export interface components {
             model: string;
             /** Question */
             question?: string | null;
+            /** Tests Passed */
+            tests_passed?: number | null;
+            /** Tests Total */
+            tests_total?: number | null;
+            /** Test Ms */
+            test_ms?: number | null;
             /** Task */
             task: string;
             /** Expected */
@@ -1146,7 +1152,7 @@ export interface components {
              * @default quick
              * @enum {string}
              */
-            suite: "quick" | "engineering50";
+            suite: "quick" | "engineering50" | "python12";
             /** Load Ms */
             load_ms?: {
                 [key: string]: number;

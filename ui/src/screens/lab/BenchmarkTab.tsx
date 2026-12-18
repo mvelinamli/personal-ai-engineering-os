@@ -16,7 +16,7 @@ const categories = {
 function EngineeringResults({ run }: { run: BenchmarkRun }) {
   const t = useT();
   const labels: Record<string, string> = {
-    ...categories,
+    ...categories, generate: t("lab.bench.generate"), fix: t("lab.bench.fix"),
     testing: t("lab.bench.testing"), algorithms: t("lab.bench.algorithms"),
     concurrency: t("lab.bench.concurrency"), debugging: t("lab.bench.debugging"),
   };
@@ -69,7 +69,7 @@ function EngineeringResults({ run }: { run: BenchmarkRun }) {
           <input type="checkbox" checked={missed} onChange={e => setMissed(e.target.checked)} />
           {t("lab.bench.misses")}
         </label>
-        <span className="ml-auto text-ink-3">{t("lab.bench.questions")} · {tasks.length}</span>
+        <span className="ml-auto text-ink-3">{t(run.suite === "python12" ? "lab.bench.tasks" : "lab.bench.questions")} · {tasks.length}</span>
       </div>
       <div className="divide-y divide-line text-xs">
         {tasks.map(({ question, rows }) => (
@@ -82,7 +82,21 @@ function EngineeringResults({ run }: { run: BenchmarkRun }) {
             </summary>
             <pre className="my-2 whitespace-pre-wrap break-words rounded bg-canvas p-3">{question.question}</pre>
             <p className="mb-1 font-medium">{t("lab.bench.expected")} · {question.expected}</p>
-            {rows.map(r => <p key={r.model} className="break-words text-ink-2">{r.model} · {r.error || r.answer || "—"}</p>)}
+            {run.suite === "python12" ? (
+              <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))]">
+                {rows.map(r => (
+                  <article className="min-w-0 rounded border border-line p-2" key={r.model}>
+                    <strong>{r.model}</strong>
+                    <p className="my-1 text-ink-2">
+                      {t("lab.bench.passed")} · {r.tests_passed ?? "—"}/{r.tests_total ?? "—"}
+                      {r.test_ms != null && <> · {t("lab.bench.testTime")} · {r.test_ms} ms</>}
+                    </p>
+                    {r.error && <p className="break-words text-signal-red">{r.error}</p>}
+                    {r.answer && <pre className="max-h-96 overflow-auto rounded bg-canvas p-2"><code>{r.answer}</code></pre>}
+                  </article>
+                ))}
+              </div>
+            ) : rows.map(r => <p key={r.model} className="break-words text-ink-2">{r.model} · {r.error || r.answer || "—"}</p>)}
           </details>
         ))}
       </div>
@@ -109,13 +123,18 @@ function Results({ run }: { run: BenchmarkRun }) {
                 {[
                   [t("lab.bench.correct"), rows.filter((r) => r.correct).length + "/" + rows.length],
                   [t("lab.bench.load"), load == null ? "—" : load + " ms"],
-                  [t("lab.bench.time"), total + " ms"],
+                  [t(run.suite === "python12" ? "lab.bench.generation" : "lab.bench.time"), total + " ms"],
+                  ...(run.suite === "python12" ? [
+                    [t("lab.bench.passed"), rows.reduce((sum, r) => sum + (r.tests_passed ?? 0), 0)
+                      + "/" + rows.reduce((sum, r) => sum + (r.tests_total ?? 0), 0)],
+                    [t("lab.bench.testTime"), rows.reduce((sum, r) => sum + (r.test_ms ?? 0), 0) + " ms"],
+                  ] : []),
                   [t("lab.bench.output"), tokens],
                 ].map(([label, value]) => (
                   <div key={label}><dt>{label}</dt><dd className="text-base tabular-nums text-ink">{value}</dd></div>
                 ))}
               </dl>
-              {run.suite !== "engineering50" && rows.map((r) => (
+              {(run.suite ?? "quick") === "quick" && rows.map((r) => (
                 <div key={r.task} className="space-y-1 border-t border-line py-2 text-xs">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <strong className="mr-auto">{r.task === "turkish" ? t("lab.bench.turkish")
@@ -133,8 +152,8 @@ function Results({ run }: { run: BenchmarkRun }) {
           );
         })}
       </div>
-      {run.suite === "engineering50" && <EngineeringResults key={run.started_at} run={run} />}
-      <p className="text-xs text-ink-3">{t("lab.bench.note")}</p>
+      {(run.suite ?? "quick") !== "quick" && <EngineeringResults key={run.started_at} run={run} />}
+      <p className="text-xs text-ink-3">{t(run.suite === "python12" ? "lab.bench.codeNote" : "lab.bench.note")}</p>
     </div>
   );
 }
@@ -143,7 +162,7 @@ export function BenchmarkTab({ refresh }: { refresh: number }) {
   const t = useT();
   const api = useApi();
   const { data, reload, error, loading } = useLoader(() => api.labBenchmarks(), [api], refresh);
-  const [suite, setSuite] = useState<"quick" | "engineering50">("engineering50");
+  const [suite, setSuite] = useState<"quick" | "engineering50" | "python12">("engineering50");
   const [selection, setSelection] = useState<[string, string] | null>(null);
   const [selectedRun, setSelectedRun] = useState("");
   const [pending, setPending] = useState(false);
@@ -183,7 +202,7 @@ export function BenchmarkTab({ refresh }: { refresh: number }) {
         <Button disabled={loading || pending} onClick={reload}>{t("lab.bench.refresh")}</Button>
       }>
         <div className="space-y-3">
-          <p className="text-sm text-ink-2">{t("lab.bench.help")}</p>
+          <p className="text-sm text-ink-2">{t(suite === "python12" ? "lab.bench.codeHelp" : "lab.bench.help")}</p>
           <ErrorNote text={failure ?? error} />
           {data && !models.length && <Empty>{t("lab.bench.missing")}</Empty>}
           {models.length > 0 && (
@@ -191,8 +210,9 @@ export function BenchmarkTab({ refresh }: { refresh: number }) {
               <label className="min-w-0 flex-1 basis-56 space-y-1 text-xs text-ink-2">
                 {t("lab.bench.suite")}
                 <select disabled={busy} className={inputCls} value={suite}
-                  onChange={e => setSuite(e.target.value === "quick" ? "quick" : "engineering50")}>
+                  onChange={e => setSuite(e.target.value === "python12" ? "python12" : e.target.value === "quick" ? "quick" : "engineering50")}>
                   <option value="engineering50">{t("lab.bench.engineering")}</option>
+                  <option value="python12">{t("lab.bench.code")}</option>
                   <option value="quick">{t("lab.bench.quick")}</option>
                 </select>
               </label>
@@ -226,7 +246,7 @@ export function BenchmarkTab({ refresh }: { refresh: number }) {
             <select aria-label={t("lab.bench.history")} className={inputCls + " mb-3"}
               value={run.started_at} onChange={(e) => setSelectedRun(e.target.value)}>
               {runs.map((r) => <option key={r.started_at} value={r.started_at}>
-                {fmtTime(r.started_at)} · {t(r.suite === "engineering50" ? "lab.bench.engineering" : "lab.bench.quick")} · {modelNames(r).join(" / ")}
+                {fmtTime(r.started_at)} · {t(r.suite === "python12" ? "lab.bench.code" : r.suite === "engineering50" ? "lab.bench.engineering" : "lab.bench.quick")} · {modelNames(r).join(" / ")}
               </option>)}
             </select>
             <Results run={run} />

@@ -718,6 +718,29 @@ describe("AI Lab benchmark", () => {
     expect(screen.queryByText("sql-01")).toBeNull();
   });
 
+  it("Python paketini açık seçimle çalıştırır, hatalı kodu ve test sonuçlarını gösterir", async () => {
+    const run = { ...snapshot, suite: "python12", results: snapshot.results.map((r, i) => ({
+      ...r, task: "fix-01", question: "Fonksiyonu düzelt", expected: "5/5", tests_total: 5,
+      tests_passed: i ? 3 : 5, test_ms: 48, answer: "def solve(): return " + i,
+    })) };
+    const calls = setup({
+      "GET /api/lab/benchmarks": { body: { models, running: false, runs: [run] } },
+      "POST /api/lab/benchmarks": { body: run },
+    });
+    openTab("Benchmark");
+    const suite = await screen.findByLabelText("Test paketi");
+    expect(suite).toHaveValue("engineering50");
+    fireEvent.change(suite, { target: { value: "python12" } });
+    expect(screen.getByText(/python:3.12-slim/)).toBeVisible();
+    expect(screen.getByText("3/5")).toBeVisible();
+    fireEvent.click(screen.getByText("fix-01"));
+    expect(screen.getByText("def solve(): return 1")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Testi başlat" }));
+    await waitFor(() => expect(calls).toContainEqual({
+      method: "POST", url: "/api/lab/benchmarks", body: { models, suite: "python12" },
+    }));
+  });
+
   it("mevcut test sırasında ikinci bir test başlatmaz", async () => {
     setup({ "GET /api/lab/benchmarks": { body: { models, running: true, runs: [] } } });
     openTab("Benchmark");

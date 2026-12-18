@@ -114,3 +114,64 @@ def test_benchmark_preflight(
         == status
     )
     assert daemon.client.get(URL, headers=daemon.auth).json()["running"] is False
+
+
+def test_python_benchmark(daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from aios_daemon.api import code_runner
+    from aios_daemon.api.code_cases import CODE_CASES
+
+    monkeypatch.setattr(daemon.state.settings, "lab_db_path", str(tmp_path / "lab.db"))
+    legacy = tmp_path / "benchmarks-v1.json"
+    old = '[{"started_at":"2000-01-01T00:00:00Z","results":[]}]'
+    legacy.write_text(old)
+    daemon.state.app_config.providers["local"] = ProviderConfig(
+        driver="openai_compatible_http", base_url="http://localhost:11434/v1", models={"a": "a:4b"}
+    )
+    body = {"models": ["a:4b"], "suite": "python12"}
+    verified: list[str] = []
+
+    async def offline() -> None:
+        raise RuntimeError("Docker offline")
+
+    monkeypatch.setattr(code_runner, "preflight", offline)
+    assert daemon.client.post(URL, json=body, headers=daemon.auth).status_code == 503
+    assert not daemon.state.benchmark_lock.locked()
+
+    async def ready() -> None:
+        pass
+
+    async def verify(
+        code: str, function: str, cases: list[tuple[list[object], object]]
+    ) -> tuple[int, str | None]:
+        assert code == "def test(): pass"
+        assert len(cases) == 5
+        verified.append(function)
+        return (5, None) if len(verified) <= 6 else (4, None)
+
+    async def send(
+        self: httpx.AsyncClient, request: httpx.Request, **kwargs: Any
+    ) -> httpx.Response:
+        response: dict[str, Any] = {}
+        if request.url.path == "/api/ps":
+            response["models"] = []
+        elif request.url.path == "/v1/chat/completions":
+            data = json.loads(request.content)
+            assert "response_format" not in data
+            assert data["max_tokens"] == 768 and data["reasoning_effort"] == "none"
+            response["choices"] = [{"message": {"content": "```python\ndef test(): pass\n```"}}]
+        return httpx.Response(200, json=response, request=request)
+
+    monkeypatch.setattr(code_runner, "preflight", ready)
+    monkeypatch.setattr(code_runner, "verify", verify)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    response = daemon.client.post(URL, json=body, headers=daemon.auth)
+    assert response.status_code == 200, response.text
+    rows = response.json()["results"]
+    assert verified == [c.name for c in CODE_CASES.values()]
+    assert [r["correct"] for r in rows] == [True] * 6 + [False] * 6
+    assert all(r["tests_total"] == 5 and r["test_ms"] >= 0 for r in rows)
+    assert rows[-1]["tests_passed"] == 4
+    assert legacy.read_text() == old
+    assert (tmp_path / "benchmarks-python-v1.json").is_file()
+    runs = daemon.client.get(URL, headers=daemon.auth).json()["runs"]
+    assert [r["suite"] for r in runs] == ["python12", "quick"]
