@@ -166,12 +166,18 @@ ayarıdır; daemon `git`'i alt süreç olarak çağırır, çıktıyı `\r\n`'e 
   Düzeltme: `tests/conftest.py` `monkeypatch.setenv("HOME", ...)` çağrısında Windows'ta `USERPROFILE`'ı
   da ayarlar.
 - Gerçek Windows hatası: `mask_paths` yalnız POSIX yollarını maskeliyordu; Windows yolları (`C:\...`,
-  UNC, `~\...`) hata iletisinde istemciye sızıyordu. Maskeleme genişletildi (birim testli).
+  UNC, `~\...`) hata iletisinde istemciye sızıyordu. Maskeleme genişletildi (birim testli):
+  `\\?\`/`\\.\` cihaz öneki, JSON/repr kaçışlı çift ters bölü, her kolda en az bir segment
+  (`~/`, `a:/b`, `\d+` dokunulmaz; UNC en az sunucu+paylaşım), doğrusal zamanlı (ReDoS testli).
+  **Bilinen sınır:** boşluklu Windows yolları (`C:\Users\x\My Docs\f.py`) yalnız son kısmıyla
+  (`…/My Docs\f.py`) görünür; ev dizini önce `~`e kısaltıldığından kullanıcı adı sızmaz.
 - Test düzeltmeleri: POSIX kip bitleri iddiaları Windows'ta atlanır (içerik/atomiklik iddiaları
   koşar); `.git` silmede salt okunur nesneler için `rmtree_force`; `/` yerine sürücü kökü; `:` içeren
   dosya adı atlanır; sahte `gemini` için `.cmd`; UTF-8/LF yazım; zamanlayıcı çözünürlüğüne dayanıklı
   bekleme.
-- CI: `pytest-timeout` (yalnız dev) ile `--timeout=90 --timeout-method=thread`; `-rfE --tb=short`.
+- CI: `pytest-timeout` (yalnız dev). `thread` yöntemi takılmada TÜM pytest sürecini `os._exit` ile
+  öldürür; bu yüzden Windows tam test adımı her `test_*.py` dosyasını ayrı süreçte koşturur
+  (`daemon/scripts/ci_per_file_pytest.sh`) ve geçen/kırılan/zaman aşımı özet tablosu yazar.
   Hâlâ CI ayrıntısı beklenenler: `test_runs::test_reconcile_completes_run_merged_after_grace`,
   `test_lifecycle` abort testleri (worktree silme/PermissionError şüphesi), `test_project_files`
   `test_tree_prefilter_cap`, `test_project_search::test_fixed_string_case_insensitive_default`,

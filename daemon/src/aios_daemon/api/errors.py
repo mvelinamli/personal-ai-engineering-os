@@ -86,9 +86,20 @@ def _message(exc: BaseException) -> str:
 _ABS_PATH = re.compile(
     r"(?<![\w./~-])(?:~(?:/[^\s/:'\"),;]+)+/?|/(?:[^\s/:'\"),;]+/)+[^\s/:'\"),;]*)"
 )
-# Windows (ADR-014): `C:` + ters/düz bölü, UNC ve `~` + ters bölü ile başlayan yollar.
+# Windows (ADR-014): sürücü (`C:\x`, isteğe bağlı `\\?\`/`\\.\` cihaz öneki), UNC
+# (`\\sunucu\paylaşım`) ve `~\x` yolları. Ayırıcı `[\\/]+` (JSON/repr kaçışlı çift ters bölü
+# dahil). Her kolda en az bir segment şart (`X:/` düz bölüsünde iki): `~/`, `a:/b`, `\\d+`
+# gibi metinler dokunulmaz.
+# Segmentler ayırıcı içermez, ayırıcılar `+` ile tüketilir: belirsizlik yok, doğrusal zaman.
+_WSEG = r"[^\s\\/:'\"),;]+"
+_WSEP = r"[\\/]+"
+_WTAIL = rf"{_WSEG}(?:{_WSEP}{_WSEG})*(?:{_WSEP})?"
 _WIN_PATH = re.compile(
-    r"(?<![\w./~\\-])(?:[A-Za-z]:[\\/]|\\\\|~[\\/])(?:[^\s\\/:'\"),;]+[\\/])*[^\s\\/:'\"),;]*"
+    r"(?<![\w./~\\-])(?:"
+    rf"(?:\\\\[?.]\\)?[A-Za-z]:(?:\\+{_WTAIL}|/+{_WSEG}{_WSEP}{_WTAIL})"  # sürücü
+    rf"|\\{{2,}}{_WSEG}{_WSEP}{_WTAIL}"  # UNC: en az sunucu + paylaşım
+    rf"|~{_WSEP}{_WTAIL}"  # ~\x
+    r")"
 )
 _FILE_URL = re.compile(r"file://[^\s'\"),;]*")
 # Rota yolları (`/api/lab/policy`) dosya yolu değildir: aynen kalır. Sınırlar: yalnız `/api`
