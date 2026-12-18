@@ -2,6 +2,7 @@
 
 import sqlite3
 import stat
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -60,6 +61,10 @@ def store(tmp_path: Path) -> Iterator[SessionStore]:
     s.close()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_migration_idempotent_wal_and_private_perms(tmp_path: Path) -> None:
     path = tmp_path / "sub" / "sessions.db"
     with SessionStore(path) as s:

@@ -1,6 +1,7 @@
 """Faz 7.5 S4: Promote yol güvenliği, spec regex'i, kırpma, taslak dizini (ADR-008 D12/D15)."""
 
 import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -88,7 +89,7 @@ def test_rejects_forbidden_roots(env: tuple[Path, Path, Path]) -> None:
         str(aios / "worktrees" / "x"),
         str(aios / "drafts" / "abcdef123456"),
         str(tmp),  # yasak kökü içeren üst dizin
-        "/",
+        tmp.anchor,  # dosya sistemi kökü ("/" ya da "C:\\")
     ):
         with pytest.raises(PromoteError) as ei:
             _check(raw, env)
@@ -205,6 +206,10 @@ def test_guess_language() -> None:
 # --- taslak dizini ------------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_draft_store(tmp_path: Path) -> None:
     ds = DraftStore(tmp_path / "drafts")
     sid = "0123456789ab"
@@ -270,6 +275,10 @@ def test_skeleton_protects_specs() -> None:
     assert cfg.protected_paths == [".env*", ".aios/project.yaml", ".aios/specs/**"]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX izin bitleri; Windows'ta gizlilik profil ACL'inden gelir (ADR-014 D6)",
+)
 def test_drafts_tighten_perms_and_remove_tmp(tmp_path: Path) -> None:
     root = tmp_path / "drafts"
     root.mkdir(mode=0o755)
