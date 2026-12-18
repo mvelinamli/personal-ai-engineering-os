@@ -118,8 +118,6 @@ export interface SessionViewState {
   modelNotice: string | null;
   /** Görev önerileri / başlatılmış görevler (ADR-012 D4): snapshot `tasks` + `task_*` olayları. */
   tasks: SessionTask[];
-  /** Otomatik başlatma hatası (ADR-013 D2): öneri kimliği → hata kodu (`session.task_start_failed`; yalnız canlı). */
-  taskFailures: Record<string, string>;
 }
 
 export const INITIAL_SESSION_STATE: SessionViewState = {
@@ -140,7 +138,6 @@ export const INITIAL_SESSION_STATE: SessionViewState = {
   resyncAttempts: 0,
   modelNotice: null,
   tasks: [],
-  taskFailures: {},
 };
 
 /** Bayat snapshot'ın ardından en fazla bu kadar yeniden çekme istenir (sonsuz döngü yok). */
@@ -167,12 +164,6 @@ function upsertTurn(turns: ChatTurn[], turn: ChatTurn): ChatTurn[] {
   return out.sort((a, b) => a.idx - b.idx);
 }
 
-function withoutKey(m: Record<string, string>, k: string): Record<string, string> {
-  if (!(k in m)) return m;
-  const { [k]: _drop, ...rest } = m;
-  return rest;
-}
-
 function str(v: unknown, d = ""): string {
   return typeof v === "string" ? v : d;
 }
@@ -196,6 +187,11 @@ export function upsertTask(tasks: SessionTask[], t: SessionTask): SessionTask[] 
     turn_id: t.turn_id ?? cur.turn_id ?? null,
   };
   return tasks.map((x, k) => (k === i ? merged : x));
+}
+
+/** Başlatılmamış görevin kalıcı otomatik-başlatma notunu (hata/atlanma) günceller; kayıt yoksa/başlamışsa dokunmaz. */
+function patchTask(tasks: SessionTask[], proposalId: string, patch: Partial<SessionTask>): SessionTask[] {
+  return tasks.map((x) => (x.proposal_id === proposalId && !x.run_id ? { ...x, ...patch } : x));
 }
 
 function mergeTasks(base: SessionTask[], add: readonly SessionTask[]): SessionTask[] {
@@ -366,6 +362,8 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         run_id: null,
         created_at: ev.ts,
         started_at: null,
+        start_error: null,
+        skip_reason: null,
       };
       return { ...state, tasks: upsertTask(state.tasks, task) };
     }
@@ -384,12 +382,13 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
         run_id: runId,
         created_at: prev?.created_at ?? ev.ts,
         started_at: ev.ts,
+        start_error: null,
+        skip_reason: null,
       };
       const runs = state.session?.task_run_ids ?? [];
       return {
         ...state,
         tasks: upsertTask(state.tasks, task),
-        taskFailures: withoutKey(state.taskFailures, proposalId),
         session:
           state.session && !runs.includes(runId)
             ? { ...state.session, task_run_ids: [...runs, runId] }
@@ -401,7 +400,14 @@ function onEvent(state: SessionViewState, ev: SessionEvent): SessionViewState {
       if (!proposalId) return state;
       const prev = state.tasks.find((x) => x.proposal_id === proposalId);
       if (prev?.run_id) return state;
-      return { ...state, taskFailures: { ...state.taskFailures, [proposalId]: str(p.code, "unknown") } };
+      return { ...state, tasks: patchTask(state.tasks, proposalId, { start_error: str(p.code, "unknown") }) };
+    }
+    case "session.task_auto_skipped": {
+      const proposalId = str(p.proposal_id);
+      if (!proposalId) return state;
+      const reason = p.reason;
+      if (reason !== "session_not_active" && reason !== "task_running" && reason !== "auto_limit") return state;
+      return { ...state, tasks: patchTask(state.tasks, proposalId, { skip_reason: reason }) };
     }
     case "session.limit_warning": {
       const code = str(p.code, "unknown");
@@ -571,8 +577,10 @@ export function sessionReducer(state: SessionViewState, action: SessionAction): 
         ...prev,
         ...action.task,
         started_at: prev?.started_at ?? action.task.started_at ?? action.now,
+        start_error: null,
+        skip_reason: null,
       };
-      return { ...state, tasks: upsertTask(state.tasks, task), taskFailures: withoutKey(state.taskFailures, task.proposal_id) };
+      return { ...state, tasks: upsertTask(state.tasks, task) };
     }
   }
 }

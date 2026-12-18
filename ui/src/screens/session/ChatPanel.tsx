@@ -167,7 +167,6 @@ export function ChatPanel(p: ChatPanelProps) {
       canStart={canStartTask}
       blockedReason={blockedReason}
       dismissed={!!task && dismissed.includes(task.proposal_id)}
-      startFailure={task ? (state.taskFailures[task.proposal_id] ?? null) : null}
       {...(p.onCancelRun ? { onCancelRun: p.onCancelRun } : {})}
       onStart={async (x) => {
         await p.onStartTask?.({ proposal_id: x.proposal_id });

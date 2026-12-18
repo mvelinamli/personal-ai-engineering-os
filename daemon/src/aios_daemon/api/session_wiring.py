@@ -15,6 +15,8 @@ from aios_daemon.api.projects import ProjectRegistry
 from aios_daemon.config.loader import ConfigError, load_project_config
 from aios_daemon.contracts.api import ProjectCreate
 from aios_daemon.contracts.config import ProjectConfig, RoutingPolicy
+from aios_daemon.contracts.errors import RunNotFound
+from aios_daemon.contracts.run import RunState
 from aios_daemon.contracts.session import SessionTime
 
 # session/ ports.py yalnız Protokol tanımlar; adaptörler yapısal olarak uyar.
@@ -33,6 +35,21 @@ class HubRunStarter:
 
     async def start(self, project_id: str, request: str) -> str:
         return await self._hub.start_run(project_id, request)
+
+
+class HubRunActivity:
+    """``RunActivity``: koşu uç durumda (COMPLETED/ABORTED/INTERRUPTED) değilse etkin sayılır."""
+
+    _DONE = frozenset({RunState.COMPLETED, RunState.ABORTED, RunState.INTERRUPTED})
+
+    def __init__(self, hub: OrchestratorHub) -> None:
+        self._hub = hub
+
+    def is_active(self, run_id: str) -> bool:
+        try:
+            return self._hub.snapshot(run_id).state not in self._DONE
+        except RunNotFound:
+            return False
 
 
 class RegistryLookup:

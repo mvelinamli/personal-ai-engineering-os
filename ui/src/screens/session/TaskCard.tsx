@@ -56,7 +56,6 @@ export function TaskCard({
   canStart,
   blockedReason,
   dismissed,
-  startFailure,
   onCancelRun,
   onStart,
   onDismiss,
@@ -74,8 +73,6 @@ export function TaskCard({
   /** Başlatılamıyorsa görünür açıklama (ör. proje yok, arşivli oturum). */
   blockedReason?: string | null;
   dismissed: boolean;
-  /** Otomatik başlatma hata kodu (`session.task_start_failed`); yoksa null. */
-  startFailure?: string | null;
   /** Koşuyu iptal eder (`POST /api/runs/{id}/abort`); hata fırlatır. */
   onCancelRun?: (runId: string) => Promise<void>;
   onStart: (task: SessionTask) => Promise<void>;
@@ -88,6 +85,9 @@ export function TaskCard({
   const [err, setErr] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const title = task?.title || fallbackTitle || t("session.task.untitled");
+  // Kalıcı otomatik-başlatma sonucu (snapshot + olaylar; sayfa yenilenince de görünür, ADR-013 D6).
+  const startFailure = task && !task.run_id ? (task.start_error ?? null) : null;
+  const skipReason = task && !task.run_id ? (task.skip_reason ?? null) : null;
   const testId = `task-card-${task?.proposal_id ?? "pending"}`;
 
   if (task && dismissed && !task.run_id)
@@ -119,9 +119,9 @@ export function TaskCard({
     setErr(null);
     try {
       await onCancelRun(task.run_id);
+      // Başarıda "iptal ediliyor" kalır: koşu durumu bitene dek (cancellable=false) düğme yeniden açılmaz.
     } catch (e) {
       setErr(errText(e));
-    } finally {
       setCancelling(false);
     }
   };
@@ -171,6 +171,11 @@ export function TaskCard({
       {task && !task.run_id && startFailure && (
         <p role="alert" className="text-xs text-signal-red" data-testid="task-start-failed">
           {t("session.task.autoFailed", { reason: taskCodeText(startFailure, t) })}
+        </p>
+      )}
+      {skipReason && (
+        <p className="text-xs text-ink-2" data-testid="task-auto-skipped">
+          {t("session.task.autoSkipped", { reason: t(`session.task.skip.${skipReason}` as MessageKey) })}
         </p>
       )}
       {task && !task.run_id && (

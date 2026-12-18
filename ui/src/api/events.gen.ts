@@ -55,7 +55,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning" | "session.task_proposed" | "session.task_started" | "session.task_start_failed";
+            type: "session.turn_started" | "session.message_delta" | "session.turn_completed" | "session.turn_failed" | "session.ledger_updated" | "session.critique_ready" | "session.model_changed" | "session.limit_warning" | "session.task_proposed" | "session.task_started" | "session.task_start_failed" | "session.task_auto_skipped";
         };
         /** SessionHello */
         SessionHello: {
@@ -109,6 +109,25 @@ export interface components {
              * @constant
              */
             type: "ping";
+        };
+        /**
+         * TaskAutoSkipped
+         * @description ``session.task_auto_skipped`` olay yükü (ADR-013 D6): otomatik başlatma güvenlik
+         *     sınırı yüzünden atlandı; öneri kartta elle "Görevi başlat" olarak kalır.
+         */
+        TaskAutoSkipped: {
+            /** Proposal Id */
+            proposal_id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "session_not_active" | "task_running" | "auto_limit";
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id: string | null;
         };
         /**
          * TaskProposal

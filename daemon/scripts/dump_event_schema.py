@@ -13,6 +13,7 @@ from aios_daemon.contracts.session import (
     SessionEvent,
     SessionHello,
     SessionPing,
+    TaskAutoSkipped,
     TaskProposal,
     TaskStarted,
     TaskStartFailed,
@@ -33,6 +34,7 @@ def main() -> None:
             (TaskProposal, "serialization"),
             (TaskStarted, "serialization"),
             (TaskStartFailed, "serialization"),
+            (TaskAutoSkipped, "serialization"),
         ],
         ref_template="#/components/schemas/{model}",
     )

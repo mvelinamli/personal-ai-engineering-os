@@ -76,6 +76,33 @@ onaylı merge ekranında kalır. `task_start_failed` olan öneri kartta hata + "
   kayan akış, altta yazma alanı. Boş sohbette yönerge metni akış alanında, yazma alanı yine altta.
 - `ProjectChip`, `alt` ("Görev olarak gönder") ve kısayol kalkar; `session.asktools` komutu kalkar.
 
+### D6 — Otomatik başlatma güvenlik sınırları (bağımsız denetim sonrası, 2026-12-18)
+**Risk — prompt injection / onaysız başlatma yüzeyi.** Sohbet proje dosyalarını okuyabildiği (R3) ve başlatma onaysız
+olduğu için depodaki bir dosya/yorum metni modeli `aios-task` üretmeye yönlendirebilir (dolaylı istem enjeksiyonu).
+Tur başına tek blok sınırı (D2) tek başına yetmez: art arda turlarla çok sayıda koşu açılabilirdi.
+**Azaltımlar** (`SessionService._auto_skip_reason`, hepsi otomatik yolda; elle "Görevi başlat" her zaman açık kalır):
+1. **Eşzamanlılık:** aynı oturumdan başlatılmış ve hâlâ sürmekte olan (uç durumda olmayan: COMPLETED/ABORTED/INTERRUPTED
+   dışı) bir koşu ya da başlatılmakta olan görev varsa otomatik başlatma yapılmaz (`task_running`). Koşu durumu
+   `session/ports.py` `RunActivity` portundan sorulur (gerçeği `api/session_wiring.HubRunActivity`; `core/` import yok).
+2. **Oturum tavanı:** `SessionLimits.max_auto_tasks_per_session` (varsayılan 3, `0` = hiç otomatik yok); modelin
+   önerdiği ve başlamış görev sayısı (elle başlatılan model önerileri de sayılır — kasıtlı, basit sayım) tavana
+   ulaşınca öneri kartta elle kalır (`auto_limit`).
+3. **Arşivli/aktif olmayan oturum:** otomatik başlatma yok (`session_not_active`).
+4. **Görünürlük:** atlama kalıcı `session.task_auto_skipped {proposal_id, turn_id, reason}` olayı ve `SessionTask.skip_reason`
+   ile; başlatma hatası `SessionTask.start_error` ile (store göçü v5: `session_tasks.start_error/skip_reason`). UI kartı
+   nedeni sayfa yenilense de snapshot'tan gösterir; sonraki başarılı elle başlatma ikisini de temizler.
+5. **Kapatma:** kullanıcı `auto_start_tasks=false` ile otomatik başlatmayı tümden kapatabilir (ayar dosyası).
+6. Merge her zaman insan onaylı; görevler ayrı worktree'de çalışır; `ask`/`design` oturumları hiç görev başlatmaz.
+
+**Sürüm notu (yükseltme):** mevcut kurulumlarda `auto_start_tasks` ayar dosyasında yoksa varsayılan `true` olarak
+devreye girer (yükseltmeyle birlikte sohbetten görev onaysız başlar); eski davranış için `routing.yaml`'da
+`sessions.auto_start_tasks: false` yazın. `max_auto_tasks_per_session` yoksa 3.
+
+**Bilinen sınır (iptal yarışı):** `start_task` içinde `RunStarter.start` döndükten sonra `mark_task_started`'a kadar
+`await` yoktur (senkron kayıt), dolayısıyla asyncio iptali bu iki adım arasına giremez; `RunStarter.start` içinde
+(hub'ın kendi `await`'lerinde) gelen iptal ise hub'ın sorumluluğundadır ve burada `asyncio.shield` ile örtülmedi
+(yanlış korumayla kapanış takılabilir). Bu yüzden elle/otomatik yolda ayrıca koruma eklenmedi.
+
 ## Açık sorular (varsayılanla açıldı)
 - **K1:** Otomatik başlatma `SessionLimits.auto_start_tasks=false` ile kapatılabilir (ayar dosyası; UI anahtarı yok).
 - **K2:** Yanlış pozitif görev maliyeti: iptal düğmesi + merge onayı + istem sıkılığı ile sınırlı; ayrıca kullanıcı yinelenen
@@ -105,6 +132,7 @@ onaylı merge ekranında kalır. `task_start_failed` olan öneri kartta hata + "
   hatası (`taskFailures`, kod → i18n, "Yeniden dene"). Düzen: ajan paneli kabı sütun (`overflow-hidden`), `SessionScreen`
   ve `ChatPanel` `flex-1` sütun; mesaj akışı `chat-scroll` içinde kayar, `Composer` altta (boş sohbette de).
   Kapılar: bkz. rapor.
-- **Bilinen sınırlar:** (1) `task_start_failed` yalnız canlı gösterilir; sayfa yenilenince kart yine "Görevi başlat"
-  gösterir (elle yeniden deneme mümkün). (2) Elle "Görev olarak başlat" mesaj eylemi korundu (model blok üretmediyse).
+- D6 (denetim düzeltmeleri, 2026-12-18): uygulandı (bkz. D6). Eski sınır (1) kalktı: başlatma hatası/atlanma nedeni
+  kalıcıdır.
+- **Bilinen sınırlar:** (1) (kalktı, D6). (2) Elle "Görev olarak başlat" mesaj eylemi korundu (model blok üretmediyse).
   (3) Etkin proje değişse de açık sohbet eski projesinde kalır.

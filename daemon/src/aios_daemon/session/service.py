@@ -54,6 +54,8 @@ from aios_daemon.contracts.session import (
     SessionTask,
     SessionTime,
     SessionUsage,
+    TaskAutoSkipped,
+    TaskAutoSkipReason,
     TaskProposal,
     TaskStarted,
     TaskStartFailed,
@@ -94,6 +96,7 @@ from aios_daemon.session.ports import (
     PolicyProvider,
     ProjectRef,
     ProjectResolver,
+    RunActivity,
     RunStarter,
 )
 from aios_daemon.session.promoter import PromoteError, Promoter
@@ -275,6 +278,7 @@ class SessionService:
         promoter: Promoter | None = None,
         context_cache_dir: Path | None = None,
         run_starter: RunStarter | None = None,
+        run_activity: RunActivity | None = None,
         discovery: ModelDiscovery | None = None,
     ) -> None:
         self.store = store
@@ -287,6 +291,7 @@ class SessionService:
         self._promoter = promoter
         self._cache_dir = context_cache_dir
         self._run_starter = run_starter  # ADR-012 D4: sohbetten görev
+        self._run_activity = run_activity  # ADR-013 D6: etkin koşu sorgusu
         self._discovery = discovery  # ADR-012 D2: keşfedilen yerel modeller
         # başlatılmakta olan görevler: (oturum, anahtar) — çift başlatma ve silme yarışı (409)
         self._starting: set[tuple[str, str]] = set()
@@ -1251,9 +1256,40 @@ class SessionService:
         if self._limits().auto_start_tasks and not self._closing and self._run_starter is not None:
             self._spawn(self._auto_start_task(session_id, task.proposal_id, turn_id), session_id)
 
+    def _auto_skip_reason(self, session_id: str) -> TaskAutoSkipReason | None:
+        """ADR-013 D6: otomatik başlatmayı engelleyen sınır (yoksa ``None``)."""
+        session = self.store.get_session(session_id)
+        if session is None or session.status != "active":
+            return "session_not_active"
+        if any(sid == session_id for sid, _ in self._starting):
+            return "task_running"
+        tasks = self.store.list_tasks(session_id)
+        if self._run_activity is not None and any(
+            t.run_id is not None and self._run_activity.is_active(t.run_id) for t in tasks
+        ):
+            return "task_running"
+        started = sum(1 for t in tasks if t.source == "model" and t.run_id is not None)
+        if started >= self._limits().max_auto_tasks_per_session:
+            return "auto_limit"
+        return None
+
     async def _auto_start_task(self, session_id: str, proposal_id: str, turn_id: str) -> None:
-        """Otomatik başlatma (ADR-013 D1/D2). Çift başlatma ``start_task``'ın 409'uyla engellenir
+        """Otomatik başlatma (ADR-013 D1/D2/D6). Sınırlara takılırsa başlatmaz, kalıcı
+        ``session.task_auto_skipped`` yayar. Çift başlatma ``start_task``'ın 409'uyla engellenir
         (sessiz); başka hata kalıcı ``session.task_start_failed`` olur (yeniden deneme yok)."""
+        skip = self._auto_skip_reason(session_id)
+        if skip is not None:
+            skipped = TaskAutoSkipped(proposal_id=proposal_id, turn_id=turn_id, reason=skip)
+            try:
+                self.store.set_task_note(session_id, proposal_id, skip_reason=skip)
+                self._emit(session_id, "session.task_auto_skipped", skipped.model_dump(mode="json"))
+            except Exception as exc:
+                logger.error(
+                    "could not record task_auto_skipped (session=%s, exception=%s)",
+                    session_id,
+                    type(exc).__name__,
+                )
+            return
         try:
             await self.start_task(session_id, proposal_id=proposal_id)
         except SessionError as exc:
@@ -1271,6 +1307,7 @@ class SessionService:
             return
         failed = TaskStartFailed(proposal_id=proposal_id, turn_id=turn_id, code=code)
         try:
+            self.store.set_task_note(session_id, proposal_id, start_error=code)
             self._emit(session_id, "session.task_start_failed", failed.model_dump(mode="json"))
         except Exception as exc:
             logger.error(

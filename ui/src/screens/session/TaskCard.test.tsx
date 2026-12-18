@@ -214,6 +214,37 @@ describe("TaskCard (sohbet içinde)", () => {
     expect(screen.queryByTestId("task-cancel-run")).toBeNull();
   });
 
+  it("başlatma hatası ve atlanma nedeni anlık görüntüden (sayfa yenilenince) görünür", () => {
+    const failed = baseState(session(), [proposal({ start_error: "build_start_failed" })]);
+    const { unmount } = render(<Harness {...props({ state: failed })} />);
+    expect(screen.getByTestId("task-start-failed")).toHaveTextContent("Build koşusu başlatılamadı");
+    unmount();
+    const skipped = baseState(session(), [proposal({ skip_reason: "auto_limit" })]);
+    render(<Harness {...props({ state: skipped })} />);
+    expect(screen.getByTestId("task-auto-skipped")).toHaveTextContent("otomatik görev sınırına ulaşıldı");
+    expect(screen.getByRole("button", { name: "Görevi başlat" })).toBeEnabled();
+  });
+
+  it("session.task_auto_skipped olayı kartta nedeni gösterir; task_started siler", () => {
+    let st = baseState(session(), [proposal()]);
+    st = sessionReducer(st, { kind: "event", event: evt("session.task_auto_skipped", { proposal_id: "p-1", turn_id: "a1", reason: "task_running" }, 4) });
+    expect(st.tasks[0]?.skip_reason).toBe("task_running");
+    st = sessionReducer(st, {
+      kind: "event",
+      event: evt("session.task_started", { proposal_id: "p-1", turn_id: "a1", source: "model", run_id: "r1", project_id: "p1", title: "T" }, 5),
+    });
+    expect(st.tasks[0]?.skip_reason).toBeNull();
+  });
+
+  it("iptal başarılı olunca düğme 'İptal ediliyor' durumunda kalır", async () => {
+    const onCancelRun = vi.fn(async () => {});
+    render(<Harness {...props({ state: baseState(session(), [proposal({ run_id: "r1" })]), runStates: { r1: "PLANNING" }, onCancelRun })} />);
+    fireEvent.click(screen.getByTestId("task-cancel-run"));
+    await waitFor(() => expect(onCancelRun).toHaveBeenCalled());
+    expect(screen.getByTestId("task-cancel-run")).toBeDisabled();
+    expect(screen.getByTestId("task-cancel-run")).toHaveTextContent("İptal ediliyor");
+  });
+
   it("iptal hatası kartta görünür", async () => {
     const onCancelRun = vi.fn(async () => {
       throw new Error("iptal edilemedi");
@@ -234,7 +265,7 @@ describe("TaskCard (sohbet içinde)", () => {
       kind: "event",
       event: evt("session.task_started", { proposal_id: "p-1", turn_id: "a1", source: "model", run_id: "r1", project_id: "p1", title: "T" }, 5),
     });
-    expect(st.taskFailures).toEqual({});
+    expect(st.tasks[0]?.start_error).toBeNull();
     render(<Harness {...props({ state: st })} />);
     expect(screen.queryByTestId("task-start-failed")).toBeNull();
   });
