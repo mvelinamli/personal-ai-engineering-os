@@ -288,7 +288,9 @@ def test_tree_prefilter_cap(daemon: Daemon, repo: Path, monkeypatch: pytest.Monk
     body = _tree(daemon, pid, "many").json()
     assert body["truncated"] is True and len(body["entries"]) == 2
     assert [e["name"] for e in body["entries"]] == ["f00.txt", "f01.txt"]
-    assert len([c for c in calls if c.startswith("f")]) == 4
+    assert (
+        len([c for c in calls if os.path.basename(c).startswith("f")]) == 4
+    )  # Windows: mutlak yol
 
 
 def test_dirfd_walk_rejects_symlink_races(daemon: Daemon, repo: Path) -> None:

@@ -17,6 +17,7 @@ import hashlib
 import logging
 import os
 import shlex
+import sys
 from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,7 @@ from aios_daemon.contracts.control import FailureDigest
 from aios_daemon.contracts.workspace import WorktreeInfo
 from aios_daemon.core.failure_digest import digest_gate_failure, is_infra_failure, parse_errors
 from aios_daemon.osutil import proc
+from aios_daemon.osutil.winargv import split_windows_cmdline
 from aios_daemon.workspace.worktree import (
     baseline_tree_problem,
     discard_new_untracked,
@@ -82,8 +84,16 @@ class GateOutcome:
     failed_log: str = ""  # yalnız ayrıştırma/sıkıştırma için stdout + stderr
 
 
-def _argv(command: str | Sequence[str]) -> list[str]:
-    return shlex.split(command) if isinstance(command, str) else list(command)
+def _argv(command: str | Sequence[str], *, windows: bool | None = None) -> list[str]:
+    if not isinstance(command, str):
+        return list(command)
+    if windows is None:
+        windows = sys.platform == "win32"
+    if not windows:
+        return shlex.split(command)
+    # Windows: POSIX kipi `C:\\Python\\python.exe` içindeki ters bölüleri yer (ADR-014); msvcrt
+    # kuralları `osutil/winargv` içindedir. Tek tırnak Windows'ta tırnak değildir.
+    return split_windows_cmdline(command)
 
 
 def _snapshot(workdir: Path) -> str:

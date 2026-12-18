@@ -258,7 +258,7 @@ def test_init_error_codes(sysd: Daemon, kind: str, status: int, code: str) -> No
         "plain": str(t / "plain"),
         "aios": str(t / ".aios"),
         "home": str(t / "home"),
-        "root": "/",
+        "root": t.anchor,  # Windows: "/" sürücüsüz (göreli) sayılır
     }
     r = _init(sysd, paths[kind])
     assert r.status_code == status and r.json()["code"] == code

@@ -91,7 +91,9 @@ def test_lower_layers_never_import_api(layer: str) -> None:
     files = _files(layer)
     assert files, layer
     bad = {
-        str(f.relative_to(PKG)): h for f in files if (h := _hits(_imports(f), ("aios_daemon.api",)))
+        f.relative_to(PKG).as_posix(): h
+        for f in files
+        if (h := _hits(_imports(f), ("aios_daemon.api",)))
     }
     assert bad == {}
 
@@ -102,7 +104,7 @@ def test_contracts_import_only_contracts() -> None:
         internal = _hits(_imports(f), ("aios_daemon",))
         outside = [i for i in internal if not i.startswith("aios_daemon.contracts")]
         if outside:
-            bad[str(f.relative_to(PKG))] = outside
+            bad[f.relative_to(PKG).as_posix()] = outside
     assert bad == {}
 
 
@@ -115,7 +117,7 @@ def test_osutil_imports_no_internal_module() -> None:
         internal = _hits(_imports(f), ("aios_daemon",))
         outside = [i for i in internal if not i.startswith("aios_daemon.osutil")]
         if outside:
-            bad[str(f.relative_to(PKG))] = outside
+            bad[f.relative_to(PKG).as_posix()] = outside
     assert bad == {}
 
 
@@ -129,7 +131,7 @@ def test_context_imports_only_contracts_and_osutil() -> None:
         internal = _hits(_imports(f), ("aios_daemon",))
         outside = [i for i in internal if not _hits({i}, allowed)]
         if outside:
-            bad[str(f.relative_to(PKG))] = outside
+            bad[f.relative_to(PKG).as_posix()] = outside
     assert bad == {}
 
 
@@ -154,13 +156,15 @@ NETWORK_OR_LLM = (
 def test_context_imports_no_network_or_llm_clients() -> None:
     files = _files("context")
     assert files
-    bad = {str(f.relative_to(PKG)): h for f in files if (h := _hits(_imports(f), NETWORK_OR_LLM))}
+    bad = {
+        f.relative_to(PKG).as_posix(): h for f in files if (h := _hits(_imports(f), NETWORK_OR_LLM))
+    }
     assert bad == {}
 
 
 def test_core_never_imports_concrete_drivers() -> None:
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in _files("core")
         if (h := _hits(_imports(f), CONCRETE_DRIVERS))
     }
@@ -395,7 +399,9 @@ LAB_IO_MODULES = (
 def test_lab_modules_closed_world() -> None:
     known = set(LAB_PURE_MODULES) | set(LAB_IO_MODULES)
     unknown = sorted(
-        str(f.relative_to(PKG)) for f in _files("lab") if str(f.relative_to(PKG)) not in known
+        f.relative_to(PKG).as_posix()
+        for f in _files("lab")
+        if f.relative_to(PKG).as_posix() not in known
     )
     assert unknown == [], f"lab/ altında sınıflandırılmamış modül: {unknown}"
     assert set(LAB_PURE_MODULES).isdisjoint(LAB_IO_MODULES)
@@ -410,7 +416,7 @@ def test_lab_pure_rules_catch_store_import() -> None:
 def test_lab_never_imports_core() -> None:
     """lab/ core/'un altındadır (ARCHITECTURE §10); gölge çalıştırıcı core/'dadır."""
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in _files("lab")
         if (h := _hits(_imports(f), ("aios_daemon.core",)))
     }
@@ -420,7 +426,7 @@ def test_lab_never_imports_core() -> None:
 def test_core_never_imports_policy_manager() -> None:
     """Politika yazımı yalnız REST'ten (ADR-007 D12): core/ lab.policy_manager'ı import etmez."""
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in _files("core")
         if (h := _hits(_imports(f), ("aios_daemon.lab.policy_manager",)))
     }
@@ -535,7 +541,7 @@ def test_session_import_allowlist() -> None:
         internal = _hits(_imports(f), ("aios_daemon",))
         outside = [i for i in internal if not _hits({i}, SESSION_ALLOWED_INTERNAL)]
         if outside:
-            bad[str(f.relative_to(PKG))] = outside
+            bad[f.relative_to(PKG).as_posix()] = outside
     assert bad == {}
 
 
@@ -548,7 +554,7 @@ def test_session_never_imports_concrete_drivers_or_core() -> None:
         "aios_daemon.api",
     )
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in _files("session")
         if (h := _hits(_imports(f), forbidden))
     }
@@ -560,7 +566,7 @@ def test_core_lab_drivers_context_never_import_session(layer: str) -> None:
     files = _files(layer)
     assert files
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in files
         if (h := _hits(_imports(f), ("aios_daemon.session",)))
     }
@@ -593,7 +599,9 @@ def test_session_pure_modules_import_nothing_impure(module: str) -> None:
 def test_session_modules_closed_world() -> None:
     known = set(SESSION_PURE_MODULES) | set(SESSION_IO_MODULES)
     unknown = sorted(
-        str(f.relative_to(PKG)) for f in _files("session") if str(f.relative_to(PKG)) not in known
+        f.relative_to(PKG).as_posix()
+        for f in _files("session")
+        if f.relative_to(PKG).as_posix() not in known
     )
     assert unknown == [], f"session/ altında sınıflandırılmamış modül: {unknown}"
     assert set(SESSION_PURE_MODULES).isdisjoint(SESSION_IO_MODULES)
@@ -700,13 +708,13 @@ def test_system_import_allowlist() -> None:
         internal = _hits(_imports(f), ("aios_daemon",))
         outside = [i for i in internal if not _hits({i}, SYSTEM_ALLOWED_INTERNAL)]
         if outside:
-            bad[str(f.relative_to(PKG))] = outside
+            bad[f.relative_to(PKG).as_posix()] = outside
     assert bad == {}
 
 
 def test_system_never_imports_forbidden_layers() -> None:
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in _files("system")
         if (h := _hits(_imports(f), SYSTEM_FORBIDDEN))
     }
@@ -716,7 +724,7 @@ def test_system_never_imports_forbidden_layers() -> None:
 @pytest.mark.parametrize("layer", ["core", "session", "lab", "drivers", "context", "config"])
 def test_lower_layers_never_import_system(layer: str) -> None:
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in _files(layer)
         if (h := _hits(_imports(f), ("aios_daemon.system",)))
     }
@@ -748,7 +756,9 @@ def test_system_pure_modules_import_nothing_impure(module: str) -> None:
 def test_system_modules_closed_world() -> None:
     known = set(SYSTEM_PURE_MODULES) | set(SYSTEM_IO_MODULES)
     unknown = sorted(
-        str(f.relative_to(PKG)) for f in _files("system") if str(f.relative_to(PKG)) not in known
+        f.relative_to(PKG).as_posix()
+        for f in _files("system")
+        if f.relative_to(PKG).as_posix() not in known
     )
     assert unknown == [], f"system/ altında sınıflandırılmamış modül: {unknown}"
     assert set(SYSTEM_PURE_MODULES).isdisjoint(SYSTEM_IO_MODULES)
@@ -763,7 +773,7 @@ def test_cli_is_top_entry_layer() -> None:
         internal = _hits(imports, ("aios_daemon",))
         assert [i for i in internal if not _hits({i}, CLI_ALLOWED_INTERNAL)] == []
     bad = {
-        str(f.relative_to(PKG)): h
+        f.relative_to(PKG).as_posix(): h
         for f in sorted(PKG.rglob("*.py"))
         if f != cli and (h := _hits(_imports(f), ("aios_daemon.cli",)))
     }
